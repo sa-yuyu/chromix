@@ -385,11 +385,14 @@ public final class AdBlockSession implements AutoCloseable {
             String docId = rootFrames.documentId();
             selected.matchPopup(details, log.recording()).whenComplete((decision, error) -> dispatch(() -> {
                 if (closed || error != null || decision == null || !"block".equals(decision.optString("action"))) return;
-                cdp.commandAsync("", "Target.closeTarget", AdBlockCosmetics.object("targetId", targetId), 1500, false);
-                counts.completed("blocked");
-                pageLog.blocked(docId, popupUrl, decision.optString("kind", "popup"),
-                        AdBlockLogDetails.primaryRule(decision), AdBlockLogDetails.primarySource(decision),
-                        AdBlockLogDetails.blockedDetails(decision));
+                cdp.commandAsync("", "Target.closeTarget", AdBlockCosmetics.object("targetId", targetId), 1500, false)
+                        .whenComplete((reply, closeError) -> dispatch(() -> {
+                            if (closeError != null || reply == null || !reply.optBoolean("success")) return;
+                            counts.completed("blocked");
+                            pageLog.blocked(docId, popupUrl, decision.optString("kind", "popup"),
+                                    AdBlockLogDetails.primaryRule(decision), AdBlockLogDetails.primarySource(decision),
+                                    AdBlockLogDetails.blockedDetails(decision));
+                        }));
             }));
         } catch (Exception ignored) { }
     }
