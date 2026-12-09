@@ -1,8 +1,12 @@
 [package]
-name = "chromix-adblock-probe"
+name = "chromix-adblock"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[[bin]]
+name = "chromix-adblock-probe"
+path = "src/bin/probe.rs"
 
 [dependencies]
 adblock = "=0.13.6"

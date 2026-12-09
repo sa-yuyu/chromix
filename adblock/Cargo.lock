@@ -66,7 +66,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "chromix-adblock-probe"
+name = "chromix-adblock"
 version = "0.1.0"
 dependencies = [
  "adblock",

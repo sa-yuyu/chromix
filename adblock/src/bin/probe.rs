@@ -1,8 +1,4 @@
-use adblock::{
-    lists::{FilterSet, ParseOptions},
-    request::Request,
-    Engine,
-};
+use chromix_adblock::RuleLists;
 use std::{
     env,
     error::Error,
@@ -30,12 +26,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     memory("baseline")?;
     let start = Instant::now();
-    let mut filters = FilterSet::new(false);
+    let mut filters = RuleLists::default();
     for path in paths {
         let list = fs::read_to_string(path)?;
-        filters.add_filter_list(list, ParseOptions::default());
+        filters.add_list(list, Default::default());
     }
-    let engine = Engine::new_with_filter_set(filters);
+    let engine = filters.compile();
     eprintln!("ready_ms={}", start.elapsed().as_millis());
     memory("ready")?;
     for line in io::stdin().lock().lines() {
@@ -44,9 +40,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [url, source, kind] = fields.as_slice() else {
             return Err("expected URL SOURCE_URL TYPE".into());
         };
-        let request = Request::new(url, source, kind, "GET")
+        let result = engine
+            .check_network_request(url, source, kind, "GET")
             .map_err(|e| format!("invalid request: {e:?}"))?;
-        let result = engine.check_network_request(&request);
         println!(
             "blocked={} exception={}",
             result.should_block(),
