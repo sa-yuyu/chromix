@@ -25,6 +25,9 @@ import java.util.concurrent.*;
 /** Main-thread lifecycle; compilation/downloads never occupy a request reader or UI thread. */
 public final class AdBlockService {
     private final ScriptStore store;
+    private final AdBlockDebugReceiver debugReceiver;
+    private long appliedRevision;
+    private String prepareError = "";
     public final AdBlockSelfTest selfTest;
     private final AdBlockLists lists;
     private final AdBlockCompiledCache compiledCache;
@@ -89,6 +92,7 @@ public final class AdBlockService {
     public void close() {
         if (closed) return;
         closed = true;
+        if (debugReceiver != null) debugReceiver.close();
         selfTest.close();
         revision++;
         main.removeCallbacksAndMessages(null);
@@ -131,6 +135,9 @@ public final class AdBlockService {
         compiledCache = new AdBlockCompiledCache(context);
         factory = new AdBlockEngine.Factory(context);
         selfTest = new AdBlockSelfTest(context, factory);
+        debugReceiver = io.github.chromix.BuildConfig.DEBUG
+                && "com.android.chrome".equals(android.app.Application.getProcessName())
+                ? new AdBlockDebugReceiver(context, this, store) : null;
         preparation.execute(() -> {
             AdBlockEngine.preloadCoreResources();
             try {
@@ -179,6 +186,14 @@ public final class AdBlockService {
         for (WeakReference<Runnable> ref : new ArrayList<>(observers)) { Runnable action = ref.get(); if (action != null) { try { action.run(); } catch (RuntimeException ignored) { } } }
     }
     public JSONObject config() throws Exception { return store.adBlockConfig().toJson(); }
+    JSONObject debugStatus() throws org.json.JSONException {
+        AdBlockEngine current = engine;
+        return new JSONObject().put("targetGeneration", revision).put("generation", appliedRevision)
+                .put("enabled", config != null && config.optBoolean("enabled"))
+                .put("ready", !closed && !preparing && current != null && !current.isUnavailable() && appliedRevision == revision)
+                .put("preparing", preparing).put("cacheHits", current == null ? 0 : current.lastCacheHits)
+                .put("prepareMs", current == null ? 0 : current.lastPrepareMs).put("error", prepareError);
+    }
     // Editing an unrelated field always rereads the current configuration, preserving backups and other editors.
     public void save(String field, Object value) throws Exception {
         save(field, value, null);
@@ -201,12 +216,14 @@ public final class AdBlockService {
                 for (Tab tab : tabs) stop(tab);
                 AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
                 preparation.execute(() -> { if (!selfTest.busy()) factory.closeIfUnused(); });
+                appliedRevision = revision; prepareError = "";
                 status = "已关闭"; changed(); return;
             }
             if (preparing()) return;
             if (!different && !force && engine != null) return;
             prepare(next, Collections.emptySet());
         } catch (Exception error) {
+            prepareError = message(error);
             log.failure(ModuleLog.Source.ADBLOCK, "config", "广告配置加载失败", "", error);
             status = "广告配置读取失败：" + message(error); changed();
         }
@@ -231,7 +248,7 @@ public final class AdBlockService {
     }
 
     private void prepare(JSONObject next, Set<String> refresh) {
-        long generation = revision; preparing = true;
+        long generation = revision; preparing = true; prepareError = "";
         updating = refresh;
         progressLabel = engine == null ? "正在准备规则引擎…" : refresh.isEmpty() ? "正在编译规则…" : "正在检查更新…";
         status = engine == null ? "正在准备规则引擎…" : "正在更新规则，继续使用上一版规则";
@@ -258,6 +275,7 @@ public final class AdBlockService {
                             return;
                         }
                         loadedConfigKey = configKey;
+                        appliedRevision = generation;
                         status = "站点设置已更新，刷新网页后生效";
                         subscriptionsChanged();
                         for (Tab tab : tabs) connectIfReady(tab);
@@ -328,6 +346,7 @@ public final class AdBlockService {
                             return;
                         }
                         for (String source : batch.refreshed) sourceNotes.remove(source);
+                        appliedRevision = generation;
                         batch.failures.forEach(sourceNotes::put);
                         autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;
                         status = batch.failures.isEmpty()
@@ -384,6 +403,7 @@ public final class AdBlockService {
                         return;
                     }
                     AdBlockEngine old = engine; engine = prepared; loadedConfigKey = configKey; loadedRulesKey = rulesKey;
+                    appliedRevision = generation;
                     autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;
                     if (old != null) preparation.execute(old::close);
                     long totalRules = prepared.status.optLong("networkRules", 0)
@@ -423,6 +443,7 @@ public final class AdBlockService {
                         doneBatch.failures.forEach(sourceNotes::put);
                     }
                     if (generation != revision) { reload(true); return; }
+                    prepareError = reason;
                     if (failure instanceof AdBlockLists.UpdateFailure update) {
                         sourceNotes.put(update.url, "更新失败：" + reason);
                         log.remoteFailure(ModuleLog.Source.ADBLOCK, "订阅更新失败", update.url, update.getCause());
@@ -483,6 +504,7 @@ public final class AdBlockService {
             if (engine != null && engine.failed) {
                 log.error(ModuleLog.Source.ADBLOCK, "engine", "规则引擎已断开", "请求已放行", 1);
                 AdBlockEngine broken = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = "";
+                prepareError = "规则引擎已断开";
                 for (Tab tab : tabs) stop(tab);
                 preparation.execute(broken::close);
                 if (autoRecoveryAttempts < 3) {

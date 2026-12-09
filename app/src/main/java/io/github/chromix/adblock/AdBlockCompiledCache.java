@@ -19,7 +19,7 @@ import java.util.Set;
  */
 final class AdBlockCompiledCache {
     private static final String SCHEMA = "v1";
-    static final int MAX_CHUNK_BYTES = 24 * 1024 * 1024;
+    static final int MAX_CHUNK_BYTES = 48 * 1024 * 1024;
     private final File dir;
     private final String engineFingerprint;
 

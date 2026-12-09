@@ -114,7 +114,7 @@ final class ChromeOmniboxHooks {
         HookInstaller.method(show, new HookInstaller.Callback("omnibox_show") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 if (!ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) return;
-                if (!(matches.get(call.args[1]) instanceof List<?> list) || list.isEmpty()) return;
+                if (call.args[1] == null || !(matches.get(call.args[1]) instanceof List<?> list) || list.isEmpty()) return;
                 Object first = list.get(0);
                 if (type.getInt(first) != SEARCH_HISTORY || !defaultAllowed.getBoolean(first)) return;
                 // The mediator reads this flag before publishing the inline completion.
