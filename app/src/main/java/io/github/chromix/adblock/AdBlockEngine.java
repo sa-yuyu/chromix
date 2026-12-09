@@ -50,7 +50,8 @@ final class AdBlockEngine implements AutoCloseable, AdBlockLists.IncludePlanner 
                 String prefix = "globalThis.__adblockSession=" + JSONObject.quote(UUID.randomUUID().toString()) + ";\n";
                 String loaded = isolate.evaluateJavaScriptAsync(prefix + resource("engine.js")).get(30, TimeUnit.SECONDS);
                 if (!"ready".equals(loaded)) throw new IllegalStateException("广告引擎初始化未确认");
-                return new AdBlockEngine(isolate, new JSONObject());
+                return new AdBlockEngine(isolate, sandbox.isFeatureSupported(
+                        JavaScriptSandbox.JS_FEATURE_PROVIDE_CONSUME_ARRAY_BUFFER));
             } catch (Exception failure) {
                 isolate.close();
                 Throwable cause = failure instanceof ExecutionException ? failure.getCause() : failure;
@@ -94,7 +95,12 @@ final class AdBlockEngine implements AutoCloseable, AdBlockLists.IncludePlanner 
     private volatile boolean closed;
     volatile boolean failed;
     private final java.util.concurrent.atomic.AtomicBoolean maintenanceQueued = new java.util.concurrent.atomic.AtomicBoolean();
-    private AdBlockEngine(JavaScriptIsolate isolate, JSONObject status) { this.isolate = isolate; this.status = status; }
+    private final boolean supportsNamedData;
+    private AdBlockEngine(JavaScriptIsolate isolate, boolean supportsNamedData) {
+        this.isolate = isolate;
+        this.supportsNamedData = supportsNamedData;
+        this.status = new JSONObject();
+    }
 
     // Preparation executor only. Publish this isolate only after all lists compile.
     void prepare(JSONObject config, JSONArray lists) throws Exception {
@@ -123,10 +129,18 @@ final class AdBlockEngine implements AutoCloseable, AdBlockLists.IncludePlanner 
                 activeKeys.add(key);
                 cacheTotal++;
             }
-            String cachedChunk = key != null ? cache.read(key) : null;
+            byte[] cachedChunk = key != null ? cache.read(key) : null;
             if (cachedChunk != null) {
                 try {
-                    preparationValue("ChromeAdblock.addCompiledChunk(" + cachedChunk + ")", 30);
+                    if (supportsNamedData) {
+                        String name = "compiled-" + i;
+                        isolate.provideNamedData(name, cachedChunk);
+                        preparationValue("android.consumeNamedDataAsArrayBuffer(" + JSONObject.quote(name)
+                                + ").then(b=>ChromeAdblock.addCompiledChunk(JSON.parse(new TextDecoder().decode(new Uint8Array(b)))))", 30);
+                    } else {
+                        preparationValue("ChromeAdblock.addCompiledChunk("
+                                + new String(cachedChunk, StandardCharsets.UTF_8) + ")", 30);
+                    }
                     cacheHits++;
                     continue;
                 } catch (Exception corrupt) {

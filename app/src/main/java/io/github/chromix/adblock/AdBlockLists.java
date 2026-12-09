@@ -36,7 +36,8 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         T run(String url, AtomicReference<Runnable> canceller) throws Exception;
     }
 
-    private record DownloadOutcome(ContentValues row, boolean bodyChanged, boolean headersChanged, boolean checkedOnly) {}
+    private record ListRow(ContentValues values, int bodyBytes) {}
+    private record DownloadOutcome(ListRow row, boolean bodyChanged, boolean headersChanged, boolean checkedOnly) {}
 
     private record RaceSlot<T>(int index, T value, Throwable error) {}
 
@@ -90,7 +91,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         }
     }
 
-    private synchronized ContentValues cached(String url) throws Exception {
+    private synchronized ListRow cached(String url) throws Exception {
         ContentValues row = new ContentValues(); int length;
         // Do not put a whole multi-MiB list into Android's small CursorWindow.
         try (Cursor c = getReadableDatabase().query("lists", new String[]{"url", "final_url", "etag", "modified", "checked", "length(CAST(body AS BLOB)) AS bytes"},
@@ -101,18 +102,20 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             length = c.getInt(c.getColumnIndexOrThrow("bytes"));
         }
         if (length < 1 || length > LIST_BYTES) throw new java.io.IOException("订阅缓存大小无效");
-        ByteArrayOutputStream out = new ByteArrayOutputStream(length);
+        byte[] body = new byte[length];
         for (int offset = 0; offset < length;) {
             try (Cursor c = getReadableDatabase().rawQuery("SELECT substr(CAST(body AS BLOB), ?, ?) FROM lists WHERE url=?",
                     new String[]{String.valueOf(offset + 1), String.valueOf(Math.min(CACHE_READ_CHUNK_BYTES, length - offset)), url})) {
                 if (!c.moveToFirst()) throw new java.io.IOException("订阅缓存不完整");
                 byte[] chunk = c.getBlob(0);
-                if (chunk == null || chunk.length == 0) throw new java.io.IOException("订阅缓存不完整");
-                out.write(chunk); offset += chunk.length;
+                if (chunk == null || chunk.length == 0 || chunk.length > length - offset)
+                    throw new java.io.IOException("订阅缓存不完整");
+                System.arraycopy(chunk, 0, body, offset, chunk.length);
+                offset += chunk.length;
             }
         }
-        row.put("body", StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString());
-        return row;
+        row.put("body", StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString());
+        return new ListRow(row, length);
     }
     Map<String, Long> updateDates() {
         Map<String, Long> dates = new HashMap<>();
@@ -266,7 +269,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             final String url;
             final boolean enabled;
             final boolean trustedSub;
-            final LinkedHashMap<String, ContentValues> members = new LinkedHashMap<>();
+            final LinkedHashMap<String, ListRow> members = new LinkedHashMap<>();
             final Set<String> refreshedUrls = new HashSet<>();
             final Set<String> dirty = new HashSet<>();
             final Set<String> checkedOnly = new HashSet<>();
@@ -306,7 +309,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 if (!reload) {
                     DownloadOutcome already = downloadedByUrl.get(url);
                     if (already != null) return already;
-                    ContentValues prev = cached(url);
+                    ListRow prev = cached(url);
                     if (prev != null) return new DownloadOutcome(prev, false, false, false);
                 }
                 CompletableFuture<DownloadOutcome> created = new CompletableFuture<>();
@@ -321,7 +324,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 }
                 try {
                     DownloadOutcome prevOutcome = downloadedByUrl.get(url);
-                    ContentValues previous = prevOutcome != null ? prevOutcome.row() : cached(url);
+                    ListRow previous = prevOutcome != null ? prevOutcome.row() : cached(url);
                     DownloadOutcome outcome = depth == 0
                             ? downloadWithMirrors(url, previous, current)
                             : download(url, previous, current, planner, plannerLock, null);
@@ -356,17 +359,17 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     }
                 } else {
                     DownloadOutcome already = downloadedByUrl.get(url);
-                    ContentValues row = already != null ? already.row() : cached(url);
+                    ListRow row = already != null ? already.row() : cached(url);
                     if (row == null) return;
                     outcome = new DownloadOutcome(row, false, false, false);
                 }
-                ContentValues row = outcome.row();
+                ContentValues row = outcome.row().values();
                 String finalURL = row.getAsString("final_url");
                 if (depth > 0) {
                     synchronized (plannerLock) { planner.redirect(url, finalURL); }
                 }
                 if (stack.contains(finalURL)) throw new java.io.IOException("订阅子列表循环引用");
-                out.members.put(url, row);
+                out.members.put(url, outcome.row());
                 String body = row.getAsString("body");
                 if (!mayContainInclude(body)) return;
                 stack.add(url); stack.add(finalURL);
@@ -472,7 +475,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             if (childPool != null) childPool.shutdownNow();
         }
 
-        Map<String, ContentValues> rows = new LinkedHashMap<>();
+        Map<String, ListRow> rows = new LinkedHashMap<>();
         int totalBytes = 0;
         Map<String, JSONObject> compiledLists = new HashMap<>();
         for (SubResult res : results) {
@@ -484,25 +487,24 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             if (res.bodyChanged) batch.contentChanged = true;
             batch.dirtyUrls.addAll(res.dirty);
             batch.checkedOnlyUrls.addAll(res.checkedOnly);
-            for (ContentValues r : res.members.values()) {
-                String rUrl = r.getAsString("url");
-                ContentValues previous = rows.put(rUrl, r);
-                if (previous != null) totalBytes -= previous.getAsString("body").getBytes(StandardCharsets.UTF_8).length;
-                totalBytes += r.getAsString("body").getBytes(StandardCharsets.UTF_8).length;
+            for (ListRow row : res.members.values()) {
+                ListRow previous = rows.put(row.values().getAsString("url"), row);
+                if (previous != null) totalBytes -= previous.bodyBytes();
+                totalBytes += row.bodyBytes();
                 if (rows.size() > 512 || totalBytes > TOTAL_BYTES) {
                     throw new IllegalArgumentException("广告订阅缓存超过容量限制");
                 }
             }
             if (!res.enabled || !res.members.containsKey(res.url)) continue;
-            ContentValues row = res.members.get(res.url);
+            ContentValues row = res.members.get(res.url).values();
             if (res.refreshedUrls.contains(res.url)) batch.refreshed.add(res.url);
             String finalUrl = row.getAsString("final_url");
             boolean effectiveTrusted = res.trustedSub && finalUrl != null
                     && finalUrl.toLowerCase(Locale.ROOT).startsWith("https://");
             JSONArray documents = new JSONArray();
-            for (Map.Entry<String, ContentValues> entry : res.members.entrySet()) {
+            for (Map.Entry<String, ListRow> entry : res.members.entrySet()) {
                 if (entry.getKey().equals(res.url)) continue;
-                ContentValues child = entry.getValue();
+                ContentValues child = entry.getValue().values();
                 documents.put(new JSONObject()
                         .put("url", child.getAsString("url"))
                         .put("finalURL", child.getAsString("final_url"))
@@ -518,7 +520,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             JSONObject compiled = compiledLists.get(subscriptions.getJSONObject(i).getString("url"));
             if (compiled != null) batch.lists.put(compiled);
         }
-        batch.rows.addAll(rows.values());
+        for (ListRow row : rows.values()) batch.rows.add(row.values());
         batch.lists.put(new JSONObject().put("id", "user-rules").put("trusted", true)
                 .put("text", config.getString("customRules")));
         return batch;
@@ -566,28 +568,30 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         } finally { db.endTransaction(); }
     }
 
-    private DownloadOutcome downloadWithMirrors(String address, ContentValues previous,
+    private DownloadOutcome downloadWithMirrors(String address, ListRow previous,
                                                 java.util.function.BooleanSupplier current) throws Exception {
-        String prevFinal = previous == null ? null : previous.getAsString("final_url");
+        String prevFinal = previous == null ? null : previous.values().getAsString("final_url");
         List<String> candidates = candidateUrls(address, prevFinal);
         DownloadOutcome outcome = raceDownload(candidates, DEFAULT_MIRROR_HEDGE_DELAY_MS,
                 (candidate, canceller) -> download(candidate, previous, current, null, null, canceller),
                 current);
-        ContentValues row = new ContentValues(outcome.row());
+        ContentValues row = new ContentValues(outcome.row().values());
         if (!address.equals(row.getAsString("url"))) {
             row.put("url", address);
         }
-        return new DownloadOutcome(row, outcome.bodyChanged(), outcome.headersChanged(), outcome.checkedOnly());
+        return new DownloadOutcome(new ListRow(row, outcome.row().bodyBytes()), outcome.bodyChanged(),
+                outcome.headersChanged(), outcome.checkedOnly());
     }
 
     static void checkDownloadSize(long bytes) throws java.io.IOException {
         if (bytes > LIST_BYTES) throw new java.io.IOException("单个订阅超过 " + (LIST_BYTES / (1024 * 1024)) + " MiB");
     }
 
-    private DownloadOutcome download(String address, ContentValues previous,
+    private DownloadOutcome download(String address, ListRow previousRow,
                                      java.util.function.BooleanSupplier current,
                                      IncludePlanner include, Object plannerLock,
                                      AtomicReference<Runnable> canceller) throws Exception {
+        ContentValues previous = previousRow == null ? null : previousRow.values();
         HttpUrl url = HttpUrl.get(address);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         for (int redirects = 0; redirects <= 5; redirects++) {
@@ -612,7 +616,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             try (Response response = call.execute()) {
                 if (response.code() == 304 && conditional) {
                     ContentValues row = new ContentValues(previous); row.put("checked", System.currentTimeMillis());
-                    return new DownloadOutcome(row, false, false, true);
+                    return new DownloadOutcome(new ListRow(row, previousRow.bodyBytes()), false, false, true);
                 }
                 if (response.code() >= 300 && response.code() <= 399) {
                     String location = response.header("Location");
@@ -642,8 +646,14 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     }
                 }
                 String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString();
-                if (text.startsWith("\ufeff")) text = text.substring(1);
-                if (text.trim().isEmpty() || text.trim().startsWith("<")) throw new java.io.IOException("订阅返回了空文本或网页");
+                int bodyBytes = out.size();
+                if (text.startsWith("\ufeff")) {
+                    text = text.substring(1);
+                    bodyBytes -= 3;
+                }
+                int first = 0;
+                while (first < text.length() && text.charAt(first) <= ' ') first++;
+                if (first == text.length() || text.charAt(first) == '<') throw new java.io.IOException("订阅返回了空文本或网页");
                 String finalUrl = url.toString();
                 String etag = response.header("ETag");
                 String modified = response.header("Last-Modified");
@@ -657,7 +667,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 ContentValues row = new ContentValues(); row.put("url", address); row.put("final_url", finalUrl);
                 row.put("body", text); row.put("etag", etag); row.put("modified", modified);
                 row.put("checked", System.currentTimeMillis());
-                return new DownloadOutcome(row, bodyChanged, headersChanged, checkedOnly);
+                return new DownloadOutcome(new ListRow(row, bodyBytes), bodyChanged, headersChanged, checkedOnly);
             } catch (Exception failure) {
                 if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 throw failure;

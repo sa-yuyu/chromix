@@ -70,12 +70,12 @@ final class AdBlockCompiledCache {
         }
     }
 
-    String read(String key) {
+    byte[] read(String key) {
         if (key == null || key.isEmpty()) return null;
         File file = new File(dir, key + ".json");
         if (!file.isFile() || file.length() <= 0 || file.length() > MAX_CHUNK_BYTES) return null;
         try {
-            return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            return Files.readAllBytes(file.toPath());
         } catch (Exception ignored) {
             return null;
         }

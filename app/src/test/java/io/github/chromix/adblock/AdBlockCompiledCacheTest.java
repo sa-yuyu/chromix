@@ -38,7 +38,8 @@ public final class AdBlockCompiledCacheTest {
             assertNotEquals(k1, cacheA.keyFor(subEdited));
 
             cacheA.write(k1, "{\"id\":\"https://lists.example/easy.txt\",\"compiledText\":\"abc\"}");
-            assertEquals("{\"id\":\"https://lists.example/easy.txt\",\"compiledText\":\"abc\"}", cacheA.read(k1));
+            assertArrayEquals("{\"id\":\"https://lists.example/easy.txt\",\"compiledText\":\"abc\"}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8), cacheA.read(k1));
 
             String k2 = cacheA.keyFor(subEdited);
             cacheA.write(k2, "{\"id\":\"https://lists.example/easy.txt\",\"compiledText\":\"def\"}");
