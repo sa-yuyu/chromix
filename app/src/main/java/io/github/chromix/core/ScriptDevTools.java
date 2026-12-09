@@ -23,15 +23,6 @@ public final class ScriptDevTools implements AutoCloseable {
     private static final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "Userscript-CDP-timeout"); thread.setDaemon(true); return thread;
     });
-    public static void stopDeadlines() {
-        deadlines.shutdownNow();
-        boolean interrupted = false;
-        while (!deadlines.isTerminated()) {
-            try { deadlines.awaitTermination(1, TimeUnit.SECONDS); }
-            catch (InterruptedException ignored) { interrupted = true; }
-        }
-        if (interrupted) Thread.currentThread().interrupt();
-    }
 
     private final ExecutorService writes = Executors.newSingleThreadExecutor(task -> {
         Thread thread = ReloadWorkers.thread(task, "Chrome-CDP-write"); thread.setDaemon(true); return thread;

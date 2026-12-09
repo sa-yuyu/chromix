@@ -20,7 +20,6 @@ import java.util.concurrent.ConcurrentHashMap;
 /** One generation's immutable bindings. Expensive APK analysis never runs on Chrome's UI thread. */
 public final class ChromeHostResolver {
     private static volatile boolean ready;
-    private static volatile boolean preparing;
     private static volatile Map<String, AccessibleObject> bindings = Map.of();
     private static volatile Map<String, String> failures = Map.of();
     private static volatile Map<String, Integer> themeAttrs = Map.of();
@@ -30,7 +29,6 @@ public final class ChromeHostResolver {
     private ChromeHostResolver() { }
 
     public static boolean ready() { return ready; }
-    public static boolean preparing() { return preparing; }
     public static boolean has(String key) { return bindings.containsKey(key); }
     public static int themeAttr(Context host, String name) {
         if (host == null || name == null || hostPackage.isEmpty() || !hostPackage.equals(host.getPackageName())) {
@@ -39,7 +37,6 @@ public final class ChromeHostResolver {
         return themeAttrs.getOrDefault(name, 0);
     }
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
-        preparing = true;
         hostPackage = context.getPackageName();
         ReloadWorkers.thread(() -> {
             Map<String, AccessibleObject> methods = new LinkedHashMap<>();
@@ -81,9 +78,9 @@ public final class ChromeHostResolver {
                 HookInstaller.log("HOST_RESOLVE_FAILED type=" + error.getClass().getName());
             } finally {
                 bindings = Map.copyOf(methods); failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
-                // UI installation completes before a hot reload may retire this generation.
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    try { ready = true; complete.run(); } finally { preparing = false; }
+                    ready = true;
+                    complete.run();
                 });
             }
         }, "Chrome-host-resolver").start();

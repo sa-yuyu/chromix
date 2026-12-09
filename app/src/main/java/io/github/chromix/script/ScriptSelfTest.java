@@ -663,7 +663,7 @@ public final class ScriptSelfTest {
         });
     }
 
-    public boolean busyForReload() { return running() || preparations != 0; }
+    public boolean isBusy() { return running() || preparations != 0; }
 
     public void close() {
         cancel(); preparation.shutdown(); main.removeCallbacksAndMessages(null); observers.clear();

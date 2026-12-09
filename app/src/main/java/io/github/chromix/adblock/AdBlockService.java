@@ -25,7 +25,6 @@ import java.util.concurrent.*;
 /** Main-thread lifecycle; compilation/downloads never occupy a request reader or UI thread. */
 public final class AdBlockService {
     private final ScriptStore store;
-    private final AdBlockDebugReceiver debugReceiver;
     private long appliedRevision;
     private String prepareError = "";
     public final AdBlockSelfTest selfTest;
@@ -80,19 +79,9 @@ public final class AdBlockService {
         return total;
     }
 
-    public List<Object> observedTabs() {
-        List<Object> result = new ArrayList<>();
-        for (Tab tab : tabs) {
-            Object contents = tab.contents.get();
-            if (contents != null) result.add(contents);
-        }
-        return result;
-    }
-
     public void close() {
         if (closed) return;
         closed = true;
-        if (debugReceiver != null) debugReceiver.close();
         selfTest.close();
         revision++;
         main.removeCallbacksAndMessages(null);
@@ -135,9 +124,6 @@ public final class AdBlockService {
         compiledCache = new AdBlockCompiledCache(context);
         factory = new AdBlockEngine.Factory(context);
         selfTest = new AdBlockSelfTest(context, factory);
-        debugReceiver = io.github.chromix.BuildConfig.DEBUG
-                && "com.android.chrome".equals(android.app.Application.getProcessName())
-                ? new AdBlockDebugReceiver(context, this, store) : null;
         preparation.execute(() -> {
             AdBlockEngine.preloadCoreResources();
             try {
@@ -186,7 +172,7 @@ public final class AdBlockService {
         for (WeakReference<Runnable> ref : new ArrayList<>(observers)) { Runnable action = ref.get(); if (action != null) { try { action.run(); } catch (RuntimeException ignored) { } } }
     }
     public JSONObject config() throws Exception { return store.adBlockConfig().toJson(); }
-    JSONObject debugStatus() throws org.json.JSONException {
+    public JSONObject debugStatus() throws org.json.JSONException {
         AdBlockEngine current = engine;
         return new JSONObject().put("targetGeneration", revision).put("generation", appliedRevision)
                 .put("enabled", config != null && config.optBoolean("enabled"))

@@ -5,7 +5,6 @@ package io.github.chromix.ui;
 
 
 import io.github.chromix.script.ScriptStore;
-import io.github.chromix.host.HookStatus;
 import io.github.chromix.core.BackupArchive;
 import android.app.Activity;
 import android.app.Dialog;
@@ -54,11 +53,6 @@ final class BackupPage {
         contents.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
 
-        if (HookStatus.isReloadDeferred()) {
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-1, -2);
-            bLp.bottomMargin = dp(12);
-            contents.addView(NativeUi.reloadDeferredBanner(context), bLp);
-        }
 
         // 1. Data Overview Hero Card
         LinearLayout hero = new LinearLayout(context);

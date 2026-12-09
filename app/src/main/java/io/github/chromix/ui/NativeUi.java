@@ -777,15 +777,6 @@ public final class NativeUi {
         return true;
     }
 
-    static android.widget.TextView reloadDeferredBanner(Context context) {
-        android.widget.TextView banner = new android.widget.TextView(context);
-        banner.setText("模块已更新，重启 Chrome 后完整生效");
-        banner.setTextSize(13);
-        banner.setTextColor(warning(context));
-        banner.setBackground(shape(context, warningContainer(context), 16));
-        banner.setPaddingRelative(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12));
-        return banner;
-    }
 
     static void focusPageOnAttach(android.view.ViewGroup page) {
         page.setFocusableInTouchMode(true);

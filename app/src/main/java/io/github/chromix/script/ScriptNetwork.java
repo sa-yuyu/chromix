@@ -47,14 +47,9 @@ public final class ScriptNetwork {
     }
     static final int MAX_BYTES = 512 * 1024;
     // No shared cookie jar, global Authenticator, or automatic redirect/retry.
-    public static void releaseConnections() {
-        HTTP.dispatcher().cancelAll();
-        HTTP.connectionPool().evictAll();
-    }
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .dns(SafeNetworkDns.NO_DNS_REBINDING)
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
-    // Share HTTP's Dispatcher and ConnectionPool so releaseConnections() cleans up both clients.
     private static final OkHttpClient HTTP_PUBLIC = HTTP.newBuilder()
             .dns(SafeNetworkDns.PUBLIC_ONLY).build();
 

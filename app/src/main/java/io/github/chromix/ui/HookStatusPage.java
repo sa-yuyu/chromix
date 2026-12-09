@@ -120,11 +120,6 @@ public final class HookStatusPage {
 
         contents.removeAllViews();
 
-        if (HookStatus.isReloadDeferred()) {
-            LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(-1, -2);
-            bannerLp.bottomMargin = dp(12);
-            contents.addView(NativeUi.reloadDeferredBanner(context), bannerLp);
-        }
 
         // 1. Health Summary Hero Card
         LinearLayout hero = new LinearLayout(context);

@@ -455,33 +455,6 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_nativeUninstall(JNIEnv*, jclass) {
-    if (!g_installed) return;
-    if (g_pending.child_session) finishPendingBorrow(nullptr);
-    g_installed = false;
-    using RemoveObserverFn = void (*)(void*);
-    if (g_loc.remove_observer) {
-        reinterpret_cast<RemoveObserverFn>(g_loc.remove_observer)(&g_observer);
-    }
-    for (void* host : g_patched_hosts) {
-        uintptr_t cur = 0;
-        std::memcpy(&cur, host, sizeof(cur));
-        if (cur == g_shadow.rfh_shadow_vtable) {
-            std::memcpy(host, &g_loc.rfh_vtable, sizeof(g_loc.rfh_vtable));
-        }
-    }
-    g_patched_hosts.clear();
-    {
-        std::lock_guard<std::mutex> lock(g_state_mutex);
-        g_roots.clear();
-        g_inherited.clear();
-        g_status = "uninstalled";
-    }
-    // Keep shadow pages mapped for process lifetime so no in-flight stack frame can fault.
-    __android_log_print(ANDROID_LOG_INFO, kTag, "uninstalled");
-}
-
-extern "C" JNIEXPORT void JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeUpdateRoot(JNIEnv* env, jclass,
                                                                  jstring jsecret,
                                                                  jobjectArray jkeys,

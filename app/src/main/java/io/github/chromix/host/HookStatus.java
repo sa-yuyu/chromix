@@ -52,20 +52,15 @@ public final class HookStatus {
     }
     private static String runtime = "尚未收到框架加载回调";
     public static synchronized void runtime(String framework, String version, int api, String moduleVersion,
-            long moduleCode, String process, int pid, boolean reloaded) {
+            long moduleCode, String process, int pid) {
         runtime = "框架：" + framework + " " + version + " · API " + api
                 + "\n已加载模块：" + moduleVersion + " (" + moduleCode + ")"
-                + "\n进程：" + process + " · PID " + pid + "\n加载方式：" + (reloaded ? "热重载" : "冷启动");
-        deferred = false;
+                + "\n进程：" + process + " · PID " + pid;
     }
-    private static boolean deferred;
-    public static synchronized void reloadDeferred() { deferred = true; }
-    public static synchronized boolean isReloadDeferred() { return deferred; }
     public static synchronized String runtime() {
         return runtime
                 + "\n原生子框架继承：" + NativeDevToolsBridge.status()
-                + "\n原生网络策略：" + ChromeNetworkPolicy.runtimeStatus()
-                + (deferred ? "\n上次热重载未执行，请在任务完成并退出模块页面后重试。" : "");
+                + "\n原生网络策略：" + ChromeNetworkPolicy.runtimeStatus();
     }
     public static synchronized String runtimeCore() {
         return runtime;

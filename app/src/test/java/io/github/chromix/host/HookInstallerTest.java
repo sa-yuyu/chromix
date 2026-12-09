@@ -67,32 +67,26 @@ public final class HookInstallerTest {
         };
         assertNull(callback.intercept(chain)); assertEquals(0, chain.calls); assertEquals(1, after[0]);
     }
-    @Test public void retiredGenerationSkipsInFlightAfterAndSubsequentHooks() throws Throwable {
-        XposedInterface api = (XposedInterface) java.lang.reflect.Proxy.newProxyInstance(
-                XposedInterface.class.getClassLoader(), new Class<?>[]{XposedInterface.class},
-                (proxy, method, args) -> XposedInterface.API_102);
-        int[] before = {0}, after = {0}, cleanups = {0};
-        HookInstaller.Callback callback = new HookInstaller.Callback("menu_click") {
-            protected void beforeCall(HookInstaller.Call call) {
-                before[0]++;
-                call.cleanup = () -> cleanups[0]++;
+    @Test public void cleanupRunsOnceForEachHostOutcome() throws Throwable {
+        for (boolean hostFails : new boolean[]{false, true}) {
+            for (boolean afterFails : new boolean[]{false, true}) {
+                Chain host = new Chain();
+                if (hostFails) host.failure = new IllegalStateException("host");
+                int[] cleanups = {0};
+                HookInstaller.Callback callback = new HookInstaller.Callback("menu_click") {
+                    protected void beforeCall(HookInstaller.Call call) {
+                        call.cleanup = () -> cleanups[0]++;
+                    }
+                    protected void afterCall(HookInstaller.Call call) {
+                        if (afterFails) throw new IllegalArgumentException("after");
+                    }
+                };
+                if (hostFails) assertSame(host.failure, assertThrows(Throwable.class, () -> callback.intercept(host)));
+                else assertEquals(host.result, callback.intercept(host));
+                assertEquals(1, host.calls);
+                assertEquals(1, cleanups[0]);
             }
-            protected void afterCall(HookInstaller.Call call) { after[0]++; }
-        };
-        Chain host = new Chain() {
-            public Object proceed(Object[] arguments) throws Throwable {
-                HookInstaller.retire();
-                return super.proceed(arguments);
-            }
-        };
-        try {
-            assertEquals("host", callback.intercept(host));
-            assertEquals("host", callback.intercept(host));
-            assertEquals(2, host.calls);
-            assertEquals(1, before[0]);
-            assertEquals(0, after[0]);
-            assertEquals(1, cleanups[0]);
-        } finally { HookInstaller.initialize(api); }
+        }
     }
 
     @Test public void nestedCallbackRestoresOuterErrorAttribution() throws Throwable {

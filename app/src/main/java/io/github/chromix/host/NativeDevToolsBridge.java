@@ -15,8 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Browser-process native bridge for synchronous OOPIF DevToolsSession preload inheritance.
@@ -26,7 +24,6 @@ import java.util.concurrent.Executors;
 public final class NativeDevToolsBridge {
     private static final String TAG = "ChromixDevTools";
     private static final String LIB_NAME = "libchromix_devtools.so";
-    private static ExecutorService worker;
 
     public enum State { UNINITIALIZED, PREPARING, ACTIVE, DEGRADED }
 
@@ -34,7 +31,6 @@ public final class NativeDevToolsBridge {
     private static volatile boolean active;
     private static volatile boolean preparing;
     private static volatile boolean degraded;
-    private static volatile boolean tornDown;
     private static volatile String state = "未初始化";
     private static volatile ModuleLog moduleLog;
 
@@ -117,30 +113,18 @@ public final class NativeDevToolsBridge {
     }
 
     public static void prepareAndActivate(ApplicationInfo moduleInfo) {
-        if (tornDown) return;
         ensureLoaded(moduleInfo);
-        ExecutorService executor;
         synchronized (NativeDevToolsBridge.class) {
-            if (tornDown || !loaded || active || preparing) return;
+            if (!loaded || active || preparing) return;
             preparing = true;
-            if (worker == null || worker.isShutdown()) {
-                worker = Executors.newSingleThreadExecutor(task -> {
-                    Thread thread = ReloadWorkers.thread(task, "Chromix-native-devtools");
-                    thread.setDaemon(true);
-                    return thread;
-                });
-            }
-            executor = worker;
         }
-        executor.execute(() -> {
+        Thread worker = ReloadWorkers.thread(() -> {
             try {
-                if (tornDown) { preparing = false; return; }
                 String result = nativePrepare();
                 state = result;
-                if ("prepared".equals(result) && !tornDown) {
+                if ("prepared".equals(result)) {
                     new Handler(Looper.getMainLooper()).post(() -> {
                         try {
-                            if (tornDown) return;
                             String activated = nativeActivateOnUiThread();
                             state = activated;
                             active = "installed".equals(activated);
@@ -175,24 +159,9 @@ public final class NativeDevToolsBridge {
                         ModuleLog.failureDetails(error));
             }
             preparing = false;
-        });
-    }
-
-    /** Must be called on the Android main / Browser UI thread during hot reload teardown. */
-    public static void uninstallOnUiThread() {
-        ExecutorService oldWorker;
-        synchronized (NativeDevToolsBridge.class) {
-            tornDown = true;
-            active = false;
-            oldWorker = worker;
-            worker = null;
-        }
-        if (oldWorker != null) oldWorker.shutdownNow();
-        if (!loaded) return;
-        try {
-            nativeUninstall();
-            state = "已卸载";
-        } catch (Throwable ignored) { }
+        }, "Chromix-native-devtools");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     public static final int FLAG_ENABLE_FETCH = 1;
@@ -241,7 +210,6 @@ public final class NativeDevToolsBridge {
 
     private static native String nativePrepare();
     private static native String nativeActivateOnUiThread();
-    private static native void nativeUninstall();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);
     private static native String[] nativeTakeInherited(String childSessionId);

@@ -5,7 +5,6 @@ package io.github.chromix.ui;
 
 import io.github.chromix.mcp.BrowserMcpBridge;
 import io.github.chromix.mcp.ScriptMcp;
-import io.github.chromix.host.HookStatus;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -104,11 +103,6 @@ final class McpSettingsPage extends LinearLayout {
         content.setOrientation(VERTICAL);
         scroll.addView(content, new ViewGroup.LayoutParams(-1, -2));
 
-        if (HookStatus.isReloadDeferred()) {
-            LayoutParams bLp = new LayoutParams(-1, -2);
-            bLp.bottomMargin = dp(12);
-            content.addView(NativeUi.reloadDeferredBanner(context), bLp);
-        }
 
         // 1. Hero status card + master switch
         LinearLayout hero = new LinearLayout(context);

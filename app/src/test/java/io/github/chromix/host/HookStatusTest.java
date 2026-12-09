@@ -113,15 +113,10 @@ public final class HookStatusTest {
         assertEquals("入口可用 · 待触发验证", HookStatus.entry("menu_click").state);
     }
     @Test public void runtimeReportIncludesLoadedModuleVersionAndLogicalHookId() {
-        HookStatus.runtime("LSPosed", "2.2.1", 102, "0.3.29", 38, "com.android.chrome", 123, false);
+        HookStatus.runtime("LSPosed", "2.2.1", 102, "0.3.29", 38, "com.android.chrome", 123);
         String report = HookStatus.runtime();
         assertTrue(report.contains("API 102")); assertTrue(report.contains("0.3.29 (38)"));
-        assertTrue(report.contains("PID 123")); assertTrue(report.contains("加载方式：冷启动"));
-        HookStatus.reloadDeferred();
-        assertTrue(HookStatus.runtime().contains("未执行"));
-        HookStatus.runtime("LSPosed", "2.2.1", 102, "0.4.7", 51, "com.android.chrome", 123, true);
-        assertTrue(HookStatus.runtime().contains("加载方式：热重载"));
-        assertFalse(HookStatus.runtime().contains("未执行"));
+        assertTrue(report.contains("PID 123"));
         assertTrue(HookStatus.entry("menu_build").details().contains("Hook ID：menu_build"));
     }
     @Test public void retiredAndConsolidatedHooksAreAbsentAndSteadyFastPathRecovers() {

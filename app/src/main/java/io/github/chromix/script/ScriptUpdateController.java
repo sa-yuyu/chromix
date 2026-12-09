@@ -82,10 +82,6 @@ public final class ScriptUpdateController {
         this.onChanged = onChanged;
     }
 
-    public boolean isBusy() {
-        return checking || installs.values().stream().anyMatch(state -> state.busy);
-    }
-
     public boolean isChecking() { return checking; }
 
     public boolean isBatchRunning() { return updateBatch != null && updateBatch.active(); }

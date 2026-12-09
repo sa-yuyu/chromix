@@ -22,21 +22,6 @@ final class ChromeSettingsPages {
     private final ClassLoader loader;
     private final NativeScriptUi ui;
 
-    private final java.util.Set<Object> fragments = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
-
-    boolean hasAttachedPage() {
-        fragments.removeIf(fragment -> {
-            try {
-                Activity host = (Activity) ChromeHostResolver.call("fragment_activity", fragment);
-                return host == null || host.isDestroyed();
-            } catch (HostReflection.Failure failure) {
-                if (failure.getCause() instanceof IllegalStateException) return true;
-                throw failure;
-            }
-        });
-        return !fragments.isEmpty();
-    }
-
     final class Page {
         final Object fragment;
         final Activity activity;
@@ -50,7 +35,6 @@ final class ChromeSettingsPages {
         OnBackInvokedCallback back;
         Page(Object fragment) {
             this.fragment = fragment;
-            fragments.add(fragment);
             activity = (Activity) ChromeHostResolver.call("fragment_activity", fragment);
             args = (Bundle) HostReflection.callMethod(fragment, "getArguments");
             close = this::finish;

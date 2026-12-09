@@ -409,7 +409,7 @@ public final class ChromeNetworkPolicy {
         }
     }
 
-    public static synchronized void reset() {
+    static synchronized void reset() {
         profileHook = null;
         boundStore = null;
         boundLog = null;

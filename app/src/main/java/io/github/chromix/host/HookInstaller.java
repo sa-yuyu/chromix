@@ -27,13 +27,10 @@ public final class HookInstaller {
         }
     }
     private static volatile XposedInterface framework;
-    private static volatile boolean retired;
-    public static void retire() { retired = true; }
 
     public static void initialize(XposedInterface api) {
         if (api.getApiVersion() < XposedInterface.API_102) throw new IllegalStateException("API 102 required");
         framework = api;
-        retired = false;
     }
     public static void log(String message) {
         XposedInterface api = framework;
@@ -43,7 +40,7 @@ public final class HookInstaller {
     public static final class Call {
         public final Object thisObject;
         public final Object[] args;
-        /** Restore temporary host state even if this generation retires during proceed(). */
+        /** Restore temporary host state after processing the host result or exception. */
         public interface Cleanup { void run() throws Exception; }
         public Cleanup cleanup;
         private Object result;
@@ -81,10 +78,9 @@ public final class HookInstaller {
             return intercept(chain, null);
         }
         private Object intercept(XposedInterface.Chain chain, HookStatus.Target target) throws Throwable {
-            if (retired) return chain.proceed();
             if (!hasBefore && !hasAfter) {
                 Object result = chain.proceed();
-                if (!retired && target != null) HookStatus.completed(target, null);
+                if (target != null) HookStatus.completed(target, null);
                 return result;
             }
             Invocation invocation = new Invocation(id, target);
@@ -102,7 +98,7 @@ public final class HookInstaller {
                 try { call.outcome(hasBefore ? chain.proceed(call.args) : chain.proceed(), null); }
                 catch (Throwable hostFailure) { call.outcome(null, hostFailure); }
             }
-            if (hasAfter && !retired) {
+            if (hasAfter) {
                 Object previousResult = call.result;
                 Throwable previousFailure = call.throwable;
                 try { invoke(call, false, invocation); }
@@ -112,7 +108,7 @@ public final class HookInstaller {
                 try { call.cleanup.run(); }
                 catch (Throwable failure) { record(invocation, failure); }
             }
-            if (!retired && target != null) HookStatus.completed(target, invocation.failure);
+            if (target != null) HookStatus.completed(target, invocation.failure);
             if (call.throwable != null) throw call.throwable;
             return call.result;
         }

@@ -38,8 +38,6 @@ public final class StartupScriptNavigation {
         this.delegate = delegate;
     }
 
-    public boolean pending() { return pendingTab != null; }
-
     private synchronized void retireViewHook() {
         HookHandle handle = viewHook;
         if (handle == null) return;

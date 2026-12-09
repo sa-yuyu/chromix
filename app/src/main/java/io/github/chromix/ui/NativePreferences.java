@@ -1,7 +1,6 @@
 package io.github.chromix.ui;
 
 
-import io.github.chromix.host.HookStatus;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.view.Gravity;
@@ -37,11 +36,6 @@ final class NativePreferences {
         scroll.setVerticalScrollbarPosition(View.SCROLLBAR_POSITION_RIGHT);
         scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         contents = new LinearLayout(context); contents.setOrientation(LinearLayout.VERTICAL);
-        if (HookStatus.isReloadDeferred()) {
-            LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(-1, -2);
-            bannerLp.bottomMargin = dp(12);
-            contents.addView(NativeUi.reloadDeferredBanner(context), bannerLp);
-        }
         scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
         root = NativeScriptUi.settingsFrame(context, scroll,
                 (left, right) -> contents.setPadding(left, dp(12), right, dp(16)));

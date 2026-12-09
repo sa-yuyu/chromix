@@ -94,13 +94,13 @@ final class AdBlockSettingsPage {
         AdBlockSelfTest test = ui.adblock.selfTest;
         Object status = prefs.row(prefs.screen, "测试状态", test.summary(), null);
         prefs.row(prefs.screen, "运行全部测试", "自动打开本机测试网页，请保持标签页在前台。", () -> {
-            if (scriptSelfTest.busyForReload() || ui.adblock.preparing()) {
+            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
                 throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
             }
             test.start(activity);
         });
         prefs.row(prefs.screen, "按分组运行", "仅运行订阅引擎、网页拦截或 Scriptlet/短命框架压测", () -> {
-            if (scriptSelfTest.busyForReload() || ui.adblock.preparing()) {
+            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
                 throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
             }
             AdBlockSelfTest.Group[] groups = AdBlockSelfTest.Group.values();
@@ -109,7 +109,7 @@ final class AdBlockSettingsPage {
             ui.showGroupPicker(activity, "选择广告拦截测试分组", labels, idx -> test.start(activity, groups[idx]));
         });
         prefs.row(prefs.screen, "重跑失败项", "仅重新执行包含上次失败用例的分组，保留其余结果", () -> {
-            if (scriptSelfTest.busyForReload() || ui.adblock.preparing()) {
+            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
                 throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
             }
             if (!test.retryFailed(activity)) ui.toast(activity, "当前没有失败项");

@@ -7,7 +7,6 @@ package io.github.chromix.ui;
 
 import io.github.chromix.BuildConfig;
 import io.github.chromix.script.ScriptDetails;
-import io.github.chromix.script.ScriptDownloadPicker;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptIcons;
 import io.github.chromix.script.ScriptRemote;
@@ -288,17 +287,6 @@ public final class NativeScriptUi {
     }
 
     private boolean closed;
-
-    public boolean busyForReload() {
-        if (ScriptDownloadPicker.busy() || transfers.isBusy() || updater.isBusy() || pages.hasAttachedPage()) return true;
-        for (List<WeakReference<Dialog>> list : windows.values()) {
-            for (WeakReference<Dialog> ref : list) {
-                Dialog dialog = ref.get();
-                if (dialog != null && dialog.isShowing()) return true;
-            }
-        }
-        return false;
-    }
 
     void post(Runnable action) { main.post(() -> { if (!closed) action.run(); }); }
 

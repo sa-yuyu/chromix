@@ -35,7 +35,7 @@ public final class OpenSourceLicenses {
                     "libxposed (API & Service)",
                     "LSPosed",
                     "Apache-2.0",
-                    "Xposed API 102 模块接口与热重载服务通信",
+                    "Xposed API 102 模块接口",
                     "https://github.com/libxposed/api",
                     null
             ),

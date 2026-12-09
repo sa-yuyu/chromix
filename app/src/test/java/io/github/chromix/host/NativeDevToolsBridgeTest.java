@@ -2,7 +2,6 @@
 package io.github.chromix.host;
 
 import io.github.chromix.script.ScriptEarlyRuntime;
-import io.github.chromix.core.ReloadWorkers;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,7 +12,7 @@ import static org.junit.Assert.*;
 
 public final class NativeDevToolsBridgeTest {
 
-    @Test public void failsClosedOnJvmAndTearsDownWithoutBlockingReloadWorkers() {
+    @Test public void rootOperationsWithoutNativeLibraryLeaveBridgeInactive() {
         assertFalse(NativeDevToolsBridge.isActive());
         assertFalse(NativeDevToolsBridge.isPreparing());
         assertNull(NativeDevToolsBridge.takeInherited("child-session-1"));
@@ -24,9 +23,6 @@ public final class NativeDevToolsBridgeTest {
         );
         NativeDevToolsBridge.updateRoot("secret-1", specs);
         NativeDevToolsBridge.removeRoot("secret-1");
-        NativeDevToolsBridge.uninstallOnUiThread();
-        // Regression check: hot-reload teardown must never leave a dangling ReloadWorkers thread.
-        ReloadWorkers.awaitStopped();
         assertFalse(NativeDevToolsBridge.isActive());
         assertFalse(NativeDevToolsBridge.isPreparing());
     }

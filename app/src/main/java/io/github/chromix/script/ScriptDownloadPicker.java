@@ -23,7 +23,6 @@ public final class ScriptDownloadPicker {
     private static final Set<Class<?>> HOSTS = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int sequence = 0x7200;
     public static void host(Class<?> type) { HOSTS.add(type); }
-    public static boolean busy() { return !ACTIVE.isEmpty(); }
     public static boolean supported(Activity activity) { return HOSTS.stream().anyMatch(type -> type.isInstance(activity)); }
 
     static void show(Object owner, Activity activity, ScriptDownload file, String name, String mime,

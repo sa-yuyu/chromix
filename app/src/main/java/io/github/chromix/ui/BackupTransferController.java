@@ -54,7 +54,6 @@ final class BackupTransferController {
     private final ExecutorService files = Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-files"));
     private final Map<Activity, ExportPayload> exports = new WeakHashMap<>();
     private final Map<Activity, ImportRequest> imports = new WeakHashMap<>();
-    private int fileJobs;
 
     BackupTransferController(NativeScriptUi ui, ScriptStore store, AdBlockService adblock, ModuleLog log) {
         this.ui = ui;
@@ -63,16 +62,8 @@ final class BackupTransferController {
         this.log = log;
     }
 
-    boolean isBusy() {
-        return fileJobs != 0 || !exports.isEmpty() || !imports.isEmpty();
-    }
-
     void runFile(Runnable action) {
-        fileJobs++;
-        files.execute(() -> {
-            try { action.run(); }
-            finally { ui.main.post(() -> fileJobs--); }
-        });
+        files.execute(action);
     }
 
     void close() {
