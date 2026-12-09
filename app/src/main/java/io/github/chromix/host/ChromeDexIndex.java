@@ -19,7 +19,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 10;
+    public static final int SCHEMA = 15;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -51,7 +51,12 @@ public final class ChromeDexIndex {
             "page_info_row_icon", "page_info_row_title", "page_info_row_subtitle",
             "profile_manager_regular", "profile_manager_initialized", "user_prefs_get",
             "pref_service_get_string", "pref_service_set_string",
-            "pref_service_get_boolean", "pref_service_set_boolean", "pref_service_clear"};
+            "pref_service_get_boolean", "pref_service_set_boolean", "pref_service_clear",
+            "omnibox_show", "omnibox_build", "omnibox_basic", "omnibox_publish", "omnibox_row_model",
+            "omnibox_type", "omnibox_matches", "omnibox_result",
+            "omnibox_manager", "omnibox_source", "omnibox_default_allowed", "omnibox_last_text",
+            "omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size",
+            "omnibox_header"};
 
     public record Member(String owner, String name, String result, List<String> parameters, boolean isStatic) {
         static Member of(MethodReference method, boolean isStatic) {
@@ -174,7 +179,120 @@ public final class ChromeDexIndex {
             return unique(methods(base), method -> method.getName().equals(ref.name()) && signature(method, ref.result()));
         });
         discoverExtended();
+        discoverOmnibox();
         return new Result(Map.copyOf(resolved), Map.copyOf(failures));
+    }
+    private static final String MATCH = "Lorg/chromium/components/omnibox/AutocompleteMatch;";
+    private static final String RESULT = "Lorg/chromium/components/omnibox/AutocompleteResult;";
+    private static final String LIST = "Ljava/util/List;";
+
+    // M158 R8 inlines list construction and the default-match getters. Follow the JNI
+    // callback into the mediator, then identify the two surviving list operations.
+    private void discoverOmnibox() {
+        resolve("omnibox_show", () -> referenced(named(
+                "Lorg/chromium/chrome/browser/omnibox/suggestions/AutocompleteController;",
+                "onSuggestionsReceived", "V", RESULT, "Z"), ref -> ref.getReturnType().equals("V")
+                && ref.getParameterTypes().size() == 3 && ref.getParameterTypes().subList(1, 3).equals(List.of(RESULT, "Z"))));
+        resolve("omnibox_build", () -> unique(methods(require("omnibox_show").owner()), method ->
+                signature(method, "Z") && references(method).stream().anyMatch(ref -> signature(ref, "V",
+                        require("omnibox_show").parameters().get(0), MATCH, PROPERTY, "I"))));
+        resolve("omnibox_publish", () -> referenced(implementation(require("omnibox_build")),
+                ref -> signature(ref, "V", LIST)));
+        resolveField("omnibox_row_model", () -> uniqueField(fieldReferences(implementation(require("omnibox_build")), "iget"),
+                f -> f.getType().equals(PROPERTY)));
+        resolve("omnibox_basic", () -> {
+            String input = require("omnibox_show").parameters().get(0);
+            Method processor = referenced(implementation(require("omnibox_build")),
+                    ref -> signature(ref, "V", input, MATCH, PROPERTY, "I"));
+            List<Method> candidates = new ArrayList<>();
+            for (ClassDef cls : classes.values()) {
+                if (!implementsType(cls.getType(), processor.getDefiningClass())) continue;
+                for (Method method : cls.getMethods()) {
+                    if (!signature(method, "Z", MATCH, "I") || method.getImplementation() == null) continue;
+                    var code = new ArrayList<Instruction>();
+                    method.getImplementation().getInstructions().forEach(code::add);
+                    if (code.size() == 2 && code.get(0) instanceof org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction lit
+                            && lit.getNarrowLiteral() == 1 && code.get(1).getOpcode() == org.jf.dexlib2.Opcode.RETURN) {
+                        candidates.add(named(cls.getType(), processor.getName(), "V", input, MATCH, PROPERTY, "I"));
+                    }
+                }
+            }
+            return unique(candidates, method -> true);
+        });
+        resolveField("omnibox_type", () -> firstMatchField(unique(methods(MATCH), m -> m.getName().equals("<init>")
+                && m.getParameterTypes().size() == 33 && m.getParameterTypes().get(0).equals("I"))));
+        resolveField("omnibox_matches", () -> uniqueField(fields(RESULT), f -> f.getType().equals(LIST) && !staticField(f)));
+        resolveField("omnibox_result", () -> uniqueField(fieldReferences(implementation(require("omnibox_build")), "iget"),
+                f -> f.getDefiningClass().equals(require("omnibox_show").owner()) && f.getType().equals(RESULT)));
+        resolveField("omnibox_source", () -> uniqueField(fieldReferences(implementation(require("omnibox_build")), "iput-object"),
+                f -> f.getType().equals(LIST)));
+        resolveField("omnibox_manager", () -> uniqueField(fieldReferences(implementation(require("omnibox_build")), "iget"),
+                f -> f.getDefiningClass().equals(require("omnibox_show").owner())
+                        && f.getType().equals(require("omnibox_source").owner())));
+        String[] keys = {"omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size"};
+        for (int i = 0; i < keys.length; i++) {
+            int index = i;
+            resolveField(keys[i], () -> verticalKeys().get(index));
+        }
+        resolveField("omnibox_header", () -> {
+            Method build = implementation(require("omnibox_build"));
+            Method setter = referenced(build, ref -> ref.getDefiningClass().equals(PROPERTY)
+                    && ref.getParameterTypes().size() == 2
+                    && ref.getParameterTypes().get(1).equals("Ljava/lang/Object;") && ref.getReturnType().equals("V"));
+            return uniqueField(fieldReferences(build, "sget-object"), field ->
+                    field.getDefiningClass().equals(require("omnibox_position").owner())
+                            && field.getType().equals(setter.getParameterTypes().get(0)));
+        });
+        resolveField("omnibox_default_allowed", () -> uniqueField(
+                fieldReferences(implementation(require("omnibox_show")), "iget-boolean"),
+                f -> f.getDefiningClass().equals(MATCH)));
+        resolveField("omnibox_last_text", () -> {
+            Method show = implementation(require("omnibox_show"));
+            Method enter = anchor("AutocompleteMediator.loadTypedOmniboxText");
+            List<FieldReference> reads = fieldReferences(enter, "iget-object");
+            return uniqueField(fieldReferences(show, "iput-object"), f -> f.getDefiningClass().equals(show.getDefiningClass())
+                    && f.getType().equals(STRING) && reads.contains(f));
+        });
+    }
+
+    // Vertical construction writes position, divider, separator, index and size
+    // from static keys before calling populateModel. The horizontal path comes later.
+    private List<FieldReference> verticalKeys() {
+        List<FieldReference> keys = new ArrayList<>();
+        List<String> types = new ArrayList<>();
+        FieldReference previous = null;
+        for (Instruction insn : implementation(require("omnibox_build")).getImplementation().getInstructions()) {
+            if (insn instanceof ReferenceInstruction instruction && instruction.getReference() instanceof MethodReference m) {
+                if (signature(m, "V", require("omnibox_show").parameters().get(0), MATCH, PROPERTY, "I")) break;
+                if (previous != null && m.getDefiningClass().equals(PROPERTY) && m.getParameterTypes().size() == 2
+                        && m.getParameterTypes().get(0).equals(previous.getType())) {
+                    keys.add(previous);
+                    types.add(m.getParameterTypes().get(1).toString());
+                }
+            }
+            previous = insn.getOpcode() == org.jf.dexlib2.Opcode.SGET_OBJECT
+                    ? (FieldReference) ((ReferenceInstruction) insn).getReference() : null;
+        }
+        if (!types.equals(List.of("I", "Z", "I", "I", "I"))) throw new IllegalStateException("Unknown vertical group layout");
+        return keys;
+    }
+    private static FieldReference firstMatchField(Method constructor) {
+        var body = constructor.getImplementation();
+        int receiver = body.getRegisterCount() - 1 - org.jf.dexlib2.util.MethodUtil.getParameterRegisterCount(
+                constructor.getParameterTypes(), true);
+        for (Instruction instruction : body.getInstructions()) {
+            if (instruction instanceof TwoRegisterInstruction move && instruction.getOpcode().name.startsWith("move")
+                    && !instruction.getOpcode().name.startsWith("move-wide") && move.getRegisterA() < receiver) continue;
+            if (instruction.getOpcode() == org.jf.dexlib2.Opcode.INVOKE_DIRECT
+                    && ((ReferenceInstruction) instruction).getReference() instanceof MethodReference ref
+                    && ref.getDefiningClass().equals("Ljava/lang/Object;") && ref.getName().equals("<init>")) continue;
+            if (instruction.getOpcode() == org.jf.dexlib2.Opcode.IPUT && instruction instanceof TwoRegisterInstruction store
+                    && store.getRegisterA() == receiver + 1 && store.getRegisterB() == receiver
+                    && ((ReferenceInstruction) instruction).getReference() instanceof FieldReference f
+                    && f.getDefiningClass().equals(MATCH) && f.getType().equals("I")) return f;
+            break;
+        }
+        throw new IllegalStateException("Unrecognized AutocompleteMatch type initialization");
     }
     private static final String GURL = "Lorg/chromium/url/GURL;";
     private static final String NAV = "Lorg/chromium/content_public/browser/NavigationHandle;";
@@ -364,6 +482,7 @@ public final class ChromeDexIndex {
                 method -> instance(method) && signature(method, "V", STRING)));
     }
     private static final Set<String> ANCHORS = Set.of(
+            "AutocompleteMediator.loadTypedOmniboxText",
             "PageContentProviderImpl.queryGetVisibleUrl",
             " did not call through to super.onResume()",
             " did not call through to super.onPause()",

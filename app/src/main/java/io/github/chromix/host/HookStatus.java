@@ -80,6 +80,10 @@ public final class HookStatus {
         define("startup_view", "网页", "外部链接冷启动"); define("startup_tab_load", "网页", "首次导航脚本预注册");
         define("menu_build", "网页菜单", "用户脚本菜单构建"); define("menu_click", "网页菜单", "用户脚本菜单点击");
         define("page_info", "网站控件", "网站控件快捷入口");
+        define("omnibox_basic", "地址栏历史搜索", "普通候选模型");
+        define("omnibox_publish", "地址栏历史搜索", "下拉列表更新");
+        define("omnibox_build", "地址栏历史搜索", "候选列表构建");
+        define("omnibox_show", "地址栏历史搜索", "历史候选内联补全与回车");
         define("settings_title_view", "设置", "自定义页面标题");
         define("settings_view", "设置", "自定义页面创建");
         define("settings_view_created", "设置", "自定义页面就绪"); define("settings_save", "设置", "页面状态保存");

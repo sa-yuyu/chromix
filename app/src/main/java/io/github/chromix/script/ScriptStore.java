@@ -445,6 +445,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 .put("externalDownloader", externalDownloader())
                 .put("externalDownloaderEnabled", externalDownloaderEnabled())
                 .put("pageInfoEntry", allowed(PAGE_INFO_ENTRY))
+                .put("hideSearchHistory", optedIn(HIDE_SEARCH_HISTORY))
                 .put("appMenuEntry", allowed(APP_MENU_ENTRY));
     }
 
@@ -684,6 +685,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public static final String COOKIE_HTTP_ONLY = "permission:cookieHttpOnly";
     public static final String PAGE_INFO_ENTRY = "ui:page_info_entry";
+    public static final String HIDE_SEARCH_HISTORY = "ui:hide_search_history";
     public static final String APP_MENU_ENTRY = "ui:app_menu_entry";
 
     public static String cookiePermission(String id) { return "script:" + id + ":permission:cookieHttpOnly"; }
@@ -832,6 +834,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         String externalDownloader;
         Boolean externalDownloaderEnabled;
         Boolean pageInfoEntry;
+        Boolean hideSearchHistory;
         Boolean appMenuEntry;
         long exportedAt;
         String moduleVersion = "";
@@ -966,6 +969,11 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                     Object enabled = data.get("pageInfoEntry");
                     if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("备份中的网站控件入口设置无效");
                     backup.pageInfoEntry = (Boolean) enabled;
+                }
+                if (data.has("hideSearchHistory")) {
+                    if (!(data.get("hideSearchHistory") instanceof Boolean enabled))
+                        throw new IllegalArgumentException("备份中的历史搜索设置无效");
+                    backup.hideSearchHistory = enabled;
                 }
                 if (data.has("appMenuEntry")) {
                     Object enabled = data.get("appMenuEntry");
@@ -1137,6 +1145,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                     writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(backup.externalDownloaderEnabled));
                 }
                 if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
+                if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
                 if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
             }
             db.setTransactionSuccessful();

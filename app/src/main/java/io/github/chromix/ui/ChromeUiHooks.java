@@ -25,7 +25,7 @@ import java.util.List;
 
 /** Host UI contracts resolved from the installed APK; missing entry points fail per feature. */
 public final class ChromeUiHooks {
-    public static final String[] GROUPS = {"网页菜单", "网站控件", "下载内容", "设置", "脚本安装", "下载"};
+    public static final String[] GROUPS = {"网页菜单", "网站控件", "下载内容", "设置", "脚本安装", "下载", "地址栏历史搜索"};
     private static final int MENU_ID = 0x00cf0101;
     private static final int ADBLOCK_MENU_ID = 0x00cf0102;
     private static final String CATEGORY_KEY = "chrome_probe_module";
@@ -71,6 +71,7 @@ public final class ChromeUiHooks {
     }
 
     public static void install(ClassLoader loader, NativeScriptUi ui) {
+        installGroup("地址栏历史搜索", () -> ChromeOmniboxHooks.install(ui));
         installGroup("网页菜单", () -> installMenu(loader, ui));
         installGroup("网站控件", () -> ChromePageInfoHooks.install(ui));
         installGroup("下载内容", () -> ChromeDownloadHooks.installMenu(ui));

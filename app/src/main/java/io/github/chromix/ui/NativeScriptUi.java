@@ -62,6 +62,7 @@ public final class NativeScriptUi {
     final NativeUi material;
     final ChromeSettingsPages pages;
     final ScriptStore store;
+    boolean omniboxHistoryAvailable;
     private final ScriptEngine engine;
     private final ScriptSelfTest selfTest;
     void notificationIntent(Intent intent) { engine.notificationIntent(intent); selfTest.notificationIntent(intent); }
@@ -482,6 +483,14 @@ public final class NativeScriptUi {
                             store.policy(ScriptStore.APP_MENU_ENTRY, value);
                             page.refresh.run();
                         });
+                Object omnibox = prefs.category("地址栏");
+                if (omniboxHistoryAvailable) {
+                    prefs.toggle(omnibox, "隐藏历史搜索词（实验）", "隐藏普通候选中的历史搜索词，下次输入或聚焦时生效",
+                            () -> store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY),
+                            value -> store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value));
+                } else {
+                    prefs.row(omnibox, "隐藏历史搜索词（实验）", "当前 Chrome 版本不可用", null);
+                }
                 Object network = prefs.category("网络与下载");
                 ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, network);
                 Object webRtc = prefs.toggle(network, "禁用 WebRTC", "",

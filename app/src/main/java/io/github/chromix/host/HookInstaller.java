@@ -43,6 +43,9 @@ public final class HookInstaller {
     public static final class Call {
         public final Object thisObject;
         public final Object[] args;
+        /** Restore temporary host state even if this generation retires during proceed(). */
+        public interface Cleanup { void run() throws Exception; }
+        public Cleanup cleanup;
         private Object result;
         private Throwable throwable;
         private boolean returnEarly;
@@ -104,6 +107,10 @@ public final class HookInstaller {
                 Throwable previousFailure = call.throwable;
                 try { invoke(call, false, invocation); }
                 catch (Throwable failure) { record(invocation, failure); call.outcome(previousResult, previousFailure); }
+            }
+            if (call.cleanup != null) {
+                try { call.cleanup.run(); }
+                catch (Throwable failure) { record(invocation, failure); }
             }
             if (!retired && target != null) HookStatus.completed(target, invocation.failure);
             if (call.throwable != null) throw call.throwable;

@@ -71,9 +71,12 @@ public final class HookInstallerTest {
         XposedInterface api = (XposedInterface) java.lang.reflect.Proxy.newProxyInstance(
                 XposedInterface.class.getClassLoader(), new Class<?>[]{XposedInterface.class},
                 (proxy, method, args) -> XposedInterface.API_102);
-        int[] before = {0}, after = {0};
+        int[] before = {0}, after = {0}, cleanups = {0};
         HookInstaller.Callback callback = new HookInstaller.Callback("menu_click") {
-            protected void beforeCall(HookInstaller.Call call) { before[0]++; }
+            protected void beforeCall(HookInstaller.Call call) {
+                before[0]++;
+                call.cleanup = () -> cleanups[0]++;
+            }
             protected void afterCall(HookInstaller.Call call) { after[0]++; }
         };
         Chain host = new Chain() {
@@ -88,6 +91,7 @@ public final class HookInstallerTest {
             assertEquals(2, host.calls);
             assertEquals(1, before[0]);
             assertEquals(0, after[0]);
+            assertEquals(1, cleanups[0]);
         } finally { HookInstaller.initialize(api); }
     }
 
