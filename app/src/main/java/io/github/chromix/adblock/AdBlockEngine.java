@@ -40,21 +40,25 @@ final class AdBlockEngine implements AutoCloseable {
     private void prepare(JSONObject config, JSONArray lists, BiConsumer<Integer, Integer> progress, boolean diagnostic) throws Exception {
         long start = android.os.SystemClock.elapsedRealtime();
         configure(config);
-        titles.put("user-rules", "自定义规则");
-        JSONArray subscriptions = config.optJSONArray("subscriptions");
-        for (int i = 0; subscriptions != null && i < subscriptions.length(); i++) {
-            JSONObject source = subscriptions.getJSONObject(i);
-            titles.put(source.getString("url"), source.optString("title"));
+        if (diagnostic) {
+            titles.put("user-rules", "自定义规则");
+            JSONArray subscriptions = config.optJSONArray("subscriptions");
+            for (int i = 0; subscriptions != null && i < subscriptions.length(); i++) {
+                JSONObject source = subscriptions.getJSONObject(i);
+                titles.put(source.getString("url"), source.optString("title"));
+            }
         }
         worker.start(diagnostic).get(10, TimeUnit.SECONDS);
         for (int i = 0; i < lists.length(); i++) {
             if (progress != null) progress.accept(i + 1, lists.length());
             JSONObject list = lists.getJSONObject(i);
-            var positions = new AdBlockListDirectives.SourceMap();
+            var positions = diagnostic ? new AdBlockListDirectives.SourceMap() : null;
             String text = directives.expanded(list, positions);
-            sourceMaps.add(positions);
+            if (diagnostic) {
+                sourceMaps.add(positions);
+                sourceIds.put(list.getString("id"));
+            }
             hasCsp |= text.contains("csp=");
-            sourceIds.put(list.getString("id"));
             worker.addList(text.getBytes(StandardCharsets.UTF_8),
                     list.optBoolean("trusted")).get(60, TimeUnit.SECONDS);
         }
@@ -113,7 +117,10 @@ final class AdBlockEngine implements AutoCloseable {
 
     CompletableFuture<JSONObject> cosmetic(JSONObject details) {
         String url = details.optString("url").split("#", 2)[0];
-        JSONArray survey = new JSONArray().put(details.optJSONArray("classes")).put(details.optJSONArray("ids"));
+        JSONArray classes = details.optJSONArray("classes");
+        JSONArray ids = details.optJSONArray("ids");
+        JSONArray survey = new JSONArray().put(classes == null ? new JSONArray() : classes)
+                .put(ids == null ? new JSONArray() : ids);
         return worker.cosmetic(url, survey.toString()).thenApply(plan -> AdBlockCosmetics.object(
                 "sessionId", session, "revision", 0, "enabled", true,
                 "url", url, "documentId", details.optString("documentId"),

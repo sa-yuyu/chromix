@@ -142,7 +142,7 @@ final class AdBlockListDirectives implements AdBlockLists.IncludePlanner {
                 visit(doc.getString("text"), finalUrl, (line, child, lineNumber) -> {
                     if (child == null) {
                         result.append(line).append('\n');
-                        positions.append(resource, lineNumber);
+                        if (positions != null) positions.append(resource, lineNumber);
                     }
                     else if (visited.add(child)) {
                         JSONObject included = children.get(child);

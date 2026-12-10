@@ -1,7 +1,8 @@
 use adblock::lists::FilterSet;
 use adblock::request::{Request, RequestError};
-use adblock::resources::Resource;
+use adblock::resources::{InMemoryResourceStorage, Resource, ResourceImpl, ResourceStorageBackend};
 use adblock::Engine;
+use std::sync::LazyLock;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -15,12 +16,23 @@ pub fn compile(lists: impl IntoIterator<Item = String>) -> Engine {
     from_filters(filters)
 }
 
+struct BundledScriptlets;
+
+impl ResourceStorageBackend for BundledScriptlets {
+    fn get_resource(&self, name: &str) -> Option<ResourceImpl> {
+        static CATALOG: LazyLock<InMemoryResourceStorage> = LazyLock::new(|| {
+            let resources: Vec<Resource> =
+                serde_json::from_slice(include_bytes!("../resources/brave/scriptlets.json"))
+                    .expect("invalid bundled Brave scriptlet catalog");
+            InMemoryResourceStorage::from_resources(resources)
+        });
+        CATALOG.get_resource(name)
+    }
+}
+
 fn from_filters(filters: FilterSet) -> Engine {
     let mut engine = Engine::new_with_filter_set(filters);
-    let resources: Vec<Resource> =
-        serde_json::from_slice(include_bytes!("../resources/brave/scriptlets.json"))
-            .expect("invalid bundled Brave scriptlet catalog");
-    engine.use_resources(resources);
+    engine.use_resource_storage(BundledScriptlets);
     engine
 }
 
