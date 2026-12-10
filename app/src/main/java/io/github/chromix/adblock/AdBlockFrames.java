@@ -139,13 +139,8 @@ final class AdBlockFrames {
         if (frame == null) return "";
         return documentUrl(frame.optString("parentId"));
     }
-    JSONObject request(JSONObject paused) throws Exception {
-        JSONObject request = paused.getJSONObject("request");
-        String id = paused.optString("frameId"), type = paused.optString("resourceType"), origin = url(id), top = topUrl();
-        boolean remoteNavigation = parent != null && id.equals(attachedRoot) && "Document".equals(type);
-        JSONObject frame = frames.get(id), sent = network.get(paused.optString("networkId"));
-        String mapped = switch (type) {
-            case "Document" -> remoteNavigation ? "sub_frame" : id.equals(root) ? "main_frame" : frame == null ? "unsupported" : "sub_frame";
+    static String subresourceType(String type, String fallback) {
+        return switch (type) {
             case "Stylesheet" -> "stylesheet";
             case "Script" -> "script";
             case "Image" -> "image";
@@ -155,7 +150,18 @@ final class AdBlockFrames {
             case "Ping" -> "ping";
             case "WebSocket" -> "websocket";
             case "Object" -> "object";
-            default -> "unsupported";
+            default -> fallback;
+        };
+    }
+
+    JSONObject request(JSONObject paused) throws Exception {
+        JSONObject request = paused.getJSONObject("request");
+        String id = paused.optString("frameId"), type = paused.optString("resourceType"), origin = url(id), top = topUrl();
+        boolean remoteNavigation = parent != null && id.equals(attachedRoot) && "Document".equals(type);
+        JSONObject frame = frames.get(id), sent = network.get(paused.optString("networkId"));
+        String mapped = switch (type) {
+            case "Document" -> remoteNavigation ? "sub_frame" : id.equals(root) ? "main_frame" : frame == null ? "unsupported" : "sub_frame";
+            default -> subresourceType(type, "unsupported");
         };
         if ("main_frame".equals(mapped)) {
             String dest = request.getString("url");

@@ -35,7 +35,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
 
 
     private record ListRow(ContentValues values, int bodyBytes) {}
-    private record DownloadOutcome(ListRow row, boolean bodyChanged, boolean headersChanged, boolean checkedOnly) {}
+    private record DownloadOutcome(ListRow row, boolean bodyChanged, boolean checkedOnly) {}
 
     private static final class SubscriptionHttpError extends java.io.IOException implements HttpStatusCarrier {
         private final int status;
@@ -214,7 +214,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     DownloadOutcome already = downloadedByUrl.get(url);
                     if (already != null) return already;
                     ListRow prev = cached(url);
-                    if (prev != null) return new DownloadOutcome(prev, false, false, false);
+                    if (prev != null) return new DownloadOutcome(prev, false, false);
                 }
                 CompletableFuture<DownloadOutcome> created = new CompletableFuture<>();
                 CompletableFuture<DownloadOutcome> existing = activeFetches.putIfAbsent(url, created);
@@ -263,7 +263,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     DownloadOutcome already = downloadedByUrl.get(url);
                     ListRow row = already != null ? already.row() : cached(url);
                     if (row == null) return;
-                    outcome = new DownloadOutcome(row, false, false, false);
+                    outcome = new DownloadOutcome(row, false, false);
                 }
                 ContentValues row = outcome.row().values();
                 String finalURL = row.getAsString("final_url");
@@ -510,7 +510,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             try (Response response = call.execute()) {
                 if (response.code() == 304 && conditional) {
                     ContentValues row = new ContentValues(previous); row.put("checked", System.currentTimeMillis());
-                    return new DownloadOutcome(new ListRow(row, previousRow.bodyBytes()), false, false, true);
+                    return new DownloadOutcome(new ListRow(row, previousRow.bodyBytes()), false, true);
                 }
                 if (response.code() >= 300 && response.code() <= 399) {
                     String location = response.header("Location");
@@ -562,7 +562,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 ContentValues row = new ContentValues(); row.put("url", address); row.put("final_url", finalUrl);
                 row.put("body", text); row.put("etag", etag); row.put("modified", modified);
                 row.put("checked", System.currentTimeMillis());
-                return new DownloadOutcome(new ListRow(row, bodyBytes), bodyChanged, headersChanged, checkedOnly);
+                return new DownloadOutcome(new ListRow(row, bodyBytes), bodyChanged, checkedOnly);
             } catch (Exception failure) {
                 if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 throw failure;

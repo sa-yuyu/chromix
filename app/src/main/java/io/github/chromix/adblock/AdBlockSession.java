@@ -339,21 +339,6 @@ public final class AdBlockSession implements AutoCloseable {
         return base + (base.contains("?") ? "&" : "?") + pair + frag;
     }
 
-    private static String mapWorkerResourceType(String type) {
-        return switch (type == null ? "" : type) {
-            case "Stylesheet" -> "stylesheet";
-            case "Script" -> "script";
-            case "Image" -> "image";
-            case "Font" -> "font";
-            case "Media" -> "media";
-            case "XHR", "Fetch" -> "xmlhttprequest";
-            case "Ping" -> "ping";
-            case "WebSocket" -> "websocket";
-            case "Object" -> "object";
-            default -> "other";
-        };
-    }
-
     private void forgetRequests(String session) {
         for (Pending item : new ArrayList<>(pending.values())) if (session.equals(item.key.session())) {
             pending.remove(item.key); if (item.timeout != null) item.timeout.cancel(false);
@@ -586,7 +571,7 @@ public final class AdBlockSession implements AutoCloseable {
                         .put("method", reqObj.optString("method", "GET"))
                         .put("originURL", workerOrigin)
                         .put("topURL", topUrl)
-                        .put("type", mapWorkerResourceType(params.optString("resourceType")));
+                        .put("type", AdBlockFrames.subresourceType(params.optString("resourceType"), "other"));
             } else {
                 details = context.request(params);
             }
