@@ -19,7 +19,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 18;
+    public static final int SCHEMA = 19;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -219,8 +219,7 @@ public final class ChromeDexIndex {
             }
             return unique(candidates, method -> true);
         });
-        resolveField("omnibox_type", () -> firstMatchField(unique(methods(MATCH), m -> m.getName().equals("<init>")
-                && m.getParameterTypes().size() == 33 && m.getParameterTypes().get(0).equals("I"))));
+        resolveField("omnibox_type", () -> matchTypeField(named(MATCH, "toString", STRING)));
         resolveField("omnibox_matches", () -> uniqueField(fields(RESULT), f -> f.getType().equals(LIST) && !staticField(f)));
         resolveField("omnibox_result", () -> uniqueField(fieldReferences(implementation(require("omnibox_build")), "iget"),
                 f -> f.getDefiningClass().equals(require("omnibox_show").owner()) && f.getType().equals(RESULT)));
@@ -276,23 +275,33 @@ public final class ChromeDexIndex {
         if (!types.equals(List.of("I", "Z", "I", "I", "I"))) throw new IllegalStateException("Unknown vertical group layout");
         return keys;
     }
-    private static FieldReference firstMatchField(Method constructor) {
-        var body = constructor.getImplementation();
-        int receiver = body.getRegisterCount() - 1 - org.jf.dexlib2.util.MethodUtil.getParameterRegisterCount(
-                constructor.getParameterTypes(), true);
-        for (Instruction instruction : body.getInstructions()) {
-            if (instruction instanceof TwoRegisterInstruction move && instruction.getOpcode().name.startsWith("move")
-                    && !instruction.getOpcode().name.startsWith("move-wide") && move.getRegisterA() < receiver) continue;
-            if (instruction.getOpcode() == org.jf.dexlib2.Opcode.INVOKE_DIRECT
-                    && ((ReferenceInstruction) instruction).getReference() instanceof MethodReference ref
-                    && ref.getDefiningClass().equals("Ljava/lang/Object;") && ref.getName().equals("<init>")) continue;
-            if (instruction.getOpcode() == org.jf.dexlib2.Opcode.IPUT && instruction instanceof TwoRegisterInstruction store
-                    && store.getRegisterA() == receiver + 1 && store.getRegisterB() == receiver
-                    && ((ReferenceInstruction) instruction).getReference() instanceof FieldReference f
-                    && f.getDefiningClass().equals(MATCH) && f.getType().equals("I")) return f;
-            break;
+    private static FieldReference matchTypeField(Method description) {
+        // R8 can move the field read across the construction of StringBuilder("mType=").
+        FieldReference field = null;
+        int value = -1, label = -1, builder = -1;
+        for (Instruction insn : description.getImplementation().getInstructions()) {
+            if (insn.getOpcode().name.startsWith("move-object") && field == null && label < 0) continue;
+            if (!(insn instanceof ReferenceInstruction ref)) break;
+            if (insn.getOpcode() == org.jf.dexlib2.Opcode.IGET && field == null
+                    && ref.getReference() instanceof FieldReference f && MATCH.equals(f.getDefiningClass()) && "I".equals(f.getType())) {
+                field = f;
+                value = ((TwoRegisterInstruction) insn).getRegisterA();
+            } else if (insn.getOpcode() == org.jf.dexlib2.Opcode.NEW_INSTANCE && builder < 0
+                    && ref.getReference().toString().equals("Ljava/lang/StringBuilder;")) {
+                builder = ((org.jf.dexlib2.iface.instruction.OneRegisterInstruction) insn).getRegisterA();
+            } else if (ref.getReference() instanceof StringReference s && s.getString().equals("mType=")) {
+                label = ((org.jf.dexlib2.iface.instruction.OneRegisterInstruction) insn).getRegisterA();
+            } else if (ref.getReference() instanceof MethodReference call && call.getDefiningClass().equals("Ljava/lang/StringBuilder;")
+                    && insn instanceof org.jf.dexlib2.iface.instruction.FiveRegisterInstruction args
+                    && args.getRegisterCount() == 2 && args.getRegisterC() == builder) {
+                if (call.getName().equals("<init>") && signature(call, "V", STRING) && args.getRegisterD() == label) {
+                    label = -2;
+                } else if (label == -2 && call.getName().equals("append") && signature(call, "Ljava/lang/StringBuilder;", "I")
+                        && args.getRegisterD() == value && field != null) return field;
+                else break;
+            } else break;
         }
-        throw new IllegalStateException("Unrecognized AutocompleteMatch type initialization");
+        throw new IllegalStateException("Unrecognized AutocompleteMatch type description");
     }
     private static final String GURL = "Lorg/chromium/url/GURL;";
     private static final String NAV = "Lorg/chromium/content_public/browser/NavigationHandle;";
