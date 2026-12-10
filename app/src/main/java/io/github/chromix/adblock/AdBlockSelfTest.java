@@ -183,7 +183,7 @@ public final class AdBlockSelfTest {
         for (String id : CASES.keySet()) {
             if ("external".equals(id)) {
                 results.put(id, new ScriptSelfTest.Result("skipped",
-                        "真实订阅服务器、不同网站、worker/WebSocket、首次导航、BFCache、浏览器重启、其他 scriptlet 与弹窗等需另行验证。"));
+                        "专用 Worker 的请求参数清理已有独立用例。其他 Worker 场景、WebSocket 握手、真实订阅服务器、不同网站、首次导航、BFCache、浏览器重启、其他 scriptlet 与弹窗需另行验证。"));
                 continue;
             }
             if ("cleanup".equals(id)) {

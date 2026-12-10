@@ -1,0 +1,145 @@
+"""Cold-start regression on a rooted test phone with Chromix active in Chrome.
+
+Build with ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest and install
+the matching Debug module. Run python3 tools/test_cold_start.py with Chrome and
+userscripts enabled. ADB and ANDROID_SERIAL select the adb binary and device.
+The test force-stops Chrome and opens local test tabs in the regular profile.
+"""
+
+import argparse
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shlex
+import subprocess
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CHROME = "com.android.chrome"
+DB = "/data/user/0/com.android.chrome/databases/chrome_userscripts.db"
+TEST_APK = ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+
+
+def adb(*args, source=None):
+    return subprocess.check_output([os.environ.get("ADB", "adb"), *args],
+                                   input=source, text=True, timeout=45).strip()
+
+
+def stop():
+    adb("shell", "am", "force-stop", CHROME)
+
+
+def handler(path, events):
+    class Site(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if url.path == path:
+                body = b"""<!doctype html><script>
+const first = window.chromixStart === 1;
+setTimeout(() => fetch(location.pathname + '/report?' + new URLSearchParams({
+    first, count: document.documentElement.dataset.runs || 0,
+    nav: performance.getEntriesByType('navigation')[0].type
+})), 1500);
+</script><body>Chromix cold start test</body>"""
+            elif url.path == path + "/report":
+                events.put(dict((k, v[0]) for k, v in parse_qs(url.query).items()))
+                body = b"ok"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Site
+
+
+def run_case(phase, helper, report):
+    key = "chromix-cold-" + uuid.uuid4().hex
+    path = "/" + key
+    events = queue.Queue()
+    with ExitStack() as cleanup:
+        server = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler(path, events)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cleanup.callback(server.shutdown)
+        port = adb("reverse", "tcp:0", f"tcp:{server.server_port}")
+        cleanup.callback(adb, "reverse", "--remove", "tcp:" + port)
+        url = f"http://127.0.0.1:{port}{path}"
+        early = phase == "document-start"
+        source = (f"// ==UserScript==\n// @name {key}\n// @include {url}\n// @run-at {phase}\n"
+                  f"// @inject-into {'page' if early else 'auto'}\n"
+                  f"// @grant {'unsafeWindow' if early else 'none'}\n// ==/UserScript==\n")
+        source += ("unsafeWindow.chromixStart = (unsafeWindow.chromixStart || 0) + 1;" if early else
+                   "document.documentElement.dataset.runs = Number(document.documentElement.dataset.runs || 0) + 1;")
+        stop()
+        cleanup.callback(helper, "remove", key)
+        cleanup.callback(stop)
+        helper("install", key, source)
+        for restore in (False, True):
+            if restore:
+                adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                time.sleep(1.3)
+                stop()
+            intent = (["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"]
+                      if restore else ["-a", "android.intent.action.VIEW", "-d", url])
+            launch = adb("shell", "am", "start", "-W", *intent, "-p", CHROME)
+            row = {"phase": phase, "restore": restore, "launch": launch}
+            report.append(row)
+            try:
+                event = events.get(timeout=12)
+            except queue.Empty:
+                event = {}
+            pid = adb("shell", "pidof", CHROME)
+            logs = adb("shell", "logcat", "-d", "--pid=" + pid, "-s", "LSPosedFramework:I")
+            row.update(pid=pid, page=event, timing=[line for line in logs.splitlines() if "STARTUP_" in line])
+            passed = (re.search(r"LaunchState:\s+COLD", launch)
+                      and event.get("nav") == ("back_forward" if restore else "navigate")
+                      and (event.get("first") == "true" if early else event.get("count") == "1"))
+            row["passed"] = bool(passed)
+            print(phase, "restore" if restore else "external", "PASS" if passed else "FAIL", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rounds", type=int, default=1)
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    adb("install", "-r", str(TEST_APK))
+    apk = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test").removeprefix("package:")
+    uid = adb("shell", "su", "-c", shlex.quote("stat -c %u " + DB))
+    if not uid.isdecimal():
+        raise RuntimeError("Could not determine Chrome database owner")
+
+    def helper(op, key, source=None):
+        command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", DB, op, key])
+        adb("shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command), source=source)
+
+    output = ROOT / "build/reports/cold-start" / (uuid.uuid4().hex + ".json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    results = []
+    try:
+        for _ in range(args.rounds):
+            for phase in ("document-start", "document-idle"):
+                run_case(phase, helper, results)
+    finally:
+        output.write_text(json.dumps(results, indent=2) + "\n")
+        print(output)
+    return int(any(not row.get("passed") for row in results))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
