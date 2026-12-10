@@ -1,9 +1,9 @@
 // Real GM calls, checked independently by the isolated native diagnostic engine.
-async ({ check, assert, wait, bounded, status, phase, system, root }) => {
-  let sequence = await GM.getValue('__browserSequence', 0);
+async ({ check, report, rows, assert, wait, bounded, status, phase, system, root }) => {
+  // Each phase runs once. Keep replies unique even across a fresh document's GM storage snapshot.
+  let sequence = phase === 'main' ? 0 : phase === 'leave' ? 100 : 200;
   const probe = async op => {
     const current = ++sequence;
-    await GM.setValue('__browserSequence', current);
     await GM.setValue('__browserProbe', { sequence: current, op });
     for (const deadline = Date.now() + 5500; Date.now() < deadline;) {
       const reply = await GM.getValue('__browserReply');
@@ -14,17 +14,18 @@ async ({ check, assert, wait, bounded, status, phase, system, root }) => {
   };
   const until = async test => { for (const deadline = Date.now() + 5500; Date.now() < deadline && !test();) await wait(100); assert(test(), '未收到完成回调'); };
   if (phase === 'restore') {
-    if (system) await check('notification_leave', async () => {
-      assert(await GM.getValue('__noticeBeforeLeave'), '离页前未确认通知存在');
-      await probe('notice:empty');
-    });
+    if (system && !rows.notification_leave) await check('notification_leave', () => probe('notice:after-reload'));
     return;
   }
   if (phase === 'leave') {
     if (system) {
-      GM.notification({ text: 'Chrome Userscripts leave', silent: true, timeout: 60000 });
-      try { await probe('notice:leave'); await GM.setValue('__noticeBeforeLeave', true); }
-      catch (error) { await GM.setValue('__noticeBeforeLeave', false); }
+      const start = performance.now();
+      try {
+        GM.notification({ text: 'Chrome Userscripts leave', silent: true, timeout: 60000 });
+        await probe('notice:leave');
+      } catch (error) {
+        await report('notification_leave', false, error.message || String(error), false, Math.round(performance.now() - start));
+      }
     }
     return;
   }

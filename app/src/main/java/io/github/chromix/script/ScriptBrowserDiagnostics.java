@@ -27,6 +27,7 @@ final class ScriptBrowserDiagnostics implements AutoCloseable {
     private boolean captured;
     private long ownedTimestamp = -1;
     private int completed;
+    private boolean leaveNoticeSeen;
 
     ScriptBrowserDiagnostics(ScriptStore store, String script, ScriptEngine engine, ModuleLog log, boolean system) {
         this.store = store; this.script = script; this.engine = engine; this.log = log; this.system = system;
@@ -92,8 +93,16 @@ final class ScriptBrowserDiagnostics implements AutoCloseable {
             case "clipboard:text" -> clipboardMatches(false);
             case "clipboard:html" -> clipboardMatches(true);
             case "clipboard:restore" -> { restoreClipboard(); yield true; }
-            case "notice:first", "notice:second", "notice:timeout", "notice:click", "notice:leave" ->
+            case "notice:first", "notice:second", "notice:timeout", "notice:click" ->
                     notificationTexts(contents).equals(List.of("Chrome Userscripts " + op.substring(7)));
+            case "notice:leave" -> {
+                leaveNoticeSeen = notificationTexts(contents).equals(List.of("Chrome Userscripts leave"));
+                yield leaveNoticeSeen;
+            }
+            case "notice:after-reload" -> {
+                if (!leaveNoticeSeen) throw new IllegalStateException("离页前未确认通知存在");
+                yield notificationTexts(contents).isEmpty();
+            }
             case "notice:empty" -> notificationTexts(contents).isEmpty();
             default -> throw new IllegalArgumentException("未知的内置测试检查");
         };

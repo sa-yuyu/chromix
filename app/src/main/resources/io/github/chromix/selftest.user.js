@@ -91,7 +91,7 @@ return (async () => {
   };
   const lifecycleOptions = { check, assert, status, root, report, finish };
   const browserCheck = __BROWSER_CHECK__;
-  const browserOptions = { check, assert, wait, bounded, status, system: __SYSTEM__, root };
+  const browserOptions = { check, report, rows, assert, wait, bounded, status, system: __SYSTEM__, root };
   if (new URL(location.href).searchParams.get('phase') === '2') {
     if (await GM.getValue('__historyPending', false)) { await lifecycleCheck(lifecycleOptions); return; }
     if (hasGroup('storage_net')) await browserCheck({ ...browserOptions, phase: 'restore' });
