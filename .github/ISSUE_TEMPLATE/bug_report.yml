@@ -89,22 +89,30 @@ body:
       value: |
         ### 日志获取方式 / How to Collect Logs
 
-        - **Chrome 可正常打开时（推荐）**：进入 `Chrome 设置 → chromix → 模块设置`，查看 **Hook 状态**，并在 **模块日志** 中点击 **导出 .log 诊断日志**（`Chrome Settings → chromix → Module settings → Hook status / Module log`）。
-        - **LSPosed 模块日志**：打开 LSPosed 管理器 → **日志** → 切换到 **模块** → 先清空日志再复现问题 → 保存/导出上传。
-        - **发生闪退或卡死时（最关键）**：在刚复现完问题后**立刻**通过电脑 ADB 或手机 Root 终端抓取日志：
+        - **Chrome 能打开时**，进入 `Chrome 设置 → chromix → 模块设置`，在「调试」分组查看 **Hook 状态**，或进入 **模块日志** 点击 **导出** 获取 `.log` 文件。
+          In Chrome Settings → chromix → Module settings, find **Debugging**. Open **Hook status** to check hooks, or choose **Module log → Export** to save a log file.
+        - **收集 LSPosed 模块日志时**，复现后立即打开 LSPosed 管理器 → 日志 → 模块，导出日志并注明复现时间。遇到偶发故障先导出已有日志。只有能稳定复现且已保存现场时，才考虑清空后重新抓取。
+          In LSPosed Manager → Logs → Modules, export the log immediately after reproducing the issue and note the time. For intermittent issues, save the existing log first. Only clear it for a repeat capture after saving it.
+        - **遇到闪退或卡死时**，复现后立即运行下方对应的一组命令，附上两个文件和复现时间。
+          For a crash or freeze, run either pair of commands immediately afterward. Attach both files and include the time of the issue.
 
         ```bash
-        # 电脑 ADB
-        adb logcat -d -b crash > chromix_crash.log
-        adb logcat -d -s Chromix:V ChromixDevTools:V AndroidRuntime:E DEBUG:F libc:F ActivityManager:E > chromix_logcat.log
+        # 电脑 ADB / ADB on a computer
+        adb logcat -d -v threadtime -b crash > chromix_crash.log
+        adb logcat -d -v threadtime -b main -b system -b events -s LSPosedFramework:V Chromix:V ChromixDevTools:V chromium:W AndroidRuntime:E DEBUG:V libc:W ActivityManager:W am_anr:I > chromix_logcat.log
         ```
 
         ```bash
-        # 手机 Root 终端（如 Termux）
-        su -c 'logcat -d -b crash -b main -s Chromix:V ChromixDevTools:V AndroidRuntime:E DEBUG:F libc:F ActivityManager:E > /sdcard/chromix_crash.log'
+        # 手机 Root 终端 / Root terminal on the phone (e.g. Termux)
+        su -c 'logcat -d -v threadtime -b crash > /sdcard/chromix_crash.log'
+        su -c 'logcat -d -v threadtime -b main -b system -b events -s LSPosedFramework:V Chromix:V ChromixDevTools:V chromium:W AndroidRuntime:E DEBUG:V libc:W ActivityManager:W am_anr:I > /sdcard/chromix_logcat.log'
         ```
 
-        > 若表现为**卡死无响应（ANR）**，Root 环境下可额外附上 `/data/anr/` 中最新文件里与 `com.android.chrome` 相关的片段。上传前请自行检查并移除敏感信息或隐私网址。
+        **ANR**：有 Root 权限时，在 `/data/anr/` 中按复现时间和进程名查找记录。稳定版、Beta 和 Dev 的包名分别是 `com.android.chrome`、`com.chrome.beta` 和 `com.chrome.dev`。请附上匹配记录的进程信息和主线程堆栈。卡顿时若没有 ANR 记录，仍可提交 logcat 和复现时间。
+
+        For an ANR on a rooted device, match the trace in `/data/anr/` to the incident time and the Chrome channel’s process name listed above. Include the process header and main thread stack. If a freeze produced no ANR trace, attach logcat and the incident time.
+
+        上传前请检查日志，移除敏感信息和隐私网址。Review the logs and remove sensitive information and private URLs before uploading.
 
   - type: textarea
     id: logs
