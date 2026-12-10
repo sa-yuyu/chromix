@@ -347,8 +347,8 @@ public final class AboutPage {
     static void openUrl(Activity activity, String url) {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            if (ChromixPolicy.PACKAGE.equals(activity.getPackageName())) {
-                intent.setPackage(ChromixPolicy.PACKAGE);
+            if (ChromixPolicy.isBrowser(activity.getPackageName())) {
+                intent.setPackage(activity.getPackageName());
             }
             activity.startActivity(intent);
         } catch (RuntimeException failure) {

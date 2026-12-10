@@ -86,7 +86,7 @@ public final class ScriptEditorActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         String caller = getCallingPackage();
-        if (!ChromixPolicy.PACKAGE.equals(caller) && !BuildConfig.APPLICATION_ID.equals(caller)) {
+        if (!ChromixPolicy.isBrowser(caller) && !BuildConfig.APPLICATION_ID.equals(caller)) {
             setResult(RESULT_CANCELED);
             finish();
             return;

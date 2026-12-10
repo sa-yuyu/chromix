@@ -106,7 +106,7 @@ final class BackupTransferController {
     void exportModuleLog(Activity activity) {
         try {
             String chromeVersion = string(activity, R.string.unknown);
-            try { chromeVersion = activity.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName; }
+            try { chromeVersion = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName; }
             catch (Exception ignored) { }
             String header = "Module: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
                     + " | Chrome: " + chromeVersion

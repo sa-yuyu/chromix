@@ -11,7 +11,6 @@ import io.github.chromix.BuildConfig;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.ScriptBrowser;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.app.Activity;
@@ -172,7 +171,7 @@ public final class AdBlockSelfTest {
 
     AdBlockSelfTest(Context context, android.content.pm.ApplicationInfo module) {
         this.context = context; this.module = module;
-        try { browser = context.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName; }
+        try { browser = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName; }
         catch (Exception ignored) { }
         reset(EnumSet.of(Group.OFFLINE, Group.WEB_FILTER, Group.SCRIPTLET_OOPIF), false);
     }
@@ -434,7 +433,7 @@ public final class AdBlockSelfTest {
                 try {
                     run.connectStartedAt = SystemClock.elapsedRealtime();
                     activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl))
-                            .setPackage(ChromixPolicy.PACKAGE).putExtra("create_new_tab", true));
+                            .setPackage(activity.getPackageName()).putExtra("create_new_tab", true));
                     summary = "正在检查 Chrome 网页，请保持测试标签页在前台。"; changed();
                 } catch (RuntimeException failure) { finish(run, "无法打开测试页：" + AdBlockService.message(failure), false); }
             });

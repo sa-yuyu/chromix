@@ -5,7 +5,6 @@ package io.github.chromix.script;
 
 import io.github.chromix.BuildConfig;
 import io.github.chromix.ScriptEditorActivity;
-import io.github.chromix.core.ChromixPolicy;
 import android.content.Context;
 import android.os.Binder;
 import android.os.IBinder;
@@ -61,7 +60,7 @@ public final class ScriptEditorBridge {
         String[] packages = context.getPackageManager().getPackagesForUid(uid);
         if (packages == null) return false;
         for (String pkg : packages) {
-            if (BuildConfig.APPLICATION_ID.equals(pkg) || ChromixPolicy.PACKAGE.equals(pkg)) return true;
+            if (BuildConfig.APPLICATION_ID.equals(pkg)) return true;
         }
         return false;
     }

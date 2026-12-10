@@ -28,7 +28,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -348,7 +347,7 @@ public final class MainActivity extends Activity {
 
     private boolean requestChromeScope(XposedService service) {
         try {
-            service.requestScope(Collections.singletonList(ChromixPolicy.PACKAGE),
+            service.requestScope(ChromixPolicy.BROWSERS,
                     new XposedService.OnScopeEventListener() {
                         @Override public void onScopeRequestApproved(List<String> approved) {
                             runOnUiThread(() -> {

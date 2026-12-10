@@ -9,7 +9,6 @@ import io.github.chromix.BuildConfig;
 import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.NativeDevToolsBridge;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.app.Activity;
@@ -251,7 +250,7 @@ public final class ScriptSelfTest {
     public ScriptSelfTest(Application application) {
         this.application = application;
         reset(EnumSet.of(Group.CORE, Group.FRAMES, Group.STORAGE_NET, Group.LIFECYCLE), false);
-        try { browser = application.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName; }
+        try { browser = application.getPackageManager().getPackageInfo(application.getPackageName(), 0).versionName; }
         catch (Exception ignored) { }
     }
 
@@ -462,7 +461,7 @@ public final class ScriptSelfTest {
                 if (target == null || target.isFinishing() || target.isDestroyed()) { finish(run, "启动页面已关闭", true); return; }
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(preparedServer.root + "warmup"))
-                            .setPackage(ChromixPolicy.PACKAGE).putExtra("create_new_tab", true);
+                            .setPackage(target.getPackageName()).putExtra("create_new_tab", true);
                     target.startActivity(intent);
                     summary = run.savePicker ? "运行中；保存测试出现后按提示操作：第一次保存，第二次取消。"
                             : "运行中，请保持测试标签页在前台；完成后返回此页查看报告。"; changed();

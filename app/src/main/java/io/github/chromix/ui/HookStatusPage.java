@@ -13,7 +13,6 @@ import io.github.chromix.adblock.AdBlockHookStatus;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
-import io.github.chromix.core.ChromixPolicy;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -377,7 +376,7 @@ public final class HookStatusPage {
 
     private String chromeVersion() {
         try {
-            String v = activity.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName;
+            String v = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
             return v == null || v.isEmpty() ? string(context, R.string.unknown) : v;
         } catch (Exception ignored) {
             return string(context, R.string.unknown);

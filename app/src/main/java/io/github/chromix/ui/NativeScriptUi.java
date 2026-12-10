@@ -194,7 +194,7 @@ public final class NativeScriptUi {
             context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
             if (ripple.resourceId != 0) view.setBackground(context.getDrawable(ripple.resourceId));
             view.setOnClickListener(v -> attempt(context, () -> context.startActivity(
-                    new Intent(Intent.ACTION_VIEW, Uri.parse(link[1])).setPackage(ChromixPolicy.PACKAGE))));
+                    new Intent(Intent.ACTION_VIEW, Uri.parse(link[1])).setPackage(context.getPackageName()))));
             row.addView(view, new LinearLayout.LayoutParams(-2, -2));
         }
     }
@@ -452,7 +452,7 @@ public final class NativeScriptUi {
                 prefs.row(about, strings.getString(R.string.version), BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         () -> attempt(activity, () -> activity.startActivity(
                                 new Intent(Intent.ACTION_VIEW, Uri.parse(OpenSourceLicenses.REPO_URL))
-                                        .setPackage(ChromixPolicy.PACKAGE))));
+                                        .setPackage(activity.getPackageName()))));
                 prefs.row(about, strings.getString(R.string.tested_chrome), ChromixPolicy.TESTED_VERSION, null);
             }
             case "chrome_settings", "downloader_settings" -> {

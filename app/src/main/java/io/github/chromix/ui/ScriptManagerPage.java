@@ -16,7 +16,6 @@ import io.github.chromix.script.ScriptRemote;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.ScriptUpdateController;
 import io.github.chromix.script.UserScript;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import android.app.Activity;
 import android.app.Dialog;
@@ -432,7 +431,7 @@ final class ScriptManagerPage {
         scriptOption(choices, 3, 4, "搜索", strings.getString(R.string.browse_scripts), strings.getString(R.string.browse_hint), () -> {
             dialog.dismiss();
             activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://greasyfork.org/zh-CN"))
-                    .setPackage(ChromixPolicy.PACKAGE));
+                    .setPackage(activity.getPackageName()));
         });
 
         LinearLayout footer = ui.actions(layout);

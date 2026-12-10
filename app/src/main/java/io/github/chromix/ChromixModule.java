@@ -65,7 +65,7 @@ public final class ChromixModule extends XposedModule {
     private volatile HookHandle attachHook;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        targetProcess = ChromixPolicy.PACKAGE.equals(param.getProcessName());
+        targetProcess = ChromixPolicy.isBrowser(param.getProcessName());
         if (!targetProcess) return;
         HookInstaller.initialize(this);
         HookStatus.runtime(getFrameworkName(), getFrameworkVersion(), getApiVersion(),
@@ -75,7 +75,7 @@ public final class ChromixModule extends XposedModule {
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
-        if (!targetProcess || !param.isFirstPackage() || !ChromixPolicy.PACKAGE.equals(param.getPackageName())
+        if (!targetProcess || !param.isFirstPackage() || !ChromixPolicy.isBrowser(param.getPackageName())
                 || !packageReady.compareAndSet(false, true)) return;
         attachHook = HookInstaller.find(Application.class, "attach", Context.class,
                 new HookInstaller.Callback("attach") {
@@ -83,7 +83,7 @@ public final class ChromixModule extends XposedModule {
                         if (hook.hasThrowable()) return;
                         try {
                             Context context = (Context) hook.args[0];
-                            if (!ChromixPolicy.PACKAGE.equals(context.getPackageName())
+                            if (!ChromixPolicy.isBrowser(context.getPackageName())
                                     || !attached.compareAndSet(false, true)) return;
                             HookHandle handle = attachHook;
                             attachHook = null;
@@ -137,7 +137,7 @@ public final class ChromixModule extends XposedModule {
     private static void logVersion(Context context) {
         // Version information is diagnostic only; loading depends on available host entry points.
         try {
-            PackageInfo info = context.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0);
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             log("VERSION version=" + info.versionName + " code=" + info.getLongVersionCode() + " gate=disabled");
         } catch (Exception failure) {
             log("VERSION unavailable gate=disabled");

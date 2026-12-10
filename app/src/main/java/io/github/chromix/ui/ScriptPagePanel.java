@@ -14,7 +14,6 @@ import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HostReflection;
-import io.github.chromix.core.ChromixPolicy;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -107,7 +106,7 @@ final class ScriptPagePanel {
                 host.dismiss();
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
                         "https://greasyfork.org/scripts/by-site/" + Uri.encode(java.net.URI.create(url).getHost())))
-                        .setPackage(ChromixPolicy.PACKAGE));
+                        .setPackage(activity.getPackageName()));
             });
         }
         ui.iconAction(siteRow, "设置", string(activity, R.string.userscript_settings), () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
