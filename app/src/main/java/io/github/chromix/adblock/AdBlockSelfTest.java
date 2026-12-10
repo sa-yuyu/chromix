@@ -331,7 +331,7 @@ public final class AdBlockSelfTest {
                 AdBlockLists.Batch[] initialRef = {null};
                 boolean initialOk = runStep(run, "includes", () -> {
                     AdBlockLists.Batch initial = batch(run, true);
-                    run.engine.prepareDiagnostic(run.config, initial.lists); run.lists.commit(initial);
+                    run.engine.prepare(run.config, initial.lists, null); run.lists.commit(initial);
                     initialRef[0] = initial;
                     check(run.fixture.hits("rules/inactive.txt") == 0
                             && initial.lists.getJSONObject(0).getJSONArray("documents").length() == 1, "条件分支或子列表数量不符");
@@ -350,7 +350,7 @@ public final class AdBlockSelfTest {
                     run.fixture.mode = AdBlockTestFixture.Mode.UPDATED;
                     AdBlockLists.Batch nextBatch = batch(run, true);
                     AdBlockEngine candidate = new AdBlockEngine(module, new AdBlockListDirectives());
-                    try { candidate.prepareDiagnostic(run.config, nextBatch.lists); run.lists.commit(nextBatch); }
+                    try { candidate.prepare(run.config, nextBatch.lists, null); run.lists.commit(nextBatch); }
                     catch (Exception failure) { candidate.close(); throw failure; }
                     run.engine.close(); run.engine = candidate;
                     updatedRef[0] = nextBatch;
@@ -395,7 +395,7 @@ public final class AdBlockSelfTest {
                     check(match(run, "allowed").optString("action").equals("allow"), "普通请求被误拦截");
                     JSONObject exceptConfig = new JSONObject(run.config.toString()).put("disabledSites", new JSONArray().put("127.0.0.1"));
                     try (AdBlockEngine exceptEngine = new AdBlockEngine(module, new AdBlockListDirectives())) {
-                        exceptEngine.prepareDiagnostic(exceptConfig, coreBatch.lists);
+                        exceptEngine.prepare(exceptConfig, coreBatch.lists, null);
                         JSONObject decision = exceptEngine.match(new JSONObject().put("url", root + "blocked-v2")
                                 .put("originURL", root + "page").put("topURL", root + "page").put("type", "xmlhttprequest"), true)
                                 .get(5, TimeUnit.SECONDS);
@@ -416,7 +416,7 @@ public final class AdBlockSelfTest {
                 AdBlockLists.Batch webBatch = batch(run, true);
                 run.engine.close();
                 run.engine = new AdBlockEngine(module, new AdBlockListDirectives());
-                run.engine.prepareDiagnostic(run.config, webBatch.lists);
+                run.engine.prepare(run.config, webBatch.lists, null);
                 run.lists.commit(webBatch);
             }
             active(run);

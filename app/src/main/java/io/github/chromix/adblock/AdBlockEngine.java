@@ -31,33 +31,24 @@ final class AdBlockEngine implements AutoCloseable {
         worker = new AdBlockNative(module);
     }
 
-    void prepareDiagnostic(JSONObject config, JSONArray lists) throws Exception { prepare(config, lists, null, true); }
-
     void prepare(JSONObject config, JSONArray lists, BiConsumer<Integer, Integer> progress) throws Exception {
-        prepare(config, lists, progress, false);
-    }
-
-    private void prepare(JSONObject config, JSONArray lists, BiConsumer<Integer, Integer> progress, boolean diagnostic) throws Exception {
         long start = android.os.SystemClock.elapsedRealtime();
         configure(config);
-        if (diagnostic) {
-            titles.put("user-rules", "自定义规则");
-            JSONArray subscriptions = config.optJSONArray("subscriptions");
-            for (int i = 0; subscriptions != null && i < subscriptions.length(); i++) {
-                JSONObject source = subscriptions.getJSONObject(i);
-                titles.put(source.getString("url"), source.optString("title"));
-            }
+        titles.put("user-rules", "自定义规则");
+        JSONArray subscriptions = config.optJSONArray("subscriptions");
+        for (int i = 0; subscriptions != null && i < subscriptions.length(); i++) {
+            JSONObject source = subscriptions.getJSONObject(i);
+            titles.put(source.getString("url"), source.optString("title"));
         }
-        worker.start(diagnostic).get(10, TimeUnit.SECONDS);
+        // Page block records need the matched rule and its source even when request logging is off.
+        worker.start(true).get(10, TimeUnit.SECONDS);
         for (int i = 0; i < lists.length(); i++) {
             if (progress != null) progress.accept(i + 1, lists.length());
             JSONObject list = lists.getJSONObject(i);
-            var positions = diagnostic ? new AdBlockListDirectives.SourceMap() : null;
+            var positions = new AdBlockListDirectives.SourceMap();
             String text = directives.expanded(list, positions);
-            if (diagnostic) {
-                sourceMaps.add(positions);
-                sourceIds.put(list.getString("id"));
-            }
+            sourceMaps.add(positions);
+            sourceIds.put(list.getString("id"));
             hasCsp |= text.contains("csp=");
             worker.addList(text.getBytes(StandardCharsets.UTF_8),
                     list.optBoolean("trusted")).get(60, TimeUnit.SECONDS);

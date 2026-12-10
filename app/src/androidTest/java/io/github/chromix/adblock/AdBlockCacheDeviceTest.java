@@ -109,7 +109,7 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
         try (AdBlockLists lists = new AdBlockLists(context, client, database);
              AdBlockEngine candidate = new AdBlockEngine(getContext().getApplicationInfo(), new AdBlockListDirectives())) {
             AdBlockLists.Batch initial = lists.prepare(config, Collections.singleton(root), () -> true, new AdBlockListDirectives());
-            candidate.prepareDiagnostic(config, initial.lists);
+            candidate.prepare(config, initial.lists, null);
             lists.commit(initial);
             assertEquals(java.util.Arrays.asList(root, child), requests);
             assertEquals(child, initial.lists.getJSONObject(0).getJSONArray("documents").getJSONObject(0).getString("url"));
@@ -138,6 +138,8 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             assertEquals(child, origin.getString("resource"));
             assertEquals(3, origin.getInt("line"));
             String details = AdBlockLogDetails.blockedDetails(decision);
+            assertEquals("Test", AdBlockLogDetails.primarySource(decision));
+            assertEquals("||old.test^", AdBlockLogDetails.primaryRule(decision));
             assertTrue(details.contains("Test"));
             assertTrue(details.contains("子列表　" + child));
             assertTrue(details.contains("第 3 行"));
