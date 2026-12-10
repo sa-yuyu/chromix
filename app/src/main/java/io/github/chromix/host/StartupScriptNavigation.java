@@ -264,7 +264,8 @@ public final class StartupScriptNavigation {
                 started = true;
                 pendingTab = tab;
                 forceSize = (boolean) call.args[0];
-                long deadline = SystemClock.uptimeMillis() + 1800;
+                long start = SystemClock.uptimeMillis();
+                long deadline = start + 1800;
                 // show() may start a native history load if it sees unfrozen WebContents.
                 // Let it return before Chrome creates this tab's WebContents.
                 Runnable run = () -> {
@@ -275,7 +276,10 @@ public final class StartupScriptNavigation {
                     try {
                         if (ScriptBrowser.closed(tab) || (boolean) HostReflection.callMethod(tab, "isHidden")
                                 || !url.equals(spec.get(getUrl.invoke(tab)))) return;
-                        if (SystemClock.uptimeMillis() < deadline && restoreBindingsAvailable()) {
+                        long indexedAt = SystemClock.uptimeMillis();
+                        boolean indexed = restoreBindingsAvailable();
+                        HookInstaller.log("STARTUP_RESTORE_INDEX ready=" + indexed + " waitMs=" + (indexedAt - start));
+                        if (indexedAt < deadline && indexed) {
                             try { handle = deferControllerLoad(tab, getUrl, spec, url, deadline); }
                             catch (RuntimeException | LinkageError failure) {
                                 HookInstaller.log("STARTUP_RESTORE_HOOK " + failure.getClass().getSimpleName());
@@ -324,6 +328,7 @@ public final class StartupScriptNavigation {
                     return;
                 }
                 if (delegate.earlyReady(contents)) return;
+                long prepareStart = SystemClock.uptimeMillis();
                 ChromeHostResolver.call("contents_warm_renderer", contents, "void 0");
                 delegate.prepareNavigation(contents, ChromeHost.tabId(tab), deadline);
                 if (delegate.earlyReady(contents)) return;
@@ -338,8 +343,9 @@ public final class StartupScriptNavigation {
                         Object selected = selectedTab(contents);
                         if (selected != null && selected != tab && selected != initialSelection) return;
                         // Chrome rechecks whether the history entry still needs loading.
+                        HookInstaller.log("STARTUP_RESTORE ready=" + delegate.earlyReady(contents)
+                                + " waitMs=" + (SystemClock.uptimeMillis() - prepareStart));
                         restore.invoke(controller);
-                        HookInstaller.log("STARTUP_RESTORE ready=" + delegate.earlyReady(contents));
                     } catch (ReflectiveOperationException | RuntimeException failure) {
                         HookInstaller.log("STARTUP_RESTORE_LOAD " + failure.getClass().getSimpleName());
                     }

@@ -1052,22 +1052,27 @@ public final class ScriptEarlyRuntime {
         private void discoverChildren(Target target, ScriptDevTools cdp) {
             // Child attachment events can arrive before this command is acknowledged.
             // Let other sessions register while Chrome finishes discovering descendants.
-            target.childDiscovery = cdp.commandAsync(target.session, "Target.setAutoAttach",
+            var discovery = cdp.commandAsync(target.session, "Target.setAutoAttach",
                     new JSONObject(IframeAttachPolicy.ENABLE), 10000, false);
-            target.childDiscovery.whenComplete((response, error) -> main.post(() -> {
-                if (disposed || client != cdp || targets.get(target.session) != target) return;
-                if (error != null) {
-                    if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
-                        evictTarget(target);
-                        return;
-                    }
-                    String msg = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
-                    target.failure = msg;
-                    if (target.session.isEmpty()) {
-                        failure = msg;
-                        retryAfter = System.currentTimeMillis() + reconnectBackoffMs(false, false, ++disconnectStreak);
-                        revision = -1;
-                    }
+            target.childDiscovery = discovery;
+            discovery.whenComplete((response, error) -> main.post(() -> {
+                if (disposed || client != cdp || targets.get(target.session) != target
+                        || target.childDiscovery != discovery) return;
+                if (error == null) {
+                    Object owner = contents.get();
+                    if (owner != null && ready(owner)) engine.onEarlyConnected(owner);
+                    return;
+                }
+                if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
+                    evictTarget(target);
+                    return;
+                }
+                String msg = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
+                target.failure = msg;
+                if (target.session.isEmpty()) {
+                    failure = msg;
+                    retryAfter = System.currentTimeMillis() + reconnectBackoffMs(false, false, ++disconnectStreak);
+                    revision = -1;
                 }
             }));
         }
