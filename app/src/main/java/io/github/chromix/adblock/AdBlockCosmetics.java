@@ -69,7 +69,7 @@ final class AdBlockCosmetics {
     }
     CompletableFuture<Void> installAsync() {
         try {
-            source = "(()=>{" + AdBlockEngine.resource("page.js") + "\nChromeAdblockPage.install("
+            source = "(()=>{" + AdBlockEngine.resource("cosmetic-runtime.js") + "\n" + AdBlockEngine.resource("element-picker.js") + "\n" + AdBlockEngine.resource("page.js") + "\ninstall("
                     + JSONObject.quote(binding) + "," + JSONObject.quote(key) + ");})()";
         } catch (Exception error) { return failed(error); }
         CompletableFuture<JSONObject> css = setup("DOM.enable", new JSONObject())
@@ -207,20 +207,10 @@ final class AdBlockCosmetics {
             JSONObject state = data.optJSONObject("status");
             if (state != null && "error".equals(state.optString("state"))) status = "元素隐藏异常：" + shortMessage(state.optString("message"));
             else if (state != null && "applied".equals(state.optString("state"))) {
-                JSONObject procedural = state.optJSONObject("procedural");
-                status = "元素隐藏样式已应用（不代表命中数量）";
-                if (procedural != null) {
-                    status += " · 过程式规则 " + procedural.optInt("rules");
-                    int skipped = procedural.optInt("disabled") + procedural.optInt("omitted");
-                    if (skipped > 0) status += " · 已跳过 " + skipped + " 条";
-                    if (procedural.optInt("errors") > 0) status += "\n" + shortMessage(procedural.optString("message"));
-                    if (procedural.optBoolean("irreversible")) status += "\n本页有删除节点/属性的规则，关闭后需刷新恢复";
-                }
+                status = "元素隐藏样式已应用";
                 if (state.optBoolean("truncatedSurvey")) status += " · 通用规则扫描已达上限";
             } else if (state != null && "disabled".equals(state.optString("state"))) {
                 status = "本页元素过滤已暂停";
-                JSONObject procedural = state.optJSONObject("procedural");
-                if (procedural != null && procedural.optBoolean("irreversible")) status += "\n已删除的节点/属性需刷新恢复";
             }
             return;
         }
@@ -242,16 +232,16 @@ final class AdBlockCosmetics {
                 if (!normalized(data.optString("url")).equals(normalized(frames.documentUrl(doc.frame))) || selected == null) {
                     reply(doc, id, null, new IllegalStateException("页面地址已变化")); return;
                 }
-                JSONArray hashes = data.getJSONArray("hashes");
-                if (hashes.length() > 20000) { reply(doc, id, null, new IllegalArgumentException("页面特征数量超限")); return; }
+                JSONArray classes = data.getJSONArray("classes"), ids = data.getJSONArray("ids");
+                if (classes.length() + ids.length() > 20000) { reply(doc, id, null, new IllegalArgumentException("页面特征数量超限")); return; }
                 JSONObject details = object("url", frames.documentUrl(doc.frame), "topURL", frames.topUrl(),
-                        "documentId", doc.id, "hashes", hashes);
+                        "documentId", doc.id, "classes", classes, "ids", ids);
                 CompletableFuture<JSONObject> query = selected.cosmetic(details);
                 CompletableFuture<JSONObject> plan = query.thenApplyAsync(result -> {
                     if (!current(doc) || doc.epoch != epoch || selected != engine.get() || settings != config.get()) throw new CancellationException();
                     if (!allowed(doc)) result = object("documentId", doc.id, "url", normalized(frames.documentUrl(doc.frame)),
                             "sessionId", result.optString("sessionId"), "revision", result.optLong("revision"),
-                            "enabled", false, "reason", "site-exception", "css", new JSONArray(), "procedural", new JSONArray());
+                            "enabled", false, "reason", "site-exception", "css", new JSONArray());
                     JSONArray css = result.optJSONArray("css"); int size = 0;
                     if (css == null || css.length() > 256) throw new IllegalArgumentException("外观样式超出范围");
                     for (int i = 0; i < css.length(); i++) size += css.optString(i).length();

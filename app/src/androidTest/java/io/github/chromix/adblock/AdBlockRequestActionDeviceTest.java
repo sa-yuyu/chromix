@@ -35,27 +35,6 @@ public final class AdBlockRequestActionDeviceTest extends AndroidTestCase {
         AdBlockRequestAction action = AdBlockRequestAction.create("r1", request(before, "xmlhttprequest").put("method", "POST"), decision, "");
         assertEquals("allowed", action.outcome); assertFalse(action.params.has("url"));
     }
-    public void testPinnedResourceFulfillmentHasCorrectBodyMimeCorsAndHead() throws Exception {
-        JSONObject decision = new JSONObject().put("action", "redirect").put("redirectResource", "noop.js");
-        JSONObject request = request("https://ads.test/a.js", "script");
-        AdBlockRequestAction action = AdBlockRequestAction.create("r2", request, decision, "https://site.test");
-        assertEquals("Fetch.fulfillRequest", action.method); assertEquals("substituted", action.outcome);
-        assertEquals("text/javascript", header(action, "Content-Type"));
-        assertEquals("https://site.test", header(action, "Access-Control-Allow-Origin"));
-        assertEquals("true", header(action, "Access-Control-Allow-Credentials"));
-        assertEquals("no-store", header(action, "Cache-Control"));
-        assertFalse(action.params.getString("body").isEmpty());
-        AdBlockRequestAction head = AdBlockRequestAction.create("r3", request.put("method", "HEAD"), decision, "");
-        assertEquals("", head.params.getString("body"));
-        assertEquals(header(action, "Content-Length"), header(head, "Content-Length"));
-    }
-    public void testUnknownOrWrongTypeResourcePreservesBlock() throws Exception {
-        JSONObject decision = new JSONObject().put("action", "redirect").put("redirectResource", "unknown.js");
-        AdBlockRequestAction unknown = AdBlockRequestAction.create("r4", request("https://ads.test/a", "script"), decision, "");
-        assertEquals("Fetch.failRequest", unknown.method); assertEquals("blocked", unknown.outcome);
-        AdBlockRequestAction wrongType = AdBlockRequestAction.create("r5", request("https://ads.test/a", "image"), decision.put("redirectResource", "noop.js"), "");
-        assertEquals("blocked", wrongType.outcome);
-    }
     public void testOriginComesOnlyFromValidBrowserHeader() throws Exception {
         JSONObject request = new JSONObject().put("headers", new JSONObject().put("oRiGiN", "https://site.test"));
         assertEquals("https://site.test", AdBlockRequestAction.requestOrigin(request));
@@ -65,29 +44,5 @@ public final class AdBlockRequestActionDeviceTest extends AndroidTestCase {
             request.put("headers", new JSONObject().put("Origin", bad));
             assertEquals("", AdBlockRequestAction.requestOrigin(request));
         }
-    }
-    public void testMediaRangeHeadersReachTheNativeResponseWithoutForwardingOtherHeaders() throws Exception {
-        JSONObject raw = new JSONObject().put("headers", new JSONObject().put("rAnGe", "bytes=0-7")
-                .put("Cookie", "private").put("Authorization", "private"));
-        JSONObject request = request("https://ads.test/a.mp4", "media")
-                .put("range", AdBlockRequestAction.responseControl(raw, "Range"))
-                .put("ifRange", AdBlockRequestAction.responseControl(raw, "If-Range"));
-        JSONObject decision = new JSONObject().put("action", "redirect").put("redirectResource", "noop-1s.mp4");
-        AdBlockRequestAction action = AdBlockRequestAction.create("media", request, decision, "https://site.test");
-        assertEquals(206, action.params.getInt("responseCode"));
-        assertEquals("bytes 0-7/3753", header(action, "Content-Range"));
-        assertEquals("8", header(action, "Content-Length"));
-        assertEquals(8, android.util.Base64.decode(action.params.getString("body"), android.util.Base64.DEFAULT).length);
-        assertEquals("", header(action, "Cookie")); assertEquals("", header(action, "Authorization"));
-        raw.put("headers", new JSONObject().put("If-Range", "x".repeat(300)));
-        assertEquals("invalid", AdBlockRequestAction.responseControl(raw, "If-Range"));
-    }
-    public void testExpandedCatalogueLoadsWithHtmlXmlAndMediaTypes() throws Exception {
-        assertEquals("text/html", AdBlockResources.get("noop.html").mime);
-        assertTrue(AdBlockResources.get("noop.html").types.contains("sub_frame"));
-        assertEquals("text/xml", AdBlockResources.get("noop-vast4.xml").mime);
-        assertTrue(AdBlockResources.get("noop-0.1s.mp3").types.contains("media"));
-        assertNotNull(AdBlockResources.get("google-ima.js"));
-        assertNull(AdBlockResources.get("google-ima-dai.js"));
     }
 }

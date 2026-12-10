@@ -9,6 +9,7 @@
     if (!/^https?:$/.test(rawUrl.protocol) && !isBlankSubframe) return;
     const url = isBlankSubframe ? new URL(self.origin + '/') : rawUrl;
     if (!/^https?:$/.test(url.protocol)) return;
+    if (url.hostname.toLowerCase() !== config.host) return;
     let topOrigin = url.origin;
     if (window !== window.top) {
       const ancestors = location.ancestorOrigins;
@@ -29,7 +30,7 @@
     if (globalThis[config.key]) return;
     const report = { state: 'running', invoked: 0, errors: 0 };
     Object.defineProperty(globalThis, config.key, { value: report, configurable: true });
-    const $SCRIPTLET_GLOBALS$ = { report, topOrigin, effectiveOrigin: url.origin };
+    const scriptletGlobals = { report, topOrigin, effectiveOrigin: url.origin };
     try {
       __PROGRAM__
     } catch (_) { report.errors++; }

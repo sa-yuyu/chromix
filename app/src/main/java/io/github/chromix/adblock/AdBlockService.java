@@ -29,8 +29,7 @@ public final class AdBlockService {
     private String prepareError = "";
     public final AdBlockSelfTest selfTest;
     private final AdBlockLists lists;
-    private final AdBlockCompiledCache compiledCache;
-    private final AdBlockEngine.Factory factory;
+    private final android.content.pm.ApplicationInfo module;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long startedAt = android.os.SystemClock.elapsedRealtime();
     private final ExecutorService preparation = Executors.newSingleThreadExecutor(ReloadWorkers.named("Adblock-rules"));
@@ -48,14 +47,13 @@ public final class AdBlockService {
     private String requested = "";
     private boolean preparing;
     private boolean closed;
-    private boolean factoryIdleChecked;
 
     private volatile Map<String, Long> updateDates = Collections.emptyMap();
     private volatile Map<String, Integer> sourceCounts = Collections.emptyMap();
     private final Map<String, String> sourceNotes = new HashMap<>();
     private Set<String> updating = Collections.emptySet();
     private long subscriptionVersion;
-    private long lastStoreAdBlockRevision = -1, lastMaintenanceAt;
+    private long lastStoreAdBlockRevision = -1;
     private int autoRecoveryAttempts;
     private long nextAutoRecoveryAt;
 
@@ -98,7 +96,7 @@ public final class AdBlockService {
         engine = null;
         preparation.execute(() -> {
             try { if (previous != null) previous.close(); }
-            finally { try { selfTest.awaitClosed(); factory.close(); } finally { lists.close(); } }
+            finally { try { selfTest.awaitClosed(); } finally { lists.close(); } }
         });
         preparation.shutdown();
     }
@@ -116,16 +114,20 @@ public final class AdBlockService {
         String lastFailure;
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
     }
-    public AdBlockService(Context context, ScriptStore store, ModuleLog log) {
+    public AdBlockService(Context context, ScriptStore store, ModuleLog log, android.content.pm.ApplicationInfo module) {
         this.log = log;
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
                 log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
         this.store = store; lists = new AdBlockLists(context);
-        compiledCache = new AdBlockCompiledCache(context);
-        factory = new AdBlockEngine.Factory(context);
-        selfTest = new AdBlockSelfTest(context, factory);
+        this.module = module;
+        selfTest = new AdBlockSelfTest(context, module);
         preparation.execute(() -> {
-            AdBlockEngine.preloadCoreResources();
+            java.io.File legacy = new java.io.File(context.getNoBackupFilesDir(), "adblock_compiled_cache");
+            java.io.File[] chunks = legacy.listFiles();
+            if (chunks != null) {
+                for (java.io.File chunk : chunks) chunk.delete();
+                legacy.delete();
+            }
             try {
                 Map<String, Long> dates = lists.updateDates();
                 main.post(() -> {
@@ -174,10 +176,19 @@ public final class AdBlockService {
     public JSONObject config() throws Exception { return store.adBlockConfig().toJson(); }
     public JSONObject debugStatus() throws org.json.JSONException {
         AdBlockEngine current = engine;
-        return new JSONObject().put("targetGeneration", revision).put("generation", appliedRevision)
+        JSONArray pages = new JSONArray();
+        for (Tab tab : tabs) {
+            if (tab.session != null) pages.put(new JSONObject().put("tab", tab.id)
+                    .put("ready", tab.session.ready).put("cosmetics", tab.session.cosmeticStatus())
+                    .put("scriptlets", tab.session.scriptletStatus()));
+        }
+        return new JSONObject().put("backend", "adblock-rust").put("pages", pages)
+                .put("networkRules", current == null ? 0 : current.status.optInt("networkRules"))
+                .put("cosmeticRules", current == null ? 0 : current.status.optInt("cosmeticRules"))
+                .put("targetGeneration", revision).put("generation", appliedRevision)
                 .put("enabled", config != null && config.optBoolean("enabled"))
                 .put("ready", !closed && !preparing && current != null && !current.isUnavailable() && appliedRevision == revision)
-                .put("preparing", preparing).put("cacheHits", current == null ? 0 : current.lastCacheHits)
+                .put("preparing", preparing)
                 .put("prepareMs", current == null ? 0 : current.lastPrepareMs).put("error", prepareError);
     }
     // Editing an unrelated field always rereads the current configuration, preserving backups and other editors.
@@ -201,7 +212,6 @@ public final class AdBlockService {
             if (!next.getBoolean("enabled")) {
                 for (Tab tab : tabs) stop(tab);
                 AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
-                preparation.execute(() -> { if (!selfTest.busy()) factory.closeIfUnused(); });
                 appliedRevision = revision; prepareError = "";
                 status = "已关闭"; changed(); return;
             }
@@ -268,59 +278,19 @@ public final class AdBlockService {
                     });
                     return;
                 } catch (Exception ignored) {
-                    // Fall through to full prepare if the existing isolate became unavailable.
+                    // Rebuild if the active engine became unavailable.
                 }
             }
-            final AdBlockEngine[] lazyCandidate = new AdBlockEngine[1];
-            final Object plannerLock = new Object();
-            AdBlockLists.Batch committedBatch = null;
-            Map<String, Long> committedDates = null;
+            AdBlockEngine candidate = null;
+            final AdBlockListDirectives planner = new AdBlockListDirectives();
             try {
-                AdBlockLists.IncludePlanner planner = new AdBlockLists.IncludePlanner() {
-                    private AdBlockEngine plannerEngine() throws Exception {
-                        synchronized (plannerLock) {
-                            if (lazyCandidate[0] == null) {
-                                updateProgress(generation, "正在启动规则引擎…");
-                                lazyCandidate[0] = factory.create();
-                            }
-                            return lazyCandidate[0];
-                        }
-                    }
-                    @Override public JSONArray urls(String text, String url) throws Exception {
-                        synchronized (plannerLock) {
-                            if (existingEngine != null && !existingEngine.isUnavailable() && lazyCandidate[0] == null) {
-                                try { return existingEngine.urls(text, url); }
-                                catch (Exception failure) {
-                                    if (!existingEngine.isUnavailable()) throw failure;
-                                }
-                            }
-                            return plannerEngine().urls(text, url);
-                        }
-                    }
-                    @Override public void redirect(String url, String nextUrl) throws Exception {
-                        synchronized (plannerLock) {
-                            if (existingEngine != null && !existingEngine.isUnavailable() && lazyCandidate[0] == null) {
-                                try { existingEngine.redirect(url, nextUrl); return; }
-                                catch (Exception failure) {
-                                    if (!existingEngine.isUnavailable()) throw failure;
-                                }
-                            }
-                            plannerEngine().redirect(url, nextUrl);
-                        }
-                    }
-                };
                 AdBlockLists.Batch batch = lists.prepare(next, refresh, () -> generation == revision, planner, true,
                         (done, total) -> updateProgress(generation, "正在下载规则 (" + done + "/" + total + ")…"));
                 if (generation != revision) throw new CancellationException();
-                // Commit newly downloaded lists to SQLite immediately so a subsequent isolate
-                // error never discards valid downloads.
-                lists.commit(batch);
-                committedBatch = batch;
-                committedDates = lists.updateDates();
                 boolean applyEngine = next.optBoolean("enabled");
                 if (applyEngine && sameConfig && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
-                    if (lazyCandidate[0] != null) { lazyCandidate[0].close(); lazyCandidate[0] = null; }
-                    Map<String, Long> dates = committedDates;
+                    lists.commit(batch, () -> generation == revision);
+                    Map<String, Long> dates = lists.updateDates();
                     main.post(() -> {
                         preparing = false;
                         progressLabel = "";
@@ -337,25 +307,21 @@ public final class AdBlockService {
                         autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;
                         status = batch.failures.isEmpty()
                                 ? "规则已是最新"
-                                : "规则已是最新（" + batch.failures.size() + " 个订阅检查失败）";
+                                : "继续使用已加载规则（" + batch.failures.size() + " 个订阅检查失败）";
+                        if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, status);
                         subscriptionsChanged();
                         for (Tab tab : tabs) connectIfReady(tab);
                     });
                     return;
                 }
-                AdBlockEngine candidate;
-                synchronized (plannerLock) {
-                    if (lazyCandidate[0] == null) {
-                        updateProgress(generation, "正在启动规则引擎…");
-                        lazyCandidate[0] = factory.create();
-                    }
-                    candidate = lazyCandidate[0];
-                }
+                updateProgress(generation, "正在启动 Rust 规则引擎…");
+                candidate = new AdBlockEngine(module, planner);
                 candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
-                        step <= total ? "正在编译规则 (" + step + "/" + total + ")…" : "正在优化规则索引…"), compiledCache);
+                        step <= total ? "正在编译规则 (" + step + "/" + total + ")…" : "正在优化规则索引…"));
                 AdBlockEngine prepared = candidate;
                 if (generation != revision) throw new CancellationException();
-                Map<String, Long> dates = committedDates;
+                lists.commit(batch, () -> generation == revision);
+                Map<String, Long> dates = lists.updateDates();
                 Map<String, Integer> countsBySource = new HashMap<>();
                 JSONObject countsJson = prepared.status.optJSONObject("sourceCounts");
                 if (countsJson != null) {
@@ -385,6 +351,7 @@ public final class AdBlockService {
                     }
                     batch.failures.forEach(sourceNotes::put);
                     if (!applyEngine) {
+                        if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, "广告拦截已关闭");
                         subscriptionsChanged();
                         return;
                     }
@@ -396,13 +363,11 @@ public final class AdBlockService {
                             + prepared.status.optLong("cosmeticRules", 0)
                             + prepared.status.optLong("scriptletRules", 0);
                     String readyDetail = "规则总数　" + totalRules
-                            + "\n缓存命中　" + prepared.lastCacheHits + " / " + prepared.lastCacheTotal
                             + "\n加载耗时　" + prepared.lastPrepareMs + " ms";
                     if (batch.failures.isEmpty()) {
                         log.foldedInfo(ModuleLog.Source.ADBLOCK, "engine_ready", "广告规则已就绪", "运行中", readyDetail);
                     } else {
-                        log.foldedWarn(ModuleLog.Source.ADBLOCK, "partial_sub_fail", "部分订阅更新失败", "已降级",
-                                "失败订阅数　" + batch.failures.size() + "\n" + readyDetail);
+                        logSubscriptionFailures(batch, readyDetail);
                     }
                     status = batch.failures.isEmpty()
                             ? "规则已加载，刷新网页后完整生效"
@@ -410,24 +375,14 @@ public final class AdBlockService {
                     subscriptionsChanged();
                     for (Tab tab : tabs) connectIfReady(tab);
                 });
-            } catch (Exception failure) {
-                AdBlockEngine orphan;
-                synchronized (plannerLock) { orphan = lazyCandidate[0]; }
-                if (orphan != null) orphan.close();
-                factory.discardOnFailure(failure);
+            } catch (Exception | LinkageError failure) {
+                if (candidate != null) candidate.close();
                 String reason = message(failure);
-                AdBlockLists.Batch doneBatch = committedBatch;
-                Map<String, Long> datesAfterFailure = committedDates;
                 main.post(() -> {
                     preparing = false;
                     progressLabel = "";
                     updating = Collections.emptySet();
                     if (closed) return;
-                    if (datesAfterFailure != null) updateDates = datesAfterFailure;
-                    if (doneBatch != null) {
-                        for (String source : doneBatch.refreshed) sourceNotes.remove(source);
-                        doneBatch.failures.forEach(sourceNotes::put);
-                    }
                     if (generation != revision) { reload(true); return; }
                     prepareError = reason;
                     if (failure instanceof AdBlockLists.UpdateFailure update) {
@@ -444,6 +399,12 @@ public final class AdBlockService {
         if (config == null) return "";
         JSONArray subs = config.optJSONArray("subscriptions");
         return (subs == null ? "[]" : subs.toString()) + '\n' + config.optString("customRules", "");
+    }
+
+    private void logSubscriptionFailures(AdBlockLists.Batch batch, String statusDetail) {
+        log.foldedWarn(ModuleLog.Source.ADBLOCK, "partial_sub_fail", "部分订阅更新失败", "已降级",
+                "失败订阅数　" + batch.failures.size() + "\n" + String.join("\n", batch.failureDetails)
+                        + "\n" + statusDetail);
     }
 
     static String message(Throwable failure) {
@@ -465,7 +426,7 @@ public final class AdBlockService {
     }
     private void connectIfReady(Tab tab) {
         if (closed || tab.session != null || config == null || !config.optBoolean("enabled") || engine == null
-                || engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
+                || ruleCount() == 0 || engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
         try {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
@@ -509,13 +470,7 @@ public final class AdBlockService {
                 autoRecoveryAttempts++;
                 reload(false);
             }
-            boolean enabled = config != null && config.optBoolean("enabled") && engine != null;
-            if (enabled || preparing || selfTest.busy()) {
-                factoryIdleChecked = false;
-            } else if (config != null && !config.optBoolean("enabled") && !factoryIdleChecked) {
-                factoryIdleChecked = true;
-                preparation.execute(() -> { if (!selfTest.busy() && engine == null) factory.closeIfUnused(); });
-            }
+            boolean enabled = config != null && config.optBoolean("enabled") && engine != null && ruleCount() > 0;
             sessions.removeIf(AdBlockSession::terminated);
             for (Tab tab : new ArrayList<>(tabs)) {
                 Object contents = tab.contents.get();
@@ -554,17 +509,6 @@ public final class AdBlockService {
                 }
                 connectIfReady(tab);
             }
-            if (engine != null) {
-                long now = android.os.SystemClock.elapsedRealtime();
-                if (now - lastMaintenanceAt >= 60_000L && !preparing()) {
-                    lastMaintenanceAt = now;
-                    AdBlockEngine current = engine;
-                    // Maintenance is private JS work and stays off Android's main thread.
-                    preparation.execute(() -> current.maintenance(error -> {
-                        if (current == engine) log.failure(ModuleLog.Source.ADBLOCK, "engine", "规则引擎维护失败", "", error);
-                    }));
-                }
-            }
             if (!observers.isEmpty()) changed();
         } catch (Exception failure) {
             log.failure(ModuleLog.Source.ADBLOCK, "tick", "广告过滤后台巡检失败", "", failure);
@@ -580,30 +524,7 @@ public final class AdBlockService {
         for (int i = 0; i < sites.length(); i++) if (!site.equalsIgnoreCase(sites.getString(i))) next.put(sites.getString(i));
         if (!enabled) next.put(site); save("disabledSites", next);
     }
-    public void togglePresetSubscription(AdBlockPresets.Preset preset, boolean enabled) throws Exception {
-        JSONObject current = config();
-        String expected = current.toString();
-        JSONArray sources = current.getJSONArray("subscriptions");
-        JSONObject updated = AdBlockPresets.toSubscriptionJson(preset, enabled);
-        boolean found = false;
-        for (int i = 0; i < sources.length(); i++) {
-            JSONObject source = sources.getJSONObject(i);
-            if (preset.url().equals(source.getString("url"))) {
-                sources.put(i, updated);
-                found = true;
-                break;
-            }
-        }
-        if (!found) sources.put(updated);
-        save("subscriptions", sources, expected);
-    }
     public void saveCustomSubscription(JSONObject previous, JSONObject replacement) throws Exception {
-        if (previous != null && replacement == null && AdBlockPresets.isPreset(previous.optString("url"))) {
-            throw new IllegalArgumentException("内置预置订阅不允许删除");
-        }
-        if (previous == null && replacement != null && AdBlockPresets.isPreset(replacement.optString("url"))) {
-            throw new IllegalArgumentException("该链接已是内置预置订阅，请在上方预置分组中直接启用");
-        }
         JSONObject current = config();
         String expected = current.toString();
         JSONArray sources = current.getJSONArray("subscriptions");
@@ -714,15 +635,13 @@ public final class AdBlockService {
         AdBlockEngine current = engine;
         return AdBlockHookStatus.entries(config != null && config.optBoolean("enabled"), preparing,
                 current != null && !current.failed, status, Math.max(0, ruleCount()),
-                current == null ? 0 : current.status.optLong("scriptletRules"), snapshots);
+                current == null ? 0 : -1, snapshots);
     }
     public String details() {
         StringBuilder out = new StringBuilder(summary());
         AdBlockEngine current = engine;
         if (current != null) out.append("\n网络规则：").append(current.status.optInt("networkRules"))
-                .append("\n外观规则（含过程式）：").append(current.status.optInt("cosmeticRules"))
-                .append("\nScriptlet 规则：").append(current.status.optInt("scriptletRules"))
-                .append("\n规则诊断：").append(current.status.optInt("diagnosticCount")).append(" 条");
+                .append("\n外观规则（含过程式和 Scriptlet）：").append(current.status.optInt("cosmeticRules"));
         for (Tab tab : tabs) {
             if (tab.session != null && tab.session.ready)
                 out.append("\n标签页 ").append(tab.id).append("：").append(tab.session.cosmeticStatus()).append("；").append(tab.session.scriptletStatus());

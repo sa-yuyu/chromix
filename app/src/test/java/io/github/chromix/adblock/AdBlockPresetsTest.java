@@ -3,85 +3,107 @@ package io.github.chromix.adblock;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
-import java.util.HashSet;
-import java.util.Set;
 import static org.junit.Assert.*;
 
-public class AdBlockPresetsTest {
-    @Test public void catalogHasAllTwelveUboMobilePresetsWithExpectedGroupsAndTrust() throws Exception {
-        assertEquals(12, AdBlockPresets.ALL.size());
-        assertEquals(5, AdBlockPresets.byGroup(AdBlockPresets.GROUP_UBO_CORE).size());
-        assertEquals(4, AdBlockPresets.byGroup(AdBlockPresets.GROUP_GENERAL).size());
-        assertEquals(3, AdBlockPresets.byGroup(AdBlockPresets.GROUP_MOBILE_CN).size());
+public final class AdBlockPresetsTest {
+    @Test public void emptySubscriptionTitlesUseTheDecodedFilenameOrHost() throws Exception {
+        JSONObject config = AdBlockConfig.defaults().toJson();
+        JSONArray rows = config.getJSONArray("subscriptions");
+        rows.put(new JSONObject().put("url", "https://example.org/lists/%E4%B8%AD+ads.txt?v=2#latest")
+                .put("title", " ").put("enabled", true));
+        rows.put(new JSONObject().put("url", "https://example.org/lists/?v=2")
+                .put("title", "").put("enabled", true));
+        rows.put(new JSONObject().put("url", "https://example.org/list.txt")
+                .put("title", "我的规则").put("enabled", true));
 
-        Set<String> urls = new HashSet<>();
-        JSONArray subs = new JSONArray();
-        int trustedCount = 0;
-        for (AdBlockPresets.Preset preset : AdBlockPresets.ALL) {
-            assertTrue("Duplicate URL: " + preset.url(), urls.add(preset.url()));
-            assertTrue("Preset must use https: " + preset.url(), preset.url().startsWith("https://"));
-            for (String mirror : preset.mirrors()) {
-                assertTrue("Mirror must use https: " + mirror, mirror.startsWith("https://"));
-                assertFalse("Mirror must differ from primary URL", mirror.equals(preset.url()));
-            }
-            assertFalse("Preset summary missing: " + preset.id(), preset.summary().isBlank());
-            assertTrue(AdBlockPresets.isPreset(preset.url()));
-            if (preset.group().equals(AdBlockPresets.GROUP_UBO_CORE)) {
-                assertTrue(preset.trusted());
-                assertTrue(AdBlockPresets.isBuiltinTrusted(preset.url()));
-                trustedCount++;
-            } else {
-                assertFalse(preset.trusted());
-                assertFalse(AdBlockPresets.isBuiltinTrusted(preset.url()));
-            }
-            JSONObject obj = AdBlockPresets.toSubscriptionJson(preset, false);
-            assertFalse(obj.getBoolean("enabled"));
-            subs.put(obj);
-        }
-        assertEquals(5, trustedCount);
-        AdBlockConfig parsed = AdBlockConfig.parse(AdBlockConfig.defaults().toJson().put("subscriptions", subs));
-        assertEquals(12, parsed.subscriptionCount);
-        assertFalse(AdBlockPresets.isPreset("https://example.com/custom.txt"));
-        assertFalse(AdBlockPresets.isBuiltinTrusted("https://example.com/custom.txt"));
+        JSONArray saved = AdBlockConfig.parse(config).toJson().getJSONArray("subscriptions");
+        assertEquals("中+ads", saved.getJSONObject(0).getString("title"));
+        assertEquals("example.org", saved.getJSONObject(1).getString("title"));
+        assertEquals("我的规则", saved.getJSONObject(2).getString("title"));
     }
 
-    @Test public void recommendedMobileDefaultsEnableElevenWithoutRemovingCustomSources() throws Exception {
-        assertEquals(11, AdBlockPresets.mobileRecommended().size());
-        JSONArray sources = new JSONArray();
-        sources.put(new JSONObject().put("url", "https://example.com/my-custom.txt")
-                .put("title", "Custom").put("enabled", true));
-        sources.put(AdBlockPresets.toSubscriptionJson(AdBlockPresets.ALL.get(11), true));
-        int count = AdBlockPresets.enableRecommended(sources);
-        assertEquals(11, count);
-        assertEquals(13, sources.length());
-        assertEquals("https://example.com/my-custom.txt", sources.getJSONObject(0).getString("url"));
-        assertTrue(sources.getJSONObject(0).getBoolean("enabled"));
-        assertEquals("adguard-mobile-app-banners", AdBlockPresets.find(sources.getJSONObject(1).getString("url")).id());
-        assertTrue(sources.getJSONObject(1).getBoolean("enabled"));
-        // Calling again updates in-place instead of duplicating presets.
-        AdBlockPresets.enableRecommended(sources);
-        assertEquals(13, sources.length());
-        assertFalse(AdBlockPresets.mirrors("https://filters.adtidy.org/extension/ublock/filters/11.txt").isEmpty());
-        assertFalse(AdBlockPresets.mirrors("https://filters.adtidy.org/extension/ublock/filters/224.txt").isEmpty());
-        assertFalse(AdBlockPresets.mirrors("https://filters.adtidy.org/extension/ublock/filters/20.txt").isEmpty());
-        assertFalse(AdBlockPresets.mirrors("https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext").isEmpty());
-        assertTrue(AdBlockPresets.mirrors("https://example.com/custom.txt").isEmpty());
+    @Test public void chinaAndGlobalDefaults() throws Exception {
+        for (String country : new String[]{"CN", "US", ""}) {
+            boolean china = country.equals("CN");
+            JSONArray rows = new JSONArray();
+            assertEquals(china ? 6 : 5, AdBlockPresets.addMissing(rows, country));
+            int enabled = 0;
+            boolean hasChinese = false;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                String title = row.getString("title");
+                hasChinese |= title.equals("AdGuard Chinese");
+                assertEquals(title.equals("uBlock filters"), row.optBoolean("trusted"));
+                assertEquals(!title.equals("EasyPrivacy") && !title.equals("AdGuard Cookie Notices"),
+                        row.getBoolean("enabled"));
+                if (row.getBoolean("enabled")) enabled++;
+            }
+            assertEquals(china, hasChinese);
+            assertEquals(china ? 4 : 3, enabled);
+        }
     }
 
-    @Test public void defaultsEnableRecommendedMobileSubscriptionsWithGlobalOff() throws Exception {
-        AdBlockConfig defaults = AdBlockConfig.defaults();
-        JSONObject json = defaults.toJson();
-        assertFalse(json.getBoolean("enabled"));
-        assertEquals(12, defaults.subscriptionCount);
-        JSONArray subs = json.getJSONArray("subscriptions");
-        int enabledCount = 0;
-        for (int i = 0; i < subs.length(); i++) {
-            JSONObject sub = subs.getJSONObject(i);
-            AdBlockPresets.Preset preset = AdBlockPresets.find(sub.getString("url"));
-            assertNotNull(preset);
-            assertEquals(preset.mobileDefault(), sub.getBoolean("enabled"));
-            if (sub.getBoolean("enabled")) enabledCount++;
+    @Test public void addingMissingPresetsPreservesEditsAndTrust() throws Exception {
+        JSONObject edited = new JSONObject().put("url", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt")
+                .put("title", "My filters").put("enabled", false);
+        JSONArray rows = new JSONArray().put(edited);
+        assertEquals(5, AdBlockPresets.addMissing(rows, "CN"));
+        assertEquals(0, AdBlockPresets.addMissing(rows, "CN"));
+        assertSame(edited, rows.getJSONObject(0));
+        assertFalse(edited.optBoolean("trusted"));
+        assertFalse(edited.getBoolean("enabled"));
+    }
+
+    @Test public void resetKeepsCustomRowsIncludingExplicitCustomAtPresetUrl() throws Exception {
+        JSONArray original = new JSONArray();
+        AdBlockPresets.addMissing(original, "CN");
+        JSONObject custom = original.getJSONObject(0).put("builtIn", false)
+                .put("title", "Custom EasyList").put("enabled", false).put("trusted", true);
+        JSONObject mobile = original.getJSONObject(2);
+        mobile.remove("builtIn");
+        mobile.put("url", "https://filters.adtidy.org/extension/ublock/filters/11.txt").put("enabled", false);
+        JSONArray reset = AdBlockPresets.resetBuiltIns(original, "US");
+        assertEquals(5, reset.length());
+        assertEquals(custom.toString(), AdBlockPresets.select(reset, false).getJSONObject(0).toString());
+        JSONArray presets = AdBlockPresets.select(reset, true);
+        assertEquals(4, presets.length());
+        assertEquals("AdGuard Mobile Ads", presets.getJSONObject(0).getString("title"));
+        assertTrue(presets.getJSONObject(0).getBoolean("enabled"));
+        assertFalse(presets.toString().contains("AdGuard Chinese"));
+        assertFalse(presets.toString().contains("filters.adtidy.org"));
+    }
+
+    @Test public void backupAndBothRestoreModesPreserveLocalPresetState() throws Exception {
+        JSONObject local = AdBlockConfig.defaults().toJson();
+        JSONArray rows = local.getJSONArray("subscriptions");
+        AdBlockPresets.addMissing(rows, "US");
+        JSONObject preset = rows.getJSONObject(0).put("enabled", false).put("trusted", true);
+        rows.put(new JSONObject().put("url", "https://example.org/local").put("title", "Local").put("enabled", true));
+        AdBlockConfig base = AdBlockConfig.parse(local);
+        JSONArray exported = base.toBackupJson().getJSONArray("subscriptions");
+        assertEquals(1, exported.length());
+        assertEquals("Local", exported.getJSONObject(0).getString("title"));
+
+        JSONObject archive = AdBlockConfig.defaults().toJson();
+        JSONArray incoming = archive.getJSONArray("subscriptions");
+        // Old archives contain unmarked built-ins, including regional ones absent locally.
+        incoming.put(new JSONObject().put("url", "https://filters.adtidy.org/extension/ublock/filters/224.txt")
+                .put("title", "Chinese").put("enabled", true));
+        incoming.put(new JSONObject(preset.toString()).put("builtIn", false).put("enabled", true));
+        incoming.put(new JSONObject().put("url", "https://example.org/imported")
+                .put("title", "Imported").put("enabled", false).put("trusted", true));
+        AdBlockConfig backup = AdBlockConfig.parseForBackup(archive);
+        AdBlockConfig merged = AdBlockConfig.merge(base, backup);
+        AdBlockConfig replaced = AdBlockConfig.replaceUserData(base, backup);
+        assertEquals(2, merged.customSubscriptionCount);
+        assertEquals(1, replaced.customSubscriptionCount);
+        for (AdBlockConfig result : new AdBlockConfig[]{merged, replaced}) {
+            JSONArray restored = result.toJson().getJSONArray("subscriptions");
+            assertEquals(AdBlockPresets.select(base.toJson().getJSONArray("subscriptions"), true).toString(),
+                    AdBlockPresets.select(restored, true).toString());
+            JSONObject imported = restored.getJSONObject(restored.length() - 1);
+            assertEquals("Imported", imported.getString("title"));
+            assertFalse(imported.optBoolean("trusted"));
         }
-        assertEquals(11, enabledCount);
     }
 }

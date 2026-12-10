@@ -29,7 +29,7 @@ public final class AdBlockHookStatus {
         boolean scriptletFailure = tabs.stream().anyMatch(Tab::scriptletFailure);
         List<Entry> result = new ArrayList<>();
         result.add(new Entry("engine", "广告规则引擎", !enabled ? "已关闭" : engineReady ? "可用 · " + rules + " 条规则" : idle,
-                engineStatus + "\nScriptlet 规则：" + scriptletRules + "\n状态来自生产引擎；不包含自动测试的临时引擎。",
+                engineStatus + (scriptletRules >= 0 ? "\nScriptlet 规则：" + scriptletRules : "") + "\n状态来自生产引擎。",
                 !enabled ? HookStatus.Health.DONE : engineReady ? HookStatus.Health.OK
                         : preparing ? HookStatus.Health.PENDING : HookStatus.Health.ERROR));
         result.add(new Entry("connection", "广告请求入口", !enabled ? idle : connected > 0 ? "已连接 " + connected + " 个标签页"

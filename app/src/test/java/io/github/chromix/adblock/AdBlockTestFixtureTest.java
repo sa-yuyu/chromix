@@ -10,21 +10,6 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockTestFixtureTest {
-    @Test public void replacementEvidenceOnlyChecksResourcesInItsOwnGroup() {
-        var paths = new java.util.HashSet<String>();
-        for (String id : java.util.List.of("web_redirect_sdk", "web_redirect_documents", "web_redirect_media", "web_redirect_range"))
-            paths.addAll(AdBlockTestFixture.redirectPaths(id));
-        assertEquals(AdBlockTestFixture.REDIRECTS.keySet(), paths);
-        assertFalse(AdBlockTestFixture.redirectPaths("web_redirect_sdk").contains("blank.mp4"));
-        assertTrue(AdBlockTestFixture.redirectPaths("unknown").isEmpty());
-        AdBlockTestFixture fixture = new AdBlockTestFixture("");
-        for (String path : paths) {
-            assertEquals(0, fixture.hits(path));
-            var original = fixture.response(path, path, java.util.Map.of());
-            assertTrue(original.body().contains(path.endsWith(".js") ? "__originalAdScript" : "original-ad-content"));
-            assertEquals(1, fixture.hits(path));
-        }
-    }
     private String request(ScriptTestServer server, String route, String method, String extra) throws Exception {
         URI root = URI.create(server.root);
         try (Socket socket = new Socket(root.getHost(), root.getPort())) {

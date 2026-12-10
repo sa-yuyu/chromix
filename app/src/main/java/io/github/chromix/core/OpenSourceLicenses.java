@@ -15,14 +15,10 @@ public final class OpenSourceLicenses {
     public record Entry(String name, String author, String license, String description, String url, String assetFile) { }
 
     public static final List<Entry> ENTRIES = List.of(
-            new Entry(
-                    "uBlock Origin",
-                    "Raymond Hill",
-                    "GPL-3.0-or-later",
-                    "静态网络过滤、外观/过程式隐藏、scriptlet 与重定向资源核心",
-                    "https://github.com/gorhill/uBlock",
-                    "ublock.txt"
-            ),
+            new Entry("Brave adblock-resources", "Brave Software 与贡献者", "MPL-2.0", "Cookie 同意提示脚本",
+                    "https://github.com/brave/adblock-resources", "adblock-mpl.txt"),
+            new Entry("uBlock Origin scriptlets", "Raymond Hill 与贡献者", "GPL-3.0-or-later", "页面过滤脚本",
+                    "https://github.com/brave/uBlock", "brave-scriptlets-gpl.txt"),
             new Entry(
                     "Violentmonkey",
                     "Gerald",
@@ -95,14 +91,8 @@ public final class OpenSourceLicenses {
                     "https://github.com/google/re2j",
                     null
             ),
-            new Entry(
-                    "AndroidX JavaScriptEngine",
-                    "Google",
-                    "Apache-2.0",
-                    "独立 System WebView JavaScriptSandbox V8 隔离执行环境",
-                    "https://developer.android.com/jetpack/androidx/releases/javascriptengine",
-                    "javascriptengine.txt"
-            ),
+            new Entry("adblock-rust", "Brave Software", "MPL-2.0", "网络和页面规则匹配",
+                    "https://github.com/brave/adblock-rust", "adblock-mpl.txt"),
             new Entry(
                     "Mozilla Public Suffix List",
                     "Mozilla",
@@ -110,54 +100,6 @@ public final class OpenSourceLicenses {
                     "可注册域名与站点例外后缀数据",
                     "https://github.com/publicsuffix/list",
                     "public-suffix-list.txt"
-            ),
-            new Entry(
-                    "Mozilla WebCompat Shims",
-                    "Mozilla",
-                    "MPL-2.0",
-                    "google-ima.js 等重定向兼容桩许可",
-                    "https://github.com/mozilla-extensions/webcompat-addon",
-                    "adblock-mpl.txt"
-            ),
-            new Entry(
-                    "core-js",
-                    "Denis Pushkarev",
-                    "MIT",
-                    "JavaScriptSandbox 独立环境 WHATWG URL polyfill",
-                    "https://github.com/zloirock/core-js",
-                    "core-js.txt"
-            ),
-            new Entry(
-                    "fast-text-encoding",
-                    "Sam Thorogood",
-                    "Apache-2.0",
-                    "JavaScriptSandbox 独立环境 UTF-8 编解码支持",
-                    "https://github.com/samthor/fast-text-encoding",
-                    "fast-text-encoding.txt"
-            ),
-            new Entry(
-                    "css-tree",
-                    "Roman Dvornov",
-                    "MIT",
-                    "uBlock Origin CSS 选择器 AST 解析库",
-                    "https://github.com/csstree/csstree",
-                    "adblock-csstree.txt"
-            ),
-            new Entry(
-                    "Punycode.js",
-                    "Mathias Bynens",
-                    "MIT",
-                    "国际化域名（IDN）Punycode 转换库",
-                    "https://github.com/mathiasbynens/punycode.js",
-                    "adblock-punycode.txt"
-            ),
-            new Entry(
-                    "RegexAnalyzer",
-                    "foo123",
-                    "MIT",
-                    "uBlock Origin 正则表达式词元提取分析器",
-                    "https://github.com/foo123/RegexAnalyzer",
-                    "adblock-regexanalyzer.txt"
             )
     );
 

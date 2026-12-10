@@ -26,6 +26,7 @@ final class AdBlockScriptlets {
     private String world = "ChromeAdblockScriptlets_" + UUID.randomUUID().toString().replace("-", "");
     private final List<String> registrations = new ArrayList<>();
     private final Map<String, NativeDevToolsBridge.ScriptSpec> activeSpecs = new LinkedHashMap<>();
+    private final Map<String, CompletableFuture<Void>> framePrograms = new HashMap<>();
     private final Runnable onRefreshed;
     private final Map<String, Integer> contexts = new LinkedHashMap<>();
     private final Map<String, Integer> attempts = new HashMap<>();
@@ -39,7 +40,7 @@ final class AdBlockScriptlets {
     private CompletableFuture<Void> queuedFuture = null;
     private boolean stopped, detached, busy;
     volatile boolean ready;
-    volatile long documents, invoked, errors;
+    volatile long documents, errors;
     volatile String failure = "", status = "Scriptlet 尚未注册";
 
     AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
@@ -72,6 +73,12 @@ final class AdBlockScriptlets {
                 adopted = true;
             }
         }
+        inherited.forEach((name, id) -> {
+            if (name.startsWith("adblock:frame:") && !id.isEmpty()) {
+                registrations.add(id);
+                framePrograms.put(name.substring("adblock:frame:".length()), CompletableFuture.completedFuture(null));
+            }
+        });
         if (!adopted && parent.activeSpecs.isEmpty()) adopted = true;
         if (!adopted) return false;
         previousEngine = selected;
@@ -107,8 +114,8 @@ final class AdBlockScriptlets {
                 JSONObject result = response.optJSONObject("result"), value = result == null ? null : result.optJSONObject("value");
                 if (value == null || !"done".equals(value.optString("state"))) return;
                 inspected.add(unique);
-                documents++; invoked += Math.max(0, value.optInt("invoked")); errors += Math.max(0, value.optInt("errors"));
-                status = errors > 0 ? "Scriptlet 同步调用有异常" : "已观察新文档执行 · 调用 " + invoked + " 次";
+                documents++; errors += Math.max(0, value.optInt("errors"));
+                status = errors > 0 ? "Scriptlet 同步调用有异常" : "已观察 " + documents + " 个文档执行";
             }, loop);
         }
     }
@@ -119,7 +126,7 @@ final class AdBlockScriptlets {
     boolean matchesHost(String host) {
         AdBlockEngine selected = engine.get();
         JSONObject settings = config.get();
-        boolean perHost = selected != null && selected.perHostScriptlets();
+        boolean perHost = selected != null;
         return ready && !busy && previousEngine == selected && previousConfig == settings
                 && (!perHost || normalizeHost(host).equals(activeHost));
     }
@@ -164,7 +171,7 @@ final class AdBlockScriptlets {
         busy = true; ready = false; failure = "";
         if (!hasRegisteredPrograms) status = "正在注册 Scriptlet";
         CompletableFuture<JSONObject> programFuture = selected != null && settings != null && settings.optBoolean("enabled")
-                ? (selected.perHostScriptlets() ? selected.scriptletsForHost(targetHost) : CompletableFuture.completedFuture(selected.scriptlets))
+                ? selected.scriptletsForHost(targetHost)
                 : CompletableFuture.completedFuture(new JSONObject());
         String nextConfigKey = configSignature(settings);
         boolean[] reused = {false};
@@ -175,7 +182,9 @@ final class AdBlockScriptlets {
             boolean enabled = programs != null && settings != null && settings.optBoolean("enabled");
             String nextMain = enabled ? programs.optString("MAIN") : "";
             String nextIsolated = enabled ? programs.optString("ISOLATED") : "";
-            if (canReuseRegistrations(hasRegisteredPrograms, registeredMain, registeredIsolated, registeredConfigKey,
+            if (priorEngine == selected && priorConfig == settings && nextConfigKey.equals(registeredConfigKey)
+                    && (nextMain.isEmpty() || targetHost.equals(registeredHost))
+                    && canReuseRegistrations(hasRegisteredPrograms, registeredMain, registeredIsolated, registeredConfigKey,
                     nextMain, nextIsolated, nextConfigKey, registrations.size())) {
                 reused[0] = true;
                 registeredConfigKey = nextConfigKey;
@@ -188,6 +197,7 @@ final class AdBlockScriptlets {
             key = "__adblockScriptlets_" + UUID.randomUUID().toString().replace("-", "");
             attempts.clear(); inspected.clear(); inspecting.clear();
             activeSpecs.clear();
+            framePrograms.clear();
             status = "正在注册 Scriptlet";
             CompletableFuture<Void> reg = removeRegistrations();
             if (enabled) {
@@ -198,7 +208,7 @@ final class AdBlockScriptlets {
                         if (stopped || selected != engine.get() || settings != config.get() || !targetHost.equals(activeHost)) {
                             return CompletableFuture.completedFuture(null);
                         }
-                        String wrapped = wrap(program, settings);
+                        String wrapped = wrap(program, settings, targetHost);
                         String worldName = target.equals("ISOLATED") ? world : "";
                         JSONObject params = json("source", wrapped, "runImmediately", false);
                         if (!worldName.isEmpty()) put(params, "worldName", worldName);
@@ -219,6 +229,7 @@ final class AdBlockScriptlets {
             return reg.thenRunAsync(() -> {
                 if (!stopped && !detached && selected == engine.get() && settings == config.get() && targetHost.equals(activeHost)) {
                     hasRegisteredPrograms = true;
+                    registeredHost = targetHost;
                     registeredMain = nextMain;
                     registeredIsolated = nextIsolated;
                     registeredConfigKey = nextConfigKey;
@@ -252,7 +263,7 @@ final class AdBlockScriptlets {
                 return;
             }
             ready = failure.isEmpty() && selected == engine.get() && settings == config.get();
-            if (ready && (!reused[0] || invoked == 0)) {
+            if (ready && (!reused[0] || documents == 0)) {
                 status = registrations.isEmpty() ? "没有适用的 Scriptlet 规则" : "已预注册 · 等待新文档执行";
             }
             if (onRefreshed != null && (!reused[0] || priorEngine != selected || priorConfig != settings)) {
@@ -267,13 +278,52 @@ final class AdBlockScriptlets {
         }, loop);
         return operation;
     }
-    private String wrap(String source, JSONObject settings) {
+    private String registeredHost = "";
+
+    CompletableFuture<Void> prepareFrame(String host) {
+        if (stopped || host.isEmpty()) return CompletableFuture.completedFuture(null);
+        if (busy) return operation.thenComposeAsync(v -> prepareFrame(host), loop);
+        if (matchesHost(host)) return CompletableFuture.completedFuture(null);
+        CompletableFuture<Void> existing = framePrograms.get(host);
+        if (existing != null) return existing;
+        AdBlockEngine selected = engine.get();
+        JSONObject settings = config.get();
+        String generation = key;
+        if (selected == null || generation == null || settings == null || !settings.optBoolean("enabled")
+                || framePrograms.size() >= 64) return CompletableFuture.completedFuture(null);
+        CompletableFuture<Void> added = selected.scriptletsForHost(host).thenComposeAsync(programs -> {
+            String program = programs.optString("MAIN");
+            if (program.isEmpty() || stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
+                return CompletableFuture.completedFuture(null);
+            String source = wrap(program, settings, host);
+            String name = "adblock:frame:" + host;
+            return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", json("source", source), 3000, false)
+                    .thenComposeAsync(reply -> {
+                        String id = reply.optString("identifier");
+                        if (id.isEmpty() || detached) return CompletableFuture.completedFuture(null);
+                        if (stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
+                            return cdp.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
+                                    json("identifier", id), 3000, false).thenApply(v -> (Void) null);
+                        registrations.add(id);
+                        activeSpecs.put(name, new NativeDevToolsBridge.ScriptSpec(name, source, ""));
+                        if (onRefreshed != null) onRefreshed.run();
+                        return CompletableFuture.completedFuture(null);
+                    }, loop);
+        }, loop);
+        framePrograms.put(host, added);
+        added.whenCompleteAsync((v, error) -> {
+            if (error != null || !activeSpecs.containsKey("adblock:frame:" + host)) framePrograms.remove(host, added);
+        }, loop);
+        return added;
+    }
+
+    private String wrap(String source, JSONObject settings, String host) {
         JSONArray sites = settings.optJSONArray("disabledSites");
-        JSONObject options = json("key", key, "enabled", settings.optBoolean("enabled"),
+        JSONObject options = json("key", key, "host", host, "enabled", settings.optBoolean("enabled"),
                 "root", testRoot == null ? "" : testRoot, "disabledSites", sites == null ? new JSONArray() : sites);
         // Insert the program last so placeholder-like subscription arguments remain literal data.
         return ScriptSource.requireAscii(bootstrap.replace("__CONFIG__", ScriptSource.asciiJson(options.toString()))
-                .replace("__PROGRAM__", source));
+                .replace("__PROGRAM__", ScriptSource.asciiJson(source)));
     }
     void event(String method, JSONObject params) {
         if (stopped) return;

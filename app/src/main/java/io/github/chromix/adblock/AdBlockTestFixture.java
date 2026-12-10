@@ -8,21 +8,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Read-only HTTP fixtures; only native test code can change phases or readiness. */
 public final class AdBlockTestFixture {
-    static final Map<String, String> REDIRECTS = Map.ofEntries(
-            Map.entry("sdk-gpt.js", "googletagservices-gpt"), Map.entry("sdk-ga.js", "google-analytics.com/analytics.js"),
-            Map.entry("sdk-ima.js", "google-ima3"), Map.entry("sdk-ads.js", "googlesyndication-adsbygoogle"),
-            Map.entry("empty-frame.html", "noopframe"), Map.entry("vast2.xml", "noopvast-2.0"),
-            Map.entry("vast3.xml", "noopvast-3.0"), Map.entry("vast4.xml", "noopvast-4.0"), Map.entry("vmap.xml", "noopvmap-1.0"),
-            Map.entry("silent.mp3", "noopmp3-0.1s"), Map.entry("silent-long.mp3", "noop-0.5s.mp3"), Map.entry("blank.mp4", "noopmp4-1s"));
-    static List<String> redirectPaths(String check) {
-        return switch (check) {
-            case "web_redirect_sdk" -> List.of("sdk-gpt.js", "sdk-ga.js", "sdk-ima.js", "sdk-ads.js");
-            case "web_redirect_documents" -> List.of("empty-frame.html", "vast2.xml", "vast3.xml", "vast4.xml", "vmap.xml");
-            case "web_redirect_media" -> List.of("silent.mp3", "silent-long.mp3", "blank.mp4");
-            case "web_redirect_range" -> List.of("blank.mp4");
-            default -> List.of();
-        };
-    }
     enum Mode { NORMAL, UPDATED, FAILURE, CYCLE, TRAVERSAL, REDIRECT, DEPTH, HTML }
     public record Reply(int status, String type, String body, String headers) {}
     public volatile String root;
@@ -54,7 +39,7 @@ public final class AdBlockTestFixture {
             };
             String body = "!#if env_firefox\n!#include inactive.txt\n!#else\n!#include " + include
                     + "\n!#endif\n!#if env_mobile\n" + "127.0.0.1##.ab-static\n"
-                    + "127.0.0.1##.ab-dynamic\n127.0.0.1##.ab-procedural:has-text(sponsor)\n"
+                    + "127.0.0.1##.ab-dynamic\n"
                     + "127.0.0.1##.ab-keep\n127.0.0.1#@#.ab-keep\n!#endif";
             return new Reply(200, "text/plain; charset=utf-8", body, "ETag: " + etag + "\r\n");
         }
@@ -62,29 +47,19 @@ public final class AdBlockTestFixture {
             if (selected == Mode.FAILURE) return plain(503, "Child unavailable");
             if (selected == Mode.HTML) return new Reply(200, "text/html", "<html>error</html>", "");
             int version = selected == Mode.NORMAL ? 1 : 2;
-            // uBO property patterns split on colons: url:http://... would match just "http".
-            // Use the unique test path so unrelated absolute fetch URLs remain untouched.
-            String fetchPath = java.net.URI.create(root).getRawPath() + "scriptlet-fetch";
             String body = "! Child rules\n|" + root + "blocked-v" + version + "$xmlhttprequest\n"
                     + "|" + root + "exception$xmlhttprequest\n@@|" + root + "exception$xmlhttprequest\n"
-                    + "|" + root + "redirect.js$script,redirect=noop.js\n"
                     + "|" + root + "rewrite?$removeparam=track\n"
+                    + "|" + root + "worker-query?$removeparam=track\n"
                     + "127.0.0.1,localhost##+js(set, __adblockEarly, true)\n"
-                    + "127.0.0.1,localhost##+js(set, __adblockExcepted, true)\n"
-                    + "127.0.0.1,localhost#@#+js(set-constant, __adblockExcepted, true)\n"
-                    + "127.0.0.1,localhost##+js(set-local-storage-item, ab-scriptlet-ready, true)\n"
-                    + "127.0.0.1##+js(json-prune, abAdField)\n"
-                    + "127.0.0.1##+js(no-fetch-if, url:" + fetchPath + ")\n";
+                    + "127.0.0.1,localhost##+js(set-constant, __adblockExcepted, true)\n"
+                    + "127.0.0.1,localhost#@#+js(set-constant, __adblockExcepted, true)\n";
             for (String base : List.of(root, root.replace("://127.0.0.1:", "://localhost:"))) {
                 body += "|" + base + "frame-blocked$xmlhttprequest\n"
                         + "|" + base + "frame-exception$xmlhttprequest\n@@|" + base + "frame-exception$xmlhttprequest\n"
-                        + "|" + base + "frame-rewrite?$removeparam=track\n"
-                        + "|" + base + "frame-redirect.js$script,redirect=noop.js\n";
+                        + "|" + base + "frame-rewrite?$removeparam=track\n";
             }
-            body += "127.0.0.1,localhost##.ab-frame-static\n127.0.0.1,localhost##.ab-frame-dynamic\n"
-                    + "127.0.0.1,localhost##.ab-frame-procedural:has-text(sponsor)\n";
-            for (Map.Entry<String, String> resource : REDIRECTS.entrySet())
-                body += "|" + root + resource.getKey() + "|$redirect=" + resource.getValue() + "\n";
+            body += "127.0.0.1,localhost##.ab-frame-static\n127.0.0.1,localhost##.ab-frame-dynamic\n";
             return new Reply(200, "text/plain; charset=utf-8", body, "ETag: \"child-v" + version + "\"\r\n");
         }
         if (route.equals("rules/redirect.txt"))
@@ -95,9 +70,6 @@ public final class AdBlockTestFixture {
                 return plain(200, "!#include depth" + (n + 1) + ".txt");
             } catch (NumberFormatException invalid) { return plain(404, "Not found"); }
         }
-        if (REDIRECTS.containsKey(route)) return route.endsWith(".js")
-                ? new Reply(200, "text/javascript", "window.__originalAdScript=true;", "")
-                : plain(200, "original-ad-content");
         if (route.equals("churn-frame")) {
             return new Reply(200, "text/html; charset=utf-8", "<!doctype html><html><head><meta charset=utf-8></head>"
                     + "<body><div class=ab-frame-static>churn</div><script>void 0;</script></body></html>", "");
@@ -129,6 +101,17 @@ public final class AdBlockTestFixture {
                     + "<div class=ab-static>静态测试元素</div><div class=ab-procedural>sponsor</div>"
                     + "<div class=ab-keep>正常内容</div><script src=test.js></script>", "");
             case "test.js" -> new Reply(200, "application/javascript", pageScript, "");
+            case "query-worker.js" -> new Reply(200, "application/javascript", """
+                    onmessage = async () => {
+                      try {
+                        const response = await fetch('worker-query?track=1&keep=worker');
+                        postMessage(await response.text());
+                      } catch (error) {
+                        postMessage(String(error));
+                      }
+                    };
+                    """, "");
+            case "worker-query" -> plain(200, target.substring(target.indexOf('?') + 1));
             case "state" -> new Reply(200, "application/json", "{\"ready\":" + ready + "}", "");
             case "frame-filter.js" -> new Reply(200, "application/javascript", FRAME_TEST, "");
             case "frame-allowed", "frame-blocked", "frame-exception" -> plain(200, "fixture-ok");
@@ -152,14 +135,11 @@ public final class AdBlockTestFixture {
                 let blocked=false;try{await text('frame-blocked?case='+kind)}catch(e){blocked=e instanceof TypeError}
                 check(blocked,'request not blocked');
                 check(await text('frame-rewrite?track=1&keep=2')==='keep=2','query rewrite');
-                await new Promise((resolve,reject)=>{const s=document.createElement('script');const t=setTimeout(()=>reject(Error('redirect timeout')),6000);
-                  s.onload=()=>{clearTimeout(t);resolve()};s.onerror=()=>{clearTimeout(t);reject(Error('redirect failed'))};s.src='frame-redirect.js';document.head.append(s)});
-                check(!window.__frameOriginal,'original redirect source executed');
               });
               await run('cosmetics',async()=>{
                 const d=document.createElement('div');d.className='ab-frame-dynamic';d.textContent='dynamic';document.body.append(d);
                 const hidden=s=>getComputedStyle(document.querySelector(s)).display==='none',until=Date.now()+12000;
-                while(!['.ab-frame-static','.ab-frame-dynamic','.ab-frame-procedural'].every(hidden)){
+                while(!['.ab-frame-static','.ab-frame-dynamic'].every(hidden)){
                   check(Date.now()<until,'frame cosmetics timeout');await new Promise(r=>setTimeout(r,100));}
                 check(!hidden('.ab-frame-keep'),'normal content hidden');
               });

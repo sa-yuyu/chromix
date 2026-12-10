@@ -1,11 +1,13 @@
 package io.github.chromix.adblock;
 
 
+import io.github.chromix.core.DownloadRequest;
 import io.github.chromix.script.UserScript;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
@@ -13,6 +15,7 @@ import java.util.Set;
 /** Persistent user configuration for the blocker; downloaded lists and logs are stored separately. */
 public final class AdBlockConfig {
     public static final int MAX_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_TITLE_LENGTH = 200;
     private final String json;
     public final int subscriptionCount;
     public final int customSubscriptionCount;
@@ -23,7 +26,7 @@ public final class AdBlockConfig {
         if (rawSizeCheck.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             throw new IllegalArgumentException("广告拦截配置超过 2 MiB");
         }
-        if (!Integer.valueOf(1).equals(object.get("version"))) {
+        if (!Integer.valueOf(2).equals(object.get("version"))) {
             throw new IllegalArgumentException("不支持的广告拦截配置版本");
         }
         boolean enabled = requireBoolean(object, "enabled");
@@ -40,32 +43,45 @@ public final class AdBlockConfig {
         int stripped = 0;
         for (int i = 0; i < rawSubscriptionCount; i++) {
             JSONObject subscription = subscriptions.getJSONObject(i);
+            boolean builtIn = AdBlockPresets.isBuiltIn(subscription);
+            if (fromBackup && builtIn) continue;
             String url = requireString(subscription, "url");
-            if (url.length() > 4096 || UserScript.webUri(url) == null || !urls.add(url)) {
+            URI uri = UserScript.webUri(url);
+            if (url.length() > 4096 || uri == null || !urls.add(url)) {
                 throw new IllegalArgumentException("广告订阅网址无效或重复");
             }
             String title = requireString(subscription, "title");
-            if (title.length() > 200) {
+            if (title.trim().isEmpty()) {
+                title = DownloadRequest.urlPathBasename(url).trim();
+                int extension = title.lastIndexOf('.');
+                if (extension > 0 && extension < title.length() - 1) {
+                    title = title.substring(0, extension).trim();
+                }
+                if (title.isEmpty()) title = uri.getHost();
+                if (title.length() > MAX_TITLE_LENGTH) {
+                    int end = Character.isHighSurrogate(title.charAt(MAX_TITLE_LENGTH - 1))
+                            ? MAX_TITLE_LENGTH - 1 : MAX_TITLE_LENGTH;
+                    title = title.substring(0, end);
+                }
+            } else if (title.length() > MAX_TITLE_LENGTH) {
                 throw new IllegalArgumentException("广告订阅名称过长");
             }
             boolean subEnabled = requireBoolean(subscription, "enabled");
-            boolean isPreset = AdBlockPresets.isPreset(url);
             boolean trusted = false;
             if (subscription.has("trusted")) {
                 trusted = requireBoolean(subscription, "trusted");
                 if (fromBackup) {
-                    if (trusted && !isPreset) stripped++;
+                    if (trusted) stripped++;
                     trusted = false;
                 } else if (trusted && !url.toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
                     throw new IllegalArgumentException("仅 HTTPS 订阅源可设为受信任");
                 }
             }
-            if (fromBackup && isPreset) continue;
-            if (!isPreset) customCount++;
+            if (!builtIn) customCount++;
             JSONObject entry = new JSONObject()
                     .put("url", url)
                     .put("title", title)
-                    .put("enabled", subEnabled);
+                    .put("enabled", subEnabled).put("builtIn", builtIn);
             if (trusted) entry.put("trusted", true);
             canonicalSubscriptions.put(entry);
         }
@@ -87,7 +103,7 @@ public final class AdBlockConfig {
             canonicalSites.put(host);
         }
         json = new JSONObject()
-                .put("version", 1)
+                .put("version", 2)
                 .put("enabled", enabled)
                 .put("subscriptions", canonicalSubscriptions)
                 .put("customRules", rules)
@@ -112,43 +128,28 @@ public final class AdBlockConfig {
     public static AdBlockConfig parseForBackup(JSONObject object) throws JSONException { return new AdBlockConfig(object, true); }
 
     public static AdBlockConfig defaults() throws JSONException {
-        return parse(new JSONObject().put("version", 1).put("enabled", false)
-                .put("subscriptions", AdBlockPresets.defaultSubscriptions())
+        return parse(new JSONObject().put("version", 2).put("enabled", false)
+                .put("subscriptions", new JSONArray())
                 .put("customRules", "").put("disabledSites", new JSONArray()));
     }
 
     // Return a copy so neither the caller nor a backup preview can mutate validated configuration.
     public JSONObject toJson() throws JSONException { return new JSONObject(json); }
 
-    /** Export only user-controlled settings and custom subscriptions, excluding built-in presets. */
     public JSONObject toBackupJson() throws JSONException {
-        JSONObject copy = new JSONObject(json);
-        JSONArray subscriptions = copy.getJSONArray("subscriptions");
-        JSONArray customSubscriptions = new JSONArray();
-        for (int i = 0; i < subscriptions.length(); i++) {
-            JSONObject subscription = subscriptions.getJSONObject(i);
-            if (!AdBlockPresets.isPreset(subscription.getString("url"))) {
-                customSubscriptions.put(subscription);
-            }
-        }
-        return copy.put("subscriptions", customSubscriptions);
+        JSONObject backup = toJson();
+        return backup.put("subscriptions", AdBlockPresets.select(backup.getJSONArray("subscriptions"), false));
     }
 
-    /** Replace user-owned settings and custom subscriptions while preserving local built-in presets. */
     public static AdBlockConfig replaceUserData(AdBlockConfig base, AdBlockConfig incoming) throws JSONException {
-        JSONObject cur = base.toJson(), next = incoming.toJson();
-        JSONArray mergedSubs = new JSONArray();
-        Set<String> seenUrls = new HashSet<>();
-        JSONArray baseSubs = cur.getJSONArray("subscriptions");
-        for (int i = 0; i < baseSubs.length(); i++) {
-            JSONObject sub = baseSubs.getJSONObject(i);
-            String url = sub.getString("url");
-            if (AdBlockPresets.isPreset(url) && seenUrls.add(url)) {
-                mergedSubs.put(sub);
-            }
+        JSONObject restored = incoming.toJson();
+        JSONArray subscriptions = AdBlockPresets.select(base.toJson().getJSONArray("subscriptions"), true);
+        Set<String> urls = new HashSet<>();
+        for (int i = 0; i < subscriptions.length(); i++) {
+            urls.add(subscriptions.getJSONObject(i).getString("url"));
         }
-        appendCustomSubscriptions(mergedSubs, seenUrls, next.getJSONArray("subscriptions"));
-        return parse(next.put("subscriptions", mergedSubs));
+        appendCustomSubscriptions(subscriptions, urls, restored.getJSONArray("subscriptions"));
+        return parse(restored.put("subscriptions", subscriptions));
     }
 
     /** Merge incoming backup config into existing config without elevating trust or dropping existing items. */
@@ -173,7 +174,7 @@ public final class AdBlockConfig {
         }
         String mergedRules = mergeRuleLines(cur.getString("customRules"), add.getString("customRules"));
         return parse(new JSONObject()
-                .put("version", 1)
+                .put("version", 2)
                 .put("enabled", cur.getBoolean("enabled") || add.getBoolean("enabled"))
                 .put("subscriptions", mergedSubs)
                 .put("customRules", mergedRules)
@@ -184,12 +185,13 @@ public final class AdBlockConfig {
             throws JSONException {
         for (int i = 0; i < source.length(); i++) {
             JSONObject sub = source.getJSONObject(i);
+            if (AdBlockPresets.isBuiltIn(sub)) continue;
             String url = sub.getString("url");
-            if (!AdBlockPresets.isPreset(url) && seenUrls.add(url)) {
+            if (seenUrls.add(url)) {
                 target.put(new JSONObject()
                         .put("url", url)
                         .put("title", sub.getString("title"))
-                        .put("enabled", sub.getBoolean("enabled")));
+                        .put("enabled", sub.getBoolean("enabled")).put("builtIn", false));
             }
         }
     }

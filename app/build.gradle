@@ -64,7 +64,8 @@ android {
     }
     sourceSets {
         main {
-            jniLibs.srcDirs += layout.buildDirectory.dir('generated/jniLibs')
+            jniLibs.srcDirs += layout.buildDirectory.dir('generated/devToolsJniLibs')
+            jniLibs.srcDirs += layout.buildDirectory.dir('generated/rustJniLibs')
         }
     }
     compileOptions {
@@ -75,7 +76,7 @@ android {
 
 tasks.register('buildNativeDevToolsLib', Exec) {
     def cppDir = file('src/main/cpp')
-    def outDir = layout.buildDirectory.dir('generated/jniLibs/arm64-v8a').get().asFile
+    def outDir = layout.buildDirectory.dir('generated/devToolsJniLibs/arm64-v8a').get().asFile
     def outSo = new File(outDir, 'libchromix_devtools.so')
     inputs.files(fileTree(cppDir) { include '*.cpp', '*.h' })
     outputs.file(outSo)
@@ -105,7 +106,26 @@ tasks.register('buildNativeDevToolsLib', Exec) {
     }
 }
 
+tasks.register('buildRustFilter', Exec) {
+    def crate = rootProject.file('adblock-rust')
+    def targetDir = layout.buildDirectory.dir('cargo').get().asFile
+    def abiDir = layout.buildDirectory.dir('generated/rustJniLibs/arm64-v8a').get().asFile
+    def triple = 'aarch64-linux-android'
+    def linker = new File(androidComponents.sdkComponents.sdkDirectory.get().asFile,
+            'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang')
+    inputs.files(fileTree(crate) { include 'Cargo.*', 'src/**', 'resources/**' })
+    outputs.file(new File(abiDir, 'libchromix_filter.so'))
+    workingDir crate
+    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', linker.absolutePath
+    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384'
+    commandLine 'cargo', 'build', '--locked', '--lib', '--release', '--target', triple, '--target-dir', targetDir
+    doLast {
+        project.copy { from new File(targetDir, "${triple}/release/libchromix_filter.so"); into abiDir }
+    }
+}
+
 tasks.matching { it.name == 'preBuild' }.configureEach {
+    dependsOn(tasks.named('buildRustFilter'))
     dependsOn(tasks.named('buildNativeDevToolsLib'))
 }
 
@@ -113,12 +133,12 @@ dependencies {
     implementation 'io.github.libxposed:service:102.0.0'
     compileOnly 'io.github.libxposed:api:102.0.0'
     testImplementation 'io.github.libxposed:api:102.0.0'
-    implementation 'androidx.javascriptengine:javascriptengine:1.0.0'
     implementation platform('io.github.rosemoe:editor-bom:0.24.7')
     implementation 'io.github.rosemoe:editor'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.google.re2j:re2j:1.8'
     implementation 'org.smali:dexlib2:2.5.2'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.google.guava:guava:27.1-android'
     testImplementation 'org.json:json:20250517'
 }

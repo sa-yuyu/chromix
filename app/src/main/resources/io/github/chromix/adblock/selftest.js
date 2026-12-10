@@ -49,15 +49,7 @@
     if (wantScriptlet) {
     await run('web_scriptlet_early', () => {
       check(window.__adblockFirst?.early === true, '常量脚本未在站点首个脚本前执行');
-      check(window.__adblockFirst?.storage === true, '隔离环境存储脚本未早期执行');
       check(window.__adblockFirst?.excepted === true, '别名对应的例外规则未生效');
-      localStorage.removeItem('ab-scriptlet-ready');
-    });
-    await run('web_scriptlet_rules', async () => {
-      const object = JSON.parse('{"abAdField":1,"content":2}');
-      check(!('abAdField' in object) && object.content === 2, 'JSON 清理结果不符');
-      const response = await fetch(root + 'scriptlet-fetch');
-      check(await response.text() === '', 'Fetch 脚本未返回替代响应');
     });
     await run('web_scriptlet_frames', async () => {
       const paths = {
@@ -83,7 +75,7 @@
         }
         const deadline = Date.now() + 12000;
         while (reports.size < 3) { check(Date.now() < deadline, '未收到框架结果：' + Object.keys(paths).filter(k => !reports.has(k)).join(', ')); await delay(100); }
-        for (const [kind, report] of reports) check(report.early && report.excepted && report.storage, kind + ' 的早期执行、隔离存储或例外不符');
+        for (const [kind, report] of reports) check(report.early && report.excepted, kind + ' 的早期执行或例外不符');
       } finally { removeEventListener('message', listener); frames.forEach(frame => frame.remove()); }
     });
     }
@@ -127,19 +119,24 @@
     await run('web_rewrite', async () => {
       check(await fetchText('rewrite?track=1&keep=2') === 'keep=2', '跟踪参数未正确移除');
     });
-    await run('web_redirect', () => new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      const timer = setTimeout(() => { script.remove(); reject(new Error('替代脚本加载超时')); }, 6000);
-      script.onload = () => {
-        clearTimeout(timer); script.remove();
-        window.__originalAdScript ? reject(new Error('原始脚本仍执行')) : resolve();
-      };
-      script.onerror = () => { clearTimeout(timer); script.remove(); reject(new Error('替代脚本未成功加载')); };
-      script.src = 'redirect.js'; document.head.append(script);
-    }));
-    await chromeAdblockRedirectTests(root, run);
+    await run('web_worker_query', async () => {
+      const worker = new Worker('query-worker.js');
+      let timeout;
+      try {
+        const query = await new Promise((resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('Worker 请求超时')), 6000);
+          worker.onmessage = event => resolve(event.data);
+          worker.onerror = () => reject(new Error('Worker 脚本加载失败'));
+          worker.postMessage('start');
+        });
+        check(query === 'keep=worker', '服务器收到的 Worker 查询参数为 ' + query);
+      } finally {
+        clearTimeout(timeout);
+        worker.terminate();
+      }
+    });
     await run('web_cosmetic', async () => {
-      await wait(() => hidden('.ab-static') && hidden('.ab-procedural'));
+      await wait(() => hidden('.ab-static'));
       check(!hidden('.ab-keep'), '正常内容被错误隐藏');
       const dynamic = document.createElement('div');
       dynamic.className = 'ab-dynamic'; dynamic.textContent = '动态测试元素';

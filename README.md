@@ -2,7 +2,7 @@
 
 **让官方 Android Chrome 用上桌面级扩展体验的 LSPosed 模块。**
 
-无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、uBlock Origin 广告拦截、外部下载器接管、原生网络隐私增强** 以及 **可选的本地 AI（MCP）控制**。
+无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、Rust 广告拦截、外部下载器接管、原生网络隐私增强** 以及 **可选的本地 AI（MCP）控制**。
 
 ---
 
@@ -12,9 +12,13 @@
 - **一键安装与管理**：浏览 Greasy Fork 等脚本站时直接拦截 `.user.js` 链接预览安装；支持本地导入、内置语法高亮编辑器、按站点开关与自定义排除规则。
 - **高兼容性运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end`、页面/隔离环境以及同源/跨源 iframe。
 
-### 2. 广告拦截（基于 uBlock Origin 核心）
-- **开箱即用**：内置常用移动端广告拦截订阅源，支持自定义订阅、自定义规则与站点白名单一键放行。
-- **完整过滤能力**：支持网络请求拦截、URL 追踪参数清理（`removeparam`）、广告元素隐藏、内置重定向资源、Scriptlet 注入，以及**在网页中直接点选屏蔽元素**。
+### 2. 广告拦截
+
+使用 adblock-rust 0.13.6 进行网络匹配、参数清理、文档 CSP 和静态元素隐藏。支持元素选择器和 Brave 主世界脚本资源，包括 `set-constant`、`json-prune` 和 `abort-on-property-read`。[资源范围与版本](adblock-rust/resources/brave/README.md)。升级到 Rust 版会清空旧引擎的订阅和下载缓存。
+
+首次创建广告配置时按 Android 系统首选语言环境的地区选择内置订阅。所有地区默认选中 EasyList、AdGuard Mobile Ads 和 uBlock filters，中国大陆（CN）额外选中 AdGuard Chinese。EasyPrivacy 和 AdGuard Cookie Notices 可手动启用。广告拦截总开关默认关闭，内置订阅中仅 uBlock filters 受信任。「重置内置订阅」恢复本地区的默认列表和设置，并保留自定义订阅。备份只导出自定义订阅，合并和覆盖恢复都保留本机的内置订阅设置。
+
+Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP 请求可清理查询参数。该版本的 WebSocket 握手不会触发 CDP Fetch 暂停事件，模块无法在握手阶段执行 `$websocket` 规则。
 
 ### 3. Chrome 原生增强
 - **外部下载器接管**：拦截网页下载并转发给 ADM、1DM、Aria2 等第三方下载器，也可随时切回系统下载。
@@ -65,15 +69,15 @@
 ## 从源码构建
 
 ```bash
-# 1. 构建并验证 Android 模块（含 arm64 原生桥接、JVM 单元测试与 Lint）
+# Android 构建需要 JDK 21、Android SDK、NDK 27.2.12479018 和 Rust arm64 目标
+rustup target add aarch64-linux-android
+cargo test --locked --manifest-path adblock-rust/Cargo.toml
 ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
-
-# 2. 重新打包并测试 uBlock Origin 广告拦截引擎
-cd adblock && node tools/bundle_android.mjs && npm run verify-vendor && npm test
+python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
 ## 开源许可
 
-本项目基于 [GNU General Public License v3.0 or later](LICENSE.txt) 开源。第三方组件及许可声明详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [adblock/THIRD_PARTY_NOTICES.md](adblock/THIRD_PARTY_NOTICES.md)。
+本项目基于 [GNU General Public License v3.0 or later](LICENSE.txt) 开源。第三方组件及许可声明详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

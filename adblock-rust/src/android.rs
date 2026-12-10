@@ -1,0 +1,220 @@
+use adblock::{lists::FilterSet, Engine};
+use adblock::{lists::ParseOptions, resources::PermissionMask};
+use jni::{
+    objects::{JByteArray, JClass, JString},
+    sys::{jboolean, jint, jintArray, JNI_TRUE},
+    JNIEnv,
+};
+use std::cell::RefCell;
+
+// Each Java AdBlockNative owns one dedicated thread for its entire lifetime.
+enum State {
+    Empty,
+    Building(FilterSet),
+    Ready(Engine),
+}
+
+thread_local! {
+    static ENGINE: RefCell<State> = const { RefCell::new(State::Empty) };
+}
+
+fn run<T: Default>(mut env: JNIEnv, op: impl FnOnce(&mut JNIEnv) -> Result<T, String>) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&mut env))) {
+        Ok(Ok(value)) => value,
+        result => {
+            let message = match result {
+                Ok(Err(message)) => message,
+                _ => "Rust engine panicked".to_owned(),
+            };
+            if !env.exception_check().unwrap_or(true) {
+                let _ = env.throw_new("java/lang/IllegalStateException", message);
+            }
+            T::default()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_begin(
+    env: JNIEnv,
+    _: JClass,
+    diagnostic: jboolean,
+) {
+    run(env, |_| {
+        ENGINE.with_borrow_mut(|state| {
+            if !matches!(state, State::Empty) {
+                return Err("engine already initialized".into());
+            }
+            *state = State::Building(FilterSet::new(diagnostic == JNI_TRUE));
+            Ok(())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_add(
+    env: JNIEnv,
+    _: JClass,
+    bytes: JByteArray,
+    trusted: jboolean,
+) {
+    run(env, |env| {
+        let text = String::from_utf8(env.convert_byte_array(bytes).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        ENGINE.with_borrow_mut(|state| {
+            let State::Building(lists) = state else {
+                return Err("engine is not building".into());
+            };
+            let mut options = ParseOptions::default();
+            options.permissions = PermissionMask::from_bits(u8::from(trusted == JNI_TRUE));
+            lists.add_filter_list(text, options);
+            Ok(())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_compile(
+    env: JNIEnv,
+    _: JClass,
+) -> jintArray {
+    run(env, |env| {
+        ENGINE.with_borrow_mut(|state| {
+            if !matches!(state, State::Building(_)) {
+                return Err("engine is not building".into());
+            }
+            if let State::Building(lists) = std::mem::replace(state, State::Empty) {
+                let engine = crate::from_filters(lists);
+                let counts = engine
+                    .get_debug_info()
+                    .source_info
+                    .iter()
+                    .flat_map(|s| {
+                        [
+                            s.network_filter_count as i32,
+                            s.cosmetic_filter_count as i32,
+                        ]
+                    })
+                    .collect::<Vec<_>>();
+                let array = env
+                    .new_int_array(counts.len() as jint)
+                    .map_err(|e| e.to_string())?;
+                env.set_int_array_region(&array, 0, &counts)
+                    .map_err(|e| e.to_string())?;
+                *state = State::Ready(engine);
+                return Ok(array.into_raw());
+            }
+            Err("engine is not building".into())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_check(
+    env: JNIEnv,
+    _: JClass,
+    url: JString,
+    source: JString,
+    kind: JString,
+    method: JString,
+) -> jni::sys::jstring {
+    run(env, |env| {
+        let mut string = |s: &JString| {
+            env.get_string(s)
+                .map(String::from)
+                .map_err(|e| e.to_string())
+        };
+        let (url, source, kind, method) = (
+            string(&url)?,
+            string(&source)?,
+            string(&kind)?,
+            string(&method)?,
+        );
+        ENGINE.with_borrow(|state| {
+            let State::Ready(engine) = state else {
+                return Err("engine is not ready".into());
+            };
+            let result = crate::decision(engine, &url, &source, &kind, &method)
+                .map_err(|e| format!("invalid request: {e:?}"))?;
+            env.new_string(result.to_string())
+                .map(|s| s.into_raw())
+                .map_err(|e| e.to_string())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_programs(
+    env: JNIEnv,
+    _: JClass,
+    url: JString,
+) -> jni::sys::jstring {
+    run(env, |env| {
+        let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
+        ENGINE.with_borrow(|state| {
+            let State::Ready(engine) = state else {
+                return Err("engine is not ready".into());
+            };
+            env.new_string(
+                serde_json::json!({"MAIN": engine.url_cosmetic_resources(&url).injected_script})
+                    .to_string(),
+            )
+            .map(|s| s.into_raw())
+            .map_err(|e| e.to_string())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_validateRule(
+    env: JNIEnv,
+    _: JClass,
+    rule: JString,
+) {
+    use adblock::{
+        filters::cosmetic::CosmeticFilterMask,
+        lists::{parse_filter, ParsedLine},
+    };
+    run(env, |env| {
+        let rule: String = env.get_string(&rule).map_err(|e| e.to_string())?.into();
+        match parse_filter(&rule, false, Default::default()) {
+            Ok(ParsedLine::Cosmetic(filter))
+                if filter.action.is_none()
+                    && !filter.mask.contains(CosmeticFilterMask::SCRIPT_INJECT)
+                    && filter.plain_css_selector().is_some() =>
+            {
+                Ok(())
+            }
+            _ => Err("Expected a declarative hiding selector".into()),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_pagePlan(
+    env: JNIEnv,
+    _: JClass,
+    url: JString,
+    survey: JString,
+) -> jni::sys::jstring {
+    run(env, |env| {
+        let url: String = env.get_string(&url).map_err(|e| e.to_string())?.into();
+        let survey: String = env.get_string(&survey).map_err(|e| e.to_string())?.into();
+        let (classes, ids): (Vec<String>, Vec<String>) =
+            serde_json::from_str(&survey).map_err(|e| e.to_string())?;
+        ENGINE.with_borrow(|state| {
+            let State::Ready(engine) = state else {
+                return Err("engine is not ready".into());
+            };
+            let plan = crate::cosmetic_plan(engine, &url, &classes, &ids);
+            env.new_string(plan.to_string())
+                .map(|s| s.into_raw())
+                .map_err(|e| e.to_string())
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_destroy(_: JNIEnv, _: JClass) {
+    ENGINE.set(State::Empty);
+}

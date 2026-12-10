@@ -112,7 +112,7 @@ final class BackupPage {
             BackupArchive.Part part = parts[i];
             String desc = switch (part) {
                 case USERSCRIPTS -> "源码、脚本数据、启用状态、站点开关与自定义排除规则；不备份浏览器 Cookie";
-                case ADBLOCK -> "总开关、自定义订阅、自定义规则与站点例外（不含内置订阅）";
+                case ADBLOCK -> "总开关、自定义订阅、自定义规则与站点例外";
                 case CHROME -> "网站控件与菜单快捷入口、外部下载器、WebRTC 与 QUIC";
             };
             View row = buildCheckRow(context, part.title, desc,

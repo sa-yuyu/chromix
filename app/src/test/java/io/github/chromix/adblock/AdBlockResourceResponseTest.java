@@ -66,8 +66,7 @@ public final class AdBlockResourceResponseTest {
     }
     @Test public void coreAdBlockResourcesPreloadAndReturnCachedInstances() throws Exception {
         AdBlockEngine.preloadCoreResources();
-        for (String name : new String[]{"engine.js", "public_suffix_list.dat", "page.js",
-                "scriptlet-bootstrap.js", "redirect-resources.json"}) {
+        for (String name : new String[]{"page.js", "cosmetic-runtime.js", "element-picker.js", "scriptlet-bootstrap.js"}) {
             String first = AdBlockEngine.resource(name);
             assertNotNull(first);
             assertFalse(first.isEmpty());

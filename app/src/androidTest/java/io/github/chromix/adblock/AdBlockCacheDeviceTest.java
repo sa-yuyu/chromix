@@ -3,7 +3,7 @@ package io.github.chromix.adblock;
 
 import android.content.ContentValues;
 import android.test.AndroidTestCase;
-import android.test.RenamingDelegatingContext;
+import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -22,9 +22,10 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
         public void redirect(String url, String next) { }
     };
     public void testLargeUtf8ListAvoidsCursorWindowAndFailedCommitRollsBack() throws Exception {
-        RenamingDelegatingContext context = new RenamingDelegatingContext(getContext(), "adblock-case-");
-        context.deleteDatabase("chrome-adblock-cache.db");
-        try (AdBlockLists lists = new AdBlockLists(context)) {
+        Context context = getContext();
+        String database = "chromix-test-case.db";
+        context.deleteDatabase(database);
+        try (AdBlockLists lists = new AdBlockLists(context, new OkHttpClient(), database)) {
             StringBuilder body = new StringBuilder();
             for (int i = 0; i < 200000; i++) body.append("! 中文广告规则缓存\n");
             String url = "https://example.com/list.txt";
@@ -39,11 +40,13 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             try { lists.commit(invalid); fail("duplicate rows must fail"); }
             catch (android.database.sqlite.SQLiteConstraintException expected) { }
             assertEquals(body.toString(), lists.prepare(config, Collections.emptySet(), () -> true, NO_INCLUDES).lists.getJSONObject(0).getString("text"));
-        } finally { context.deleteDatabase("chrome-adblock-cache.db"); }
+        } finally { context.deleteDatabase(database); }
     }
 
     public void testManualRefreshReusesCacheAndCommitsDates() throws Exception {
-        RenamingDelegatingContext context = new RenamingDelegatingContext(getContext(), "adblock-check-");
+        Context context = getContext();
+        String database = "chromix-test-check.db";
+        context.deleteDatabase(database);
         String a = "https://example.com/a", b = "https://example.com/b";
         List<String> requests = new ArrayList<>();
         OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
@@ -55,7 +58,7 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
                     .code(unchanged ? 304 : 200).message("test")
                     .body(ResponseBody.create(null, unchanged ? "" : "||new.test^")).build();
         }).build();
-        try (AdBlockLists lists = new AdBlockLists(context, client)) {
+        try (AdBlockLists lists = new AdBlockLists(context, client, database)) {
             JSONArray subscriptions = new JSONArray();
             for (String url : new String[]{a, b}) {
                 ContentValues row = new ContentValues();
@@ -80,11 +83,12 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             assertEquals(java.util.Arrays.asList(a, b), requests);
             assertTrue(lists.updateDates().get(b) > 1);
             assertEquals(updatedA, lists.updateDates().get(a).longValue());
-        } finally { context.deleteDatabase("chrome-adblock-cache.db"); }
+        } finally { context.deleteDatabase(database); }
     }
     public void testIncludedGraphRefreshRollbackAndOfflineRestoreWithRealPlanner() throws Exception {
-        RenamingDelegatingContext context = new RenamingDelegatingContext(getContext(), "adblock-includes-");
-        context.deleteDatabase("chrome-adblock-cache.db");
+        Context context = getContext();
+        String database = "chromix-test-includes.db";
+        context.deleteDatabase(database);
         String root = "https://example.com/lists/root", child = "https://example.com/lists/child";
         int[] round = {0};
         List<String> requests = new ArrayList<>();
@@ -94,7 +98,7 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             boolean parent = url.equals(root);
             int code = round[0] == 0 ? 200 : parent ? 304 : round[0] == 2 ? 503 : 200;
             String body = parent ? "!#if env_firefox\n!#include absent\n!#else\n!#include child\n!#endif"
-                    : round[0] == 0 ? "||old.test^" : "||new.test^";
+                    : round[0] == 0 ? "! Comment\n\n||old.test^" : "||new.test^";
             if (round[0] > 0) assertNotNull(chain.request().header("If-None-Match"));
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(code).message("test").header("ETag", "v" + round[0])
@@ -102,36 +106,42 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
         }).build();
         JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true).put("subscriptions",
                 new JSONArray().put(new JSONObject().put("url", root).put("title", "Test").put("enabled", true)));
-        try (AdBlockLists lists = new AdBlockLists(context, client);
-             AdBlockEngine.Factory factory = new AdBlockEngine.Factory(getContext());
-             AdBlockEngine candidate = factory.create()) {
-            AdBlockLists.Batch initial = lists.prepare(config, Collections.singleton(root), () -> true, candidate);
-            candidate.prepare(config, initial.lists);
+        try (AdBlockLists lists = new AdBlockLists(context, client, database);
+             AdBlockEngine candidate = new AdBlockEngine(getContext().getApplicationInfo(), new AdBlockListDirectives())) {
+            AdBlockLists.Batch initial = lists.prepare(config, Collections.singleton(root), () -> true, new AdBlockListDirectives());
+            candidate.prepareDiagnostic(config, initial.lists);
             lists.commit(initial);
             assertEquals(java.util.Arrays.asList(root, child), requests);
             assertEquals(child, initial.lists.getJSONObject(0).getJSONArray("documents").getJSONObject(0).getString("url"));
             round[0] = 1;
-            AdBlockLists.Batch changed = lists.prepare(config, Collections.singleton(root), () -> true, candidate);
+            AdBlockLists.Batch changed = lists.prepare(config, Collections.singleton(root), () -> true, new AdBlockListDirectives());
             assertEquals("||new.test^", changed.lists.getJSONObject(0).getJSONArray("documents").getJSONObject(0).getString("text"));
             lists.commit(changed);
             java.util.Map<String, Long> dates = lists.updateDates();
             round[0] = 2;
             try {
-                lists.prepare(config, Collections.singleton(root), () -> true, candidate);
+                lists.prepare(config, Collections.singleton(root), () -> true, new AdBlockListDirectives());
                 fail("failed child must reject the entire update");
             } catch (AdBlockLists.UpdateFailure expected) { assertEquals(root, expected.url); }
             assertEquals(dates, lists.updateDates());
             int count = requests.size();
-            AdBlockLists.Batch restored = lists.prepare(config, Collections.emptySet(), () -> true, candidate);
+            AdBlockLists.Batch restored = lists.prepare(config, Collections.emptySet(), () -> true, new AdBlockListDirectives());
             assertEquals(count, requests.size());
             assertEquals("||new.test^", restored.lists.getJSONObject(0).getJSONArray("documents").getJSONObject(0).getString("text"));
-            JSONObject decision = new JSONObject().put("origins", new JSONArray().put(new JSONObject()
-                    .put("source", root).put("title", "Test").put("resource", child).put("line", 3).put("raw", "||new.test^")));
+            JSONObject request = new JSONObject().put("url", "https://old.test/image.png")
+                    .put("originURL", "https://example.org/").put("topURL", "https://example.org/")
+                    .put("type", "image");
+            JSONObject decision = candidate.match(request, false).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("block", decision.getString("action"));
+            JSONObject origin = decision.getJSONArray("origins").getJSONObject(0);
+            assertEquals(root, origin.getString("source"));
+            assertEquals(child, origin.getString("resource"));
+            assertEquals(3, origin.getInt("line"));
             String details = AdBlockLogDetails.blockedDetails(decision);
             assertTrue(details.contains("Test"));
             assertTrue(details.contains("子列表　" + child));
             assertTrue(details.contains("第 3 行"));
-        } finally { context.deleteDatabase("chrome-adblock-cache.db"); }
+        } finally { context.deleteDatabase(database); }
     }
 
 }

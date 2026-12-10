@@ -28,3 +28,5 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn org.jspecify.annotations.**
 -dontwarn java.lang.invoke.StringConcatFactory
+
+-keep class io.github.chromix.adblock.AdBlockNative { native <methods>; }

@@ -183,7 +183,7 @@ public final class DownloadRequest {
         return shortName + safeExt;
     }
 
-    private static String urlPathBasename(String address) {
+    public static String urlPathBasename(String address) {
         if (address == null || address.isEmpty()) return "";
         try {
             String path = new URI(address).getRawPath();

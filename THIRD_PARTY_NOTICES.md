@@ -114,29 +114,6 @@ OkHttp supplies HTTP methods including PATCH, cancellation, TLS, and streamed bo
 The module implements its own bounded redirects, authorization checks, and per-request
 Basic challenge handling. It does not use a browser Cookie jar or a global Authenticator.
 
-## uBlock Origin and Android advertising adapter
+## Android content filtering
 
-0.4.0 includes selected uBlock Origin sources at revision
-`5934db2a0437a50182c4a8f3da2e0941cf806253` and the GPL-3.0-or-later
-adapter in `adblock/` and the Java `AdBlock*` integration. The combined module
-is distributed under GPL-3.0-or-later; see `LICENSE.txt`. Original third-party
-licenses remain applicable to their respective components. Full source mappings,
-local adaptations and dependency notices are in [adblock/THIRD_PARTY_NOTICES.md](adblock/THIRD_PARTY_NOTICES.md).
-
-0.4.2 also includes a generated adapter for uBO PSelector algorithms from the
-same pinned revision, with per-document lifecycle and cooperative execution budgets.
-
-0.4.3 includes the same revision's redirect resource catalogue and eight unmodified
-noop/transparent-image resources. The build encodes selected bodies and aliases
-for both the JS core and native CDP executor; resource selection, type restrictions
-and response headers are host-specific adaptations.
-
-The generated APK resource includes core-js 3.47.0 (MIT), fast-text-encoding
-1.0.6 (Apache-2.0), uBO's Punycode.js and css-tree (MIT), RegexAnalyzer
-(author attribution and upstream permission statement retained), and the Mozilla Public Suffix List (MPL-2.0).
-AndroidX JavaScriptEngine 1.0.0 and its AndroidX/Guava dependencies are
-Apache-2.0. Their upstream notices are retained in dependencies; the JavaScriptEngine
-license and JavaScript dependency licenses are included in `assets/licenses/`.
-esbuild 0.27.0 is a build-only dependency and is not bundled into the APK.
-
-0.4.65 packages 46 fixed uBO replacement resources with their original bytes and copyright headers. The Mozilla-derived google-ima.js shim is MPL-2.0; its full license is included in assets/licenses/adblock-mpl.txt and [adblock/vendor/MPL-2.0.txt](adblock/vendor/MPL-2.0.txt). The Optimizely shim is copyright Fanboynz, GPL-3.0-or-later. See the [resource notices](adblock/THIRD_PARTY_NOTICES.md).
+The module uses Brave Software's adblock-rust 0.13.6 (MPL-2.0), JavaScript resources from brave/adblock-resources (MPL-2.0 with individual source notices), and scriptlet functions from Brave's fork of uBlock Origin (Copyright Raymond Hill and contributors, GPL-3.0-or-later). See the [pinned resource sources](adblock-rust/resources/brave/README.md) and the [Cargo lockfile](adblock-rust/Cargo.lock).

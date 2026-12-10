@@ -33,20 +33,6 @@ public final class AdBlockRequestAction {
             }
             decision = AdBlockSession.allow("invalid-query-rewrite"); action = "allow";
         }
-        if ("redirect".equals(action)) {
-            AdBlockResources.Resource resource = AdBlockResources.get(decision.optString("redirectResource"));
-            if (supportsModifiers(request) && resource != null && resource.types.contains(request.optString("type"))) {
-                AdBlockResourceResponse.Response response = AdBlockResourceResponse.create(resource.mime, resource.content,
-                        request.optString("method", "GET"), origin, request.optString("range"), request.optString("ifRange"));
-                JSONArray headers = new JSONArray();
-                for (Map.Entry<String, String> entry : response.headers().entrySet()) header(headers, entry.getKey(), entry.getValue());
-                params.put("responseCode", response.status()).put("responseHeaders", headers).put("body", response.body());
-                return new AdBlockRequestAction("Fetch.fulfillRequest", "substituted", params, decision);
-            }
-            // A redirect decision already includes a network block. Do not send the
-            // originally blocked request when a local resource cannot be served.
-            decision.put("action", "block").put("modifierStatus", "redirect-resource-not-applicable"); action = "block";
-        }
         if ("block".equals(action)) {
             return new AdBlockRequestAction("Fetch.failRequest", "blocked", params.put("errorReason", "BlockedByClient"), decision);
         }

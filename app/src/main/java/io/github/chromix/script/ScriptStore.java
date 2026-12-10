@@ -8,6 +8,7 @@ package io.github.chromix.script;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.mcp.McpSettings;
 import io.github.chromix.adblock.AdBlockConfig;
+import io.github.chromix.adblock.AdBlockPresets;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.core.BackupArchive;
 import io.github.chromix.core.DownloadRequest;
@@ -117,7 +118,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     /** A null name creates a private in-memory database for the built-in diagnostic run. */
     public ScriptStore(Context context, String name) {
         super(context.getApplicationContext() == null ? context : context.getApplicationContext(),
-                name, null, 6);
+                name, null, 7);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -140,6 +141,13 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         if (before < 4) db.execSQL("ALTER TABLE scripts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
         if (before < 5) createValues(db);
         if (before < 6) createRules(db);
+        if (before < 7) {
+            String payload = readLargeText(db, "module_settings", "payload", "section", "adblock", AdBlockConfig.MAX_BYTES);
+            if (payload != null) try {
+                JSONObject config = new JSONObject(payload).put("subscriptions", new JSONArray()).put("version", 2);
+                writeAdBlockInTx(db, AdBlockConfig.parse(config));
+            } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
+        }
     }
 
     private static void createRules(SQLiteDatabase db) {
@@ -473,11 +481,18 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public synchronized AdBlockConfig adBlockConfig() throws JSONException {
         AdBlockConfig cached = cachedAdBlockConfig;
         if (cached != null) return cached;
-        String payload = readLargeText(getReadableDatabase(), "module_settings", "payload",
+        SQLiteDatabase db = getReadableDatabase();
+        String payload = readLargeText(db, "module_settings", "payload",
                 "section", "adblock", AdBlockConfig.MAX_BYTES);
-        AdBlockConfig loaded = payload != null
-                ? AdBlockConfig.parse(new JSONObject(payload))
-                : AdBlockConfig.defaults();
+        if (payload == null) {
+            JSONObject initial = AdBlockConfig.defaults().toJson();
+            AdBlockPresets.addMissing(initial.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
+            db = getWritableDatabase();
+            db.execSQL("INSERT OR IGNORE INTO module_settings(section, payload) VALUES('adblock', ?)",
+                    new Object[]{initial.toString()});
+            payload = readLargeText(db, "module_settings", "payload", "section", "adblock", AdBlockConfig.MAX_BYTES);
+        }
+        AdBlockConfig loaded = AdBlockConfig.parse(new JSONObject(payload));
         cachedAdBlockConfig = loaded;
         return loaded;
     }

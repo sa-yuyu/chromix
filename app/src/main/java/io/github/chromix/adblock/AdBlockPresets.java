@@ -1,141 +1,78 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import android.content.res.Resources;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
-/** Pinned built-in mobile filter lists matching upstream uBlock Origin assets.json (disabled until opted in). */
 public final class AdBlockPresets {
-    public static final String GROUP_UBO_CORE = "uBO 核心规则";
-    public static final String GROUP_GENERAL = "通用基础拦截";
-    public static final String GROUP_MOBILE_CN = "移动端与中文区域";
-    public static final String GROUP_CUSTOM = "自定义订阅";
-    public static final List<String> PRESET_GROUPS = List.of(GROUP_UBO_CORE, GROUP_GENERAL, GROUP_MOBILE_CN);
+    private record Source(String title, String url, boolean enabled, boolean trusted, String country) {}
 
-    public record Preset(String id, String title, String url, String group, boolean trusted,
-                         boolean mobileDefault, String summary, List<String> mirrors) {}
-
-    public static final List<Preset> ALL = List.of(
-            new Preset("ublock-filters", "uBlock filters – Ads",
-                    "https://ublockorigin.github.io/uAssets/filters/filters.txt", GROUP_UBO_CORE, true,
-                    true, "uBO 官方综合广告过滤与反弹窗规则", List.of()),
-            new Preset("ublock-badware", "uBlock filters – Badware risks",
-                    "https://ublockorigin.github.io/uAssets/filters/badware.txt", GROUP_UBO_CORE, true,
-                    true, "拦截恶意软件、诈骗页与诱导下载站点", List.of()),
-            new Preset("ublock-privacy", "uBlock filters – Privacy",
-                    "https://ublockorigin.github.io/uAssets/filters/privacy.txt", GROUP_UBO_CORE, true,
-                    true, "阻止跟踪器、遥测上报与隐私收集脚本", List.of()),
-            new Preset("ublock-quick-fixes", "uBlock filters – Quick fixes",
-                    "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt", GROUP_UBO_CORE, true,
-                    true, "uBO 官方热修复补丁，及时缓解网站兼容问题", List.of()),
-            new Preset("ublock-unbreak", "uBlock filters – Unbreak",
-                    "https://ublockorigin.github.io/uAssets/filters/unbreak.txt", GROUP_UBO_CORE, true,
-                    true, "修复误杀站点功能与页面排版破损", List.of()),
-
-            new Preset("easylist", "EasyList",
-                    "https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt", GROUP_GENERAL, false,
-                    true, "国际通用基础广告拦截列表（uBO 官方镜像）", List.of()),
-            new Preset("easyprivacy", "EasyPrivacy",
-                    "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt", GROUP_GENERAL, false,
-                    true, "国际通用隐私追踪防护列表（uBO 官方镜像）", List.of()),
-            new Preset("urlhaus-1", "Online Malicious URL Blocklist",
-                    "https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-vivaldi-online.txt", GROUP_GENERAL, false,
-                    true, "URLhaus 恶意网址与钓鱼域名拦截列表", List.of()),
-            new Preset("plowe-0", "Peter Lowe’s Ad and tracking server list",
-                    "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext", GROUP_GENERAL, false,
-                    true, "Peter Lowe 精简广告与追踪服务器域名列表",
-                    List.of("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/pgl.yoyo.org/as/serverlist")),
-
-            new Preset("adguard-mobile", "AdGuard – Mobile Ads",
-                    "https://filters.adtidy.org/extension/ublock/filters/11.txt", GROUP_MOBILE_CN, false,
-                    true, "专门针对移动网页横幅、悬浮与跳转广告",
-                    List.of("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/11.txt")),
-            new Preset("CHN-0", "AdGuard Chinese (中文)",
-                    "https://filters.adtidy.org/extension/ublock/filters/224.txt", GROUP_MOBILE_CN, false,
-                    true, "覆盖中文网站常见广告与推广元素",
-                    List.of("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt",
-                            "https://cdn.jsdelivr.net/gh/AdguardTeam/FiltersRegistry@master/platforms/extension/ublock/filters/224.txt")),
-            new Preset("adguard-mobile-app-banners", "AdGuard – Mobile App Banners",
-                    "https://filters.adtidy.org/extension/ublock/filters/20.txt", GROUP_MOBILE_CN, false,
-                    false, "屏蔽移动端「打开 App / 下载应用」提示条",
-                    List.of("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/20.txt",
-                            "https://cdn.jsdelivr.net/gh/AdguardTeam/FiltersRegistry@master/platforms/extension/ublock/filters/20.txt"))
-    );
-
-    private static final Map<String, Preset> BY_URL;
-    static {
-        Map<String, Preset> map = new LinkedHashMap<>();
-        for (Preset preset : ALL) map.put(preset.url(), preset);
-        BY_URL = Collections.unmodifiableMap(map);
-    }
+    private static final Source[] SOURCES = {
+            new Source("EasyList", "https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt", true, false, ""),
+            new Source("AdGuard Chinese", "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt", true, false, "CN"),
+            new Source("AdGuard Mobile Ads", "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/11.txt", true, false, ""),
+            new Source("uBlock filters", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt", true, true, ""),
+            new Source("EasyPrivacy", "https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt", false, false, ""),
+            new Source("AdGuard Cookie Notices", "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/18.txt", false, false, "")
+    };
 
     private AdBlockPresets() {}
 
-    public static Preset find(String url) {
-        return url == null ? null : BY_URL.get(url);
-    }
+    // Configurations written before origin was recorded used these earlier preset URLs.
+    private static final Set<String> LEGACY_URLS = Set.of(
+            "https://easylist.to/easylist/easylist.txt",
+            "https://easylist.to/easylist/easyprivacy.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/224.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+            "https://filters.adtidy.org/extension/ublock/filters/18.txt",
+            "https://ublockorigin.github.io/uAssets/filters/filters.txt");
 
-    public static boolean isPreset(String url) {
-        return find(url) != null;
-    }
-
-    public static boolean isBuiltinTrusted(String url) {
-        Preset preset = find(url);
-        return preset != null && preset.trusted();
-    }
-
-    public static List<String> mirrors(String url) {
-        Preset preset = find(url);
-        return preset == null ? List.of() : preset.mirrors();
-    }
-
-    public static List<Preset> byGroup(String group) {
-        List<Preset> list = new ArrayList<>();
-        for (Preset preset : ALL) if (preset.group().equals(group)) list.add(preset);
-        return list;
-    }
-
-    static List<Preset> mobileRecommended() {
-        List<Preset> list = new ArrayList<>();
-        for (Preset preset : ALL) if (preset.mobileDefault()) list.add(preset);
-        return list;
-    }
-
-    static JSONArray defaultSubscriptions() throws JSONException {
-        JSONArray sources = new JSONArray();
-        for (Preset preset : ALL) sources.put(toSubscriptionJson(preset, preset.mobileDefault()));
-        return sources;
-    }
-
-    static int enableRecommended(JSONArray sources) throws JSONException {
-        Map<String, Integer> indexByUrl = new LinkedHashMap<>();
-        for (int i = 0; i < sources.length(); i++) {
-            JSONObject source = sources.optJSONObject(i);
-            if (source != null) indexByUrl.put(source.optString("url"), i);
+    public static boolean isBuiltIn(JSONObject subscription) throws JSONException {
+        if (subscription.has("builtIn")) return subscription.getBoolean("builtIn");
+        String url = subscription.getString("url");
+        for (Source source : SOURCES) {
+            if (source.url.equals(url)) return true;
         }
-        int enabled = 0;
-        for (Preset preset : mobileRecommended()) {
-            JSONObject item = toSubscriptionJson(preset, true);
-            Integer index = indexByUrl.get(preset.url());
-            if (index != null) sources.put(index, item);
-            else sources.put(item);
-            enabled++;
-        }
-        return enabled;
+        return LEGACY_URLS.contains(url);
     }
 
-    static JSONObject toSubscriptionJson(Preset preset, boolean enabled) throws JSONException {
-        JSONObject item = new JSONObject()
-                .put("url", preset.url())
-                .put("title", preset.title())
-                .put("enabled", enabled);
-        if (preset.trusted()) item.put("trusted", true);
-        return item;
+    static JSONArray select(JSONArray subscriptions, boolean builtIn) throws JSONException {
+        JSONArray selected = new JSONArray();
+        for (int i = 0; i < subscriptions.length(); i++) {
+            JSONObject sub = subscriptions.getJSONObject(i);
+            if (isBuiltIn(sub) == builtIn) selected.put(sub);
+        }
+        return selected;
+    }
+
+    public static JSONArray resetBuiltIns(JSONArray subscriptions, String country) throws JSONException {
+        JSONArray result = select(subscriptions, false);
+        addMissing(result, country);
+        return result;
+    }
+
+    public static String systemCountry() {
+        return Resources.getSystem().getConfiguration().getLocales().get(0).getCountry();
+    }
+
+    /** Append missing sources only. In particular, a matching user URL keeps its existing trust. */
+    public static int addMissing(JSONArray subscriptions, String country) throws JSONException {
+        Set<String> existing = new HashSet<>();
+        for (int i = 0; i < subscriptions.length(); i++) {
+            existing.add(subscriptions.getJSONObject(i).getString("url"));
+        }
+        int before = subscriptions.length();
+        for (Source source : SOURCES) {
+            if (!source.country.isEmpty() && !source.country.equalsIgnoreCase(country)) continue;
+            if (!existing.add(source.url)) continue;
+            JSONObject entry = new JSONObject().put("url", source.url).put("title", source.title)
+                    .put("enabled", source.enabled).put("builtIn", true);
+            if (source.trusted) entry.put("trusted", true);
+            subscriptions.put(entry);
+        }
+        return subscriptions.length() - before;
     }
 }

@@ -261,7 +261,7 @@ final class AdBlockListPage {
 
         TextView subtitle = NativeUi.dialogBody(ctx, sites
                 ? "添加到站点例外后，该域名将暂停全部广告拦截"
-                : "支持 uBlock Origin / AdGuard 过滤与放行语法", false);
+                : "支持 adblock-rust 网络与元素过滤规则", false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = NativeUi.dp(ctx, 4);
         box.addView(subtitle, subLp);

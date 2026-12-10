@@ -4,6 +4,8 @@ package io.github.chromix.adblock;
 
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.core.SafeNetworkDns;
+import io.github.chromix.core.HttpStatusCarrier;
+import io.github.chromix.core.ModuleLog;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
@@ -25,25 +27,30 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AdBlockLists extends SQLiteOpenHelper {
     private static final int LIST_BYTES = 32 * 1024 * 1024, TOTAL_BYTES = 128 * 1024 * 1024;
     private static final int CACHE_READ_CHUNK_BYTES = 1024 * 1024;
-    static final long DEFAULT_MIRROR_HEDGE_DELAY_MS = 2500L;
     private final OkHttpClient http;
 
     interface ProgressListener {
         void onDownloadProgress(int completed, int total);
     }
 
-    interface DownloadAttempt<T> {
-        T run(String url, AtomicReference<Runnable> canceller) throws Exception;
-    }
 
     private record ListRow(ContentValues values, int bodyBytes) {}
     private record DownloadOutcome(ListRow row, boolean bodyChanged, boolean headersChanged, boolean checkedOnly) {}
 
-    private record RaceSlot<T>(int index, T value, Throwable error) {}
+    private static final class SubscriptionHttpError extends java.io.IOException implements HttpStatusCarrier {
+        private final int status;
+        SubscriptionHttpError(int status) {
+            super("订阅 HTTP " + status);
+            this.status = status;
+        }
+        @Override public int httpStatus() { return status; }
+    }
+
 
     static final class Batch {
         final List<String> refreshed = new ArrayList<>();
         final Map<String, String> failures = new LinkedHashMap<>();
+        final List<String> failureDetails = new ArrayList<>();
         final JSONArray lists = new JSONArray();
         final List<ContentValues> rows = new ArrayList<>();
         final Set<String> dirtyUrls = new HashSet<>();
@@ -64,7 +71,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         this(context, http, "chrome-adblock-cache.db");
     }
     AdBlockLists(Context context, OkHttpClient http, String databaseName) {
-        super(context, databaseName, null, 1);
+        super(context, databaseName, null, 2);
         this.http = http;
     }
     @Override public synchronized void close() {
@@ -75,15 +82,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE lists (url TEXT PRIMARY KEY, final_url TEXT NOT NULL, body TEXT NOT NULL, etag TEXT, modified TEXT, checked INTEGER NOT NULL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int version) { throw new IllegalStateException("Unsupported adblock cache"); }
-    private static final ExecutorService RACE_POOL = new ThreadPoolExecutor(
-            0, 12, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(),
-            task -> {
-                Thread thread = ReloadWorkers.thread(task, "Adblock-mirror-race");
-                thread.setDaemon(true);
-                return thread;
-            },
-            new ThreadPoolExecutor.CallerRunsPolicy());
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int version) { db.execSQL("DELETE FROM lists"); }
 
     private synchronized boolean hasCached(String url) {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM lists WHERE url=? LIMIT 1", new String[]{url})) {
@@ -140,101 +139,6 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         return body != null && body.contains("!#include");
     }
 
-    static List<String> candidateUrls(String address, String previousFinalUrl) {
-        if (address == null || address.isEmpty()) return Collections.emptyList();
-        List<String> mirrors = AdBlockPresets.mirrors(address);
-        LinkedHashSet<String> ordered = new LinkedHashSet<>();
-        if (previousFinalUrl != null && !previousFinalUrl.isEmpty() && mirrors.contains(previousFinalUrl)) {
-            ordered.add(previousFinalUrl);
-        }
-        ordered.add(address);
-        ordered.addAll(mirrors);
-        return new ArrayList<>(ordered);
-    }
-
-    static <T> T raceDownload(List<String> candidates, long hedgeDelayMs,
-                              DownloadAttempt<T> attempt, java.util.function.BooleanSupplier current) throws Exception {
-        if (candidates == null || candidates.isEmpty()) {
-            throw new IllegalArgumentException("No download candidates");
-        }
-        if (candidates.size() == 1) {
-            return attempt.run(candidates.get(0), new AtomicReference<>());
-        }
-        LinkedBlockingQueue<RaceSlot<T>> done = new LinkedBlockingQueue<>(2);
-        AtomicReference<Runnable> cancel0 = new AtomicReference<>();
-        Future<?> future0 = RACE_POOL.submit(() -> {
-            try { done.put(new RaceSlot<>(0, attempt.run(candidates.get(0), cancel0), null)); }
-            catch (Throwable error) { done.offer(new RaceSlot<>(0, null, error)); }
-        });
-        Future<?> future1 = null;
-        AtomicReference<Runnable> cancel1 = new AtomicReference<>();
-        try {
-            RaceSlot<T> first = hedgeDelayMs > 0
-                    ? done.poll(hedgeDelayMs, TimeUnit.MILLISECONDS)
-                    : null;
-            if (first != null) {
-                if (first.error() == null) return first.value();
-                if (!current.getAsBoolean() || first.error() instanceof CancellationException) {
-                    throw new CancellationException();
-                }
-                return fallbackSequentially(candidates, 1, first.error(), attempt, current);
-            }
-
-            future1 = RACE_POOL.submit(() -> {
-                try { done.put(new RaceSlot<>(1, attempt.run(candidates.get(1), cancel1), null)); }
-                catch (Throwable error) { done.offer(new RaceSlot<>(1, null, error)); }
-            });
-
-            Throwable primaryError = null;
-            Throwable secondaryError = null;
-            for (int completed = 0; completed < 2; completed++) {
-                RaceSlot<T> slot = done.take();
-                if (slot.error() == null) {
-                    Future<?> loserFuture = slot.index() == 0 ? future1 : future0;
-                    AtomicReference<Runnable> loserCancel = slot.index() == 0 ? cancel1 : cancel0;
-                    cancelAttempt(loserFuture, loserCancel);
-                    return slot.value();
-                }
-                if (slot.index() == 0) primaryError = slot.error();
-                else secondaryError = slot.error();
-                if (!current.getAsBoolean() || slot.error() instanceof CancellationException) {
-                    cancelAttempt(future0, cancel0);
-                    cancelAttempt(future1, cancel1);
-                    throw new CancellationException();
-                }
-            }
-            Throwable preferred = primaryError != null ? primaryError : secondaryError;
-            return fallbackSequentially(candidates, 2, preferred, attempt, current);
-        } catch (InterruptedException interrupted) {
-            cancelAttempt(future0, cancel0);
-            if (future1 != null) cancelAttempt(future1, cancel1);
-            Thread.currentThread().interrupt();
-            throw interrupted;
-        }
-    }
-
-    private static void cancelAttempt(Future<?> future, AtomicReference<Runnable> canceller) {
-        if (future != null) future.cancel(true);
-        Runnable hook = canceller.getAndSet(null);
-        if (hook != null) {
-            try { hook.run(); } catch (RuntimeException ignored) { }
-        }
-    }
-
-    private static <T> T fallbackSequentially(List<String> candidates, int startIndex, Throwable firstFailure,
-                                              DownloadAttempt<T> attempt, java.util.function.BooleanSupplier current) throws Exception {
-        for (int i = startIndex; i < candidates.size(); i++) {
-            if (!current.getAsBoolean()) throw new CancellationException();
-            try {
-                return attempt.run(candidates.get(i), new AtomicReference<>());
-            } catch (CancellationException cancelled) {
-                throw cancelled;
-            } catch (Exception ignored) { }
-        }
-        if (firstFailure instanceof Exception ex) throw ex;
-        if (firstFailure instanceof Error err) throw err;
-        throw new java.io.IOException(firstFailure);
-    }
 
     interface IncludePlanner {
         JSONArray urls(String text, String url) throws Exception;
@@ -274,7 +178,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             final Set<String> dirty = new HashSet<>();
             final Set<String> checkedOnly = new HashSet<>();
             boolean bodyChanged;
-            String failureMessage;
+            Exception partialFailure;
             UpdateFailure fatalFailure;
 
             SubResult(String url, boolean enabled, boolean trustedSub) {
@@ -325,9 +229,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 try {
                     DownloadOutcome prevOutcome = downloadedByUrl.get(url);
                     ListRow previous = prevOutcome != null ? prevOutcome.row() : cached(url);
-                    DownloadOutcome outcome = depth == 0
-                            ? downloadWithMirrors(url, previous, current)
-                            : download(url, previous, current, planner, plannerLock, null);
+                    DownloadOutcome outcome = download(url, previous, current, depth == 0 ? null : planner, plannerLock);
                     downloadedByUrl.put(url, outcome);
                     created.complete(outcome);
                     return outcome;
@@ -407,7 +309,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             SubResult runSubscription(JSONObject subscription, boolean reload, boolean countProgress) {
                 String url = subscription.optString("url");
                 boolean enabled = subscription.optBoolean("enabled");
-                boolean trustedSub = (subscription.optBoolean("trusted") || AdBlockPresets.isBuiltinTrusted(url))
+                boolean trustedSub = subscription.optBoolean("trusted")
                         && url.toLowerCase(Locale.ROOT).startsWith("https://");
                 SubResult res = new SubResult(url, enabled, trustedSub);
                 try {
@@ -418,7 +320,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     if (!toleratePartialFailures) {
                         res.fatalFailure = new UpdateFailure(url, failure);
                     } else {
-                        res.failureMessage = AdBlockService.message(failure);
+                        res.partialFailure = failure;
                         res.members.clear();
                         res.refreshedUrls.clear();
                         res.dirty.clear();
@@ -483,7 +385,10 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 if (res.fatalFailure.getCause() instanceof CancellationException cancelled) throw cancelled;
                 throw res.fatalFailure;
             }
-            if (res.failureMessage != null) batch.failures.put(res.url, res.failureMessage);
+            if (res.partialFailure != null) {
+                batch.failures.put(res.url, AdBlockService.message(res.partialFailure));
+                batch.failureDetails.add(ModuleLog.safeUrl(res.url) + "　" + ModuleLog.failureDetails(res.partialFailure));
+            }
             if (res.bodyChanged) batch.contentChanged = true;
             batch.dirtyUrls.addAll(res.dirty);
             batch.checkedOnlyUrls.addAll(res.checkedOnly);
@@ -535,6 +440,10 @@ public final class AdBlockLists extends SQLiteOpenHelper {
     }
 
     void commit(Batch batch) {
+        commit(batch, () -> true);
+    }
+
+    void commit(Batch batch, java.util.function.BooleanSupplier current) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
             if (!batch.incremental) {
@@ -564,24 +473,11 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     }
                 }
             }
+            if (!current.getAsBoolean()) throw new CancellationException();
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
 
-    private DownloadOutcome downloadWithMirrors(String address, ListRow previous,
-                                                java.util.function.BooleanSupplier current) throws Exception {
-        String prevFinal = previous == null ? null : previous.values().getAsString("final_url");
-        List<String> candidates = candidateUrls(address, prevFinal);
-        DownloadOutcome outcome = raceDownload(candidates, DEFAULT_MIRROR_HEDGE_DELAY_MS,
-                (candidate, canceller) -> download(candidate, previous, current, null, null, canceller),
-                current);
-        ContentValues row = new ContentValues(outcome.row().values());
-        if (!address.equals(row.getAsString("url"))) {
-            row.put("url", address);
-        }
-        return new DownloadOutcome(new ListRow(row, outcome.row().bodyBytes()), outcome.bodyChanged(),
-                outcome.headersChanged(), outcome.checkedOnly());
-    }
 
     static void checkDownloadSize(long bytes) throws java.io.IOException {
         if (bytes > LIST_BYTES) throw new java.io.IOException("单个订阅超过 " + (LIST_BYTES / (1024 * 1024)) + " MiB");
@@ -589,8 +485,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
 
     private DownloadOutcome download(String address, ListRow previousRow,
                                      java.util.function.BooleanSupplier current,
-                                     IncludePlanner include, Object plannerLock,
-                                     AtomicReference<Runnable> canceller) throws Exception {
+                                     IncludePlanner include, Object plannerLock) throws Exception {
         ContentValues previous = previousRow == null ? null : previousRow.values();
         HttpUrl url = HttpUrl.get(address);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -608,7 +503,6 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) throw new java.io.IOException("订阅下载超时");
             Call call = http.newCall(request.build()); call.timeout().timeout(remaining, TimeUnit.NANOSECONDS);
-            if (canceller != null) canceller.set(call::cancel);
             if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) {
                 call.cancel();
                 throw new CancellationException();
@@ -632,7 +526,8 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     url = next; continue;
                 }
                 ResponseBody body = response.body();
-                if (response.code() != 200 || body == null) throw new java.io.IOException("订阅 HTTP " + response.code());
+                if (response.code() != 200) throw new SubscriptionHttpError(response.code());
+                if (body == null) throw new java.io.IOException("订阅响应体为空");
                 String type = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
                 if (type.contains("text/html") || type.contains("application/xhtml")) throw new java.io.IOException("订阅不是规则文本");
                 checkDownloadSize(body.contentLength());

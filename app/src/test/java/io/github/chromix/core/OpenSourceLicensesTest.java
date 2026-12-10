@@ -11,7 +11,7 @@ public final class OpenSourceLicensesTest {
         assertFalse(OpenSourceLicenses.ENTRIES.isEmpty());
         Path licensesDir = Path.of("src/main/assets/licenses");
         assertTrue("Expected licenses directory at " + licensesDir.toAbsolutePath(), Files.isDirectory(licensesDir));
-        int bundled = 0;
+        java.util.Set<Path> bundled = new java.util.HashSet<>();
         for (OpenSourceLicenses.Entry entry : OpenSourceLicenses.ENTRIES) {
             assertNotNull(entry.name());
             assertFalse(entry.name().isEmpty());
@@ -23,9 +23,11 @@ public final class OpenSourceLicensesTest {
                 assertTrue("Missing bundled license file: " + file, Files.isRegularFile(file));
                 String text = Files.readString(file, StandardCharsets.UTF_8).trim();
                 assertFalse("Empty license file: " + file, text.isEmpty());
-                bundled++;
+                bundled.add(file);
             }
         }
-        assertTrue("Expected bundled license texts", bundled >= 14);
+        try (var files = Files.list(licensesDir)) {
+            assertEquals(files.filter(Files::isRegularFile).collect(java.util.stream.Collectors.toSet()), bundled);
+        }
     }
 }

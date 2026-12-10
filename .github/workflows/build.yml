@@ -35,29 +35,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: adblock/package-lock.json
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install AdBlock dev dependencies
-        working-directory: adblock
-        run: npm ci --ignore-scripts
-
-      - name: Verify pinned vendor files and run AdBlock tests
-        working-directory: adblock
-        run: |
-          npm run verify-vendor
-          npm test
-
       - name: Run C++ ASan/UBSan native bridge tests
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -Wall -Wextra \
@@ -153,11 +130,13 @@ jobs:
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          PACKAGES="platforms;android-37.0 build-tools;37.0.0"
-          if ! find "${ANDROID_HOME}/ndk" -maxdepth 6 -name 'aarch64-linux-android28-clang++' 2>/dev/null | grep -q .; then
-            PACKAGES="${PACKAGES} ndk;27.2.12479018"
-          fi
+          PACKAGES="platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
           "${SDKMANAGER}" ${PACKAGES}
+
+      - name: Prepare Rust filter toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          cargo test --locked --manifest-path adblock-rust/Cargo.toml
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -196,6 +175,10 @@ jobs:
             TASKS="${TASKS} :app:assembleRelease"
           fi
           ./gradlew ${TASKS}
+          python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/*.apk
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            python3 tools/check_adblock_apk.py app/build/outputs/apk/release/*.apk
+          fi
 
       - name: Clean up temporary keystore
         if: always()

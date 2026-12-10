@@ -40,8 +40,6 @@ public final class AdBlockSession implements AutoCloseable {
     private final Map<String, BypassNonce> pendingBypassTokens = new LinkedHashMap<>();
     private record BypassNonce(String host, long expiresAt) {}
     private final Map<String, JSONObject> responseModifiers = new LinkedHashMap<>();
-    private final Set<String> openedPopups = new LinkedHashSet<>();
-    private volatile String myTargetId;
     private final Map<String, FrameTarget> children = new HashMap<>();
     private final Map<String, WorkerChild> workers = new HashMap<>();
     private volatile AdBlockFrameTargets frameTargets;
@@ -223,7 +221,7 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         boolean scriptFailed() {
-            return !scripts.failure.isEmpty() || scripts.errors > 0;
+            return (!scripts.failure.isEmpty() || scripts.errors > 0);
         }
 
         CompletableFuture<?> closeTarget(ScriptDevTools client) {
@@ -356,47 +354,6 @@ public final class AdBlockSession implements AutoCloseable {
         };
     }
 
-    private void handlePopupTarget(JSONObject info, boolean created) {
-        if (info == null || closed) return;
-        String targetId = info.optString("targetId");
-        String type = info.optString("type");
-        if (targetId.isEmpty() || !"page".equals(type)) return;
-        if (created) {
-            String opener = info.optString("openerId");
-            if (myTargetId == null || myTargetId.isEmpty() || !myTargetId.equals(opener)) return;
-            if (openedPopups.size() >= 64) openedPopups.remove(openedPopups.iterator().next());
-            openedPopups.add(targetId);
-        } else if (!openedPopups.contains(targetId)) {
-            return;
-        }
-        String popupUrl = info.optString("url");
-        if (!(popupUrl.startsWith("http://") || popupUrl.startsWith("https://"))) return;
-        openedPopups.remove(targetId);
-        JSONObject config = configuration.get();
-        AdBlockEngine selected = engine.get();
-        if (config == null || !config.optBoolean("enabled") || selected == null || selected.failed) return;
-        String top = rootFrames.topUrl();
-        if (top.isEmpty()) return;
-        if (testScope == null ? ScriptTestServer.reserved(top) : !testScope.test(top)) return;
-        String host = UserScript.site(top);
-        if (isSiteDisabled(config, host)) return;
-        try {
-            JSONObject details = new JSONObject().put("url", popupUrl).put("originURL", top).put("topURL", top);
-            String docId = rootFrames.documentId();
-            selected.matchPopup(details, log.recording()).whenComplete((decision, error) -> dispatch(() -> {
-                if (closed || error != null || decision == null || !"block".equals(decision.optString("action"))) return;
-                cdp.commandAsync("", "Target.closeTarget", AdBlockCosmetics.object("targetId", targetId), 1500, false)
-                        .whenComplete((reply, closeError) -> dispatch(() -> {
-                            if (closed || closeError != null || reply == null || !reply.optBoolean("success")) return;
-                            counts.completed("blocked");
-                            pageLog.blocked(docId, popupUrl, decision.optString("kind", "popup"),
-                                    AdBlockLogDetails.primaryRule(decision), AdBlockLogDetails.primarySource(decision),
-                                    AdBlockLogDetails.blockedDetails(decision));
-                        }));
-            }));
-        } catch (Exception ignored) { }
-    }
-
     private void forgetRequests(String session) {
         for (Pending item : new ArrayList<>(pending.values())) if (session.equals(item.key.session())) {
             pending.remove(item.key); if (item.timeout != null) item.timeout.cancel(false);
@@ -409,7 +366,6 @@ public final class AdBlockSession implements AutoCloseable {
             ScriptDevTools client = new ScriptDevTools(tabId, message -> {
                 String method = message.optString("method");
                 if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget")
-                        || method.equals("Target.targetCreated") || method.equals("Target.targetInfoChanged") || method.equals("Target.targetDestroyed")
                         || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
                         || method.equals("Page.navigatedWithinDocument") || method.equals("Network.requestWillBeSent")
                         || method.equals("Network.loadingFinished") || method.equals("Network.loadingFailed") || method.equals("Runtime.bindingCalled") || method.equals("Runtime.executionContextCreated")
@@ -505,16 +461,6 @@ public final class AdBlockSession implements AutoCloseable {
             synchronized (this) {
                 if (!closed) ready = true;
             }
-            myTargetId = String.valueOf(tabId);
-            client.commandAsync("", "Target.getTargetInfo", new JSONObject(), 1500, false)
-                    .whenComplete((response, error) -> {
-                        if (closed) return;
-                        if (error == null && response != null) {
-                            JSONObject info = response.optJSONObject("targetInfo");
-                            if (info != null) myTargetId = info.optString("targetId", String.valueOf(tabId));
-                        }
-                        client.commandAsync("", "Target.setDiscoverTargets", AdBlockCosmetics.object("discover", true), 1500, false);
-                    });
         } catch (Exception error) { fail("请求入口不可用：" + AdBlockService.message(error)); }
     }
     private synchronized void fail(String reason) {
@@ -543,9 +489,6 @@ public final class AdBlockSession implements AutoCloseable {
                 if (frameTargets != null) frameTargets.detached(params.optString("sessionId"));
                 return;
             }
-            if (method.equals("Target.targetCreated")) { handlePopupTarget(params.optJSONObject("targetInfo"), true); return; }
-            if (method.equals("Target.targetInfoChanged")) { handlePopupTarget(params.optJSONObject("targetInfo"), false); return; }
-            if (method.equals("Target.targetDestroyed")) { openedPopups.remove(params.optString("targetId")); return; }
             if (method.equals("Runtime.exceptionThrown")) {
                 java.util.function.Consumer<String> diag = diagnosticListener;
                 if (diag != null) {
@@ -581,7 +524,7 @@ public final class AdBlockSession implements AutoCloseable {
                     rootFrames.event(method, params);
                     syncPage();
                 }
-                if (method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument"))
+                if ((method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument")))
                     for (FrameTarget nested : children.values()) if (nested != target && !nested.stopping) nested.styles.tick();
                 return;
             }
@@ -731,14 +674,18 @@ public final class AdBlockSession implements AutoCloseable {
                     }));
             AdBlockEngine selectedEngine = engine.get();
             FrameTarget root = rootTarget;
-            if (mainFrame && !"block".equals(action.decision.optString("action"))
-                    && root != null && selectedEngine != null && selectedEngine.perHostScriptlets()) {
+            if (isDocument && !"block".equals(action.decision.optString("action"))
+                    && root != null && selectedEngine != null) {
                 String reqHost = UserScript.site(item.request.optString("url"));
-                if (!reqHost.isEmpty() && !root.scripts.matchesHost(reqHost)) {
+                FrameTarget local = item.key.session().isEmpty() ? root : children.get(item.key.session());
+                if (!reqHost.isEmpty() && local != null && !local.scripts.matchesHost(reqHost)) {
                     java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                     Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
                     ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);
-                    root.scripts.refreshForHost(reqHost).whenComplete((v, e) -> {
+                    CompletableFuture<Void> registration = mainFrame ? root.scripts.refreshForHost(reqHost)
+                            : root.scripts.prepareFrame(reqHost);
+                    if (!mainFrame && local != root) registration = CompletableFuture.allOf(registration, local.scripts.prepareFrame(reqHost));
+                    registration.whenComplete((v, e) -> {
                         guard.cancel(false);
                         dispatchOnce.run();
                     });
@@ -880,9 +827,6 @@ public final class AdBlockSession implements AutoCloseable {
                 AdBlockLogDetails.complete(log, item.logId, item.decision, "unknown");
             }
             pending.clear();
-            if (client != null && !client.isClosed()) {
-                client.commandAsync("", "Target.setDiscoverTargets", AdBlockCosmetics.object("discover", false), 1500, false);
-            }
             CompletableFuture<?> rootCleanup = root == null ? CompletableFuture.completedFuture(null) : root.closeTarget(client);
             CompletableFuture.allOf(rootCleanup, frameCleanup).whenComplete((value, error) -> {
                 if (client != null && !client.isClosed()) {

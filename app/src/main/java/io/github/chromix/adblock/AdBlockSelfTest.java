@@ -51,28 +51,23 @@ public final class AdBlockSelfTest {
         Object[][] rows = {
             {"native_bridge", "原生 DevTools 桥接与继承", Group.SCRIPTLET_OOPIF},
             {"includes", "订阅条件分支与子列表加载", Group.OFFLINE},
-            {"origins", "子列表规则来源与行号", Group.OFFLINE},
+            {"origins", "命中规则的订阅来源", Group.OFFLINE},
             {"update", "父列表 304 与子列表更新", Group.OFFLINE},
             {"rollback", "更新失败保留规则与缓存", Group.OFFLINE},
             {"paths", "循环、越界、重定向与深度限制", Group.OFFLINE},
             {"offline", "关闭数据库后的离线恢复", Group.OFFLINE},
             {"core", "规则匹配与站点例外", Group.OFFLINE},
             {"connection", "Chrome 实际过滤连接", Group.WEB_FILTER},
-            {"web_scriptlet_early", "Scriptlet 早期执行、隔离世界与例外", Group.SCRIPTLET_OOPIF},
-            {"web_scriptlet_rules", "Scriptlet JSON 与 Fetch 干预", Group.SCRIPTLET_OOPIF},
+            {"web_scriptlet_early", "Scriptlet 早期执行与例外", Group.SCRIPTLET_OOPIF},
             {"web_scriptlet_frames", "Scriptlet 同源、跨源与嵌套框架早期执行", Group.SCRIPTLET_OOPIF},
             {"web_oopif_churn", "短命跨源 iframe 频繁插拔", Group.SCRIPTLET_OOPIF},
             {"web_frame_network", "同源、跨源与嵌套框架请求过滤", Group.WEB_FILTER},
-            {"web_frame_cosmetic", "框架静态、动态与过程式元素隐藏", Group.WEB_FILTER},
+            {"web_frame_cosmetic", "框架静态与动态元素隐藏", Group.WEB_FILTER},
             {"web_allow", "网页正常请求与例外放行", Group.WEB_FILTER},
             {"web_block", "网页拦截与旧规则移除", Group.WEB_FILTER},
             {"web_rewrite", "网页请求参数清理", Group.WEB_FILTER},
-            {"web_redirect", "网页替代资源", Group.WEB_FILTER},
-            {"web_redirect_sdk", "广告 SDK 替代接口与回调", Group.WEB_FILTER},
-            {"web_redirect_documents", "空 iframe 与 VAST/VMAP 响应", Group.WEB_FILTER},
-            {"web_redirect_media", "空媒体解码", Group.WEB_FILTER},
-            {"web_redirect_range", "媒体范围请求与 HEAD 响应", Group.WEB_FILTER},
-            {"web_cosmetic", "静态、动态与过程式元素隐藏", Group.WEB_FILTER},
+            {"web_worker_query", "专用 Worker 请求参数清理", Group.WEB_FILTER},
+            {"web_cosmetic", "静态与动态元素隐藏", Group.WEB_FILTER},
             {"records", "实际拦截计数与来源记录", Group.WEB_FILTER},
             {"cleanup", "临时资源清理", Group.ALL},
             {"external", "其他网页与过滤能力", Group.ALL}
@@ -88,10 +83,9 @@ public final class AdBlockSelfTest {
 
     private static final List<String> WEB_FILTER_IDS = List.of(
             "web_frame_network", "web_frame_cosmetic", "web_allow", "web_block", "web_rewrite",
-            "web_redirect", "web_redirect_sdk", "web_redirect_documents", "web_redirect_media",
-            "web_redirect_range", "web_cosmetic");
+            "web_worker_query", "web_cosmetic");
     private static final List<String> WEB_SCRIPTLET_IDS = List.of(
-            "web_scriptlet_early", "web_scriptlet_rules", "web_scriptlet_frames", "web_oopif_churn");
+            "web_scriptlet_early", "web_scriptlet_frames", "web_oopif_churn");
 
     public static Set<Group> groupsForCases(Collection<String> caseIds) {
         EnumSet<Group> selected = EnumSet.noneOf(Group.class);
@@ -114,7 +108,7 @@ public final class AdBlockSelfTest {
     }
 
     private final Context context;
-    private final AdBlockEngine.Factory factory;
+    private final android.content.pm.ApplicationInfo module;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(ReloadWorkers.named("Adblock-selftest"));
     private final Map<String, ScriptSelfTest.Result> results = new LinkedHashMap<>();
@@ -144,7 +138,6 @@ public final class AdBlockSelfTest {
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         AdBlockCounts counts;
         volatile AdBlockCounts.Tab tabCounts;
-        boolean factoryHeld;
         WeakReference<Object> contents = new WeakReference<>(null);
         boolean inspecting;
         long reportedAt, connectStartedAt;
@@ -171,8 +164,8 @@ public final class AdBlockSelfTest {
         }
     }
 
-    AdBlockSelfTest(Context context, AdBlockEngine.Factory factory) {
-        this.context = context; this.factory = factory;
+    AdBlockSelfTest(Context context, android.content.pm.ApplicationInfo module) {
+        this.context = context; this.module = module;
         try { browser = context.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName; }
         catch (Exception ignored) { }
         reset(EnumSet.of(Group.OFFLINE, Group.WEB_FILTER, Group.SCRIPTLET_OOPIF), false);
@@ -299,7 +292,7 @@ public final class AdBlockSelfTest {
     private AdBlockLists.Batch batch(Run run, boolean refresh) throws Exception {
         active(run);
         return run.lists.prepare(run.config, refresh ? Set.of(run.server.root + "rules/root.txt") : Set.of(),
-                () -> run.running && SystemClock.elapsedRealtime() < run.deadline, run.engine);
+                () -> run.running && SystemClock.elapsedRealtime() < run.deadline, new AdBlockListDirectives());
     }
     private JSONObject match(Run run, String path) throws Exception {
         return run.engine.match(new JSONObject().put("url", run.server.root + path)
@@ -315,12 +308,11 @@ public final class AdBlockSelfTest {
             result(run, "native_bridge", true,
                     (nativeActive ? "原生 OOPIF 继承桥接已激活（" : "已降级到纯 CDP 路径（") + nativeState + "）", 0L);
 
-            factory.retain(); run.factoryHeld = true;
-            run.fixture = new AdBlockTestFixture(AdBlockEngine.resource("redirect-selftest.js") + "\n" + AdBlockEngine.resource("selftest.js"));
+            run.fixture = new AdBlockTestFixture(AdBlockEngine.resource("selftest.js"));
             run.server = new ScriptTestServer(run.fixture);
             run.database = new File(context.getNoBackupFilesDir(), "adblock-test-" + UUID.randomUUID() + ".db");
             run.lists = new AdBlockLists(context, http(), run.database.getAbsolutePath());
-            run.engine = factory.create();
+            run.engine = new AdBlockEngine(module, new AdBlockListDirectives());
             String root = run.server.root, source = root + "rules/root.txt", child = root + "rules/child.txt";
             run.config = AdBlockConfig.defaults().toJson().put("enabled", true).put("subscriptions", new JSONArray()
                     .put(new JSONObject().put("url", source).put("title", "内置测试订阅").put("enabled", true)));
@@ -330,30 +322,26 @@ public final class AdBlockSelfTest {
                 AdBlockLists.Batch[] initialRef = {null};
                 boolean initialOk = runStep(run, "includes", () -> {
                     AdBlockLists.Batch initial = batch(run, true);
-                    run.engine.prepare(run.config, initial.lists); run.lists.commit(initial);
+                    run.engine.prepareDiagnostic(run.config, initial.lists); run.lists.commit(initial);
                     initialRef[0] = initial;
                     check(run.fixture.hits("rules/inactive.txt") == 0
                             && initial.lists.getJSONObject(0).getJSONArray("documents").length() == 1, "条件分支或子列表数量不符");
                     check(match(run, "blocked-v1").optString("action").equals("block"), "子列表规则没有参与实际引擎匹配");
-                    return "实际 HTTP、V8 编译与 SQLite 提交通过；未请求不活动分支。";
+                    return "实际 HTTP、Rust 编译与 SQLite 提交通过；未请求不活动分支。";
                 });
                 runStep(run, "origins", () -> {
                     check(initialOk, "前置子列表加载未通过");
                     JSONObject origin = match(run, "blocked-v1").getJSONArray("origins").getJSONObject(0);
-                    String originResource = origin.optString("resource");
-                    int originLine = origin.optInt("line");
-                    boolean compactOrigin = originResource.isEmpty() && originLine == 0 && origin.optString("raw").contains("blocked-v1");
-                    boolean detailedOrigin = child.equals(originResource) && originLine == 2;
-                    check(source.equals(origin.optString("source")) && (compactOrigin || detailedOrigin), "订阅、子列表或原始行号不符");
-                    return detailedOrigin ? "所属订阅、子列表地址与第 2 行规则一致。" : "所属订阅与规则来源一致（紧凑来源映射）。";
+                    check(source.equals(origin.optString("source")), "订阅来源不符");
+                    return "命中规则的订阅来源一致。";
                 });
 
                 AdBlockLists.Batch[] updatedRef = {null};
                 runStep(run, "update", () -> {
                     run.fixture.mode = AdBlockTestFixture.Mode.UPDATED;
                     AdBlockLists.Batch nextBatch = batch(run, true);
-                    AdBlockEngine candidate = factory.create();
-                    try { candidate.prepare(run.config, nextBatch.lists); run.lists.commit(nextBatch); }
+                    AdBlockEngine candidate = new AdBlockEngine(module, new AdBlockListDirectives());
+                    try { candidate.prepareDiagnostic(run.config, nextBatch.lists); run.lists.commit(nextBatch); }
                     catch (Exception failure) { candidate.close(); throw failure; }
                     run.engine.close(); run.engine = candidate;
                     updatedRef[0] = nextBatch;
@@ -397,8 +385,8 @@ public final class AdBlockSelfTest {
                     check(match(run, "exception").optString("action").equals("allow"), "网络例外未生效");
                     check(match(run, "allowed").optString("action").equals("allow"), "普通请求被误拦截");
                     JSONObject exceptConfig = new JSONObject(run.config.toString()).put("disabledSites", new JSONArray().put("127.0.0.1"));
-                    try (AdBlockEngine exceptEngine = factory.create()) {
-                        exceptEngine.prepare(exceptConfig, coreBatch.lists);
+                    try (AdBlockEngine exceptEngine = new AdBlockEngine(module, new AdBlockListDirectives())) {
+                        exceptEngine.prepareDiagnostic(exceptConfig, coreBatch.lists);
                         JSONObject decision = exceptEngine.match(new JSONObject().put("url", root + "blocked-v2")
                                 .put("originURL", root + "page").put("topURL", root + "page").put("type", "xmlhttprequest"), true)
                                 .get(5, TimeUnit.SECONDS);
@@ -417,7 +405,9 @@ public final class AdBlockSelfTest {
             run.fixture.mode = AdBlockTestFixture.Mode.UPDATED;
             if (updated == null) {
                 AdBlockLists.Batch webBatch = batch(run, true);
-                run.engine.prepare(run.config, webBatch.lists);
+                run.engine.close();
+                run.engine = new AdBlockEngine(module, new AdBlockListDirectives());
+                run.engine.prepareDiagnostic(run.config, webBatch.lists);
                 run.lists.commit(webBatch);
             }
             active(run);
@@ -454,7 +444,7 @@ public final class AdBlockSelfTest {
             String message = AdBlockService.message(expected);
             String expectedText = switch (mode) {
                 case FAILURE -> "503"; case HTML -> "规则文本"; case CYCLE -> "循环";
-                case TRAVERSAL -> "parent directory"; case REDIRECT -> "redirect"; case DEPTH -> "8";
+                case TRAVERSAL -> "Invalid relative include"; case REDIRECT -> "origin or directory"; case DEPTH -> "8";
                 default -> throw new IllegalArgumentException("Unexpected fixture mode");
             };
             check(message.contains(expectedText), "失败原因与测试目标不符：" + message);
@@ -534,15 +524,13 @@ public final class AdBlockSelfTest {
             boolean ok = row != null && Boolean.TRUE.equals(row.opt("ok"));
             long durationMs = row == null ? -1L : row.optLong("durationMs", -1L);
             String detail = row == null ? report.optString("fatal", "未收到本项结果") : row.optString("message");
-            if (id.equals("web_scriptlet_rules")) ok &= run.fixture.hits("scriptlet-fetch") == 0;
             if (id.equals("web_scriptlet_frames")) ok &= run.fixture.hits("scriptlet-frame") == 3;
             if (id.equals("web_frame_network")) ok &= run.fixture.hits("filter-frame") == 3
                     && run.fixture.hits("frame-allowed") == 3 && run.fixture.hits("frame-exception") == 3
-                    && run.fixture.hits("frame-blocked") == 0 && run.fixture.hits("frame-redirect.js") == 0;
+                    && run.fixture.hits("frame-blocked") == 0;
             if (id.equals("web_block")) ok &= run.fixture.hits("blocked-v2") == 0 && run.fixture.hits("blocked-v1") == 1;
             if (id.equals("web_allow")) ok &= run.fixture.hits("allowed") == 1 && run.fixture.hits("exception") == 1;
-            if (id.equals("web_redirect")) ok &= run.fixture.hits("redirect.js") == 0;
-            for (String path : AdBlockTestFixture.redirectPaths(id)) ok &= run.fixture.hits(path) == 0;
+            if (id.equals("web_worker_query")) ok &= run.fixture.hits("worker-query") == 1;
             if (!ok && detail.equals("通过")) detail = "网页结果与本机服务器请求记录不一致";
             if (!ok) detail += run.exceptionEvidence();
             results.put(id, new ScriptSelfTest.Result(ok ? "passed" : "failed", clip(detail), durationMs));
@@ -596,8 +584,6 @@ public final class AdBlockSelfTest {
                 try { resource.close(); }
                 catch (Exception error) { if (failure.isEmpty()) failure = AdBlockService.message(error); }
             }
-            try { if (run.factoryHeld) { factory.release(); run.factoryHeld = false; } }
-            catch (RuntimeException error) { if (failure.isEmpty()) failure = AdBlockService.message(error); }
             String detail = failure;
             long cleanupMs = SystemClock.elapsedRealtime() - t0;
             main.post(() -> {

@@ -3,6 +3,7 @@ package io.github.chromix.script;
 
 
 import io.github.chromix.adblock.AdBlockConfig;
+import io.github.chromix.adblock.AdBlockPresets;
 import io.github.chromix.core.BackupArchive;
 import android.database.sqlite.SQLiteDatabase;
 import android.test.AndroidTestCase;
@@ -29,7 +30,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     }
 
     private AdBlockConfig config() throws Exception {
-        return AdBlockConfig.parse(new JSONObject().put("version", 1).put("enabled", true)
+        return AdBlockConfig.parse(new JSONObject().put("version", 2).put("enabled", true)
                 .put("subscriptions", new JSONArray().put(new JSONObject().put("title", "Test list")
                         .put("url", "https://filters.example.test/list.txt").put("enabled", false)))
                 .put("customRules", "! Custom rules\n||ads.example.test^\nexample.test##.ad")
@@ -118,10 +119,20 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         db.execSQL("INSERT INTO policy VALUES ('global', 0)"); db.setVersion(1); db.close();
         store = new ScriptStore(getContext());
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
-        assertFalse(store.allowed("global")); assertEquals(6, store.getReadableDatabase().getVersion());
-        assertEquals(AdBlockConfig.defaults().toJson().toString(), store.adBlockConfig().toJson().toString());
+        assertFalse(store.allowed("global")); assertEquals(7, store.getReadableDatabase().getVersion());
+        JSONObject regional = AdBlockConfig.defaults().toJson();
+        AdBlockPresets.addMissing(regional.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
+        assertEquals(regional.toString(), store.adBlockConfig().toJson().toString());
         store.saveAdBlockConfig(config());
         assertEquals(config().toJson().toString(), new JSONObject(store.backup()).getJSONObject("adblock").toString());
+    }
+
+    public void testExplicitlyEmptySubscriptionsSurviveReopen() throws Exception {
+        assertTrue(store.adBlockConfig().subscriptionCount > 0);
+        store.saveAdBlockConfig(AdBlockConfig.defaults());
+        store.close();
+        store = new ScriptStore(getContext());
+        assertEquals(0, store.adBlockConfig().subscriptionCount);
     }
 
     public void testBackupImportRejectsScriptAndConfigurationIsImmutable() throws Exception {
@@ -133,6 +144,26 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         mutable.put("enabled", "invalid"); validated.toJson().put("enabled", "invalid");
         store.saveAdBlockConfig(validated);
         assertTrue(store.adBlockConfig().toJson().getBoolean("enabled"));
+    }
+
+    public void testVersionSixClearsSubscriptionsOnlyOnce() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        JSONObject legacy = config().toJson().put("version", 1);
+        store.saveAdBlockConfig(config());
+        store.getWritableDatabase().execSQL("UPDATE module_settings SET payload=? WHERE section='adblock'",
+                new Object[]{legacy.toString()});
+        store.getWritableDatabase().setVersion(6);
+        store.close();
+        store = new ScriptStore(getContext());
+        JSONObject migrated = store.adBlockConfig().toJson();
+        assertEquals(0, migrated.getJSONArray("subscriptions").length());
+        assertEquals(legacy.getString("customRules"), migrated.getString("customRules"));
+        assertEquals(legacy.getJSONArray("disabledSites").toString(), migrated.getJSONArray("disabledSites").toString());
+        assertEquals(SOURCE, store.find(id).script.source);
+        store.saveAdBlockConfig(config());
+        store.close();
+        store = new ScriptStore(getContext());
+        assertEquals(config().toJson().toString(), store.adBlockConfig().toJson().toString());
     }
     private ScriptStore.BackupPreview preview(byte[] zip, BackupArchive.Part... parts) throws Exception {
         EnumSet<BackupArchive.Part> selected = EnumSet.noneOf(BackupArchive.Part.class);
@@ -333,9 +364,6 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
 
     public void testAdBlockBackupExcludesPresetsAndReplacePreservesLocalPresetState() throws Exception {
         JSONObject localJson = AdBlockConfig.defaults().toJson();
-        JSONObject firstPreset = localJson.getJSONArray("subscriptions").getJSONObject(0);
-        boolean flippedEnabled = !firstPreset.getBoolean("enabled");
-        firstPreset.put("enabled", flippedEnabled);
         localJson.getJSONArray("subscriptions").put(new JSONObject()
                 .put("url", "https://filters.example.test/local-a.txt").put("title", "Local A").put("enabled", true));
         store.saveAdBlockConfig(AdBlockConfig.parse(localJson));
@@ -345,16 +373,13 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         JSONArray exportedSubs = new JSONObject(exportedJson).getJSONObject("adblock").getJSONArray("subscriptions");
         assertEquals(1, exportedSubs.length());
         assertEquals("https://filters.example.test/local-a.txt", exportedSubs.getJSONObject(0).getString("url"));
-        for (io.github.chromix.adblock.AdBlockPresets.Preset preset : io.github.chromix.adblock.AdBlockPresets.ALL) {
-            assertFalse(preset.url().equals(exportedSubs.getJSONObject(0).getString("url")));
-        }
 
         byte[] incomingZip = BackupArchive.write(java.util.Map.of(ADBLOCK, new JSONObject()
                 .put("format", "chrome-enhancements-section")
                 .put("version", 1)
                 .put("section", ADBLOCK.key)
                 .put("data", new JSONObject()
-                        .put("version", 1)
+                        .put("version", 2)
                         .put("enabled", true)
                         .put("subscriptions", new JSONArray().put(new JSONObject()
                                 .put("url", "https://filters.example.test/backup-b.txt")
@@ -369,21 +394,16 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         store.restore(preview, EnumSet.of(ADBLOCK), ScriptStore.RestoreMode.REPLACE);
 
         AdBlockConfig after = store.adBlockConfig();
-        assertEquals(io.github.chromix.adblock.AdBlockPresets.ALL.size() + 1, after.subscriptionCount);
+        assertEquals(1, after.subscriptionCount);
         assertEquals(1, after.customSubscriptionCount);
         JSONObject out = after.toJson();
         assertTrue(out.getBoolean("enabled"));
         assertEquals("||ads.backup^", out.getString("customRules"));
         assertEquals("restored.example.test", out.getJSONArray("disabledSites").getString(0));
         JSONArray outSubs = out.getJSONArray("subscriptions");
-        assertEquals(flippedEnabled, outSubs.getJSONObject(0).getBoolean("enabled"));
-        int trustedPresets = 0;
-        for (int i = 0; i < io.github.chromix.adblock.AdBlockPresets.ALL.size(); i++) {
-            if (outSubs.getJSONObject(i).optBoolean("trusted")) trustedPresets++;
-        }
-        assertEquals(5, trustedPresets);
+        assertEquals(1, outSubs.length());
         assertEquals("https://filters.example.test/backup-b.txt",
-                outSubs.getJSONObject(io.github.chromix.adblock.AdBlockPresets.ALL.size()).getString("url"));
+                outSubs.getJSONObject(0).getString("url"));
     }
 
 }

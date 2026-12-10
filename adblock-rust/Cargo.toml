@@ -1,0 +1,15 @@
+[package]
+name = "chromix-filter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+adblock = { version = "=0.13.6", features = ["css-validation", "debug-info"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"

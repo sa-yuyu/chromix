@@ -1,0 +1,8 @@
+! EasyList China 202612091522
+! https://easylist-downloads.adblockplus.org/easylistchina.txt
+! Upstream SHA-256 d652824af7dc42a893cb0559d02bb2aad6fd8c52c06a94479b208c27f5587b95
+||iyxdm.*/js/gad_
+! AdGuard Chinese 2.1.71.13
+! https://filters.adtidy.org/extension/chromium/filters/224.txt
+! Upstream SHA-256 3f42cdb5324528753420873f65a1bd1195efc5e8a0c0f39f7844bc595eb77251
+w.waipian.sbs##.popup-tips

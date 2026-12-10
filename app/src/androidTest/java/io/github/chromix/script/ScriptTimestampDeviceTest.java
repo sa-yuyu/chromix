@@ -63,7 +63,7 @@ public final class ScriptTimestampDeviceTest extends AndroidTestCase {
         db.execSQL("INSERT INTO scripts VALUES (?, ?, 0, 'https://example.test/s.user.js')", new Object[]{id, SOURCE});
         db.execSQL("INSERT INTO policy VALUES ('global', 0)"); db.setVersion(3); db.close();
         store = new ScriptStore(getContext());
-        assertEquals(6, store.getReadableDatabase().getVersion()); assertEquals(0, store.find(id).updatedAt);
+        assertEquals(7, store.getReadableDatabase().getVersion()); assertEquals(0, store.find(id).updatedAt);
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
         assertFalse(store.allowed("global")); assertEquals("https://example.test/s.user.js", store.find(id).sourceUrl);
     }
