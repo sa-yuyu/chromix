@@ -128,9 +128,14 @@ final class AdBlockSubscriptionPage {
             }
 
             LinearLayout presetRows = addGroup("内置订阅", builtIns);
-            Button presets = ui.material.tonalButton(list.getContext());
+            addRowDivider(presetRows);
+            Context footerContext = presetRows.getContext();
+            Button presets = ui.material.textButton(footerContext);
             presets.setText("重置内置订阅");
-            presetRows.addView(presets);
+            LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(-2, -2);
+            resetParams.gravity = Gravity.END;
+            resetParams.setMarginEnd(NativeUi.dp(footerContext, 8));
+            presetRows.addView(presets, resetParams);
             presets.setOnClickListener(v -> {
                 try {
                     JSONObject current = ui.adblockConfig();
