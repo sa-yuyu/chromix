@@ -1,5 +1,10 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -30,14 +35,14 @@ final class AdBlockSettingsPage {
         LinearLayout overview = ui.card(contents);
         overview.setPadding(NativeScriptUi.dp(context, 20), NativeScriptUi.dp(context, 20),
                 NativeScriptUi.dp(context, 20), NativeScriptUi.dp(context, 20));
-        ui.secondary(overview, "运行状态");
+        ui.secondary(overview, string(page.activity, R.string.status));
         TextView status = ui.text(overview, "", 24);
         status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout metrics = ui.actions(overview);
         metrics.setPadding(0, NativeScriptUi.dp(context, 20), 0, 0);
         TextView[] values = new TextView[2];
-        String[] labels = {"规则数量", "累计拦截"};
+        String[] labels = {string(page.activity, R.string.rule_count), string(page.activity, R.string.total_blocked)};
         for (int i = 0; i < labels.length; i++) {
             LinearLayout metric = new LinearLayout(context);
             metric.setOrientation(LinearLayout.VERTICAL);
@@ -51,20 +56,20 @@ final class AdBlockSettingsPage {
             values[i].setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
             ui.secondary(metric, labels[i]);
         }
-        for (String[] entry : new String[][]{{"订阅来源", "adblock_subscriptions"},
-                {"自定义规则", "adblock_rules"}, {"站点例外", "adblock_sites"}}) {
+        for (String[] entry : new String[][]{{string(page.activity, R.string.subscriptions), "adblock_subscriptions"},
+                {string(page.activity, R.string.rules), "adblock_rules"}, {string(page.activity, R.string.sites), "adblock_sites"}}) {
             prefs.link(prefs.screen, entry[0], "", entry[1]);
         }
         java.text.NumberFormat numbers = java.text.NumberFormat.getIntegerInstance();
         page.refresh = () -> {
             if (!ui.alive(page.activity) || page.leaving) return;
-            String state = ui.adblock.briefStatus();
+            String state = ui.adblock.briefStatus(ModuleStrings.forHost(context));
             if (!TextUtils.equals(status.getText(), state)) status.setText(state);
             long[] counts = {ui.adblock.ruleCount(), ui.adblock.totalBlocked()};
             for (int i = 0; i < values.length; i++) {
                 String value = counts[i] < 0 ? "—" : numbers.format(counts[i]);
                 if (!TextUtils.equals(values[i].getText(), value)) values[i].setText(value);
-                String description = labels[i] + "，" + (counts[i] < 0 ? "尚未加载" : value);
+                String description = labels[i] + "，" + (counts[i] < 0 ? string(page.activity, R.string.not_loaded) : value);
                 if (!TextUtils.equals(values[i].getContentDescription(), description)) {
                     values[i].setContentDescription(description);
                 }
@@ -88,54 +93,54 @@ final class AdBlockSettingsPage {
             ScriptSelfTest scriptSelfTest) {
         Activity activity = page.activity;
         if (!BuildConfig.DEBUG) {
-            prefs.row(prefs.screen, "自动测试仅在测试版可用", "正式版已隐藏内置自动测试。", null);
+            prefs.row(prefs.screen, string(activity, R.string.test_debug_only), string(activity, R.string.test_release), null);
             return;
         }
         AdBlockSelfTest test = ui.adblock.selfTest;
-        Object status = prefs.row(prefs.screen, "测试状态", test.summary(), null);
-        prefs.row(prefs.screen, "运行全部测试", "自动打开本机测试网页，请保持标签页在前台。", () -> {
+        Object status = prefs.row(prefs.screen, string(activity, R.string.test_status), test.summary(ModuleStrings.forHost(activity)), null);
+        prefs.row(prefs.screen, string(activity, R.string.run_all_tests), string(activity, R.string.opens_a_local_test_page_keep_the_tab), () -> {
             if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
+                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
             }
             test.start(activity);
         });
-        prefs.row(prefs.screen, "按分组运行", "仅运行订阅引擎、网页拦截或 Scriptlet/短命框架压测", () -> {
+        prefs.row(prefs.screen, string(activity, R.string.run_a_group), string(activity, R.string.test_subscriptions_page_filtering_or_scriptlets_and_short), () -> {
             if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
+                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
             }
             AdBlockSelfTest.Group[] groups = AdBlockSelfTest.Group.values();
             String[] labels = new String[groups.length];
-            for (int i = 0; i < groups.length; i++) labels[i] = groups[i].label;
-            ui.showGroupPicker(activity, "选择广告拦截测试分组", labels, idx -> test.start(activity, groups[idx]));
+            for (int i = 0; i < groups.length; i++) labels[i] = string(activity, groups[i].title);
+            ui.showGroupPicker(activity, string(activity, R.string.choose_an_ad_blocking_test_group), labels, idx -> test.start(activity, groups[idx]));
         });
-        prefs.row(prefs.screen, "重跑失败项", "仅重新执行包含上次失败用例的分组，保留其余结果", () -> {
+        prefs.row(prefs.screen, string(activity, R.string.retry_failed_tests), string(activity, R.string.run_the_groups_with_failed_tests_and_keep), () -> {
             if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException("请等待用户脚本测试或订阅更新结束");
+                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
             }
-            if (!test.retryFailed(activity)) ui.toast(activity, "当前没有失败项");
+            if (!test.retryFailed(activity)) ui.toast(activity, string(activity, R.string.no_failed_tests));
         });
-        prefs.row(prefs.screen, "停止测试", "保留已完成结果并清理临时数据", test::cancel);
-        prefs.row(prefs.screen, "复制完整报告", "包含环境头、原生桥接状态、逐项耗时与结果",
-                () -> ui.copySelfTestReport(activity, "广告拦截自动测试", test.report(false)));
-        prefs.row(prefs.screen, "仅复制失败与诊断", "仅复制环境摘要、失败用例与 JS 异常快照",
-                () -> ui.copySelfTestReport(activity, "广告拦截失败诊断", test.report(true)));
-        Object category = prefs.category("测试结果");
-        Object failedSummary = prefs.row(category, "失败项汇总", "当前无失败项", null);
+        prefs.row(prefs.screen, string(activity, R.string.stop_tests), string(activity, R.string.keep_completed_results_and_clear_temporary_data), test::cancel);
+        prefs.row(prefs.screen, string(activity, R.string.copy_full_report), string(activity, R.string.environment_native_bridge_status_timings_and_results),
+                () -> ui.copySelfTestReport(activity, string(activity, R.string.ad_blocking_tests), test.report(ModuleStrings.forHost(activity), false)));
+        prefs.row(prefs.screen, string(activity, R.string.copy_failures_and_diagnostics), string(activity, R.string.environment_summary_failed_tests_and_js_exception_snapshots),
+                () -> ui.copySelfTestReport(activity, string(activity, R.string.ad_blocking_diagnostics), test.report(ModuleStrings.forHost(activity), true)));
+        Object category = prefs.category(string(activity, R.string.test_results));
+        Object failedSummary = prefs.row(category, string(activity, R.string.failed_tests), string(activity, R.string.no_failures), null);
         Map<String, Object> rows = new LinkedHashMap<>();
-        AdBlockSelfTest.CASES.forEach((id, name) -> rows.put(id, prefs.row(category, name, "", null)));
-        prefs.row(prefs.screen, "测试说明", "使用独立临时数据；不修改订阅，不计入累计拦截。"
-                + "内置用例通过不代表所有网站均有效。", null);
+        AdBlockSelfTest.CASES.forEach((id, name) -> rows.put(id, prefs.row(category, string(activity, AdBlockSelfTest.CASE_TITLES.get(id)), "", null)));
+        prefs.row(prefs.screen, string(activity, R.string.about_these_tests), string(activity, R.string.tests_use_temporary_data_and_leave_subscriptions_and)
+                + string(activity, R.string.results_apply_to_the_test_sites_only), null);
         page.refresh = () -> {
             if (!ui.alive(activity)) return;
-            prefs.summary(status, test.summary());
+            prefs.summary(status, test.summary(ModuleStrings.forHost(activity)));
             List<String> failedNames = new ArrayList<>();
             rows.forEach((id, row) -> {
                 ScriptSelfTest.Result result = test.result(id);
-                if ("failed".equals(result.status)) failedNames.add(AdBlockSelfTest.CASES.get(id));
-                prefs.summary(row, result.labelWithDuration() + (result.detail.isEmpty() ? "" : " · " + result.detail));
+                if ("failed".equals(result.status)) failedNames.add(string(activity, AdBlockSelfTest.CASE_TITLES.get(id)));
+                prefs.summary(row, result.labelWithDuration(ModuleStrings.forHost(activity)) + (result.detail.isEmpty() ? "" : " · " + DiagnosticMessages.display(ModuleStrings.forHost(activity), result.detail)));
             });
-            prefs.summary(failedSummary, failedNames.isEmpty() ? "当前无失败项"
-                    : "共 " + failedNames.size() + " 项失败：" + String.join("、", failedNames));
+            prefs.summary(failedSummary, failedNames.isEmpty() ? string(activity, R.string.no_failures)
+                    : string(activity, R.string.total) + failedNames.size() + string(activity, R.string.failed) + String.join("、", failedNames));
         };
         test.observe(page.refresh);
         page.refresh.run();
@@ -147,20 +152,20 @@ final class AdBlockSettingsPage {
             String existing = latest.optString("customRules", "");
             for (String line : existing.split("\\R")) {
                 if (line.trim().equalsIgnoreCase(rule)) {
-                    if (anchor != null) NativeUi.snackbar(anchor, "放行规则已存在：" + rule, null, null);
-                    else ui.toast(activity, "放行规则已存在：" + rule);
+                    if (anchor != null) NativeUi.snackbar(anchor, string(activity, R.string.allow_rule_already_exists) + rule, null, null);
+                    else ui.toast(activity, string(activity, R.string.allow_rule_already_exists) + rule);
                     return;
                 }
             }
             String next = existing.isEmpty() ? rule : (existing.endsWith("\n") ? existing + rule : existing + "\n" + rule);
             ui.adblock.save("customRules", next, latest.toString());
             if (anchor != null) {
-                NativeUi.snackbar(anchor, "已放行 " + rule, "撤销", () -> removeRule(ui, activity, anchor, rule));
+                NativeUi.snackbar(anchor, string(activity, R.string.allowed) + rule, string(activity, R.string.undo), () -> removeRule(ui, activity, anchor, rule));
             } else {
-                ui.toast(activity, "已添加放行规则 " + rule + "，刷新页面后生效");
+                ui.toast(activity, string(activity, R.string.added_allow_rule) + rule + string(activity, R.string.reload_the_page_to_apply));
             }
         } catch (Exception failure) {
-            ui.toast(activity, "添加放行规则失败：" + failure.getMessage());
+            ui.toast(activity, string(activity, R.string.could_not_add_allow_rule) + failure.getMessage());
         }
     }
 
@@ -180,9 +185,9 @@ final class AdBlockSettingsPage {
             }
             if (!removed) return;
             ui.adblock.save("customRules", kept.toString(), latest.toString());
-            if (anchor != null) NativeUi.snackbar(anchor, "已撤销放行规则 " + rule, null, null);
+            if (anchor != null) NativeUi.snackbar(anchor, string(activity, R.string.removed_allow_rule) + rule, null, null);
         } catch (Exception failure) {
-            ui.toast(activity, "撤销失败：" + failure.getMessage());
+            ui.toast(activity, string(activity, R.string.could_not_undo) + failure.getMessage());
         }
     }
 }

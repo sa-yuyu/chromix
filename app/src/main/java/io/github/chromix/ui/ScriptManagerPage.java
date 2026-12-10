@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+
+import io.github.chromix.R;
+
 
 
 
@@ -95,6 +99,7 @@ final class ScriptManagerPage {
         ManagerList(ChromeSettingsPages.Page page, String hint, String addLabel,
                 Runnable add, Runnable check, Runnable updateAllAction) {
             Activity activity = page.activity;
+            var strings = ModuleStrings.forHost(activity);
             layout = ui.pageLayout(activity); Context context = layout.getContext();
             NativeUi.focusPageOnAttach(layout);
             // Keep Chrome's inset on the content, so the scroll track can reach the page edge.
@@ -135,11 +140,11 @@ final class ScriptManagerPage {
             updateStatus = ui.text(checkAction, "", 14);
             updateStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             updateStatus.setMaxLines(2); updateStatus.setEllipsize(TextUtils.TruncateAt.END);
-            updateHint = ui.secondary(checkAction, "下拉或点击检查更新"); updateHint.setTextSize(12);
+            updateHint = ui.secondary(checkAction, strings.getString(R.string.pull_updates)); updateHint.setTextSize(12);
             updateHint.setMaxLines(2); updateHint.setEllipsize(TextUtils.TruncateAt.END);
             ui.selectable(checkAction); checkAction.setOnClickListener(v -> ui.attempt(context, check));
             pull.onRefresh = check;
-            updateAll = ui.compactAction(updateBar, "更新", "一键更新", updateAllAction);
+            updateAll = ui.compactAction(updateBar, "更新", strings.getString(R.string.update_all), updateAllAction);
             list = new LinearLayout(context); list.setOrientation(LinearLayout.VERTICAL);
             scrollContent.addView(list, new LinearLayout.LayoutParams(-1, -2));
             list.setPadding(0, NativeScriptUi.dp(context, 8), 0, NativeScriptUi.dp(context, 16));
@@ -159,7 +164,8 @@ final class ScriptManagerPage {
     View buildManager(ChromeSettingsPages.Page page) {
         updater.prepareForDisplay();
         Activity activity = page.activity;
-        ManagerList view = new ManagerList(page, "搜索脚本名称", "添加脚本",
+        var strings = ModuleStrings.forHost(activity);
+        ManagerList view = new ManagerList(page, strings.getString(R.string.search_scripts), strings.getString(R.string.add_script),
                 () -> addScriptOptions(activity), updater::checkUpdates, updater::installAllUpdates);
         Context context = view.layout.getContext();
         LinearLayout list = view.list;
@@ -211,16 +217,16 @@ final class ScriptManagerPage {
             view.checkAction.setEnabled(!batchRunning);
             view.checkAction.setContentDescription(view.updateStatus.getText() + "，" + view.updateHint.getText());
             view.updateAll.setEnabled(!checkingNow && !batchRunning && availableCount > 0);
-            view.updateAll.setText(batchRunning ? "更新中" : "一键更新");
-            view.updateAll.setContentDescription(batchRunning ? "正在批量更新脚本" : "一键更新全部 " + availableCount + " 个可用更新");
+            view.updateAll.setText(batchRunning ? strings.getString(R.string.updating) : strings.getString(R.string.update_all));
+            view.updateAll.setContentDescription(batchRunning ? string(activity, R.string.updating_scripts) : string(activity, R.string.apply_all) + availableCount + string(activity, R.string.available_updates));
 
             List<ScriptStore.Entry> allEntries = store.all();
             int enabledCount = 0;
             for (ScriptStore.Entry e : allEntries) if (e.enabled) enabledCount++;
             String[] chipLabels = {
-                    "全部 " + allEntries.size(),
-                    "已启用 " + enabledCount,
-                    "可更新" + (availableCount > 0 ? " " + availableCount : "")
+                    strings.getString(R.string.all_scripts_count, allEntries.size()),
+                    strings.getString(R.string.enabled_scripts_count, enabledCount),
+                    strings.getString(R.string.update_available) + (availableCount > 0 ? " " + availableCount : "")
             };
             for (int i = 0; i < filterChips.length; i++) {
                 NativeUi.styleFilterChip(filterChips[i], i == filterMode[0], chipLabels[i]);
@@ -287,11 +293,11 @@ final class ScriptManagerPage {
                 titleView.setMaxLines(1); titleView.setEllipsize(TextUtils.TruncateAt.END);
 
                 String authorStr = script.values("author").isEmpty() ? "" : " · " + script.values("author").get(0);
-                String metaText = "v" + ui.version(script) + authorStr;
+                String metaText = "v" + ui.version(activity, script) + authorStr;
                 boolean highlightMeta = false;
                 if (install != null) { metaText = install.message; highlightMeta = true; }
-                else if (state != null && state.error != null) { metaText = "检查失败：" + state.error; }
-                else if (available) { metaText = "可更新至 " + state.check.version + authorStr; highlightMeta = true; }
+                else if (state != null && state.error != null) { metaText = string(activity, R.string.check_failed) + state.error; }
+                else if (available) { metaText = string(activity, R.string.update_available_label) + state.check.version + authorStr; highlightMeta = true; }
                 TextView metaView = ui.secondary(labels, metaText);
                 metaView.setTextSize(12);
                 metaView.setPadding(0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8), 0);
@@ -300,10 +306,10 @@ final class ScriptManagerPage {
 
                 CompoundButton toggle = ui.material.toggle(context);
                 toggle.setMinHeight(NativeScriptUi.dp(context, 48)); toggle.setChecked(e.enabled);
-                toggle.setContentDescription("启用脚本 " + script.name);
+                toggle.setContentDescription(string(activity, R.string.enable_script) + script.name);
                 toggle.setOnCheckedChangeListener((v, value) -> ui.attempt(context, () -> {
                     store.enable(e.id, value);
-                    NativeUi.snackbar(view.root, (value ? "已启用" : "已停用") + "「" + script.name + "」，刷新网页后生效", null, null);
+                    NativeUi.snackbar(view.root, (value ? string(activity, R.string.enabled) : string(activity, R.string.disabled_label)) + "「" + script.name + string(activity, R.string.reload_the_page_to_apply_label), null, null);
                 }));
                 head.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
 
@@ -329,7 +335,7 @@ final class ScriptManagerPage {
                         desc.setPadding(NativeScriptUi.dp(context, 2), 0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8));
                     }
                     if (!script.limitations.isEmpty()) {
-                        TextView lim = ui.secondary(drawer, "暂不支持：" + String.join("、", script.limitations));
+                        TextView lim = ui.secondary(drawer, string(activity, R.string.unsupported_label) + String.join("、", script.limitations));
                         lim.setTextSize(12);
                         lim.setPadding(NativeScriptUi.dp(context, 2), 0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8));
                     }
@@ -339,7 +345,7 @@ final class ScriptManagerPage {
                     int rowHeight = NativeScriptUi.dp(context, 48);
                     ScriptRemote.Check offer = available ? state.check : null;
                     Runnable installAction = () -> updater.installUpdate(e, offer);
-                    String updDesc = installing ? "更新中" : available ? "更新脚本" : "重装脚本";
+                    String updDesc = installing ? strings.getString(R.string.updating) : available ? string(activity, R.string.update_script) : string(activity, R.string.reinstall_script);
 
                     Button updBtn = ui.material.connectedIconButton(context, "更新", updDesc, 0, 4, available ? 1 : 0);
                     updBtn.setEnabled(!installing);
@@ -348,13 +354,13 @@ final class ScriptManagerPage {
                     updLp.setMarginEnd(gap);
                     btnRow.addView(updBtn, updLp);
 
-                    Button editBtn = ui.material.connectedIconButton(context, "编辑", "编辑脚本", 1, 4, 0);
+                    Button editBtn = ui.material.connectedIconButton(context, "编辑", string(activity, R.string.edit_script), 1, 4, 0);
                     editBtn.setOnClickListener(v -> ui.attempt(context, () -> openEditor(activity, e, script.source)));
                     LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, rowHeight, 1);
                     editLp.setMarginEnd(gap);
                     btnRow.addView(editBtn, editLp);
 
-                    Button detailBtn = ui.material.connectedIconButton(context, "详情", "脚本详情", 2, 4, 0);
+                    Button detailBtn = ui.material.connectedIconButton(context, "详情", string(activity, R.string.details), 2, 4, 0);
                     detailBtn.setOnClickListener(v -> ui.attempt(context, () -> {
                         Bundle args = ChromeSettingsPages.args("detail"); args.putString("scriptId", e.id);
                         ui.pages.open(activity, args);
@@ -363,19 +369,19 @@ final class ScriptManagerPage {
                     detailLp.setMarginEnd(gap);
                     btnRow.addView(detailBtn, detailLp);
 
-                    Button delBtn = ui.material.connectedIconButton(context, "删除", "删除脚本", 3, 4, 2);
-                    delBtn.setOnClickListener(v -> ui.confirmDanger(activity, "删除脚本？",
-                            script.name + "\n已运行的页面需刷新后停止。", "删除", "取消", () -> {
+                    Button delBtn = ui.material.connectedIconButton(context, "删除", string(activity, R.string.delete_script), 3, 4, 2);
+                    delBtn.setOnClickListener(v -> ui.confirmDanger(activity, string(activity, R.string.delete_script_label),
+                            script.name + string(activity, R.string.reload_open_pages_to_stop_the_running_script), string(activity, R.string.delete), strings.getString(R.string.cancel), () -> {
                                 final String deletedId = e.id;
                                 final String deletedSource = script.source;
                                 final boolean wasEnabled = e.enabled;
                                 store.delete(deletedId); updater.forgetUpdate(deletedId);
                                 if (deletedId.equals(expandedId[0])) expandedId[0] = "";
                                 page.refresh.run();
-                                NativeUi.snackbar(view.root, "已删除「" + script.name + "」", "撤销", () -> ui.attempt(context, () -> {
+                                NativeUi.snackbar(view.root, string(activity, R.string.deleted_label) + script.name + "」", string(activity, R.string.undo), () -> ui.attempt(context, () -> {
                                     store.save(deletedId, deletedSource, wasEnabled);
                                     updater.updateSummary(); page.refresh.run();
-                                    NativeUi.snackbar(view.root, "已恢复「" + script.name + "」", null, null);
+                                    NativeUi.snackbar(view.root, string(activity, R.string.restored) + script.name + "」", null, null);
                                 }));
                             }));
                     btnRow.addView(delBtn, new LinearLayout.LayoutParams(0, rowHeight, 1));
@@ -384,8 +390,8 @@ final class ScriptManagerPage {
             }
             if (total == 0) {
                 TextView empty = ui.secondary(list, allEntries.isEmpty()
-                        ? "暂无脚本。可以导入 .user.js，或新建后粘贴源码。"
-                        : "当前筛选条件下没有匹配的脚本");
+                        ? strings.getString(R.string.no_scripts)
+                        : strings.getString(R.string.no_matches));
                 empty.setTextSize(15);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 36),
@@ -399,11 +405,12 @@ final class ScriptManagerPage {
     }
 
     private void addScriptOptions(Activity activity) {
-        Dialog dialog = ui.dialog(activity, "添加脚本", false);
+        var strings = ModuleStrings.forHost(activity);
+        Dialog dialog = ui.dialog(activity, strings.getString(R.string.add_script), false);
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
-        layout.addView(NativeUi.dialogTitle(ctx, "添加脚本", false), new LinearLayout.LayoutParams(-1, -2));
-        TextView subtitle = NativeUi.dialogBody(ctx, "选择新建或导入用户脚本的方式", false);
+        layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.add_script), false), new LinearLayout.LayoutParams(-1, -2));
+        TextView subtitle = NativeUi.dialogBody(ctx, strings.getString(R.string.add_method), false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = NativeScriptUi.dp(ctx, 4);
         layout.addView(subtitle, subLp);
@@ -416,13 +423,13 @@ final class ScriptManagerPage {
         listLp.topMargin = NativeScriptUi.dp(ctx, 14);
         layout.addView(scroll, listLp);
 
-        scriptOption(choices, 0, 4, "添加", "新建脚本", "打开脚本编辑器从模板编写",
+        scriptOption(choices, 0, 4, "添加", strings.getString(R.string.create_script), strings.getString(R.string.create_hint),
                 () -> { dialog.dismiss(); openEditor(activity, null, ""); });
-        scriptOption(choices, 1, 4, "链接", "从 URL 导入", "输入 .user.js 在线直链并预览安装",
+        scriptOption(choices, 1, 4, "链接", strings.getString(R.string.import_url), strings.getString(R.string.import_url_hint),
                 () -> { dialog.dismiss(); importUrl(activity); });
-        scriptOption(choices, 2, 4, "文件", "从文件导入", "从设备存储选择本地脚本文件",
+        scriptOption(choices, 2, 4, "文件", strings.getString(R.string.import_file), strings.getString(R.string.import_file_hint),
                 () -> { dialog.dismiss(); transfers.selectFile(activity, BackupTransferController.IMPORT_SCRIPT); });
-        scriptOption(choices, 3, 4, "搜索", "浏览 Greasy Fork", "在 Chrome 中搜索并直接点击安装", () -> {
+        scriptOption(choices, 3, 4, "搜索", strings.getString(R.string.browse_scripts), strings.getString(R.string.browse_hint), () -> {
             dialog.dismiss();
             activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://greasyfork.org/zh-CN"))
                     .setPackage(ChromixPolicy.PACKAGE));
@@ -432,7 +439,7 @@ final class ScriptManagerPage {
         footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) footer.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 18);
         Button cancel = ui.material.tonalButton(ctx);
-        cancel.setText("取消");
+        cancel.setText(strings.getString(R.string.cancel));
         cancel.setOnClickListener(view -> dialog.dismiss());
         footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
 
@@ -490,20 +497,20 @@ final class ScriptManagerPage {
     }
 
     private void importUrl(Activity activity) {
-        Dialog dialog = ui.dialog(activity, "从 URL 导入", false);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.import_url), false);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
-        layout.addView(NativeUi.dialogTitle(ctx, "从 URL 导入", false), new LinearLayout.LayoutParams(-1, -2));
-        TextView hint = NativeUi.dialogBody(ctx, "输入用户脚本的在线直链，下载并预览后再安装", false);
+        layout.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.import_url), false), new LinearLayout.LayoutParams(-1, -2));
+        TextView hint = NativeUi.dialogBody(ctx, string(activity, R.string.enter_a_direct_link_to_download_and_preview), false);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
         hintLp.topMargin = NativeScriptUi.dp(ctx, 4);
         layout.addView(hint, hintLp);
 
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField urlField = ui.material.outlinedField(
-                ctx, "脚本链接（必填）", "https://…/script.user.js", "支持 HTTPS / HTTP 的 .user.js 直链",
-                true, "粘贴", () -> NativeUi.pasteToField(activity, fieldRef[0], false));
+                ctx, string(activity, R.string.script_url_required), "https://…/script.user.js", string(activity, R.string.use_a_direct_https_or_http_user_js),
+                true, string(activity, R.string.paste), () -> NativeUi.pasteToField(activity, fieldRef[0], false));
         fieldRef[0] = urlField;
         EditText url = urlField.input;
         layout.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -534,10 +541,10 @@ final class ScriptManagerPage {
         LinearLayout actions = ui.actions(layout);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
-        Button cancel = ui.material.tonalButton(ctx); cancel.setText("取消");
+        Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(url); dialog.dismiss(); });
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        Button download = ui.material.button(ctx, true); download.setText("下载");
+        Button download = ui.material.button(ctx, true); download.setText(string(activity, R.string.download));
         download.setOnClickListener(v -> submit.run());
         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(-2, -2);
         dlLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
@@ -551,7 +558,7 @@ final class ScriptManagerPage {
     void downloadOnline(Activity activity, String address) {
         Dialog existing = onlineInstalls.get(activity);
         if (existing != null && existing.isShowing()) return;
-        Dialog progress = ui.dialog(activity, "下载脚本", false);
+        Dialog progress = ui.dialog(activity, string(activity, R.string.download_script), false);
         progress.setCanceledOnTouchOutside(false);
         Context pCtx = progress.getContext();
         LinearLayout pLayout = NativeUi.dialogContainer(pCtx);
@@ -570,7 +577,7 @@ final class ScriptManagerPage {
 
         LinearLayout headerCopy = new LinearLayout(pCtx);
         headerCopy.setOrientation(LinearLayout.VERTICAL);
-        headerCopy.addView(NativeUi.dialogTitle(pCtx, "正在下载脚本…", false),
+        headerCopy.addView(NativeUi.dialogTitle(pCtx, string(activity, R.string.downloading_script), false),
                 new LinearLayout.LayoutParams(-1, -2));
         String host = java.net.URI.create(address).getHost();
         TextView hostView = NativeUi.dialogBody(pCtx, host == null ? address : host, false);
@@ -586,7 +593,7 @@ final class ScriptManagerPage {
         pActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) pActions.getLayoutParams()).topMargin = NativeScriptUi.dp(pCtx, 20);
         Button cancelDownload = ui.material.tonalButton(pCtx);
-        cancelDownload.setText("取消");
+        cancelDownload.setText(string(activity, R.string.cancel));
         cancelDownload.setOnClickListener(v -> progress.dismiss());
         pActions.addView(cancelDownload, new LinearLayout.LayoutParams(-2, -2));
         NativeUi.presentDialog(activity, progress, pLayout, 380);
@@ -607,8 +614,8 @@ final class ScriptManagerPage {
             } catch (Exception failure) {
                 ui.main.post(() -> {
                     if (!progress.isShowing() || !ui.alive(activity)) return;
-                    log.remoteFailure(ModuleLog.Source.SCRIPT, "在线脚本下载失败", address, failure);
-                    progress.dismiss(); ui.fileError(activity, "下载失败", ScriptUpdateController.networkError(failure));
+                    log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, R.string.could_not_download_online_script), address, failure);
+                    progress.dismiss(); ui.fileError(activity, string(activity, R.string.download_failed), ScriptUpdateController.networkError(failure));
                 });
             }
         });
@@ -621,7 +628,7 @@ final class ScriptManagerPage {
     private Dialog showInstallPreview(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address) {
         if (!ui.alive(activity)) return null;
         boolean isUpdate = previous != null;
-        String heading = isUpdate ? "更新用户脚本" : "安装用户脚本";
+        String heading = isUpdate ? string(activity, R.string.update_userscript) : string(activity, R.string.install_userscript);
         Dialog dialog = ui.dialog(activity, heading, false);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
@@ -660,8 +667,8 @@ final class ScriptManagerPage {
         heroCopy.addView(nameView, new LinearLayout.LayoutParams(-1, -2));
 
         String verText = isUpdate
-                ? ui.version(previous.script) + " → " + ui.version(parsed)
-                : ui.version(parsed);
+                ? ui.version(activity, previous.script) + " → " + ui.version(activity, parsed)
+                : ui.version(activity, parsed);
         String host = java.net.URI.create(address).getHost();
         String author = String.join("、", parsed.values("author"));
         String metaLine = verText + (host != null && !host.isEmpty() ? " · " + host : "");
@@ -693,7 +700,7 @@ final class ScriptManagerPage {
         // 2. Semantic Banners (limitations warning / update retention note)
         if (!parsed.limitations.isEmpty()) {
             TextView warn = new TextView(ctx);
-            warn.setText("暂不支持（安装后不会执行）：" + String.join("、", parsed.limitations));
+            warn.setText(string(activity, R.string.unsupported_declarations_script_will_not_run) + String.join("、", parsed.limitations));
             warn.setTextSize(13);
             warn.setLineSpacing(0f, 1.35f);
             warn.setTextColor(NativeUi.warning(ctx));
@@ -706,7 +713,7 @@ final class ScriptManagerPage {
         }
         if (isUpdate) {
             TextView info = new TextView(ctx);
-            info.setText("覆盖更新：将替换脚本源码，保留已保存的脚本数据、启用状态和网站规则。");
+            info.setText(string(activity, R.string.updating_replaces_the_source_and_keeps_stored_data));
             info.setTextSize(12);
             info.setLineSpacing(0f, 1.35f);
             info.setTextColor(NativeUi.color(ctx, android.R.attr.textColorSecondary));
@@ -730,23 +737,23 @@ final class ScriptManagerPage {
         List<String> matches = new ArrayList<>();
         matches.addAll(parsed.values("match"));
         matches.addAll(parsed.values("include"));
-        addPreviewField(detailsCard, "匹配范围（" + matches.size() + "）",
-                matches.isEmpty() ? "无" : String.join("\n", matches), matches.size() > 4 ? 4 : Integer.MAX_VALUE);
+        addPreviewField(detailsCard, string(activity, R.string.match_patterns) + matches.size() + "）",
+                matches.isEmpty() ? string(activity, R.string.none_label) : String.join("\n", matches), matches.size() > 4 ? 4 : Integer.MAX_VALUE);
 
         List<String> grants = parsed.values("grant");
         boolean noSpecialGrant = grants.isEmpty() || (grants.size() == 1 && "none".equals(grants.get(0)));
-        addPreviewField(detailsCard, "脚本权限",
-                noSpecialGrant ? "无特殊权限（沙箱隔离）" : String.join("、", grants), Integer.MAX_VALUE);
+        addPreviewField(detailsCard, string(activity, R.string.script_permissions),
+                noSpecialGrant ? string(activity, R.string.no_special_permissions_sandboxed) : String.join("、", grants), Integer.MAX_VALUE);
 
         if (!parsed.values("connect").isEmpty()) {
-            addPreviewField(detailsCard, "网络主机（@connect）",
+            addPreviewField(detailsCard, string(activity, R.string.network_hosts_connect),
                     String.join("、", parsed.values("connect")), Integer.MAX_VALUE);
         }
         int reqCount = parsed.values("require").size();
         int resCount = parsed.values("resource").size();
         if (reqCount > 0 || resCount > 0) {
-            addPreviewField(detailsCard, "外部依赖与资源",
-                    "外部依赖 " + reqCount + " 项 · 资源 " + resCount + " 项", Integer.MAX_VALUE);
+            addPreviewField(detailsCard, string(activity, R.string.dependencies_and_resources),
+                    string(activity, R.string.dependencies) + reqCount + string(activity, R.string.resources) + resCount + string(activity, R.string.items), Integer.MAX_VALUE);
         }
         body.addView(detailsCard, detailsLp);
 
@@ -755,26 +762,26 @@ final class ScriptManagerPage {
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
         Button cancel = ui.material.tonalButton(ctx);
-        cancel.setText("取消");
+        cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
 
         Button confirm = ui.material.button(ctx, true);
         boolean hasLimits = !parsed.limitations.isEmpty();
-        confirm.setText(isUpdate ? (hasLimits ? "仍然更新" : "更新") : (hasLimits ? "仍然安装" : "安装"));
+        confirm.setText(isUpdate ? (hasLimits ? string(activity, R.string.update_anyway) : string(activity, R.string.update_label)) : (hasLimits ? string(activity, R.string.install_anyway) : string(activity, R.string.install)));
         confirm.setOnClickListener(v -> {
             dialog.dismiss();
             String id;
             try {
                 id = store.installOnline(previous, parsed.source, address);
             } catch (Exception failure) {
-                log.remoteFailure(ModuleLog.Source.SCRIPT, "在线脚本安装失败", address, failure);
-                ui.fileError(activity, "安装失败", failure.getMessage());
+                log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, R.string.could_not_install_online_script), address, failure);
+                ui.fileError(activity, string(activity, R.string.installation_failed), failure.getMessage());
                 return;
             }
             updater.forget(id);
             ui.notifyUpdates();
-            ui.toast(activity, "已保存，刷新网页后生效");
+            ui.toast(activity, string(activity, R.string.saved_reload_the_page_to_apply));
         });
         LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(-2, -2);
         okLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
@@ -826,7 +833,8 @@ final class ScriptManagerPage {
                     .setClassName(BuildConfig.APPLICATION_ID, ScriptEditorActivity.class.getName())
                     .putExtra(ScriptEditorActivity.EXTRA_BRIDGE_BUNDLE, bridgeBundle)
                     .putExtra(ScriptEditorActivity.EXTRA_TOKEN, draft.token)
-                    .putExtra(ScriptEditorActivity.EXTRA_TITLE, original != null ? original.script.name : "安装脚本")
+                    .putExtra(ScriptEditorActivity.EXTRA_TITLE, original != null ? original.script.name : ModuleStrings.forHost(activity).getString(io.github.chromix.R.string.install_script))
+                    .putExtra(ScriptEditorActivity.EXTRA_LOCALES, activity.getResources().getConfiguration().getLocales().toLanguageTags())
                     .putExtra(ScriptEditorActivity.EXTRA_DARK, NativeUi.dark(activity));
             pendingEdits.put(activity, new EditRequest(draft, original, bridge));
             try {
@@ -841,8 +849,8 @@ final class ScriptManagerPage {
             if (original != null) args.putString("scriptId", original.id);
             ui.pages.open(activity, args);
         } catch (Exception failure) {
-            scriptFailure(original, "打开脚本编辑器失败", failure);
-            ui.fileError(activity, "无法打开编辑器", failure.getMessage());
+            scriptFailure(original, string(activity, R.string.could_not_launch_script_editor), failure);
+            ui.fileError(activity, string(activity, R.string.could_not_open_editor), failure.getMessage());
         }
     }
 
@@ -856,7 +864,7 @@ final class ScriptManagerPage {
         }
         if (data == null || !pending.draft.token.equals(data.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN))) {
             pending.draft.delete();
-            ui.fileError(activity, "保存失败", "编辑器回传校验失败");
+            ui.fileError(activity, string(activity, R.string.could_not_save), string(activity, R.string.could_not_verify_editor_response));
             return true;
         }
         try {
@@ -864,16 +872,16 @@ final class ScriptManagerPage {
             String content = inline != null ? inline : pending.draft.read();
             commitEditedScript(activity, pending.original, content, () -> {
                 pending.draft.delete();
-                ui.toast(activity, "已保存，刷新网页后生效");
+                ui.toast(activity, string(activity, R.string.saved_reload_the_page_to_apply));
                 ui.notifyUpdates();
             }, message -> {
                 pending.draft.delete();
-                ui.fileError(activity, "保存失败", message);
+                ui.fileError(activity, string(activity, R.string.could_not_save), message);
             });
         } catch (Exception failure) {
             pending.draft.delete();
-            scriptFailure(pending.original, "读取编辑器保存内容失败", failure);
-            ui.fileError(activity, "保存失败", failure.getMessage());
+            scriptFailure(pending.original, string(activity, R.string.could_not_read_saved_script), failure);
+            ui.fileError(activity, string(activity, R.string.could_not_save), failure.getMessage());
         }
         return true;
     }
@@ -889,21 +897,21 @@ final class ScriptManagerPage {
                     boolean enabled = original != null ? original.enabled : duplicate == null || duplicate.enabled;
                     store.save(id, content, enabled);
                 } catch (Exception failure) {
-                    scriptFailure(original == null ? duplicate : original, "脚本保存失败", failure);
+                    scriptFailure(original == null ? duplicate : original, string(activity, R.string.could_not_save_script), failure);
                     onError.accept(failure.getMessage());
                     return;
                 }
                 onSaved.run();
             };
-            if (original != null && duplicate != null) throw new IllegalArgumentException("存在同名脚本，请使用不同名称或命名空间");
-            String warning = duplicate == null ? "" : "将更新已有脚本「" + duplicate.script.name + "」。\n"
-                    + "版本：" + ui.version(duplicate.script) + " → " + ui.version(parsed) + "\n"
-                    + "保留原来的启用状态和本站设置。\n";
-            if (!parsed.limitations.isEmpty()) warning += "本版暂不支持以下声明，保存后不会执行：\n" + String.join("、", parsed.limitations);
-            if (!warning.isEmpty()) ui.confirm(activity, "保存脚本", warning, "保存", "取消", save);
+            if (original != null && duplicate != null) throw new IllegalArgumentException(string(activity, R.string.choose_a_different_name_or_namespace_a_script));
+            String warning = duplicate == null ? "" : string(activity, R.string.this_will_update) + duplicate.script.name + "」。\n"
+                    + string(activity, R.string.version_label_text) + ui.version(activity, duplicate.script) + " → " + ui.version(activity, parsed) + "\n"
+                    + string(activity, R.string.keeps_the_current_enabled_state_and_site_settings);
+            if (!parsed.limitations.isEmpty()) warning += string(activity, R.string.the_script_will_not_run_with_these_unsupported) + String.join("、", parsed.limitations);
+            if (!warning.isEmpty()) ui.confirm(activity, string(activity, R.string.save_script), warning, string(activity, R.string.save), string(activity, R.string.cancel), save);
             else save.run();
         } catch (Exception failure) {
-            scriptFailure(original, "脚本保存前校验失败", failure);
+            scriptFailure(original, string(activity, R.string.script_validation_failed), failure);
             onError.accept(failure.getMessage());
         }
     }
@@ -911,14 +919,14 @@ final class ScriptManagerPage {
     View buildFallbackEditor(ChromeSettingsPages.Page page) throws Exception {
         Activity activity = page.activity;
         ScriptStore.Entry original = page.args.containsKey("scriptId") ? store.find(page.args.getString("scriptId")) : null;
-        if (page.args.containsKey("scriptId") && original == null) throw new IllegalStateException("脚本已不存在，请返回列表");
+        if (page.args.containsKey("scriptId") && original == null) throw new IllegalStateException(string(activity, R.string.script_no_longer_exists_return_to_the_list));
         ScriptDraft draft = new ScriptDraft(activity, page.args.getString("draft"));
         String source = draft.original();
         LinearLayout layout = ui.pageLayout(activity); Context context = layout.getContext();
-        ui.text(layout, "支持 @match / @include / @exclude / @run-at（含 document-start 与跨源框架）。", 13);
+        ui.text(layout, string(activity, R.string.supports_match_include_exclude_and_run_at_including), 13);
         ScriptEditorBuffer buffer = new ScriptEditorBuffer(draft.read());
         int[] part = {Math.max(0, Math.min(page.args.getInt("part", 0), buffer.count() - 1))};
-        EditText code = ui.material.input(context); code.setText(buffer.page(part[0])); code.setHint("粘贴完整 .user.js 源码（含元数据块）");
+        EditText code = ui.material.input(context); code.setText(buffer.page(part[0])); code.setHint(string(activity, R.string.paste_the_complete_user_js_source_including_metadata));
         // Source is already retained in ScriptDraft; never also parcel the full Editable.
         code.setSaveEnabled(false); code.setFreezesText(false);
         code.setGravity(Gravity.TOP | Gravity.START); code.setTypeface(Typeface.MONOSPACE); code.setTextSize(13);
@@ -930,10 +938,10 @@ final class ScriptManagerPage {
             Runnable retain = () -> buffer.replace(part[0], code.getText().toString());
             Runnable show = () -> {
                 code.setText(buffer.page(part[0])); code.setSelection(0);
-                position.setText("源码片段 " + (part[0] + 1) + " / " + buffer.count() + " · 保存时保留完整脚本");
+                position.setText(string(activity, R.string.source_section) + (part[0] + 1) + " / " + buffer.count() + string(activity, R.string.saves_the_entire_script));
             };
-            ui.button(navigation, "上一段", () -> { if (part[0] > 0) { retain.run(); part[0]--; show.run(); } });
-            ui.button(navigation, "下一段", () -> { if (part[0] + 1 < buffer.count()) { retain.run(); part[0]++; show.run(); } });
+            ui.button(navigation, string(activity, R.string.previous_section), () -> { if (part[0] > 0) { retain.run(); part[0]--; show.run(); } });
+            ui.button(navigation, string(activity, R.string.next_section), () -> { if (part[0] + 1 < buffer.count()) { retain.run(); part[0]++; show.run(); } });
             show.run();
         }
         layout.addView(code, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -946,23 +954,23 @@ final class ScriptManagerPage {
                 buffer.replace(part[0], code.getText().toString()); draft.write(buffer.source());
                 page.args.putInt("part", part[0]); page.args.putInt("cursor", code.getSelectionStart());
             } catch (Exception failure) {
-                scriptFailure(original, "脚本草稿保存失败", failure);
-                error.setText("草稿保存失败：" + failure.getMessage());
+                scriptFailure(original, string(activity, R.string.could_not_save_script_draft), failure);
+                error.setText(string(activity, R.string.could_not_save_draft) + failure.getMessage());
             }
         };
         LinearLayout editorActions = ui.actions(layout);
-        ui.button(editorActions, "保存", true, () -> {
+        ui.button(editorActions, string(activity, R.string.save), true, () -> {
             buffer.replace(part[0], code.getText().toString());
             commitEditedScript(activity, original, buffer.source(), () -> {
-                draft.delete(); page.finish(); ui.toast(context, "已保存，刷新网页后生效");
+                draft.delete(); page.finish(); ui.toast(context, string(activity, R.string.saved_reload_the_page_to_apply));
             }, error::setText);
         });
         page.close = () -> {
             buffer.replace(part[0], code.getText().toString());
             if (buffer.source().equals(source)) { draft.delete(); page.finish(); return; }
-            ui.confirmDanger(activity, "放弃未保存的修改？", "", "放弃", "继续编辑", () -> { draft.delete(); page.finish(); });
+            ui.confirmDanger(activity, string(activity, R.string.discard_prompt), "", string(activity, R.string.discard), string(activity, R.string.keep_editing), () -> { draft.delete(); page.finish(); });
         };
-        ui.button(editorActions, "取消", () -> page.close.run());
+        ui.button(editorActions, string(activity, R.string.cancel), () -> page.close.run());
         return layout;
     }
 }

@@ -33,15 +33,15 @@
         <activity
             android:name=".AboutActivity"
             android:exported="false"
-            android:label="关于" />
+            android:label="@string/about" />
         <activity
             android:name=".LicensesActivity"
             android:exported="false"
-            android:label="开放源代码许可" />
+            android:label="@string/licenses" />
         <activity
             android:name=".ScriptEditorActivity"
             android:exported="true"
-            android:label="脚本编辑器"
+            android:label="@string/editor_title"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
     </application>

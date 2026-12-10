@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -41,14 +45,14 @@ final class ScriptPagePanel {
     static void show(NativeScriptUi ui, ScriptEngine engine, Activity activity) {
         Object tab = ui.activeTab(activity);
         if (tab == null) { ui.pages.openFromPanel(activity, "scripts"); return; }
-        Dialog dialog = ui.dialog(activity, "当前页面脚本", true);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.scripts_on_this_page), true);
         Context context = dialog.getContext();
         ScriptPanelLayout sheet = new ScriptPanelLayout(context);
         NativeScriptUi.PanelHost host = new NativeScriptUi.PanelHost() {
             @Override public boolean isShowing() { return dialog.isShowing(); }
             @Override public void dismiss() { if (dialog.isShowing()) dialog.dismiss(); }
             @Override public void notifyChanged(String message, Runnable reloadAction) {
-                NativeUi.snackbar(sheet, message, "立即刷新", reloadAction);
+                NativeUi.snackbar(sheet, message, string(activity, R.string.reload_now), reloadAction);
             }
             @Override public int scrollY() { return sheet.scroll.getScrollY(); }
             @Override public void scrollTo(int y) { sheet.scroll.post(() -> { if (dialog.isShowing()) sheet.scroll.scrollTo(0, y); }); }
@@ -63,10 +67,10 @@ final class ScriptPagePanel {
             Activity activity, Context context, LinearLayout container, NativeScriptUi.PanelHost host) {
         Object tab = ui.activeTab(activity);
         if (tab == null) {
-            TextView empty = ui.secondary(container, "当前没有打开的标签页");
+            TextView empty = ui.secondary(container, string(activity, R.string.no_open_tab));
             empty.setPadding(0, NativeScriptUi.dp(context, 8), 0, NativeScriptUi.dp(context, 12));
             Button manage = ui.material.compactOutlinedButton(context);
-            manage.setText("管理用户脚本");
+            manage.setText(string(activity, R.string.manage_userscripts));
             manage.setOnClickListener(v -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
             container.addView(manage, new LinearLayout.LayoutParams(-2, -2));
             return new NativeScriptUi.PanelSession(() -> { }, () -> { });
@@ -77,7 +81,7 @@ final class ScriptPagePanel {
         boolean privateTab = (Boolean) HostReflection.callMethod(tab, "isIncognito");
         Runnable[] request = new Runnable[1];
         Runnable changed = () -> {
-            host.notifyChanged("刷新页面后生效；已运行脚本需刷新停止",
+            host.notifyChanged(string(activity, R.string.refresh_scripts),
                     () -> ui.reloadTab(activity, tab, contents, host::dismiss));
             if (request[0] != null) request[0].run();
         };
@@ -88,26 +92,26 @@ final class ScriptPagePanel {
             siteRow.setPaddingRelative(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 4),
                     NativeScriptUi.dp(context, 4), NativeScriptUi.dp(context, 4));
         }
-        TextView address = ui.text(siteRow, privateTab ? "无痕标签页不执行用户脚本" : site.isEmpty() ? "此页面不支持脚本" : site, 16);
+        TextView address = ui.text(siteRow, privateTab ? string(activity, R.string.userscripts_are_disabled_in_incognito_tabs) : site.isEmpty() ? string(activity, R.string.scripts_unavailable_on_this_page) : site, 16);
         address.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         address.setAccessibilityHeading(true);
         address.setPaddingRelative(0, 0, NativeScriptUi.dp(context, 8), 0);
         address.setMaxLines(1); address.setEllipsize(TextUtils.TruncateAt.END);
         address.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         if (!site.isEmpty() && !privateTab) {
-            address.setContentDescription("当前网站：" + site);
-            ui.panelSwitch(siteRow, "本站启用用户脚本", ui.store.allowed("site:" + site), enabled -> {
+            address.setContentDescription(string(activity, R.string.current_site) + site);
+            ui.panelSwitch(siteRow, string(activity, R.string.enable_userscripts_on_this_site), ui.store.allowed("site:" + site), enabled -> {
                 ui.store.policy("site:" + site, enabled); changed.run();
             });
-            ui.iconAction(siteRow, "搜索", "查找适用于本站的脚本", () -> {
+            ui.iconAction(siteRow, "搜索", string(activity, R.string.find_scripts_for_this_site), () -> {
                 host.dismiss();
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
                         "https://greasyfork.org/scripts/by-site/" + Uri.encode(java.net.URI.create(url).getHost())))
                         .setPackage(ChromixPolicy.PACKAGE));
             });
         }
-        ui.iconAction(siteRow, "设置", "用户脚本设置", () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
-        TextView summary = ui.secondary(container, "正在读取脚本状态…");
+        ui.iconAction(siteRow, "设置", string(activity, R.string.userscript_settings), () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
+        TextView summary = ui.secondary(container, string(activity, R.string.reading_script_status));
         summary.setPaddingRelative(NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, 8),
                 NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, host.embedded() ? 4 : 8));
         LinearLayout list = new LinearLayout(context); list.setOrientation(LinearLayout.VERTICAL);
@@ -166,33 +170,33 @@ final class ScriptPagePanel {
                         JSONObject candidate = states.optJSONObject(i);
                         if (candidate != null && e.id.equals(candidate.optString("id"))) state = candidate;
                     }
-                    String status = session != null && session.failure != null ? session.failure : "尚未注入，请刷新页面";
-                    String brief = session != null && session.failure != null ? "注入失败" : "待刷新";
+                    String status = session != null && session.failure != null ? session.failure : string(activity, R.string.reload_the_page_to_inject_this_script);
+                    String brief = session != null && session.failure != null ? string(activity, R.string.injection_failed) : string(activity, R.string.reload_required);
                     if (state != null) {
                         String phase = state.optString("status");
                         if ("injected".equals(phase)) running++;
-                        status = "injected".equals(phase) ? "已加载" : "error".equals(phase)
-                                ? "脚本异常：" + state.optString("error") : "等待执行";
-                        brief = "injected".equals(phase) ? "已加载" : "error".equals(phase) ? "异常" : "等待";
+                        status = "injected".equals(phase) ? string(activity, R.string.loaded) : "error".equals(phase)
+                                ? string(activity, R.string.script_error) + state.optString("error") : string(activity, R.string.waiting_to_run);
+                        brief = "injected".equals(phase) ? string(activity, R.string.loaded) : "error".equals(phase) ? string(activity, R.string.error) : string(activity, R.string.waiting);
                     }
                     boolean excluded = ui.store.excluded(e.id, url)
                             || started && ui.store.excluded(e.id, session.initialUrl);
                     boolean frameRunnable = state != null && state.optBoolean("runnable");
                     boolean runnable = !privateTab && (frameRunnable || !excluded && ui.store.runnable(e, started ? session.initialUrl : url));
-                    if (state != null && state.optInt("instances") > 1) status += " · " + state.optInt("instances") + " 个框架";
-                    if (runnable && state != null && !e.script.matches(url)) status += " · 随当前文档继续运行";
+                    if (state != null && state.optInt("instances") > 1) status += " · " + state.optInt("instances") + string(activity, R.string.frames);
+                    if (runnable && state != null && !e.script.matches(url)) status += string(activity, R.string.running_in_the_current_document);
                     if (!runnable) {
-                        status = privateTab ? "无痕模式不运行" : !ui.store.allowed("global") ? "用户脚本总开关已关闭"
-                                : !e.enabled ? "脚本已停用" : !ui.store.allowed("site:" + site) ? "本站已停用用户脚本"
-                                : excluded ? "此脚本已被排除规则停用"
-                                : !e.script.limitations.isEmpty() ? "暂不支持：" + String.join("、", e.script.limitations) : "已停用";
-                        brief = privateTab ? "无痕停用" : !ui.store.allowed("global") || !e.enabled ? "已停用"
-                                : !ui.store.allowed("site:" + site) ? "本站停用"
-                                : excluded ? "已排除"
-                                : !e.script.limitations.isEmpty() ? "不支持" : "已停用";
-                        if (state != null) status += " · 刷新后停止";
+                        status = privateTab ? string(activity, R.string.disabled_in_incognito) : !ui.store.allowed("global") ? string(activity, R.string.userscripts_disabled_globally)
+                                : !e.enabled ? string(activity, R.string.script_disabled) : !ui.store.allowed("site:" + site) ? string(activity, R.string.userscripts_disabled_on_this_site)
+                                : excluded ? string(activity, R.string.disabled_by_an_exclusion_rule)
+                                : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label) + String.join("、", e.script.limitations) : string(activity, R.string.disabled_label);
+                        brief = privateTab ? string(activity, R.string.off_in_incognito) : !ui.store.allowed("global") || !e.enabled ? string(activity, R.string.disabled_label)
+                                : !ui.store.allowed("site:" + site) ? string(activity, R.string.off_on_this_site)
+                                : excluded ? string(activity, R.string.excluded)
+                                : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label_text) : string(activity, R.string.disabled_label);
+                        if (state != null) status += string(activity, R.string.stops_after_reload);
                     }
-                    if (!sameSource) { status = "源码已修改，请刷新页面"; brief = "待刷新"; }
+                    if (!sameSource) { status = string(activity, R.string.source_changed_reload_the_page); brief = string(activity, R.string.reload_required); }
                     LinearLayout entry = new LinearLayout(context); entry.setOrientation(LinearLayout.VERTICAL);
                     entry.setBackground(NativeUi.groupedItemShape(context, cardBg, index, entries.size()));
                     entry.setClipToOutline(true);
@@ -227,7 +231,7 @@ final class ScriptPagePanel {
                     disclosureParams.setMarginStart(NativeScriptUi.dp(context, 4));
                     disclosureParams.setMarginEnd(NativeScriptUi.dp(context, 8));
                     trigger.addView(disclosure, disclosureParams);
-                    ui.panelSwitch(row, "启用脚本 " + e.script.name, e.enabled, enabled -> {
+                    ui.panelSwitch(row, string(activity, R.string.enable_script) + e.script.name, e.enabled, enabled -> {
                         ui.store.enable(e.id, enabled); changed.run();
                     });
                     LinearLayout rules = new LinearLayout(context); rules.setOrientation(LinearLayout.VERTICAL);
@@ -270,19 +274,19 @@ final class ScriptPagePanel {
                                     if (ok) {
                                         if (command.optBoolean("autoClose", true)) host.dismiss();
                                         else run();
-                                    } else ui.toast(context, "命令未执行：页面已变化、脚本已停用或回调异常");
+                                    } else ui.toast(context, string(activity, R.string.command_failed_the_page_changed_the_script_was));
                                 });
                             }));
                         }
                     }
                     if (commandCount == 0) ui.secondary(commands, runnable && sameSource && state != null
-                            ? "此脚本未注册命令" : "当前没有可用命令");
-                    String description = e.script.name + "，" + status + "，" + commandCount + " 个命令";
+                            ? string(activity, R.string.no_commands_registered) : string(activity, R.string.no_available_commands));
+                    String description = e.script.name + "，" + status + "，" + commandCount + string(activity, R.string.commands);
                     Runnable showCommands = () -> {
                         boolean open = expanded.contains(e.id);
                         commands.setVisibility(open ? View.VISIBLE : View.GONE);
                         disclosure.setRotation(open ? 180 : 0);
-                        trigger.setContentDescription(description + (open ? "，收起命令" : "，展开命令"));
+                        trigger.setContentDescription(description + (open ? string(activity, R.string.collapse_commands) : string(activity, R.string.expand_commands)));
                     };
                     if (!site.isEmpty()) trigger.setOnLongClickListener(view -> {
                         ui.attempt(context, () -> {
@@ -310,7 +314,7 @@ final class ScriptPagePanel {
                                 android.view.accessibility.AccessibilityNodeInfo info) {
                             super.onInitializeAccessibilityNodeInfo(hostView, info);
                             info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
-                                    android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "排除"));
+                                    android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, string(activity, R.string.exclude)));
                         }
                     });
                     ui.selectable(trigger);
@@ -323,8 +327,8 @@ final class ScriptPagePanel {
                     });
                     showCommands.run();
                 }
-                summary.setText(entries.isEmpty() ? "当前网址没有匹配的脚本" : "匹配脚本 " + entries.size() + " · 已加载 " + running);
-                if (!ui.store.allowed("global")) summary.append(" · 总开关已关闭");
+                summary.setText(entries.isEmpty() ? string(activity, R.string.no_matching_scripts_for_this_url) : string(activity, R.string.matching_scripts) + entries.size() + string(activity, R.string.loaded_label) + running);
+                if (!ui.store.allowed("global")) summary.append(string(activity, R.string.disabled_globally_label));
                 if (host.embedded()) {
                     summary.setPaddingRelative(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 8),
                             NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, entries.isEmpty() ? 2 : 8));
@@ -337,13 +341,13 @@ final class ScriptPagePanel {
     }
 
     static void editExclusion(NativeScriptUi ui, Activity activity, String id, String previous, Runnable saved) {
-        String title = previous == null ? "添加排除规则" : "编辑排除规则";
+        String title = previous == null ? string(activity, R.string.add_exclusion) : string(activity, R.string.edit_exclusion);
         Dialog dialog = ui.dialog(activity, title, false);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
-        TextView hint = NativeUi.dialogBody(ctx, "匹配的网页将跳过运行此脚本，保存后刷新网页生效", false);
+        TextView hint = NativeUi.dialogBody(ctx, string(activity, R.string.matching_pages_skip_this_script_reload_the_page), false);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
         hintLp.topMargin = NativeScriptUi.dp(ctx, 4);
         layout.addView(hint, hintLp);
@@ -351,11 +355,11 @@ final class ScriptPagePanel {
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField field = ui.material.outlinedField(
                 ctx,
-                "排除规则",
-                "*://example.com/* 或 /regex/",
-                "支持 URL 通配规则，或 /正则表达式/（不区分大小写）",
+                string(activity, R.string.exclusion_rule),
+                string(activity, R.string.example_com_or_regex),
+                string(activity, R.string.use_url_wildcards_or_a_case_insensitive_regular),
                 true,
-                "粘贴",
+                string(activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, fieldRef[0], false));
         fieldRef[0] = field;
         EditText input = field.input;
@@ -380,10 +384,10 @@ final class ScriptPagePanel {
         LinearLayout buttons = ui.actions(layout);
         buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
-        Button cancel = ui.material.tonalButton(ctx); cancel.setText("取消");
+        Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(input); dialog.dismiss(); });
         buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        Button saveBtn = ui.material.button(ctx, true); saveBtn.setText(previous == null ? "添加" : "保存");
+        Button saveBtn = ui.material.button(ctx, true); saveBtn.setText(previous == null ? string(activity, R.string.add) : string(activity, R.string.save));
         saveBtn.setOnClickListener(v -> save.run());
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
         saveLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
@@ -400,23 +404,23 @@ final class ScriptPagePanel {
         Context context = parent.getContext();
         List<String> rules = ui.store.exclusions(id).rules;
         List<String> legacy = ui.store.legacyExcludedSites(id);
-        if (rules.isEmpty() && legacy.isEmpty()) ui.secondary(parent, "暂无自定义排除规则");
+        if (rules.isEmpty() && legacy.isEmpty()) ui.secondary(parent, string(context, R.string.no_custom_exclusions));
         for (String rule : rules) {
             LinearLayout row = ui.actions(parent);
             TextView text = ui.text(row, rule, 13); text.setMaxLines(2); text.setEllipsize(TextUtils.TruncateAt.END);
             text.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             text.setMinHeight(NativeScriptUi.dp(context, 48)); text.setGravity(Gravity.CENTER_VERTICAL);
-            text.setTooltipText(rule); text.setContentDescription("编辑排除规则 " + rule); ui.selectable(text);
+            text.setTooltipText(rule); text.setContentDescription(string(context, R.string.edit_exclusion_label) + rule); ui.selectable(text);
             text.setOnClickListener(view -> ui.attempt(context, () -> edit.accept(rule)));
-            ui.iconAction(row, "删除", "删除排除规则 " + rule, () -> {
+            ui.iconAction(row, "删除", string(context, R.string.delete_exclusion) + rule, () -> {
                 ui.store.removeExclusion(id, rule); changed.run();
             });
         }
         for (String host : legacy) {
             LinearLayout row = ui.actions(parent);
-            TextView text = ui.text(row, host + " · 旧版整站排除", 13);
+            TextView text = ui.text(row, host + string(context, R.string.legacy_site_exclusion), 13);
             text.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            ui.iconAction(row, "删除", "取消旧版排除 " + host, () -> {
+            ui.iconAction(row, "删除", string(context, R.string.remove_legacy_exclusion) + host, () -> {
                 ui.store.policy("script:" + id + ":" + host, true); changed.run();
             });
         }
@@ -426,12 +430,12 @@ final class ScriptPagePanel {
     private static EditText exclusionEditor(NativeScriptUi ui, LinearLayout parent, String id, String url,
             Runnable saved, Runnable cancelled) {
         Context context = parent.getContext();
-        TextView label = ui.text(parent, "排除规则", 14); label.setAccessibilityHeading(true);
-        ui.secondary(parent, url == null ? "输入地址、路径或 /正则表达式/，刷新网页后生效"
-                : "选择站点范围或编辑路径，刷新网页后生效");
+        TextView label = ui.text(parent, string(context, R.string.exclusion_rule), 14); label.setAccessibilityHeading(true);
+        ui.secondary(parent, url == null ? string(context, R.string.enter_a_url_path_or_regular_expression_reload)
+                : string(context, R.string.choose_a_site_or_edit_the_path_reload));
         LinearLayout shortcuts = ui.actions(parent);
         NativeUi.OutlinedField field = ui.material.outlinedField(
-                context, "自定义规则", "*://example.com/* 或 /regex/", "", true, null, null);
+                context, string(context, R.string.rules), string(context, R.string.example_com_or_regex), "", true, null, null);
         EditText input = field.input;
         input.setTextSize(14);
         input.setSelectAllOnFocus(false);
@@ -446,10 +450,10 @@ final class ScriptPagePanel {
             String editing;
             Button submit;
             void reset() {
-                editing = null; input.setText(""); field.setError(null); submit.setText("添加");
+                editing = null; input.setText(""); field.setError(null); submit.setText(string(context, R.string.add));
             }
             void edit(String rule) {
-                editing = rule; input.setText(rule); field.setError(null); submit.setText("保存修改");
+                editing = rule; input.setText(rule); field.setError(null); submit.setText(string(context, R.string.save_changes));
                 input.requestFocus(); input.setSelection(input.length());
                 input.post(() -> input.requestRectangleOnScreen(
                         new android.graphics.Rect(0, 0, input.getWidth(), input.getHeight())));
@@ -457,7 +461,7 @@ final class ScriptPagePanel {
             void refresh() {
                 list.removeAllViews();
                 if (ui.store.exclusions(id).rules.isEmpty() && ui.store.legacyExcludedSites(id).isEmpty()) return;
-                ui.secondary(list, "已保存 · 点击规则编辑");
+                ui.secondary(list, string(context, R.string.saved_tap_a_rule_to_edit));
                 exclusionRules(ui, list, id, this::edit, () -> {
                     if (editing != null && !ui.store.exclusions(id).rules.contains(editing)) reset();
                     refresh(); saved.run();
@@ -474,7 +478,7 @@ final class ScriptPagePanel {
         RuleEditor editor = new RuleEditor();
         if (url != null) {
             try { input.setText(ScriptExclusions.defaultRule(url)); }
-            catch (IllegalArgumentException invalid) { field.setError("当前网址过长或格式特殊，请填写需要排除的路径"); }
+            catch (IllegalArgumentException invalid) { field.setError(string(context, R.string.enter_the_specific_path_to_exclude_this_url)); }
             String host = UserScript.site(url), domain = ScriptDomains.registrable(host);
             List<String> hosts = new ArrayList<>(); hosts.add(host);
             if (!domain.isEmpty()) hosts.add("*." + domain);
@@ -487,15 +491,15 @@ final class ScriptPagePanel {
                 shortcut.setPadding(NativeScriptUi.dp(context, 10), NativeScriptUi.dp(context, 6),
                         NativeScriptUi.dp(context, 10), NativeScriptUi.dp(context, 6));
                 String rule = "*://" + target + "/*";
-                shortcut.setContentDescription("排除 " + rule); shortcut.setTooltipText(rule);
+                shortcut.setContentDescription(string(context, R.string.exclude_label) + rule); shortcut.setTooltipText(rule);
                 shortcut.setOnClickListener(view -> editor.save(rule));
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
                 params.setMarginEnd(NativeScriptUi.dp(context, 4)); shortcuts.addView(shortcut, params);
             }
         } else shortcuts.setVisibility(View.GONE);
         LinearLayout buttons = ui.actions(parent);
-        editor.submit = ui.button(buttons, "添加", true, () -> editor.save(input.getText().toString()));
-        ui.button(buttons, "关闭", () -> { ui.hideKeyboard(input); cancelled.run(); });
+        editor.submit = ui.button(buttons, string(context, R.string.add), true, () -> editor.save(input.getText().toString()));
+        ui.button(buttons, string(context, R.string.close), () -> { ui.hideKeyboard(input); cancelled.run(); });
         input.setOnEditorActionListener((view, action, event) -> {
             if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
                 editor.save(input.getText().toString()); return true;

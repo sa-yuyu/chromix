@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 import io.github.chromix.adblock.AdBlockRuleText;
 import android.app.Activity;
@@ -43,7 +47,7 @@ final class AdBlockListPage {
         this.page = page;
         this.sites = sites;
         field = sites ? "disabledSites" : "customRules";
-        item = sites ? "站点" : "规则";
+        item = sites ? string(page.activity, R.string.site) : string(page.activity, R.string.rule);
         Context context = NativeUi.settingsContext(page.activity);
         LinearLayout column = new LinearLayout(context);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -55,19 +59,19 @@ final class AdBlockListPage {
         count.setMaxLines(2);
         count.setAccessibilityHeading(true);
         count.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        add = ui.iconAction(bar, "添加", "添加" + item, () -> edit(-1));
-        selectAll = ui.iconAction(bar, "全选", "全选", () -> {
+        add = ui.iconAction(bar, "添加", ModuleStrings.forHost(page.activity).getString(R.string.item_add, item), () -> edit(-1));
+        selectAll = ui.iconAction(bar, "全选", string(page.activity, R.string.select_all), () -> {
             int active = rows.size() - deleted.cardinality();
             if (selected.cardinality() == active) selected.clear();
             else { selected.set(0, rows.size()); selected.andNot(deleted); }
             notifyRows();
         });
-        removeSelected = ui.iconAction(bar, "删除", "删除所选" + item, this::deleteSelected);
-        cancelSelection = ui.iconAction(bar, "关闭", "退出多选", () -> setSelecting(false));
+        removeSelected = ui.iconAction(bar, "删除", ModuleStrings.forHost(page.activity).getString(R.string.item_delete_selected, item), this::deleteSelected);
+        cancelSelection = ui.iconAction(bar, "关闭", string(page.activity, R.string.leave_selection_mode), () -> setSelecting(false));
 
         TextView empty = ui.secondary(column, sites
-                ? "暂无站点例外；点击右上角“+”添加要放行的域名"
-                : "暂无自定义规则；点击右上角“+”添加过滤或放行规则");
+                ? string(page.activity, R.string.no_site_exceptions_tap_to_allow_a_domain)
+                : string(page.activity, R.string.no_custom_rules_tap_to_add_a_filter));
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(NativeUi.dp(context, 24), NativeUi.dp(context, 32),
                 NativeUi.dp(context, 24), NativeUi.dp(context, 32));
@@ -150,7 +154,7 @@ final class AdBlockListPage {
                 setSelecting(true);
                 return true;
             });
-            action = ui.iconAction(card, "删除", "删除" + item, () -> toggle(index));
+            action = ui.iconAction(card, "删除", ModuleStrings.forHost(page.activity).getString(R.string.item_delete, item), () -> toggle(index));
         }
 
         void bind(int position, int total) {
@@ -161,20 +165,20 @@ final class AdBlockListPage {
             card.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), position, total));
             NativeUi.selectable(card, position == 0 || position == total - 1 ? 20 : 5);
             boolean removed = deleted.get(index);
-            String value = rows.get(index), command = removed ? "撤回" : "删除";
+            String value = rows.get(index), command = removed ? string(page.activity, R.string.undo_label) : string(page.activity, R.string.delete);
             label.setText(value);
             int strike = android.graphics.Paint.STRIKE_THRU_TEXT_FLAG;
             label.setPaintFlags(removed ? label.getPaintFlags() | strike : label.getPaintFlags() & ~strike);
             label.setAlpha(removed ? .55f : 1f);
             card.setClickable(!removed);
             card.setLongClickable(!removed);
-            label.setContentDescription(removed ? "已删除，" + value : value);
+            label.setContentDescription(removed ? string(page.activity, R.string.deleted) + value : value);
             checkbox.setVisibility(!selecting ? View.GONE : removed ? View.INVISIBLE : View.VISIBLE);
             checkbox.setEnabled(!removed);
             checkbox.setChecked(selected.get(index));
-            checkbox.setContentDescription("选择" + item + " " + value);
+            checkbox.setContentDescription(ModuleStrings.forHost(page.activity).getString(R.string.item_select, item) + " " + value);
             action.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            NativeUi.centeredIcon(action, command);
+            NativeUi.centeredIcon(action, removed ? "撤回" : "删除");
             action.setContentDescription(command + " " + value);
             action.setTooltipText(command);
         }
@@ -199,19 +203,19 @@ final class AdBlockListPage {
 
     private void notifyRows() {
         int size = rows.size() - deleted.cardinality();
-        count.setText(selecting ? "已选 " + selected.cardinality() + " / " + size
-                : size == 0 ? (sites ? "暂无站点例外" : "暂无自定义规则")
-                : sites ? size + " 个站点" : size + " 条记录");
+        count.setText(selecting ? string(page.activity, R.string.selected) + selected.cardinality() + " / " + size
+                : size == 0 ? (sites ? string(page.activity, R.string.no_site_exceptions) : string(page.activity, R.string.no_custom_rules))
+                : sites ? size + string(page.activity, R.string.sites_label) : size + string(page.activity, R.string.entries));
         add.setVisibility(selecting ? View.GONE : View.VISIBLE);
         selectAll.setVisibility(selecting ? View.VISIBLE : View.GONE);
         removeSelected.setVisibility(selecting ? View.VISIBLE : View.GONE);
         cancelSelection.setVisibility(selecting ? View.VISIBLE : View.GONE);
-        String selectionAction = size > 0 && selected.cardinality() == size ? "取消全选" : "全选";
-        NativeUi.centeredIcon(selectAll, selectionAction);
+        String selectionAction = size > 0 && selected.cardinality() == size ? string(page.activity, R.string.clear_selection) : string(page.activity, R.string.select_all);
+        NativeUi.centeredIcon(selectAll, size > 0 && selected.cardinality() == size ? "取消全选" : "全选");
         selectAll.setContentDescription(selectionAction);
         selectAll.setTooltipText(selectionAction);
         removeSelected.setEnabled(!selected.isEmpty());
-        removeSelected.setContentDescription("删除所选 " + selected.cardinality() + (sites ? " 个站点" : " 条规则"));
+        removeSelected.setContentDescription(string(page.activity, R.string.delete_selected_label) + selected.cardinality() + (sites ? string(page.activity, R.string.sites_label) : string(page.activity, R.string.rules_label)));
         ((android.widget.BaseAdapter) list.getAdapter()).notifyDataSetChanged();
     }
 
@@ -238,7 +242,7 @@ final class AdBlockListPage {
             save(rows, next, expected);
             setSelecting(false);
         } catch (Exception failure) {
-            refresh(); ui.fileError(page.activity, "保存失败", failure.getMessage());
+            refresh(); ui.fileError(page.activity, string(page.activity, R.string.could_not_save), failure.getMessage());
         }
     }
 
@@ -246,12 +250,12 @@ final class AdBlockListPage {
         java.util.BitSet next = (java.util.BitSet) deleted.clone();
         next.flip(index);
         try { save(rows, next, expected); }
-        catch (Exception failure) { refresh(); ui.fileError(page.activity, "保存失败", failure.getMessage()); }
+        catch (Exception failure) { refresh(); ui.fileError(page.activity, string(page.activity, R.string.could_not_save), failure.getMessage()); }
     }
 
     private void edit(int index) {
         String snapshot = expected;
-        String title = (index < 0 ? "添加" : "编辑") + item;
+        String title = ModuleStrings.forHost(page.activity).getString(index < 0 ? R.string.item_add : R.string.item_edit, item);
         Activity activity = page.activity;
         Dialog dialog = ui.dialog(activity, title, false);
         dialog.setCanceledOnTouchOutside(false);
@@ -260,8 +264,8 @@ final class AdBlockListPage {
         box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
 
         TextView subtitle = NativeUi.dialogBody(ctx, sites
-                ? "添加到站点例外后，该域名将暂停全部广告拦截"
-                : "支持 adblock-rust 网络与元素过滤规则", false);
+                ? string(page.activity, R.string.adding_an_exception_turns_off_ad_blocking_for)
+                : string(page.activity, R.string.supports_adblock_rust_network_and_cosmetic_filters), false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = NativeUi.dp(ctx, 4);
         box.addView(subtitle, subLp);
@@ -269,11 +273,11 @@ final class AdBlockListPage {
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField field = ui.material.outlinedField(
                 ctx,
-                sites ? "站点域名（每行一个）" : "过滤规则（每行一条）",
+                sites ? string(page.activity, R.string.domains_one_per_line) : string(page.activity, R.string.filter_rules_one_per_line),
                 sites ? "example.com" : "||ads.example^",
-                sites ? "支持一次粘贴多个域名，自动去重与小写化" : "以 @@ 开头表示放行规则，以 ! 开头表示注释",
+                sites ? string(page.activity, R.string.paste_one_or_more_domains_duplicates_are_removed) : string(page.activity, R.string.start_an_exception_with_or_a_comment_with),
                 true,
-                "粘贴",
+                string(page.activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, fieldRef[0], index < 0));
         fieldRef[0] = field;
         field.setMultiline(3, 8);
@@ -288,14 +292,14 @@ final class AdBlockListPage {
         LinearLayout buttons = ui.actions(box);
         buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = NativeUi.dp(ctx, 20);
-        Button cancel = ui.material.tonalButton(ctx); cancel.setText("取消");
+        Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(page.activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(input); dialog.dismiss(); });
         buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        Button saveBtn = ui.material.button(ctx, true); saveBtn.setText(index < 0 ? "添加" : "保存");
+        Button saveBtn = ui.material.button(ctx, true); saveBtn.setText(index < 0 ? string(page.activity, R.string.add) : string(page.activity, R.string.save));
         saveBtn.setOnClickListener(v -> {
             try {
                 String value = input.getText().toString();
-                if (value.trim().isEmpty()) throw new IllegalArgumentException("请输入" + item);
+                if (value.trim().isEmpty()) throw new IllegalArgumentException(ModuleStrings.forHost(page.activity).getString(R.string.item_enter, item));
                 if (sites) value = normalizeHosts(value, index);
                 AdBlockRuleText next = new AdBlockRuleText(rows.change(index, value));
                 java.util.BitSet marks = rows.remapDeleted(deleted, index, next);
@@ -309,7 +313,7 @@ final class AdBlockListPage {
                 }
                 save(next, marks, snapshot);
                 ui.hideKeyboard(input); dialog.dismiss();
-                NativeUi.snackbar(layout, (index < 0 ? "已添加" : "已保存") + item, null, null);
+                NativeUi.snackbar(layout, ModuleStrings.forHost(page.activity).getString(index < 0 ? R.string.item_added : R.string.item_saved, item), null, null);
             } catch (Exception failure) {
                 field.setError(failure.getMessage());
                 input.requestFocus();
@@ -337,7 +341,7 @@ final class AdBlockListPage {
         JSONObject latest = ui.adblockConfig();
         if (!snapshot.equals(latest.opt(field).toString())) {
             refresh();
-            throw new IllegalStateException("列表已更新，请重新打开编辑");
+            throw new IllegalStateException(string(page.activity, R.string.the_list_changed_reopen_it_to_edit));
         }
         String text = next.excluding(marks);
         Object value = text;

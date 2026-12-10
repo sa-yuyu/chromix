@@ -1,0 +1,72 @@
+# chromix
+
+[简体中文](README.md) | **English**
+
+chromix is an LSPosed module that adds userscripts, Rust-based ad blocking, external download managers, and network privacy controls to the official Google Chrome app for Android (`com.android.chrome`).
+
+## Features
+
+### 1. Userscripts
+
+- Open a `.user.js` link on a site such as Greasy Fork to preview and install the script. You can also import local files, edit scripts with syntax highlighting, enable them per site, and add custom exclusions.
+- The runtime follows Violentmonkey conventions for common `GM_*` and `GM.*` APIs, including storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus, and cookies. It supports `document-start`, `document-body`, and `document-end`, page and isolated worlds, and same-origin and cross-origin iframes.
+
+### 2. Ad blocking
+
+chromix uses adblock-rust 0.13.6 for network filtering, query parameter removal, document Content Security Policy (CSP), and static element hiding. It includes an element picker and Brave scriptlets that run in the page's main world, including `set-constant`, `json-prune`, and `abort-on-property-read`. Upgrading to the Rust engine clears the previous engine's subscriptions and download cache. [Bundled resources and versions](adblock-rust/resources/brave/README.md)
+
+When chromix first creates the ad blocking configuration, it selects subscriptions using the region of Android's preferred system locale. All regions start with EasyList, AdGuard Mobile Ads, and uBlock filters selected. Mainland China (CN) also gets AdGuard Chinese. You can enable EasyPrivacy and AdGuard Cookie Notices manually. Ad blocking starts turned off, and uBlock filters is the only built-in subscription trusted by default.
+
+Resetting built-in subscriptions restores your region's default lists and settings while preserving custom subscriptions. Backups include only custom subscriptions. Both merge and replace restores preserve the device's built-in subscription settings.
+
+On Chrome 158.0.8127.107 for Android arm64, device tests confirmed that chromix can remove query parameters from HTTP requests made by dedicated Workers. On this version, WebSocket handshakes do not trigger a CDP Fetch pause event, so chromix cannot enforce `$websocket` rules during the handshake.
+
+### 3. Chrome integration
+
+- Forward web downloads to an external download manager such as ADM, 1DM, or Aria2. You can switch back to the system downloader at any time.
+- Block non-proxied WebRTC UDP to prevent IP address leaks, or disable QUIC to make Chrome fall back to TCP. These controls use native Chromium preferences and apply to regular and Incognito tabs independently of script injection.
+- Access chromix from Chrome Settings, the site controls to the left of the address bar, or the page's `⋮` menu. The interface follows Material Design 3 and supports light and dark themes.
+
+### 4. Backup and restore
+
+Export userscripts, ad blocking, and Chrome settings to a ZIP archive with a manifest. When restoring, preview the archive, select the sections to import, and choose whether to replace or merge existing data.
+
+## Requirements
+
+| Component | Requirement |
+| --- | --- |
+| Browser | Google Chrome (`com.android.chrome`) |
+| Device ABI | `arm64-v8a` |
+| Android | Android 9 or later (`minSdk 28`) |
+| Xposed framework | LSPosed (API 102) |
+| Last verified browser version | Chrome `158.0.8127.107` |
+
+On first launch, chromix inspects Chrome's DEX structure to locate its internal entry points. This avoids hard-coded obfuscated names and usually handles routine Chrome updates automatically.
+
+## Getting started
+
+1. Download and install an APK from **Releases**. Choose a stable release or a development pre-release. The `debug` APK included with development builds also provides access to the built-in self-tests.
+2. Enable **chromix** in **LSPosed Manager**. Select only **Chrome** (`com.android.chrome`) in the module scope.
+3. After enabling the module for the first time or updating its APK, force-stop Chrome and reopen it.
+4. Open **⋮ → Settings → chromix** for all settings. For controls specific to the current page, open the site controls to the left of the address bar or the **⋮** menu, then choose **Userscripts** or **Ad blocking**.
+
+## Usage notes
+
+- **Before disabling or uninstalling chromix**, turn off any WebRTC or QUIC overrides under **Settings → chromix → Chrome settings** to restore Chrome's native defaults.
+- **Incognito mode.** Userscripts and ad blocking apply only to regular tabs by default. The native WebRTC and QUIC settings apply to both regular and Incognito tabs.
+- **Troubleshooting.** If an integration stops working after a Chrome update, open **Settings → chromix → Debug** and check **Hook status** and **Module log**.
+
+## Building from source
+
+The Android build requires JDK 21, the Android SDK, NDK 27.2.12479018, and the Rust Android arm64 target.
+
+```bash
+rustup target add aarch64-linux-android
+cargo test --locked --manifest-path adblock-rust/Cargo.toml
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
+```
+
+## License
+
+chromix is licensed under the [GNU General Public License v3.0 or later](LICENSE.txt). Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

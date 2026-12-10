@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -62,7 +66,7 @@ final class BackupPage {
         LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(-1, -2);
         heroLp.bottomMargin = dp(16);
 
-        hero.addView(label(context, "当前本地数据", 17, true, primary(context)),
+        hero.addView(label(context, string(activity, R.string.local_data), 17, true, primary(context)),
                 new LinearLayout.LayoutParams(-1, -2));
 
         summaryView = label(context, "", 13, false, secondary(context));
@@ -78,11 +82,11 @@ final class BackupPage {
         actLp.topMargin = dp(10);
 
         Button exportBtn = material.compactPrimaryButton(context);
-        exportBtn.setText("导出备份");
+        exportBtn.setText(string(activity, R.string.export_backup));
         exportBtn.setOnClickListener(v -> {
             EnumSet<BackupArchive.Part> selected = selectedExportParts();
             if (selected.isEmpty()) {
-                NativeUi.snackbar(v, "请至少勾选一项导出内容", null, null);
+                NativeUi.snackbar(v, string(activity, R.string.select_at_least_one_section_to_export), null, null);
                 return;
             }
             onExport.accept(selected);
@@ -92,7 +96,7 @@ final class BackupPage {
         actions.addView(exportBtn, expLp);
 
         Button importBtn = material.compactOutlinedButton(context);
-        importBtn.setText("恢复备份");
+        importBtn.setText(string(activity, R.string.restore_backup));
         importBtn.setOnClickListener(v -> onImport.run());
         actions.addView(importBtn, new LinearLayout.LayoutParams(-2, -2));
 
@@ -100,7 +104,7 @@ final class BackupPage {
         contents.addView(hero, heroLp);
 
         // 2. Export Scope Expressive Group
-        TextView heading = label(context, "导出范围", 14, true, NativeUi.accent(context));
+        TextView heading = label(context, string(activity, R.string.sections_to_export), 14, true, NativeUi.accent(context));
         heading.setPaddingRelative(dp(16), dp(4), dp(16), dp(8));
         heading.setAccessibilityHeading(true);
         contents.addView(heading, new LinearLayout.LayoutParams(-1, -2));
@@ -111,11 +115,11 @@ final class BackupPage {
         for (int i = 0; i < parts.length; i++) {
             BackupArchive.Part part = parts[i];
             String desc = switch (part) {
-                case USERSCRIPTS -> "源码、脚本数据、启用状态、站点开关与自定义排除规则；不备份浏览器 Cookie";
-                case ADBLOCK -> "总开关、自定义订阅、自定义规则与站点例外";
-                case CHROME -> "网站控件与菜单快捷入口、外部下载器、WebRTC 与 QUIC";
+                case USERSCRIPTS -> string(activity, R.string.script_source_stored_data_enabled_state_site_settings);
+                case ADBLOCK -> string(activity, R.string.master_switch_custom_subscriptions_custom_rules_and_site);
+                case CHROME -> string(activity, R.string.site_controls_menu_shortcuts_external_downloader_webrtc_and);
             };
-            View row = buildCheckRow(context, part.title, desc,
+            View row = buildCheckRow(context, partTitle(activity, part), desc,
                     page.args.getBoolean("backup_" + part.key, true), i, parts.length,
                     checked -> page.args.putBoolean("backup_" + part.key, checked));
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(-1, -2);
@@ -128,7 +132,7 @@ final class BackupPage {
 
         // 3. Subtle Footer Note
         TextView note = label(context,
-                "导出为分区 ZIP 文件（自动带时间戳与备份清单）；恢复时支持先选择文件预览包内清单，再按需勾选分区并选择「覆盖替换」或「合并导入」。解压上限 64 MiB。",
+                string(activity, R.string.export_a_timestamped_zip_with_a_manifest_when),
                 12, false, secondary(context));
         note.setLineSpacing(0f, 1.35f);
         note.setPaddingRelative(dp(16), dp(2), dp(16), dp(8));
@@ -155,11 +159,11 @@ final class BackupPage {
                 ? info.scriptBytes() + " B"
                 : String.format(Locale.getDefault(), "%.1f KiB", info.scriptBytes() / 1024.0);
         StringBuilder text = new StringBuilder();
-        text.append(info.scriptCount()).append(" 个用户脚本");
+        text.append(info.scriptCount()).append(string(activity, R.string.userscripts_label));
         if (info.scriptCount() > 0) text.append("（").append(sizeText).append("）");
-        text.append(" · ").append(info.subscriptionCount()).append(" 个自定义订阅");
-        if (info.customRuleCount() > 0) text.append(" · ").append(info.customRuleCount()).append(" 条规则");
-        if (info.disabledSiteCount() > 0) text.append(" · ").append(info.disabledSiteCount()).append(" 个例外站点");
+        text.append(" · ").append(info.subscriptionCount()).append(string(activity, R.string.custom_subscriptions_label));
+        if (info.customRuleCount() > 0) text.append(" · ").append(info.customRuleCount()).append(string(activity, R.string.rules_label));
+        if (info.disabledSiteCount() > 0) text.append(" · ").append(info.disabledSiteCount()).append(string(activity, R.string.site_exceptions));
         summaryView.setText(text.toString());
     }
 
@@ -169,6 +173,24 @@ final class BackupPage {
             if (page.args.getBoolean("backup_" + part.key, true)) selected.add(part);
         }
         return selected;
+    }
+
+    static String partTitle(Activity activity, BackupArchive.Part part) {
+        return string(activity, switch (part) {
+            case USERSCRIPTS -> R.string.userscripts;
+            case ADBLOCK -> R.string.adblock;
+            case CHROME -> R.string.chrome_settings;
+        });
+    }
+
+    private static String partDetail(Activity activity, ScriptStore.BackupPreview preview, BackupArchive.Part part) {
+        return switch (part) {
+            case USERSCRIPTS -> ModuleStrings.forHost(activity).getString(R.string.backup_script_detail, preview.scriptCount);
+            case CHROME -> string(activity, R.string.backup_chrome_detail);
+            case ADBLOCK -> preview.subscriptionCount + string(activity, R.string.custom_subscriptions_label)
+                    + (preview.customRuleCount == 0 ? "" : " · " + preview.customRuleCount + string(activity, R.string.rules_label))
+                    + (preview.disabledSiteCount == 0 ? "" : " · " + preview.disabledSiteCount + string(activity, R.string.site_exceptions));
+        };
     }
 
     static String exportFileName() {
@@ -182,10 +204,10 @@ final class BackupPage {
         Context ctx = dialog.getContext();
 
         LinearLayout box = NativeUi.dialogContainer(ctx);
-        box.addView(NativeUi.dialogTitle(ctx, "恢复数据备份", false),
+        box.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.restore_backup_label), false),
                 new LinearLayout.LayoutParams(-1, -2));
 
-        String meta = formatManifestMeta(preview);
+        String meta = formatManifestMeta(activity, preview);
         if (!meta.isEmpty()) {
             TextView metaView = label(ctx, meta, 12, false, secondary(ctx));
             LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
@@ -207,11 +229,11 @@ final class BackupPage {
 
         Runnable syncMode = () -> {
             boolean isReplace = mode[0] == ScriptStore.RestoreMode.REPLACE;
-            NativeUi.styleFilterChip(replaceChip, isReplace, "覆盖替换");
-            NativeUi.styleFilterChip(mergeChip, !isReplace, "合并导入");
+            NativeUi.styleFilterChip(replaceChip, isReplace, string(activity, R.string.replace_label));
+            NativeUi.styleFilterChip(mergeChip, !isReplace, string(activity, R.string.merge));
             modeHint.setText(isReplace
-                    ? "清空并替换所选分区中的现有数据；未勾选分区保持原样。"
-                    : "保留现有脚本与规则，按同名/同源合并更新或新增。");
+                    ? string(activity, R.string.replace_existing_data_in_the_selected_sections_other)
+                    : string(activity, R.string.keep_existing_data_and_update_scripts_and_rules));
         };
         replaceChip.setOnClickListener(v -> { mode[0] = ScriptStore.RestoreMode.REPLACE; syncMode.run(); });
         mergeChip.setOnClickListener(v -> { mode[0] = ScriptStore.RestoreMode.MERGE; syncMode.run(); });
@@ -239,11 +261,14 @@ final class BackupPage {
         securityBanner.setPaddingRelative(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
 
         Button confirmBtn = material.compactPrimaryButton(ctx);
-        confirmBtn.setText("恢复");
+        confirmBtn.setText(string(activity, R.string.restore));
 
         Runnable syncSelection = () -> {
             confirmBtn.setEnabled(!chosen.isEmpty());
-            String note = preview.strippedSecurityNote(chosen);
+            int cookies = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? preview.strippedHttpOnlyPermissions : 0;
+            int trusted = chosen.contains(BackupArchive.Part.ADBLOCK) ? preview.strippedTrustedSubscriptions : 0;
+            String note = cookies + trusted == 0 ? "" : ModuleStrings.forHost(activity)
+                    .getString(R.string.backup_security, cookies, trusted);
             securityBanner.setText(note);
             securityBanner.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
         };
@@ -251,7 +276,7 @@ final class BackupPage {
         BackupArchive.Part[] availableList = available.toArray(new BackupArchive.Part[0]);
         for (int i = 0; i < availableList.length; i++) {
             BackupArchive.Part part = availableList[i];
-            View row = buildCheckRow(ctx, part.title, preview.partDetail(part), true, i, availableList.length,
+            View row = buildCheckRow(ctx, partTitle(activity, part), partDetail(activity, preview, part), true, i, availableList.length,
                     checked -> {
                         if (checked) chosen.add(part);
                         else chosen.remove(part);
@@ -278,7 +303,7 @@ final class BackupPage {
         actLp.topMargin = dp(ctx, 12);
 
         Button cancelBtn = material.compactNeutralButton(ctx);
-        cancelBtn.setText("取消");
+        cancelBtn.setText(string(activity, R.string.cancel));
         cancelBtn.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancelBtn, new LinearLayout.LayoutParams(-2, -2));
 
@@ -300,11 +325,11 @@ final class BackupPage {
         NativeUi.presentDialog(activity, dialog, box, 440);
     }
 
-    private static String formatManifestMeta(ScriptStore.BackupPreview preview) {
+    private static String formatManifestMeta(Activity activity, ScriptStore.BackupPreview preview) {
         StringBuilder sb = new StringBuilder();
         if (preview.exportedAt > 0) {
             SimpleDateFormat fmt = new SimpleDateFormat("yyyy/M/d HH:mm", Locale.getDefault());
-            sb.append("备份于 ").append(fmt.format(new Date(preview.exportedAt)));
+            sb.append(string(activity, R.string.backed_up_on)).append(fmt.format(new Date(preview.exportedAt)));
         }
         if (!preview.moduleVersion.isEmpty()) {
             if (sb.length() > 0) sb.append(" · ");

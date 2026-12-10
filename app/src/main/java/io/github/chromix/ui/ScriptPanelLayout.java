@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
@@ -82,7 +86,7 @@ final class ScriptPanelLayout extends LinearLayout {
         }
         requestApplyInsets();
         // The handle owns dragging; toolbar buttons and list scrolling retain their gestures.
-        dragHandle.setContentDescription("向下拖动关闭");
+        dragHandle.setContentDescription(string(getContext(), R.string.drag_down_to_close));
         dragHandle.setOnClickListener(view -> dialog.dismiss());
         dragHandle.setOnTouchListener(new OnTouchListener() {
             float startX, startY;

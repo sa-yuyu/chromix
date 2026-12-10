@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.host;
 
+import io.github.chromix.R;
+
 
 import io.github.chromix.core.ModuleLog;
 import android.os.Handler;
@@ -142,6 +144,14 @@ public final class ChromeNetworkPolicy {
     }
 
     public static final String ENABLED_NOTICE_TOAST = "已写入 Chrome 原生配置，停用或卸载模块前请先关闭此开关";
+
+    public static int summaryResource(boolean webRtc, boolean enabled) {
+        State state = webRtc ? webRtcState : quicState;
+        if (state == State.UNAVAILABLE) return R.string.unavailable;
+        if (!enabled) return webRtc ? R.string.policy_webrtc
+                : quicDisabledInSession ? R.string.policy_quic_restored : R.string.policy_quic;
+        return state == State.ACTIVE ? R.string.policy_active : R.string.policy_pending;
+    }
 
     public static String webRtcSummary(boolean blocked) {
         if (!blocked) {

@@ -162,11 +162,11 @@ public final class HookStatusTest {
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("loader")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("startup_view")));
 
-        assertEquals("正常", HookStatusPage.badgeFor(HookStatus.Health.OK, "回调正常"));
-        assertEquals("待验证", HookStatusPage.badgeFor(HookStatus.Health.PENDING, "入口可用 · 待触发验证"));
-        assertEquals("异常", HookStatusPage.badgeFor(HookStatus.Health.ERROR, "回调异常"));
-        assertEquals("已结束", HookStatusPage.badgeFor(HookStatus.Health.DONE, "已结束（初始化完成）"));
-        assertEquals("已关闭", HookStatusPage.badgeFor(HookStatus.Health.DONE, "已关闭"));
+        assertEquals(io.github.chromix.R.string.ok_label, HookStatusPage.badgeFor(HookStatus.Health.OK, "回调正常"));
+        assertEquals(io.github.chromix.R.string.pending_label_text, HookStatusPage.badgeFor(HookStatus.Health.PENDING, "入口可用 · 待触发验证"));
+        assertEquals(io.github.chromix.R.string.error, HookStatusPage.badgeFor(HookStatus.Health.ERROR, "回调异常"));
+        assertEquals(io.github.chromix.R.string.finished_label, HookStatusPage.badgeFor(HookStatus.Health.DONE, "已结束（初始化完成）"));
+        assertEquals(io.github.chromix.R.string.off, HookStatusPage.badgeFor(HookStatus.Health.DONE, "已关闭"));
         assertNotNull(pendingPoint);
     }
 }

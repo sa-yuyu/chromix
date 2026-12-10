@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -42,15 +46,15 @@ final class ExternalDownloaderController {
         Choice(ChromeSettingsPages.Page page, NativePreferences prefs, Object parent) {
             this.page = page;
             apps.add(new ExternalDownloader.App(page.activity.getPackageName(), "Chrome"));
-            apps.add(new ExternalDownloader.App("", "系统下载器"));
-            dropdown = prefs.dropdown(parent, "自定义下载器", position -> {
+            apps.add(new ExternalDownloader.App("", string(page.activity, R.string.system_downloader)));
+            dropdown = prefs.dropdown(parent, string(page.activity, R.string.external_download_app), position -> {
                 if (position < 0 || position >= apps.size()) return;
                 String target = apps.get(position).packageName();
                 boolean enabled = !page.activity.getPackageName().equals(target);
                 ui.attempt(page.activity, () -> store.selectDownloader(enabled ? target : "", enabled));
                 sync();
             });
-            dropdown.dialogSubtitle("选择接管网页下载任务的应用");
+            dropdown.dialogSubtitle(string(page.activity, R.string.choose_an_app_to_handle_downloads));
         }
 
         void sync() {
@@ -63,8 +67,8 @@ final class ExternalDownloaderController {
             for (int i = 0; i < apps.size(); i++) {
                 ExternalDownloader.App app = apps.get(i);
                 String pkg = app.packageName();
-                String subtitle = chromePkg.equals(pkg) ? "使用 Chrome 内置下载"
-                        : pkg.isEmpty() ? "交由系统默认下载应用处理"
+                String subtitle = chromePkg.equals(pkg) ? string(page.activity, R.string.use_chrome_downloads)
+                        : pkg.isEmpty() ? string(page.activity, R.string.use_the_system_download_service)
                         : pkg;
                 options.add(new NativePreferences.DropDown.Option(app.name(), subtitle, icons.get(pkg)));
                 if (selected.equals(pkg)) index = i;
@@ -97,7 +101,7 @@ final class ExternalDownloaderController {
                         sync();
                     });
                 } catch (RuntimeException failure) {
-                    log.failure(ModuleLog.Source.MODULE, "download_apps", "读取下载器列表失败", "", failure);
+                    log.failure(ModuleLog.Source.MODULE, "download_apps", string(page.activity, R.string.could_not_load_download_apps), "", failure);
                     ui.post(() -> loading = false);
                 }
             });
@@ -111,12 +115,12 @@ final class ExternalDownloaderController {
             String target = ExternalDownloader.effectiveTarget(activity, store.externalDownloader());
             Intent intent = ExternalDownloader.launchIntent(activity, target);
             if (intent == null) {
-                ui.toast(activity, "下载器没有可用的打开入口，显示 Chrome 下载内容");
+                ui.toast(activity, string(activity, R.string.downloader_unavailable_showing_chrome_downloads));
                 return false;
             }
             activity.startActivity(intent);
         } catch (RuntimeException failure) {
-            log.failure(ModuleLog.Source.MODULE, "download_home", "下载器打开失败，显示 Chrome 下载内容", "", failure);
+            log.failure(ModuleLog.Source.MODULE, "download_home", string(activity, R.string.could_not_open_downloader_showing_chrome_downloads), "", failure);
             return false;
         }
         // Launch accepted: later diagnostics must not also open Chrome's download manager.
@@ -134,34 +138,34 @@ final class ExternalDownloaderController {
             Activity activity = ChromeHost.activity(contents);
             if (activity == null) return false;
             String target = ExternalDownloader.effectiveTarget(activity, configured);
-            String detail = "目标应用　" + (target.isEmpty() ? "系统下载器" : target) + "\n请求地址　" + ModuleLog.safeUrl(address)
-                    + "\n请求方法　" + method + "\n传递内容　原始链接（保留编码及查询参数）；不附加 Cookie 或请求头";
+            String detail = string(activity, R.string.target_app) + (target.isEmpty() ? string(activity, R.string.system_downloader) : target) + string(activity, R.string.request_url) + ModuleLog.safeUrl(address)
+                    + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
             if (!ui.foregroundContents(activity, contents) || !activity.hasWindowFocus()) {
-                log.diagnostic(ModuleLog.Source.MODULE, "外部下载器", "使用 Chrome", detail + "\n原因　来源标签页不在前台或窗口没有焦点");
+                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.use_chrome), detail + string(activity, R.string.reason_the_source_tab_or_window_lost_focus));
                 return false;
             }
             if (!configured.isEmpty() && target.isEmpty() && !ExternalDownloader.systemTarget(configured)) {
-                detail += "\n回退原因　所选应用已卸载或停用";
+                detail += string(activity, R.string.fallback_the_app_was_removed_or_disabled);
             }
             if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail);
             Intent intent = ExternalDownloader.resolve(activity, target, address);
             if (intent == null) return enqueueSystemDownload(activity, address,
-                    detail + "\n回退原因　所选应用没有可用的链接接收入口");
-            detail += "\n接收入口　" + intent.getComponent().flattenToShortString()
-                    + "\nMIME　" + (intent.getType() == null ? "未指定" : intent.getType());
+                    detail + string(activity, R.string.fallback_the_app_cannot_open_links));
+            detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
+                    + "\nMIME　" + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
             try { activity.startActivity(intent); }
             catch (android.content.ActivityNotFoundException removed) {
-                return enqueueSystemDownload(activity, address, detail + "\n回退原因　所选应用已不可用");
+                return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable));
             }
             catch (RuntimeException failure) {
-                log.warnFailure(ModuleLog.Source.MODULE, "external_download", "外部下载器启动失败，使用 Chrome", detail, failure);
-                ui.toast(activity, "无法打开下载器，继续使用 Chrome 下载");
+                log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
+                ui.toast(activity, string(activity, R.string.could_not_open_downloader_continuing_in_chrome));
                 return false;
             }
             // Delivery already succeeded; logging failure must not also start Chrome's download.
             try {
-                log.diagnostic(ModuleLog.Source.MODULE, "外部下载器", "已交付链接", detail
-                        + "\n结果　Android 已接受启动；下载是否成功由目标应用处理");
+                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.link_handed_off), detail
+                        + string(activity, R.string.android_accepted_the_request_the_target_app_handles));
             } catch (RuntimeException ignored) { }
             return true;
         } catch (Exception failure) {
@@ -172,9 +176,9 @@ final class ExternalDownloaderController {
 
     private boolean enqueueSystemDownload(Activity activity, String address, String detail) {
         if (!SystemDownloader.available(activity)) {
-            log.warnFailure(ModuleLog.Source.MODULE, "system_download", "系统下载服务不可用，使用 Chrome", detail,
-                    new IllegalStateException("系统下载服务不可用"));
-            ui.toast(activity, "系统下载器不可用，继续使用 Chrome 下载");
+            log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.download_service_unavailable_using_chrome), detail,
+                    new IllegalStateException(string(activity, R.string.system_download_service_unavailable)));
+            ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }
         Context appContext = activity.getApplicationContext();
@@ -183,15 +187,15 @@ final class ExternalDownloaderController {
             try {
                 task = SystemDownloader.enqueue(appContext, address, SystemDownloader.Metadata.empty(address));
             } catch (RuntimeException failure) {
-                log.warnFailure(ModuleLog.Source.MODULE, "system_download", "系统下载任务创建失败，使用 Chrome", detail, failure);
-                ui.toast(activity, "系统下载任务创建失败，继续使用 Chrome 下载");
+                log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_download_using_chrome), detail, failure);
+                ui.toast(activity, string(activity, R.string.could_not_create_download_continuing_in_chrome));
                 return false;
             }
             try {
-                log.diagnostic(ModuleLog.Source.MODULE, "系统下载器", "已创建任务", detail
-                        + "\n下载服务　Android DownloadManager\n任务编号　" + task.id()
-                        + "\n保存文件　Download/" + task.filename());
-                ui.toast(activity, "已添加到系统下载器：" + task.filename());
+                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.system_downloader), string(activity, R.string.download_queued), detail
+                        + string(activity, R.string.service_android_downloadmanager_download_id) + task.id()
+                        + string(activity, R.string.saved_to_download) + task.filename());
+                ui.toast(activity, string(activity, R.string.added_to_system_downloads) + task.filename());
             } catch (RuntimeException ignored) { }
             return true;
         }
@@ -203,30 +207,30 @@ final class ExternalDownloaderController {
                 try {
                     task = SystemDownloader.enqueue(appContext, address, metadata);
                 } catch (RuntimeException failure) {
-                    log.failure(ModuleLog.Source.MODULE, "system_download", "系统下载任务创建失败", detail, failure);
+                    log.failure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_system_download), detail, failure);
                     ui.post(() -> {
                         Activity host = activityRef.get();
-                        ui.toast(host != null && ui.alive(host) ? host : appContext, "系统下载任务创建失败");
+                        ui.toast(host != null && ui.alive(host) ? host : appContext, string(activity, R.string.could_not_create_system_download));
                     });
                     return;
                 }
                 // Once enqueue succeeds, presentation/logging must never fail the download.
                 try {
-                    String extra = "\n下载服务　Android DownloadManager\n任务编号　" + task.id()
-                            + "\n保存文件　Download/" + task.filename();
+                    String extra = string(activity, R.string.service_android_downloadmanager_download_id) + task.id()
+                            + string(activity, R.string.saved_to_download) + task.filename();
                     if (metadata.contentDisposition() != null && !metadata.contentDisposition().isEmpty()) {
-                        extra += "\n文件头　已解析 Content-Disposition";
+                        extra += string(activity, R.string.filename_from_content_disposition);
                     }
-                    log.diagnostic(ModuleLog.Source.MODULE, "系统下载器", "已创建任务", detail + extra);
+                    log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.system_downloader), string(activity, R.string.download_queued), detail + extra);
                     ui.post(() -> {
                         Activity host = activityRef.get();
-                        ui.toast(host != null && ui.alive(host) ? host : appContext, "已添加到系统下载器：" + task.filename());
+                        ui.toast(host != null && ui.alive(host) ? host : appContext, string(activity, R.string.added_to_system_downloads) + task.filename());
                     });
                 } catch (RuntimeException ignored) { }
             });
         } catch (RuntimeException failure) {
-            log.warnFailure(ModuleLog.Source.MODULE, "system_download", "系统下载任务调度失败，使用 Chrome", detail, failure);
-            ui.toast(activity, "系统下载器不可用，继续使用 Chrome 下载");
+            log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_schedule_download_using_chrome), detail, failure);
+            ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }
         return true;

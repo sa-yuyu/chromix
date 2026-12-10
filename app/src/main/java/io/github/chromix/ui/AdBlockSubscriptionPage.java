@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 import io.github.chromix.adblock.AdBlockLists;
 import io.github.chromix.adblock.AdBlockPresets;
@@ -25,7 +29,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** AdBlock preset & custom subscription management screen extracted from NativeScriptUi. */
@@ -65,8 +68,8 @@ final class AdBlockSubscriptionPage {
         ((LinearLayout.LayoutParams) summary.getLayoutParams()).width = 0;
         ((LinearLayout.LayoutParams) summary.getLayoutParams()).weight = 1;
 
-        ui.iconAction(topRow, "+", "添加订阅", () -> editAdblockSubscription(page, null));
-        updateAll = ui.iconAction(topRow, "更新", "更新全部已启用的订阅", () -> ui.adblock.updateSubscriptions(null));
+        ui.iconAction(topRow, "+", string(page.activity, R.string.add_subscription), () -> editAdblockSubscription(page, null));
+        updateAll = ui.iconAction(topRow, "更新", string(page.activity, R.string.update_all_enabled_subscriptions), () -> ui.adblock.updateSubscriptions(null));
 
         pull = new ScriptRefreshLayout(context, NativeUi.accent(context));
         pull.canRefresh = true;
@@ -74,7 +77,7 @@ final class AdBlockSubscriptionPage {
             if (ui.adblock.preparing()) { pull.refreshing(false); return; }
             if (enabledCount == 0) {
                 pull.refreshing(false);
-                ui.toast(page.activity, "请先启用至少一个订阅后再更新");
+                ui.toast(page.activity, string(page.activity, R.string.enable_at_least_one_subscription_to_update));
                 return;
             }
             ui.adblock.updateSubscriptions(null);
@@ -127,11 +130,11 @@ final class AdBlockSubscriptionPage {
                 else customSources.add(source);
             }
 
-            LinearLayout presetRows = addGroup("内置订阅", builtIns);
+            LinearLayout presetRows = addGroup("built_in", string(page.activity, R.string.built_in_subscriptions), builtIns);
             addRowDivider(presetRows);
             Context footerContext = presetRows.getContext();
             Button presets = ui.material.textButton(footerContext);
-            presets.setText("重置内置订阅");
+            presets.setText(string(page.activity, R.string.reset_built_in_subscriptions));
             LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(-2, -2);
             resetParams.gravity = Gravity.END;
             resetParams.setMarginEnd(NativeUi.dp(footerContext, 8));
@@ -142,24 +145,24 @@ final class AdBlockSubscriptionPage {
                     String expected = current.toString();
                     JSONArray defaults = AdBlockPresets.resetBuiltIns(current.getJSONArray("subscriptions"),
                             AdBlockPresets.systemCountry());
-                    ui.confirmDanger(page.activity, "重置内置订阅？",
-                            "将恢复当前地区的内置订阅及其默认启用和信任设置。自定义订阅将保留。",
-                            "重置", "取消", () -> {
+                    ui.confirmDanger(page.activity, string(page.activity, R.string.reset_built_in_subscriptions_label),
+                            string(page.activity, R.string.restore_the_subscriptions_for_this_region_and_their),
+                            string(page.activity, R.string.reset), string(page.activity, R.string.cancel), () -> {
                                 try {
                                     ui.adblock.save("subscriptions", defaults, expected);
-                                    ui.toast(page.activity, "已重置内置订阅");
+                                    ui.toast(page.activity, string(page.activity, R.string.built_in_subscriptions_reset));
                                 } catch (Exception failure) {
-                                    ui.fileError(page.activity, "重置内置订阅失败", failure.getMessage());
+                                    ui.fileError(page.activity, string(page.activity, R.string.could_not_reset_built_in_subscriptions), failure.getMessage());
                                 }
                             });
                 } catch (Exception failure) {
-                    ui.fileError(page.activity, "重置内置订阅失败", failure.getMessage());
+                    ui.fileError(page.activity, string(page.activity, R.string.could_not_reset_built_in_subscriptions), failure.getMessage());
                 }
             });
-            LinearLayout customRows = addGroup("自定义订阅", customSources);
+            LinearLayout customRows = addGroup("custom", string(page.activity, R.string.custom_subscriptions), customSources);
             if (customSources.isEmpty()) {
                 addRowDivider(customRows);
-                TextView empty = ui.secondary(customRows, "点击右上角「+」添加自定义规则订阅网址");
+                TextView empty = ui.secondary(customRows, string(page.activity, R.string.tap_to_add_a_custom_filter_list_url));
                 Context context = customRows.getContext();
                 empty.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 14),
                         NativeUi.dp(context, 16), NativeUi.dp(context, 14));
@@ -181,36 +184,36 @@ final class AdBlockSubscriptionPage {
         int failedCount = 0;
         for (String url : enabledUrls) if (!ui.adblock.sourceNote(url).isEmpty()) failedCount++;
         if (preparing) {
-            summary.setText(ui.adblock.preparingLabel());
+            summary.setText(ui.adblock.preparingLabel(ModuleStrings.forHost(page.activity)));
         } else if (!globalEnabled) {
             summary.setText(cachedRules > 0
-                    ? String.format(Locale.US, "总开关未开启 · 已缓存 %,d 条", cachedRules)
-                    : "总开关未开启");
+                    ? ModuleStrings.forHost(page.activity).getString(R.string.ad_blocking_off_d_rules_cached, cachedRules)
+                    : string(page.activity, R.string.ad_blocking_off));
         } else if (liveRules >= 0) {
-            String base = String.format(Locale.US, "共 %,d 条生效规则", liveRules);
-            summary.setText(failedCount > 0 ? base + " · " + failedCount + " 个失败" : base);
+            String base = ModuleStrings.forHost(page.activity).getString(R.string.d_active_rules, liveRules);
+            summary.setText(failedCount > 0 ? base + " · " + failedCount + string(page.activity, R.string.failed_label) : base);
         } else {
-            summary.setText(failedCount > 0 ? failedCount + " 个订阅更新失败" : "规则尚未加载");
+            summary.setText(failedCount > 0 ? failedCount + string(page.activity, R.string.subscription_updates_failed) : string(page.activity, R.string.rules_not_loaded));
         }
     }
 
-    private LinearLayout addGroup(String title, List<JSONObject> sources) {
+    private LinearLayout addGroup(String key, String title, List<JSONObject> sources) {
         int enabled = 0;
         for (JSONObject source : sources) {
             if (source.optBoolean("enabled")) enabled++;
         }
-        LinearLayout rows = groupContainer(title, sources.isEmpty() ? "0 项" : "已选 " + enabled + "/" + sources.size());
+        LinearLayout rows = groupContainer(key, title, sources.isEmpty() ? string(page.activity, R.string.label_0_items) : string(page.activity, R.string.selected) + enabled + "/" + sources.size());
         for (JSONObject source : sources) {
             addSubscriptionRow(rows, source, source.optString("title"), source.optString("url"));
         }
         return rows;
     }
 
-    private LinearLayout groupContainer(String groupTitle, String countText) {
+    private LinearLayout groupContainer(String key, String groupTitle, String countText) {
         Context context = list.getContext();
         LinearLayout container = ui.detailGroup(list);
         ((LinearLayout.LayoutParams) container.getLayoutParams()).bottomMargin = NativeUi.dp(context, 12);
-        boolean expanded = page.args.getBoolean(groupTitle, false);
+        boolean expanded = page.args.getBoolean(key, false);
 
         LinearLayout header = ui.actions(container);
         header.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 8), NativeUi.dp(context, 14), NativeUi.dp(context, 8));
@@ -243,11 +246,11 @@ final class AdBlockSubscriptionPage {
         bindChevron.run();
 
         Runnable syncLabel = () -> header.setContentDescription(groupTitle + "，" + countText
-                + (rows.getVisibility() == View.VISIBLE ? "，点击收起" : "，点击展开"));
+                + (rows.getVisibility() == View.VISIBLE ? string(page.activity, R.string.tap_to_collapse) : string(page.activity, R.string.tap_to_expand)));
         syncLabel.run();
         header.setOnClickListener(v -> {
             boolean next = rows.getVisibility() != View.VISIBLE;
-            page.args.putBoolean(groupTitle, next);
+            page.args.putBoolean(key, next);
             rows.setVisibility(next ? View.VISIBLE : View.GONE);
             bindChevron.run();
             syncLabel.run();
@@ -289,13 +292,13 @@ final class AdBlockSubscriptionPage {
         meta.setTextSize(12);
         meta.setMaxLines(2); meta.setEllipsize(TextUtils.TruncateAt.END);
 
-        Button update = ui.iconAction(row, "更新", "更新 " + name,
+        Button update = ui.iconAction(row, "更新", string(page.activity, R.string.update) + name,
                 () -> ui.adblock.updateSubscriptions(url));
 
         boolean subEnabled = source.optBoolean("enabled");
         CompoundButton toggle = ui.material.toggle(context);
         toggle.setChecked(subEnabled);
-        toggle.setContentDescription("启用订阅 " + name);
+        toggle.setContentDescription(string(page.activity, R.string.enable_subscription) + name);
         row.addView(toggle);
         toggle.setOnCheckedChangeListener((button, value) -> {
             try {
@@ -304,7 +307,7 @@ final class AdBlockSubscriptionPage {
                 button.setOnCheckedChangeListener(null);
                 configVersion = rendered = -1;
                 refresh();
-                ui.fileError(page.activity, "保存失败", error.getMessage());
+                ui.fileError(page.activity, string(page.activity, R.string.could_not_save), error.getMessage());
             }
         });
 
@@ -321,19 +324,19 @@ final class AdBlockSubscriptionPage {
         String note = ui.adblock.sourceNote(url);
         if (isUpdating) {
             meta.setTextColor(NativeUi.accent(context));
-            meta.setText("正在下载更新…");
+            meta.setText(string(page.activity, R.string.downloading_update));
         } else if (!note.isEmpty()) {
             meta.setTextColor(NativeUi.error(context));
-            meta.setText("更新失败：" + note);
+            meta.setText(string(page.activity, R.string.update_failed) + note);
         } else if (subEnabled && ruleCount >= 0 && updatedAt > 0) {
             meta.setTextColor(defaultColor);
-            meta.setText(String.format(Locale.US, "%,d 条规则 · 上次更新 %s", ruleCount, ui.updatedDate(updatedAt)));
+            meta.setText(ModuleStrings.forHost(page.activity).getString(R.string.d_rules_updated_s, ruleCount, ui.updatedDate(page.activity, updatedAt)));
         } else if (updatedAt > 0) {
             meta.setTextColor(defaultColor);
-            meta.setText((subEnabled ? "已缓存" : "已下载（未启用）") + " · 上次更新 " + ui.updatedDate(updatedAt));
+            meta.setText((subEnabled ? string(page.activity, R.string.cached) : string(page.activity, R.string.downloaded_disabled)) + string(page.activity, R.string.updated) + ui.updatedDate(page.activity, updatedAt));
         } else {
             meta.setTextColor(defaultColor);
-            meta.setText(subEnabled ? "尚未下载（点右侧图标立即下载）" : "尚未下载");
+            meta.setText(subEnabled ? string(page.activity, R.string.not_downloaded_tap_the_update_button_to_download) : string(page.activity, R.string.not_downloaded));
         }
         update.setEnabled(!preparing);
         update.setAlpha(preparing ? 0.35f : 1f);
@@ -354,7 +357,7 @@ final class AdBlockSubscriptionPage {
     private void editAdblockSubscription(ChromeSettingsPages.Page page, JSONObject previous) {
         Activity activity = page.activity;
         boolean editing = previous != null;
-        String heading = editing ? "编辑订阅" : "添加订阅";
+        String heading = editing ? string(page.activity, R.string.edit_subscription) : string(page.activity, R.string.add_subscription);
         Dialog dialog = ui.dialog(activity, heading, false);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
@@ -363,8 +366,8 @@ final class AdBlockSubscriptionPage {
         layout.addView(NativeUi.dialogTitle(ctx, heading, false), new LinearLayout.LayoutParams(-1, -2));
 
         TextView subtitle = NativeUi.dialogBody(ctx,
-                editing ? "修改订阅链接、名称或信任设置"
-                        : "添加广告过滤订阅网址", false);
+                editing ? string(page.activity, R.string.change_the_url_name_or_trust_setting)
+                        : string(page.activity, R.string.add_a_filter_list_url), false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = NativeUi.dp(ctx, 4);
         layout.addView(subtitle, subLp);
@@ -381,11 +384,11 @@ final class AdBlockSubscriptionPage {
         final NativeUi.OutlinedField[] urlFieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField urlField = ui.material.outlinedField(
                 ctx,
-                "订阅链接（必填）",
+                string(page.activity, R.string.subscription_url_required),
                 "https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt",
-                "仅支持 HTTPS / HTTP 规则直链",
+                string(page.activity, R.string.use_a_direct_https_or_http_filter_list),
                 true,
-                "粘贴",
+                string(page.activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, urlFieldRef[0], false));
         urlFieldRef[0] = urlField;
         EditText url = urlField.input;
@@ -400,9 +403,9 @@ final class AdBlockSubscriptionPage {
         // 2. Optional field: Display Name
         NativeUi.OutlinedField titleField = ui.material.outlinedField(
                 ctx,
-                "订阅名称（选填）",
-                "例如：自定义去广告规则",
-                "留空时使用去掉扩展名的文件名，无文件名时使用域名",
+                string(page.activity, R.string.subscription_name_optional),
+                string(page.activity, R.string.example_my_filters),
+                string(page.activity, R.string.defaults_to_the_filename_without_its_extension_or),
                 true,
                 null,
                 null);
@@ -429,10 +432,10 @@ final class AdBlockSubscriptionPage {
 
         LinearLayout switchCopy = new LinearLayout(ctx);
         switchCopy.setOrientation(LinearLayout.VERTICAL);
-        TextView swTitle = ui.text(switchCopy, "信任订阅", 15);
+        TextView swTitle = ui.text(switchCopy, string(page.activity, R.string.trust_subscription), 15);
         swTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         swTitle.setPadding(0, 0, 0, 0);
-        TextView swSub = ui.secondary(switchCopy, "开启后，该订阅及其后续更新可调用高权限过滤脚本，修改网页内容和行为。请仅信任来源可靠的 HTTPS 订阅。");
+        TextView swSub = ui.secondary(switchCopy, string(page.activity, R.string.this_list_and_future_updates_can_run_privileged));
         swSub.setTextSize(12);
         swSub.setPadding(0, NativeUi.dp(ctx, 2), 0, 0);
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -440,7 +443,7 @@ final class AdBlockSubscriptionPage {
         switchRow.addView(switchCopy, copyLp);
 
         CompoundButton trusted = ui.material.toggle(ctx);
-        trusted.setContentDescription("信任订阅");
+        trusted.setContentDescription(string(page.activity, R.string.trust_subscription));
         Runnable updateTrustAvailability = () -> {
             boolean https = url.getText().toString().trim().regionMatches(true, 0, "https://", 0, 8);
             trusted.setEnabled(https);
@@ -467,7 +470,7 @@ final class AdBlockSubscriptionPage {
             try {
                 String rawUrl = url.getText().toString().trim();
                 if (rawUrl.isEmpty()) {
-                    throw new IllegalArgumentException("请输入订阅链接");
+                    throw new IllegalArgumentException(string(page.activity, R.string.enter_a_subscription_url));
                 }
                 String cleanUrl = io.github.chromix.core.RemoteUrls.httpUrl(rawUrl);
                 JSONObject source = new JSONObject().put("url", cleanUrl)
@@ -481,7 +484,7 @@ final class AdBlockSubscriptionPage {
                 ui.hideKeyboard(url);
                 dialog.dismiss();
                 page.refresh.run();
-                NativeUi.snackbar(root, editing ? "已保存订阅修改" : "已添加订阅", null, null);
+                NativeUi.snackbar(root, editing ? string(page.activity, R.string.subscription_updated) : string(page.activity, R.string.subscription_added), null, null);
             } catch (Exception failure) {
                 urlField.setError(failure.getMessage());
                 url.requestFocus();
@@ -510,32 +513,32 @@ final class AdBlockSubscriptionPage {
         if (editing) {
             String display = previous.optString("title").isEmpty() ? previous.optString("url") : previous.optString("title");
             Button delete = ui.material.compactDangerButton(ctx);
-            delete.setText("删除");
+            delete.setText(string(page.activity, R.string.delete));
             delete.setSingleLine(true);
             delete.setMaxLines(1);
-            delete.setOnClickListener(v -> ui.confirmDanger(activity, "删除订阅？", display, "删除", "取消", () -> {
+            delete.setOnClickListener(v -> ui.confirmDanger(activity, string(page.activity, R.string.delete_subscription), display, string(page.activity, R.string.delete), string(page.activity, R.string.cancel), () -> {
                 try {
                     saveSubscription(previous, null);
                     ui.hideKeyboard(url);
                     dialog.dismiss();
                     page.refresh.run();
-                    NativeUi.snackbar(root, "已删除订阅", null, null);
+                    NativeUi.snackbar(root, string(page.activity, R.string.subscription_deleted), null, null);
                 } catch (Exception error) {
-                    ui.fileError(activity, "删除失败", error.getMessage());
+                    ui.fileError(activity, string(page.activity, R.string.could_not_delete), error.getMessage());
                 }
             }));
             buttons.addView(delete, new LinearLayout.LayoutParams(-2, -2));
             buttons.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1));
 
             Button cancel = ui.material.compactNeutralButton(ctx);
-            cancel.setText("取消");
+            cancel.setText(string(page.activity, R.string.cancel));
             cancel.setSingleLine(true);
             cancel.setMaxLines(1);
             cancel.setOnClickListener(v -> { ui.hideKeyboard(url); dialog.dismiss(); });
             buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
 
             Button save = ui.material.compactPrimaryButton(ctx);
-            save.setText("保存");
+            save.setText(string(page.activity, R.string.save));
             save.setSingleLine(true);
             save.setMaxLines(1);
             save.setOnClickListener(v -> submit.run());
@@ -544,14 +547,14 @@ final class AdBlockSubscriptionPage {
             buttons.addView(save, saveLp);
         } else {
             Button cancel = ui.material.tonalButton(ctx);
-            cancel.setText("取消");
+            cancel.setText(string(page.activity, R.string.cancel));
             cancel.setSingleLine(true);
             cancel.setMaxLines(1);
             cancel.setOnClickListener(v -> { ui.hideKeyboard(url); dialog.dismiss(); });
             buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
 
             Button save = ui.material.button(ctx, true);
-            save.setText("添加");
+            save.setText(string(page.activity, R.string.add));
             save.setSingleLine(true);
             save.setMaxLines(1);
             save.setOnClickListener(v -> submit.run());

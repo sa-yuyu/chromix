@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -127,22 +131,22 @@ public final class ChromePageInfoHooks {
         }
         String site = UserScript.site(url);
 
-        RowSummary scriptRow = computeScriptSummary(ui.store, url, site, privateTab);
-        RowSummary adblockRow = computeAdblockSummary(ui.adblock, contents, url, site, privateTab);
+        RowSummary scriptRow = computeScriptSummary(ModuleStrings.forHost(activity)::getString, ui.store, url, site, privateTab);
+        RowSummary adblockRow = computeAdblockSummary(ModuleStrings.forHost(activity), ui.adblock, contents, url, site, privateTab);
 
         Class<?> rowClass = rowView.getClass();
         Context themed = NativeUi.settingsContext(activity);
         int insertIndex = insertPosition(parent);
 
         View scriptsView = existingScripts != null ? existingScripts : createNativeRow(rowClass, parent, TAG_SCRIPTS);
-        bindNativeRow(scriptsView, themed, "用户脚本", scriptRow, false,
+        bindNativeRow(scriptsView, themed, string(activity, R.string.userscripts), scriptRow, false,
                 () -> openEntry(activity, controller, pageInfoView, ui, false));
         if (scriptsView.getParent() == null) {
             parent.addView(scriptsView, insertIndex++);
         }
 
         View adblockView = existingAdblock != null ? existingAdblock : createNativeRow(rowClass, parent, TAG_ADBLOCK);
-        bindNativeRow(adblockView, themed, "广告拦截", adblockRow, true,
+        bindNativeRow(adblockView, themed, string(activity, R.string.adblock), adblockRow, true,
                 () -> openEntry(activity, controller, pageInfoView, ui, true));
         trimBottomRowPadding(pageInfoView, adblockView, themed);
         if (adblockView.getParent() == null) {
@@ -269,9 +273,9 @@ public final class ChromePageInfoHooks {
         return ChromeUiHooks.lastResumedActivity();
     }
 
-    private static RowSummary computeScriptSummary(ScriptStore store, String url, String site, boolean privateTab) {
-        if (privateTab) return new RowSummary("", "无痕标签页不执行用户脚本", Tone.MUTED);
-        if (site.isEmpty()) return new RowSummary("", "此页面不支持用户脚本", Tone.MUTED);
+    private static RowSummary computeScriptSummary(java.util.function.IntFunction<String> labeler, ScriptStore store, String url, String site, boolean privateTab) {
+        if (privateTab) return new RowSummary("", labeler.apply(R.string.userscripts_are_disabled_in_incognito_tabs), Tone.MUTED);
+        if (site.isEmpty()) return new RowSummary("", labeler.apply(R.string.userscripts_unavailable_on_this_page), Tone.MUTED);
         boolean globalEnabled = store.allowed("global");
         boolean siteEnabled = store.allowed("site:" + site);
         int matched = 0;
@@ -280,37 +284,37 @@ public final class ChromePageInfoHooks {
                 if (store.runnable(entry, url)) matched++;
             }
         }
-        return scriptSummary(globalEnabled, siteEnabled, matched);
+        return scriptSummary(labeler, globalEnabled, siteEnabled, matched);
     }
 
-    public static RowSummary scriptSummary(boolean globalEnabled, boolean siteEnabled, int matchedCount) {
-        if (!globalEnabled) return new RowSummary("已总关闭", "点此开启或管理脚本", Tone.WARNING);
-        if (!siteEnabled) return new RowSummary("站点已暂停", "点此恢复或管理脚本", Tone.WARNING);
-        if (matchedCount > 0) return new RowSummary("匹配 " + matchedCount, "当前页面已启用", Tone.ACCENT);
-        return new RowSummary("", "此站点无匹配脚本 · 管理脚本", Tone.MUTED);
+    public static RowSummary scriptSummary(java.util.function.IntFunction<String> labeler, boolean globalEnabled, boolean siteEnabled, int matchedCount) {
+        if (!globalEnabled) return new RowSummary(labeler.apply(R.string.disabled_globally), labeler.apply(R.string.tap_to_enable_or_manage_scripts), Tone.WARNING);
+        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.paused_on_this_site), labeler.apply(R.string.tap_to_resume_or_manage_scripts), Tone.WARNING);
+        if (matchedCount > 0) return new RowSummary(labeler.apply(R.string.matches_label) + matchedCount, labeler.apply(R.string.enabled_on_this_page), Tone.ACCENT);
+        return new RowSummary("", labeler.apply(R.string.no_matching_scripts_manage_scripts), Tone.MUTED);
     }
 
-    private static RowSummary computeAdblockSummary(AdBlockService adblock, Object contents,
+    private static RowSummary computeAdblockSummary(android.content.res.Resources strings, AdBlockService adblock, Object contents,
                                                     String url, String site, boolean privateTab) {
-        if (privateTab) return new RowSummary("", "无痕标签页不执行过滤", Tone.MUTED);
-        if (site.isEmpty()) return new RowSummary("", "此页面不支持过滤", Tone.MUTED);
+        if (privateTab) return new RowSummary("", strings.getString(R.string.filtering_is_off_in_incognito_tabs), Tone.MUTED);
+        if (site.isEmpty()) return new RowSummary("", strings.getString(R.string.filtering_unavailable_on_this_page), Tone.MUTED);
         boolean enabled = adblock.enabled();
         boolean siteEnabled = true;
         try { siteEnabled = adblock.siteEnabled(site); }
         catch (Exception ignored) { }
-        String status = adblock.tabStatus(contents, site);
+        String status = adblock.tabStatus(contents, site, strings);
         String blocked = adblock.tabBlocked(contents, url);
-        return adblockSummary(enabled, siteEnabled, status, blocked);
+        return adblockSummary(strings::getString, enabled, siteEnabled, status, blocked);
     }
 
-    public static RowSummary adblockSummary(boolean enabled, boolean siteEnabled, String status, String blocked) {
-        if (!enabled) return new RowSummary("已关闭", "点此开启广告过滤", Tone.WARNING);
-        if (!siteEnabled) return new RowSummary("站点已放行", "点此恢复本站过滤", Tone.WARNING);
+    public static RowSummary adblockSummary(java.util.function.IntFunction<String> labeler, boolean enabled, boolean siteEnabled, String status, String blocked) {
+        if (!enabled) return new RowSummary(labeler.apply(R.string.off), labeler.apply(R.string.tap_to_enable_ad_blocking), Tone.WARNING);
+        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.site_allowed), labeler.apply(R.string.tap_to_resume_filtering), Tone.WARNING);
         long count = 0;
         try { count = Long.parseLong(blocked); }
         catch (NumberFormatException ignored) { }
-        if (count > 0) return new RowSummary("已拦截 " + count, status, Tone.SUCCESS);
-        return new RowSummary("已启用", status, Tone.SUCCESS);
+        if (count > 0) return new RowSummary(labeler.apply(R.string.blocked) + count, status, Tone.SUCCESS);
+        return new RowSummary(labeler.apply(R.string.enabled), status, Tone.SUCCESS);
     }
 
     private static void openEntry(Activity activity, Object controller, View pageInfoView,
@@ -331,7 +335,7 @@ public final class ChromePageInfoHooks {
         if (launch == null || removed == null) return false;
         Class<?> iface = launch.getParameterTypes()[0];
         if (!iface.isInterface()) return false;
-        String title = adblock ? "广告拦截" : "用户脚本";
+        String title = adblock ? string(activity, R.string.adblock) : string(activity, R.string.userscripts);
 
         final View[] cachedView = {null};
         final Runnable[] cleanupRef = {null};
@@ -437,7 +441,7 @@ public final class ChromePageInfoHooks {
         banner.addView(bannerText, textLp);
 
         Button bannerBtn = ui.material.compactPrimaryButton(ctx);
-        bannerBtn.setText("立即刷新");
+        bannerBtn.setText(string(activity, R.string.reload_now));
         banner.addView(bannerBtn, new LinearLayout.LayoutParams(-2, -2));
         root.addView(banner, bannerLp);
 

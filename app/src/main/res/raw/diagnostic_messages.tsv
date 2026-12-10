@@ -1,0 +1,549 @@
+通过	Passed
+等待操作完成超时	Timed out waiting for the operation
+大容量存储刷新后内容变化	Large stored value changed after reload
+多键或长键读取失败	Could not read multiple keys or a long key
+刷新后 GM 数据丢失	GM data lost after reload
+刷新后标签页数据丢失	Tab data lost after reload
+刷新后特殊数值丢失	Special numeric values lost after reload
+已通过实际 Chrome 文档入口注入，并完成原生存储往返	Injected into a Chrome document and verified native storage round-trip
+未知授权不应阻止运行或暴露接口	An unknown grant blocked execution or exposed an API
+缺少宿主信息	Host information missing
+运行环境或元数据只读性错误	Unexpected execution world or mutable metadata
+UA 或脚本标识错误	Incorrect user agent or script identifier
+DOM 返回值错误	Unexpected DOM return value
+样式 ID 缺失或重复	Missing or duplicate style ID
+样式 thenable 未正确解除	Style element remained thenable
+样式没有生效	Style was not applied
+大容量存储往返不一致	Large value changed during storage round-trip
+多键存储丢失	Stored keys missing
+传统读写错误	Legacy storage read/write failed
+存储未复制	Stored value was not copied
+undefined 存储错误	Could not store undefined
+删除失败	Deletion failed
+特殊数值被转换为 null	Special numeric values were converted to null
+重复 NaN 写入不应触发监听	Writing NaN twice triggered a listener
+批量读写或默认值错误	Batch read/write or default value incorrect
+批量删除失败	Batch deletion failed
+重复监听未复用标识	Duplicate listener received a different ID
+本地值变化事件错误	Incorrect local value-change event
+移除监听后仍然收到事件	Removed listener still received events
+本地监听应收到原始新值	Local listener did not receive the original new value
+监听回调应按触发时的快照执行	Listener callbacks did not use the snapshot taken at dispatch
+@require 未执行	@require did not execute
+资源文本解码错误	Resource text decoded incorrectly
+资源 URL 错误	Incorrect resource URL
+blob URL 未缓存	Blob URL was not cached
+二进制资源内容错误	Incorrect binary resource contents
+未知资源应返回 undefined	Unknown resource did not return undefined
+原生菜单回调未到达	Native menu callback did not arrive
+传统标签页数据读取错误	Legacy tab data read failed
+标签页列表缺少数据	Tab list is missing data
+现代 Cookie 接口没有返回 Promise	Modern Cookie API did not return a Promise
+写入成功应返回 undefined	Successful write did not return undefined
+Cookie 写入或读取失败	Cookie read or write failed
+Cookie 属性错误	Incorrect cookie attributes
+删除成功应返回 undefined	Successful deletion did not return undefined
+删除后仍能读取 Cookie	Cookie remained readable after deletion
+Cookie 回调参数或 this 错误	Incorrect Cookie callback arguments or receiver
+传统 Cookie 接口应同步返回 undefined	Legacy Cookie API did not synchronously return undefined
+Cookie 参数未按调用时复制	Cookie arguments were not copied at call time
+传统删除失败	Legacy deletion failed
+现代 Cookie 接口未拒绝脚本范围外的 URL	Modern Cookie API accepted a URL outside the script scope
+传统 Cookie 接口未返回权限错误	Legacy Cookie API did not return a permission error
+未授权时不应允许创建 HttpOnly Cookie	HttpOnly cookie created without permission
+跨主机 JSON 请求失败	Cross-host JSON request failed
+大正文或 UTF-8 分块响应错误	Incorrect large body or chunked UTF-8 response
+大二进制响应长度错误	Incorrect large binary response length
+大二进制内容错误	Incorrect large binary payload
+默认 UA 与浏览器不一致	Default user agent differs from the browser
+移动端标识不一致	Mobile client hint differs from the browser
+平台标识不一致	Platform client hint differs from the browser
+自定义方法或正文错误	Incorrect custom method or body
+自定义 UA 被默认值覆盖	Default user agent overrode the custom value
+流正文或锁释放错误	Incorrect streamed body or stream lock release
+取消请求没有释放正文流	Cancelling the request did not release the body stream
+大文件完成回调未恰好执行一次	Large-file completion callback did not run exactly once
+大文件未完整保存	Large file was not saved completely
+大下载未返回完整 Blob	Large download did not return the complete Blob
+下载 Blob 尾部不完整	Downloaded Blob has an incomplete tail
+Blob 分块大小、进度或结束回调错误	Incorrect Blob chunk size, progress, or completion callback
+本地下载未返回 Blob	Local download did not return a Blob
+传统下载没有返回取消句柄	Legacy download did not return an abort handle
+data 下载字节数错误	Incorrect data URL download size
+data 下载响应内容错误	Incorrect data URL download response
+HTTP 下载没有发布文件	HTTP download did not publish the file
+HTTP 下载未返回响应 Blob	HTTP download did not return a response Blob
+取消的下载意外成功	Cancelled download unexpectedly succeeded
+下载取消没有正确交付结束回调	Cancelled download delivered incorrect completion callbacks
+重复取消再次调用了回调	Repeated cancellation triggered callbacks again
+没有收到已保存文件的信息	Saved file information missing
+保存回调次数错误	Incorrect save callback count
+取消选择未拒绝 Promise、回调错误，或误点了保存	Picker cancellation did not reject the Promise, delivered incorrect callbacks, or saved the file
+PATCH 正文回传错误	Incorrect PATCH response body
+传统回调结果错误	Incorrect legacy callback result
+初始化错误未交给 onerror	Initialization error did not reach onerror
+调用后修改参数影响了正在执行的请求	Changing arguments after the call affected the active request
+响应读取后未转为普通属性	Response did not become a data property after reading
+响应属性不可修改	Response property was not writable
+默认响应文本错误	Incorrect default response text
+默认 XML 响应未解析	Default XML response was not parsed
+XML 内容或缓存错误	Incorrect XML contents or caching
+document 响应与暴力猴不一致	Document response differs from Violentmonkey
+无效 JSON 不应变成网络失败	Invalid JSON was treated as a network error
+HTTP 404 应通过 onload/resolve 返回	HTTP 404 did not reach onload or resolve the Promise
+取消的请求意外成功	Cancelled request unexpectedly succeeded
+取消未触发 onabort	Cancellation did not trigger onabort
+urlchange 未启用	urlchange was not enabled
+同文档导航事件错误	Incorrect same-document navigation event
+短命跨源 iframe 压测后主连接通信中断	Main connection lost after the short-lived cross-origin iframe stress test
+脚本晚于页面脚本执行	Userscript ran after the page script
+unsafeWindow 不可用	unsafeWindow unavailable
+脚本全局对象包装异常	Incorrect script global wrapper
+页面未读到脚本提前写入的值	Page could not read the value written by the early script
+脚本未读到页面写入的值	Script could not read the value written by the page
+隔离环境读到了页面变量	Isolated world could read a page variable
+在站点脚本之前执行，环境检查通过	Ran before the site script and passed world checks
+原生状态未符合预期：{0}	Unexpected native state: {0}
+未收到完成回调	Completion callback missing
+离页前未确认通知存在	Notification was not confirmed before leaving the page
+现代标签页句柄错误	Invalid modern tab handle
+关闭回调重复	Duplicate close callback
+传统日志返回值错误	Incorrect legacy logging return value
+现代日志返回值错误	Incorrect modern logging return value
+剪贴板回调次数错误	Incorrect clipboard callback count
+通知完成回调重复	Duplicate notification completion callback
+未点击通知，或点击/结束回调次数错误	Notification was not tapped or delivered incorrect click/completion callbacks
+依赖和正文按序 await，原生存储往返成功，全局包装保持一致	Dependency and script awaited in order, native storage round-trip passed, and global wrapper was consistent
+await 顺序、原生存储或全局包装不符合预期	Unexpected await order, native storage result, or global wrapper
+测试文档缺少框架代次	Test document is missing the frame generation
+未收到当前文档框架测试的原生确认	Native acknowledgement missing for the current document frame test
+恢复后文档或存储身份变化	Document or storage identity changed after restore
+恢复后标签页数据丢失	Tab data lost after restore
+恢复后原生通信不可用	Native communication unavailable after restore
+返回时重新加载了文档，浏览器未使用 BFCache；恢复能力未验证。	The browser reloaded the document on return. BFCache restoration was not exercised.
+没有在 CSP 页面站点脚本之前执行	Did not run before the site script on the CSP page
+夹具未启用严格 CSP	Strict CSP was not enabled in the fixture
+隔离环境泄漏到页面	Isolated world leaked into the page
+页面环境早期通信失败	Early page-world communication failed
+原生存储往返失败	Native storage round-trip failed
+严格 CSP 下早期执行、环境隔离及原生存储往返通过；不代表样式/脚本元素可绕过 CSP	Early execution, world isolation, and native storage passed under strict CSP. Style and script element CSP bypass was not tested.
+body 出现后、DOMContentLoaded 前执行，后续 DOM 变更没有重复执行	Ran after body creation and before DOMContentLoaded. Later DOM changes did not repeat execution.
+body 时机、执行次数或运行环境不符合预期	Unexpected body timing, execution count, or execution world
+在框架站点脚本之前执行，并完成独立原生存储往返	Ran before the frame site script and completed an independent native storage round-trip
+框架注入晚于站点脚本	Frame injection ran after the site script
+元素隐藏未在时限内生效	Element hiding timed out
+过滤连接等待超时	Timed out waiting for the filter connection
+常量脚本未在站点首个脚本前执行	Constant scriptlet did not run before the first site script
+别名对应的例外规则未生效	Alias exception rule did not take effect
+未收到框架结果：{0}	Missing frame results: {0}
+{0} 的早期执行或例外不符	Unexpected early execution or exception in {0}
+未收到过滤框架结果：{0}	Missing frame filter results: {0}
+{0} 网络过滤失败：{1:m}	{0} network filtering failed: {1}
+未收到完整的框架元素隐藏结果	Incomplete frame element-hiding results
+{0} 元素隐藏失败：{1:m}	{0} element hiding failed: {1}
+正常请求未成功返回	Normal request did not succeed
+例外规则未放行	Exception rule did not allow the request
+应拦截的请求未被取消	Blocked request was not cancelled
+已移除的旧规则仍在拦截	Removed rule still blocked the request
+跟踪参数未正确移除	Tracking parameter was not removed correctly
+Worker 请求超时	Worker request timed out
+Worker 脚本加载失败	Worker script failed to load
+服务器收到的 Worker 查询参数为 {0}	Server received Worker query: {0}
+正常内容被错误隐藏	Normal content was incorrectly hidden
+短命跨源 iframe 压测后过滤连接中断	Filter connection lost after the short-lived cross-origin iframe stress test
+系统通知不可用	System notifications unavailable
+本轮未启用系统交互	System interactions disabled for this run
+未创建对照标签页	Control tabs were not created
+请保持测试页在前台再运行剪贴板测试	Keep the test page in the foreground for clipboard checks
+系统剪贴板不可用	System clipboard unavailable
+未知的内置测试检查	Unknown built-in test check
+未保存原剪贴板	Original clipboard was not saved
+下载验证需要 Android 10 或更高版本	Download verification requires Android 10 or later
+重复的大文件测试下载	Duplicate large test download
+无法读取大文件测试下载	Could not read large test download
+大文件内容不一致	Large file contents differ
+大文件长度不一致	Large file length differs
+出现非预期或重复的测试下载	Unexpected or duplicate test download
+无法读取测试下载文件	Could not read test download
+测试下载文件长度错误	Incorrect test download length
+测试下载文件内容错误	Incorrect test download contents
+测试下载文件不完整	Incomplete test download
+未收到全部测试下载文件：{0}	Missing test downloads: {0}
+未收到超过 32 MiB 的测试下载	Missing test download larger than 32 MiB
+测试下载的临时或取消文件仍有残留	Temporary or cancelled test download files remain
+清理测试下载失败	Test download cleanup failed
+未知	Unknown
+下载超时/离页/撤权、Cookie 完整权限与浏览器配置隔离、跨标签页同步、auto 回退、跨站 BFCache/前进恢复、CSP 下的样式/脚本元素及浏览器重启需另行验证。	Verify download timeout, navigation and permission revocation, full Cookie permissions and profile isolation, cross-tab sync, auto fallback, cross-site BFCache and forward navigation, CSP style/script elements, and browser restarts separately.
+专用 Worker 的请求参数清理已有独立用例。其他 Worker 场景、WebSocket 握手、真实订阅服务器、不同网站、首次导航、BFCache、浏览器重启、其他 scriptlet 与弹窗需另行验证。	A separate case covers dedicated Worker query cleanup. Other Worker scenarios, WebSocket handshakes, live subscriptions, different sites, first navigation, BFCache, browser restarts, other scriptlets, and popups require separate verification.
+本次分组未包含此项	Outside the selected test groups
+开启“包含系统交互”后运行；通知需授权并手动点击，剪贴板会临时写入测试内容。	Enable system interactions to run. Grant notification permission and tap the notification. The clipboard temporarily holds test content.
+开启“包含保存位置选择”后运行；需要手动操作文件选择器。	Enable save-location selection to run. This check requires using the file picker.
+开启“包含大容量压测”后运行；默认跳过以加快日常回归。	Enable large-volume stress tests to run. Skipped by default to speed up routine checks.
+请先停止当前测试	Stop the current test first
+测试正在运行，请保持测试标签页在前台	Test in progress. Keep the test tab in the foreground.
+正在准备内置测试…	Preparing built-in tests…
+本轮包含通知和剪贴板测试。	This run includes notification and clipboard tests.
+本轮需要手动操作文件选择器。	This run requires using the file picker.
+原生 OOPIF 继承桥接已激活（{0:m}）	Native OOPIF inheritance bridge active ({0})
+已降级到纯 CDP 路径（{0:m}）	Using the CDP-only fallback ({0})
+auto 未选择 page	Auto injection did not select the page world
+内置脚本元数据不受支持：{0}	Unsupported built-in script metadata: {0}
+正则、片段、排除优先及规则编辑；使用独立测试数据。	Verified regex matching, fragments, exclusion precedence, and rule editing with isolated test data.
+备份恢复保留源码、排除和 GM 数据；无效备份未改变原数据。	Restore preserved source, exclusions, and GM data. An invalid backup left the original data intact.
+启动页面已关闭	The activity that started the test was closed
+运行中；保存测试出现后按提示操作：第一次保存，第二次取消。	Running. At the save prompts, save the first file and cancel the second.
+运行中，请保持测试标签页在前台；完成后返回此页查看报告。	Running. Keep the test tab in the foreground, then return here for the report.
+无法打开测试标签页：{0:m}	Could not open the test tab: {0}
+测试准备失败：{0:m}	Test preparation failed: {0}
+测试超时：未完成项标为失败。请确认测试页在前台，并检查 Chrome 注入入口或早期运行通道。	Test timed out. Unfinished checks were marked failed. Keep the test tab in the foreground and check Chrome injection and early script registration.
+测试标签页已关闭或离开	The test tab closed or navigated away
+历史返回后未收到最终确认；返回导航或恢复后的原生通信超时。	No final acknowledgement after navigating back. Back navigation or native communication after restore timed out.
+测试下载及手选文件内容正确；自动下载已清理，手选文件请自行删除。	Downloaded and manually saved files matched. Automatic downloads were removed. Delete the manually saved file yourself.
+四种来源及大文件内容正确，测试下载已清理。	All four sources and the large file matched. Test downloads were removed.
+四种来源文件内容正确，测试下载已清理。	Files from all four sources matched. Test downloads were removed.
+未收到运行时机/顶层 await 结果；{0:m}	Missing execution timing or top-level await result. {0}
+未收到预注册脚本结果；{0:m}	Missing preregistered script result. {0}
+{0:m}（等待超时；{1:m}）	{0} (timed out: {1})
+测试结果读取失败：{0:m}	Could not read test results: {0}
+未收到 {0} 框架注入结果	Missing injection result for frame {0}
+@noframes 脚本在子框架中执行	@noframes script ran in a child frame
+未收到 @noframes 主文档执行结果	Missing main-document @noframes result
+子框架对照尚未通过：{0}	Child frame controls have not passed: {0}
+主文档执行，三个子框架均未执行	Ran in the main document only. All three child frames were excluded.
+同一脚本的三个同 ID 菜单分别回到对应框架	All three menu callbacks with the same script and ID reached their respective frames
+未收到菜单回调：{0}	Missing menu callback: {0}
+测试已停止	Test stopped
+测试完成	Test complete
+缺少内置测试资源	Built-in test resource missing
+未知的内置执行检查	Unknown built-in execution check
+正则 include 未匹配	Regex include did not match
+exclude 未优先处理片段	Exclusion did not take precedence for the fragment
+自定义排除未生效	Custom exclusion did not take effect
+源码更新丢失自定义排除	Source update lost custom exclusions
+备份源码变化	Restored source differs
+备份排除丢失	Restored exclusions missing
+备份 GM 数据丢失	Restored GM data missing
+无效备份意外通过	Invalid backup was unexpectedly accepted
+无效备份改变原数据	Invalid backup changed original data
+删除排除未恢复匹配	Removing the exclusion did not restore matching
+请等待当前测试或清理结束	Wait for the current test or cleanup to finish
+正在检查临时订阅…	Checking temporary subscription…
+正在准备测试规则…	Preparing test rules…
+条件分支或子列表数量不符	Unexpected conditional branch or child list count
+子列表规则没有参与实际引擎匹配	Engine did not match child list rules
+实际 HTTP、Rust 编译与 SQLite 提交通过；未请求不活动分支。	HTTP, Rust compilation, and SQLite commit passed. No inactive branches were requested.
+前置子列表加载未通过	Prerequisite child list load failed
+订阅来源不符	Subscription source differs
+命中规则的订阅来源一致。	Matched rule has the expected subscription source.
+条件请求头不符	Conditional request headers differ
+子列表更新未替换旧规则	Child list update did not replace old rules
+父文件 304 后子文件更新；新规则生效，旧规则移除。	Child list updated after a parent 304. New rules took effect and old rules were removed.
+失败后缓存、日期或旧引擎发生变化	Cache, dates, or previous engine changed after a failure
+子文件 HTTP 503 和 HTML 错误页均拒绝；缓存、日期及引擎保持。	Child HTTP 503 and HTML error responses were rejected. Cache, dates, and engine were preserved.
+越界地址或超深文件已被请求	An out-of-scope or over-depth file was requested
+拒绝的订阅改写了缓存	Rejected subscription changed the cache
+循环、越目录、越界重定向和超过 8 层的 include 已拒绝。	Rejected cycles, directory traversal, out-of-scope redirects, and includes deeper than eight levels.
+重新打开数据库未完整恢复，或产生了网络请求	Reopening the database did not fully restore state or triggered a network request
+关闭并重新打开独立 SQLite，完整恢复且无网络请求。	Reopened the isolated SQLite database and restored everything without network requests.
+网络例外未生效	Network exception did not take effect
+普通请求被误拦截	Normal request was incorrectly blocked
+站点例外未生效	Site exception did not take effect
+正常请求、规则例外和站点例外匹配通过；此项不代表网页入口已验证。	Normal requests, rule exceptions, and site exceptions matched as expected. Page integration is checked separately.
+正在检查 Chrome 网页，请保持测试标签页在前台。	Checking the Chrome page. Keep the test tab in the foreground.
+无法打开测试页：{0:m}	Could not open the test page: {0}
+测试中断：{0:m}	Test interrupted: {0}
+未拒绝测试输入：{0}	Test input was accepted: {0}
+错误未归属顶层订阅	Failure was not attributed to the root subscription
+失败原因与测试目标不符：{0:m}	Unexpected failure reason: {0}
+测试不保存规则	Tests do not save rules
+连接测试页失败：{0:m}	Could not connect to the test page: {0}
+测试超时，未完成项已标为失败	Test timed out. Unfinished checks were marked failed.
+过滤连接已断开：{0:m}	Filter connection lost: {0}
+已在实际 Chrome 标签页连接 Fetch；网页检查从确认连接后开始。	Fetch connected in a Chrome tab. Page checks began after acknowledgement.
+读取网页结果失败：{0:m}	Could not read page results: {0}
+测试巡检失败：{0:m}	Test polling failed: {0}
+未收到本项结果	No result received for this check
+网页结果与本机服务器请求记录不一致	Page result differs from the local server request log
+{0:m}，正在清理临时资源…	{0}. Cleaning up temporary resources…
+过滤连接未正常释放：{0:m}	Filter connection was not released cleanly: {0}
+临时数据库删除失败	Failed to delete temporary database
+过滤连接、监听端口与临时数据库已释放。	Filter connection, listening port, and temporary database released.
+服务器未收到被拦截请求；独立计数与页面来源记录一致。	The server received no blocked requests. Independent counters match page source records.
+累计拦截 {0}/4；页面计数 {1}/4；记录 {2}/4；主文档 {3}/1；同源框架 {4}/2；跨源框架 {5}/1；来源规则 {6}/4	Total blocked {0}/4, page count {1}/4, records {2}/4, main document {3}/1, same-origin frames {4}/2, cross-origin frames {5}/1, source rules {6}/4
+{0:m} · {1:n} 项通过，{2:n} 项失败，{3:n} 项跳过，{4:n} 项停止（{5}）	{0} · {1} passed, {2} failed, {3} skipped, {4} stopped ({5})
+{0:m} · {1:n} 项通过，{2:n} 项失败，{3:n} 项跳过（{4}）	{0} · {1} passed, {2} failed, {3} skipped ({4})
+下载及响应回传	Download and response transfer
+验证返回的 Blob	Verifying the returned Blob
+等待文件发布及完成回调	Waiting for file publication and completion callback
+超过 120 秒总时限	Exceeded the 120-second total time limit
+30 秒无进展	No progress for 30 seconds
+{0:m}：超过 120 秒总时限（{1}）	{0}: exceeded the 120-second total time limit ({1})
+{0:m}：30 秒无进展（{1}）	{0}: no progress for 30 seconds ({1})
+{0:m}；JS异常={1}	{0}. JS exception: {1}
+入口检查失败	Entry check failed
+回调异常	Callback error
+待检查	Awaiting check
+回调正常	Callbacks healthy
+入口可用 · 待触发验证	Entry available. Waiting for a callback.
+入口可用 · 部分重载待验证	Entry available. Some overloads are awaiting verification.
+Hook ID：{0}	Hook ID: {0}
+入口：尚未解析	Entry: unresolved
+入口：{0}	Entry: {0}
+检查异常：{0}	Check error: {0}
+最近异常记录：{0}	Latest error: {0}
+原因类型：{0}	Cause type: {0}
+尚未收到框架加载回调	Waiting for framework load callback
+框架：{0}	Framework: {0}
+已加载模块：{0}	Loaded module: {0}
+进程：{0}	Process: {0}
+原生子框架继承：{0:m}	Native child frame inheritance: {0}
+原生网络策略：{0:m}	Native network policy: {0}
+等待初始化	Waiting for initialization
+正在初始化	Initializing
+入口不可用	Entry unavailable
+已结束（初始化完成）	Finished (initialization complete)
+已回滚	Rolled back
+不可用（前置失败）	Unavailable (prerequisite failed)
+存在异常 · 查看各入口状态	Errors detected. Check individual entries.
+部分入口等待初始化	Some entries are waiting for initialization
+入口状态待检查	Entry checks pending
+部分入口待触发验证	Some entries are waiting for callbacks
+当前无运行中的入口	No active entries
+未初始化	Uninitialized
+模块信息缺失	Module information missing
+原生库已加载	Native library loaded
+未找到 arm64 原生库	arm64 native library missing
+原生库加载失败：{0}	Native library load failed: {0}
+激活异常：{0}	Activation error: {0}
+定位异常：{0}	Lookup error: {0}
+WebRTC={0:m}；QUIC={1:m}	WebRTC={0}, QUIC={1}
+初始化中	Initializing
+等待配置文件就绪	Waiting for profile
+已生效（{0}）	Active ({0})
+可用（未开启）	Available (off)
+已禁用（net.quic_allowed=false）	Disabled (net.quic_allowed=false)
+已恢复默认（重启后生效）	Defaults restored (restart required)
+不可用	Unavailable
+不可用（{0:m}）	Unavailable ({0})
+缺少原生配置绑定：{0}	Missing native preference bindings: {0}
+等待 Chrome 配置文件就绪	Waiting for Chrome profile
+等待常规配置文件	Waiting for regular profile
+UserPrefs 返回空	UserPrefs returned null
+配置未生效（可能受托管策略限制，当前值：{0}）	Setting did not take effect (possibly managed, current value: {0})
+配置未生效（可能受托管策略限制）	Setting did not take effect (possibly managed)
+已关闭	Off
+规则准备中	Preparing rules
+引擎未就绪	Engine not ready
+等待网页连接	Waiting for a page connection
+可用 · {0:n} 条规则	Ready · {0} rules
+Scriptlet 规则：{0:n}	Scriptlet rules: {0}
+状态来自生产引擎。	Status reported by the live engine.
+已连接 {0:n} 个标签页 · {1:n} 个异常	Connected tabs: {0}, errors: {1}
+已连接 {0:n} 个标签页	Connected tabs: {0}
+连接异常 · {0:n} 个标签页	Tabs with connection errors: {0}
+Page / Network / Fetch 的当前连接与协议确认。	Current Page, Network, and Fetch connections and protocol acknowledgements.
+标签页 {0:n}：{1:m}	Tab {0}: {1}
+框架 {0}：{1:m}	Frame {0}: {1}
+Fetch 已获确认	Fetch acknowledged
+等待连接	Waiting for connection
+尚未观察到请求回调	No request callbacks observed yet
+已接收 {0:n} · 已确认 {1:n} · 故障放行 {2:n}	Received {0} · acknowledged {1} · allowed on failure {2}
+只统计当前生产连接。确认包含放行、拦截、参数清理和替代资源，不等于拦截数量或测试通过。	Counts cover current live connections. Acknowledgements include allows, blocks, parameter removal, and resource replacements. They do not measure blocks or test passes.
+查看各标签页执行状态	View execution status by tab
+隔离环境与样式应用的实际状态；协议确认不代表视觉效果验收。	Reports isolated world and stylesheet status. Visual results require a separate check.
+没有适用的规则	No applicable rules
+存在注册或同步调用异常	Registration or synchronous call failed
+查看注册与执行状态	View registration and execution status
+预注册与观察到执行分别记录；调用次数不等于广告拦截数量，异步效果仍需页面验证。	Preregistration and observed executions are recorded separately. Invocation counts do not measure blocked ads. Verify asynchronous effects on the page.
+没有适用的 Scriptlet 规则	No applicable scriptlet rules
+已原生继承 · 等待新文档执行	Inherited natively. Waiting for a new document.
+已预注册 · 等待新文档执行	Preregistered. Waiting for a new document.
+已观察 {0:n} 个文档执行	Execution observed in {0} documents
+Scriptlet 同步调用有异常	Synchronous scriptlet call failed
+正在注册 Scriptlet	Registering scriptlets
+Scriptlet 注册失败：{0}	Scriptlet registration failed: {0}
+Scriptlet 尚未注册	Scriptlets not registered yet
+尚未注册	Not yet registered
+尚未连接	Not yet connected
+元素隐藏尚未连接	Element hiding not connected
+元素隐藏入口已连接	Element hiding connected
+元素隐藏入口不可用：{0}	Element hiding unavailable: {0}
+元素隐藏文档数量已达上限	Element hiding document limit reached
+元素隐藏执行器启动失败	Element hiding runtime failed to start
+页面执行器已停止，请刷新网页	Page runtime stopped. Reload the page.
+部分 frame 的隔离世界不可用	Isolated worlds unavailable in some frames
+元素隐藏异常：{0}	Element hiding error: {0}
+元素隐藏样式已应用	Element hiding styles applied
+本页元素过滤已暂停	Element filtering paused on this page
+操作已取消	Operation cancelled
+事件队列繁忙，已释放连接	Event queue overloaded. Connection released.
+子框架状态异常，已重置连接	Invalid child frame state. Connection reset.
+请求入口不可用：{0:m}	Request interception unavailable: {0}
+请求上下文异常，已关闭拦截连接	Invalid request context. Interception connection closed.
+{0} 未获确认：{1}	No acknowledgement for {0}: {1}
+请求动作失败：{0}	Request action failed: {0}
+测试网页连接尚未就绪	Test page connection not ready
+广告连接已关闭	Ad filtering connection closed
+元素隐藏入口尚未就绪	Element hiding not ready
+页面清理未全部确认，请刷新网页	Page cleanup was not fully acknowledged. Reload the page.
+桥接={0:m}；连接=未建立	Bridge={0}, disconnected
+桥接={0:m}；目标={1:n}；句柄={2:n}；错误={3:m}	Bridge={0}, targets={1}, handles={2}, error={3}
+桥接={0:m}；目标={1:n}；句柄={2:n}	Bridge={0}, targets={1}, handles={2}
+桥接={0:m}；子框架={1:n}；请求={2:n}/{3:n}；{4:m}	Bridge={0}, child frames={1}, requests={2}/{3}, {4}
+原生已激活({0:m})	native active ({0})
+降级/未激活({0:m})	degraded/inactive ({0})
+{0:m}；跨进程框架 {1:n} · 等待 {2:n} · 异常 {3:n}	{0}, out-of-process frames {1}, waiting {2}, errors {3}
+{0:m}；跨进程框架 {1:n} · 异常 {2:n}	{0}, out-of-process frames {1}, errors {2}
+早期脚本入口尚未连接，请刷新页面	Early script channel disconnected. Reload the page.
+早期脚本和依赖正在准备，完成后请刷新页面	Preparing early scripts and dependencies. Reload when ready.
+早期脚本已预注册，请刷新页面	Early scripts preregistered. Reload the page.
+早期脚本连接已断开，请刷新页面	Early script connection lost. Reload the page.
+脚本通信出错，请刷新页面	Script communication failed. Reload the page.
+auto 隔离环境建立失败，请刷新页面	Auto injection could not create an isolated world. Reload the page.
+iframe 状态同步失败：{0}	iframe state sync failed: {0}
+框架脚本准备失败：{0}	Frame script preparation failed: {0}
+页面阶段初始化失败：{0}	Page stage initialization failed: {0}
+早期脚本入口不可用：{0}	Early script channel unavailable: {0}
+跨进程 iframe 自动连接不可用：{0}	Out-of-process iframe auto-attach unavailable: {0}
+iframe 清理失败：{0}	iframe cleanup failed: {0}
+iframe 预注册失败：{0}	iframe preregistration failed: {0}
+广告过滤默认关闭	Ad filtering off by default
+广告配置读取失败：{0:m}	Could not read ad filter configuration: {0}
+正在准备规则引擎…	Preparing filter engine…
+正在更新规则，继续使用上一版规则	Updating rules. Previous rules are still active.
+站点设置已更新，刷新网页后生效	Site settings updated. Reload the page to apply.
+规则已是最新	Rules are up to date
+继续使用已加载规则（{0:n} 个订阅检查失败）	Using loaded rules ({0} subscription checks failed)
+规则已加载，刷新网页后完整生效	Rules loaded. Reload the page to apply all changes.
+已加载可用规则（{0:n} 个订阅更新失败），刷新网页后生效	Available rules loaded ({0} subscription updates failed). Reload the page to apply.
+尚未启用过滤：{0:m}	Filtering not yet enabled: {0}
+更新失败，保留上一版规则：{0:m}	Update failed. Keeping previous rules: {0}
+规则引擎异常，将在 {0:n} 秒后自动恢复	Filter engine error. Retrying in {0} seconds.
+规则引擎超时或断开，已放行请求；请点击重试	Filter engine timed out or disconnected. Requests were allowed. Tap to retry.
+已连接 {0:n} 个普通标签页，{1:n} 个正在重连	Connected regular tabs: {0}, reconnecting: {1}
+已连接 {0:n} 个普通标签页	Connected regular tabs: {0}
+网络规则：{0:n}	Network rules: {0}
+外观规则（含过程式和 Scriptlet）：{0:n}	Cosmetic rules (including procedural and scriptlet rules): {0}
+标签页 {0:n} 等待重连：{1:m}	Tab {0} waiting to reconnect: {1}
+订阅缓存大小无效	Invalid subscription cache size
+订阅缓存不完整	Incomplete subscription cache
+订阅子列表层级超过 8 层	Subscription includes exceed eight levels
+订阅子列表循环引用	Subscription includes contain a cycle
+单个订阅的文件数超过 64	Subscription contains more than 64 files
+广告订阅缓存超过容量限制	Subscription cache exceeds capacity
+单个订阅超过 {0:n} MiB	Subscription exceeds {0} MiB
+订阅网址不能包含账号密码	Subscription URL contains credentials
+订阅下载超时	Subscription download timed out
+订阅重定向无效	Invalid subscription redirect
+订阅响应体为空	Empty subscription response body
+订阅不是规则文本	Subscription is not filter list text
+订阅返回了空文本或网页	Subscription returned empty text or a web page
+订阅重定向过多	Too many subscription redirects
+正常请求未通过	normal request
+例外请求未通过	exception
+请求未被拦截	request not blocked
+查询参数改写失败	query rewrite
+框架元素隐藏超时	frame cosmetics timeout
+普通内容被隐藏	normal content hidden
+Error: {0:m}	Error: {0}
+IllegalStateException: {0:m}	IllegalStateException: {0}
+IOException: {0:m}	IOException: {0}
+已取消保存	Save cancelled
+{0:m}；桥接={1:m}；目标={2:n}；句柄={3:n}	{0}. Bridge={1}, targets={2}, handles={3}
+{0:m}；桥接={1:m}；连接=未建立	{0}. Bridge={1}, disconnected
+{0:m}；跨进程框架 {1:n} · 等待 {2:n} · 异常 {3:n}；{4:m}	{0}, out-of-process frames {1}, waiting {2}, errors {3}. {4}
+{0:m}；跨进程框架 {1:n} · 异常 {2:n}；{3:m}	{0}, out-of-process frames {1}, errors {2}. {3}
+Chrome 拒绝协议调用（{0}）	Chrome rejected the protocol command ({0})
+iframe 已分离	iframe detached
+订阅来源　未能定位	Subscription source: unknown
+订阅来源　{0} · 第 {1:n} 行	Subscription source: {0}, line {1}
+子列表　{0} · 第 {1:n} 行	Child list: {0}, line {1}
+规则来源　自定义规则 · 第 {0:n} 行	Rule source: custom rules, line {0}
+规则来源　{0} · 第 {1:n} 行	Rule source: {0}, line {1}
+订阅来源　{0}	Subscription source: {0}
+规则来源　{0}	Rule source: {0}
+子列表　{0}	Child list: {0}
+命中规则　未提供	Matched rule: not provided
+命中规则　请在规则来源中查看	Matched rule: see rule source
+命中规则　{0}	Matched rule: {0}
+修饰规则　{0}	Modifier rule: {0}
+原因　{0:m}	Reason: {0}
+命中拦截规则	Matched a blocking rule
+命中例外规则	Matched an exception
+未命中规则	No matching rule
+本站已设为例外	Site exception enabled
+主页面请求	Main document request
+清理查询参数	Query parameters removed
+使用内置替代资源	Used built-in replacement resource
+匹配超时	Matching timed out
+匹配失败	Matching failed
+连接已断开	Connection lost
+过滤未就绪	Filtering not ready
+配置已更改	Configuration changed
+页面已变化	Document changed
+模块自动测试	Module self-test
+规则结果无效或达到限制	Invalid rule result or limit reached
+修饰状态　未应用修饰规则	Modifier status: not applied
+改写地址　{0}	Rewritten URL: {0}
+匹配地址　{0}	Matched URL: {0}
+替代资源　{0}	Replacement resource: {0}
+请求地址　{0}	Request URL: {0}
+最终地址　{0}	Final URL: {0}
+所在页面　{0}	Page: {0}
+发起页面　{0}	Initiator: {0}
+方法　{0}	Method: {0}
+接收　{0}	Received: {0}
+耗时　{0}	Duration: {0}
+位置　{0}	Location: {0}
+页面　{0}	Page: {0}
+文件　{0}	File: {0}
+大小　{0}	Size: {0}
+操作　{0}	Operation: {0}
+状态　{0}	Status: {0}
+结果　{0}	Result: {0}
+加载耗时　{0}	Load time: {0}
+失败订阅数　{0:n}	Failed subscriptions: {0}
+规则总数　{0:n}	Rule count: {0}
+标签页 {0:n}	Tab {0}
+部分订阅更新失败	Some subscription updates failed
+订阅更新失败	Subscription update failed
+读取订阅更新日期失败	Could not read subscription update dates
+广告配置加载失败	Could not load ad filtering configuration
+规则加载失败	Rule loading failed
+广告规则已就绪	Filter rules ready
+累计拦截统计读写失败	Could not read or write block counters
+规则引擎已断开	Filter engine disconnected
+过滤连接中断	Filter connection interrupted
+过滤连接已恢复	Filter connection restored
+广告过滤后台巡检失败	Background filter check failed
+已降级	Degraded
+已激活	Active
+未激活	Inactive
+运行中	Running
+重连中	Reconnecting
+已拦截	Blocked
+已放行	Allowed
+已改写	Rewritten
+已替代	Substituted
+处理失败	Processing failed
+未确认	Unconfirmed
+处理中	Processing
+降级	Degraded
+异常	Error
+输出	Output
+省略	Omitted
+请求已放行	Requests allowed
+…（还有其他来源）	… (more sources)
+…（内容过长，已截断）	… (content truncated)
+用户脚本	Userscripts
+原生桥	Native bridge
+广告拦截	Ad blocking
+模块	Module
+{0}（域名解析失败）	{0} (DNS lookup failed)
+{0}（连接或传输超时）	{0} (connection or transfer timed out)
+{0}（无法连接服务器）	{0} (could not connect to server)
+{0}（TLS 连接或证书校验失败）	{0} (TLS connection or certificate verification failed)
+{0}（文件不存在或没有访问权限）	{0} (file missing or access denied)
+{0}（系统拒绝访问权限）	{0} (permission denied by system)
+阶段　选择位置或写入目标文件	Stage: choosing a location or writing the file
+阶段　发布文件或打开保存位置选择器	Stage: publishing file or opening the save picker

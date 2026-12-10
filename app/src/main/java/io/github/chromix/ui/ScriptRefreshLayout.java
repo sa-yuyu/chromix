@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
@@ -43,7 +47,7 @@ final class ScriptRefreshLayout extends FrameLayout {
     void refreshing(boolean value) {
         refreshing = value; indicator.setVisibility(value ? VISIBLE : GONE);
         indicator.setAlpha(1); indicator.setTranslationY(0);
-        indicator.setContentDescription(value ? "正在检查更新" : "下拉检查更新");
+        indicator.setContentDescription(value ? string(getContext(), R.string.checking_for_updates) : string(getContext(), R.string.pull_down_to_check_for_updates));
     }
 
     @Override public void requestDisallowInterceptTouchEvent(boolean disallow) {

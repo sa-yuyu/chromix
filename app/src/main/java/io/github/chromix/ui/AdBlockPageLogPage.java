@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 import io.github.chromix.script.UserScript;
@@ -62,7 +67,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
         addView(header, new LayoutParams(-1, -2));
 
         search = material.inputNoAutofill(context);
-        search.setHint("搜索网址、类型或命中规则");
+        search.setHint(string(getContext(), R.string.search_urls_types_or_matching_rules));
         search.setSingleLine(true);
         search.setTextSize(15);
         search.setMinHeight(dp(48));
@@ -78,7 +83,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
         summary.setPadding(0, dp(10), 0, dp(8));
         header.addView(summary, new LayoutParams(-1, -2));
 
-        TextView empty = label(14, false); empty.setText("当前页面暂无拦截记录");
+        TextView empty = label(14, false); empty.setText(string(getContext(), R.string.no_blocked_requests_on_this_page));
         empty.setGravity(Gravity.CENTER);
         addView(empty, new LayoutParams(-1, 0, 1));
         list = new ListView(context); list.setDivider(null);
@@ -139,16 +144,16 @@ public final class AdBlockPageLogPage extends LinearLayout {
             for (AdBlockPageLog.Entry e : allRows) {
                 if (e.address().toLowerCase(Locale.ROOT).contains(q)
                         || e.details().toLowerCase(Locale.ROOT).contains(q)
-                        || typeLabel(e.type()).toLowerCase(Locale.ROOT).contains(q)
+                        || string(getContext(), typeLabel(e.type())).toLowerCase(Locale.ROOT).contains(q)
                         || e.type().toLowerCase(Locale.ROOT).contains(q)) {
                     filtered.add(e);
                 }
             }
             rows = filtered;
         }
-        String label = "当前页面 · 已拦截 " + Math.max(total, allRows.size()) + " 次";
-        if (!q.isEmpty()) label += " · 匹配 " + rows.size() + " 条";
-        else if (total > allRows.size()) label += " · 显示最近 " + allRows.size() + " 条";
+        String label = string(getContext(), R.string.blocked_on_this_page) + Math.max(total, allRows.size()) + string(getContext(), R.string.times);
+        if (!q.isEmpty()) label += string(getContext(), R.string.matches) + rows.size() + string(getContext(), R.string.entries_label);
+        else if (total > allRows.size()) label += string(getContext(), R.string.most_recent) + allRows.size() + string(getContext(), R.string.entries_label);
         summary.setText(label);
         adapter.notifyDataSetChanged();
         int position = 0;
@@ -156,22 +161,22 @@ public final class AdBlockPageLogPage extends LinearLayout {
         list.setSelectionFromTop(position, position == 0 ? 0 : offset);
     }
 
-    public static String typeLabel(String type) {
+    public static int typeLabel(String type) {
         return switch (type == null ? "" : type) {
-            case "main_frame" -> "主页面";
-            case "popup" -> "弹窗";
-            case "popunder" -> "背后弹窗";
-            case "websocket" -> "WebSocket";
-            case "object" -> "插件对象";
-            case "script" -> "脚本";
-            case "image" -> "图片";
-            case "stylesheet" -> "样式表";
-            case "xmlhttprequest" -> "接口请求";
-            case "sub_frame" -> "子页面";
-            case "font" -> "字体";
-            case "media" -> "媒体";
-            case "ping" -> "上报请求";
-            default -> "网络请求";
+            case "main_frame" -> R.string.resource_main_document;
+            case "popup" -> R.string.resource_popup;
+            case "popunder" -> R.string.resource_pop_under;
+            case "websocket" -> R.string.websocket;
+            case "object" -> R.string.resource_plugin_object;
+            case "script" -> R.string.resource_script;
+            case "image" -> R.string.resource_image;
+            case "stylesheet" -> R.string.resource_stylesheet;
+            case "xmlhttprequest" -> R.string.resource_api_request;
+            case "sub_frame" -> R.string.resource_subdocument;
+            case "font" -> R.string.resource_font;
+            case "media" -> R.string.resource_media;
+            case "ping" -> R.string.resource_beacon;
+            default -> R.string.network_request;
         };
     }
 
@@ -192,7 +197,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
         ClipboardManager cb = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
         if (cb == null) return;
         cb.setPrimaryClip(ClipData.newPlainText(label, text));
-        NativeUi.snackbar(this, "已复制" + label, null, null);
+        NativeUi.snackbar(this, string(getContext(), R.string.copied) + label, null, null);
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -242,13 +247,13 @@ public final class AdBlockPageLogPage extends LinearLayout {
             actionsRow.setOrientation(HORIZONTAL);
             actionsRow.setGravity(Gravity.CENTER_VERTICAL);
             actionsRow.setPadding(0, dp(10), 0, 0);
-            copyUrlBtn = smallAction(actionsRow, "复制网址", () -> {
-                if (bound != null) copyText("网址", bound.address());
+            copyUrlBtn = smallAction(actionsRow, string(getContext(), R.string.copy_url), () -> {
+                if (bound != null) copyText(string(getContext(), R.string.url), bound.address());
             });
-            copyRuleBtn = smallAction(actionsRow, "复制规则", () -> {
-                if (bound != null) copyText("规则", extractRule(bound));
+            copyRuleBtn = smallAction(actionsRow, string(getContext(), R.string.copy_rule), () -> {
+                if (bound != null) copyText(string(getContext(), R.string.rule), extractRule(bound));
             });
-            allowHostBtn = smallAction(actionsRow, "放行域名", () -> {
+            allowHostBtn = smallAction(actionsRow, string(getContext(), R.string.allow_domain), () -> {
                 if (bound == null || allowRule == null) return;
                 String host = UserScript.site(bound.address());
                 if (host.isEmpty()) return;
@@ -264,8 +269,8 @@ public final class AdBlockPageLogPage extends LinearLayout {
             card.setFocusable(false);
             boolean open = expanded == entry.id();
             address.setMaxLines(open ? Integer.MAX_VALUE : 2); address.setText(entry.address());
-            meta.setText(typeLabel(entry.type()) + " · " + time.format(new Date(entry.time())));
-            details.setMaxLines(open ? Integer.MAX_VALUE : 6); details.setText(entry.details());
+            meta.setText(string(getContext(), typeLabel(entry.type())) + " · " + time.format(new Date(entry.time())));
+            details.setMaxLines(open ? Integer.MAX_VALUE : 6); details.setText(DiagnosticMessages.display(ModuleStrings.forHost(getContext()), entry.details()));
             actionsRow.setVisibility(open ? VISIBLE : GONE);
             if (open) {
                 copyRuleBtn.setVisibility(entry.details().trim().isEmpty() ? GONE : VISIBLE);

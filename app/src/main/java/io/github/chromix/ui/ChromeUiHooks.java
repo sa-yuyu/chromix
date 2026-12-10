@@ -12,6 +12,7 @@ import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.core.ChromixPolicy;
+import io.github.chromix.R;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
@@ -108,7 +109,7 @@ public final class ChromeUiHooks {
                         if (Integer.valueOf(MENU_ID).equals(values.get(idKey))) return;
                     }
                     for (int menuId : new int[]{MENU_ID, ADBLOCK_MENU_ID}) {
-                        String title = menuId == MENU_ID ? "用户脚本" : "广告拦截";
+                        String title = ModuleStrings.forHost(context).getString(menuId == MENU_ID ? R.string.userscripts : R.string.adblock);
                         Object builder = ChromeHostResolver.call("menu_builder", null,
                                 ChromeHostResolver.get("menu_handler", hook.thisObject), menuId, true);
                         Object model = ChromeHostResolver.call("menu_model", builder);
@@ -161,9 +162,10 @@ public final class ChromeUiHooks {
                             ChromeHostResolver.call("preference_title", category, "chromix");
                             ChromeHostResolver.call("preference_order", category, beforeBasics(screen));
                             ChromeHostResolver.call("preference_add", screen, category);
-                            addSetting(preference, category, context, "scripts", "用户脚本", "管理、导入和编辑用户脚本", 0);
-                            addSetting(preference, category, context, "adblock", "广告拦截", "网络过滤、元素隐藏和订阅", 1);
-                            addSetting(preference, category, context, "module", "模块设置", "脚本设置、备份与恢复、调试", 2);
+                            var strings = ModuleStrings.forHost(context);
+                            addSetting(preference, category, context, "scripts", strings.getString(R.string.userscripts), strings.getString(R.string.scripts_summary), 0);
+                            addSetting(preference, category, context, "adblock", strings.getString(R.string.adblock), strings.getString(R.string.adblock_summary), 1);
+                            addSetting(preference, category, context, "module", strings.getString(R.string.module_settings), strings.getString(R.string.module_summary), 2);
                             Log.i(ChromixPolicy.LOG_TAG, "US_SETTINGS_ENTRY_ADDED");
                         });
                     }
@@ -219,7 +221,7 @@ public final class ChromeUiHooks {
     private static void visible(Activity activity, Runnable action) {
         try { if (!activity.isFinishing() && !activity.isDestroyed()) action.run(); }
         catch (Throwable failure) {
-            log(failure); Toast.makeText(activity, "用户脚本界面打开失败，请检查模块日志", Toast.LENGTH_LONG).show();
+            log(failure); Toast.makeText(activity, ModuleStrings.forHost(activity).getString(R.string.open_scripts_failed), Toast.LENGTH_LONG).show();
         }
     }
     private static void safely(Runnable action) {

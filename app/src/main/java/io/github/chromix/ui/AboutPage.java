@@ -1,5 +1,8 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+
+
 
 
 import io.github.chromix.BuildConfig;
@@ -65,7 +68,7 @@ public final class AboutPage {
         LinearLayout root = createPageColumn(activity);
         scroll.addView(root, readablePageParams(activity));
 
-        addTopHeader(root, activity, "关于", cardBg, textPrimary);
+        addTopHeader(root, activity, string(activity, R.string.about), cardBg, textPrimary);
 
         // Hero card: subtle tinted gradient + centered app icon, name, and version.
         LinearLayout hero = column(activity);
@@ -95,7 +98,7 @@ public final class AboutPage {
         hero.addView(appTitle, titleLp);
 
         TextView versionText = new TextView(activity);
-        String channel = BuildConfig.DEBUG ? "测试版 " : "正式版 ";
+        String channel = BuildConfig.DEBUG ? string(activity, R.string.debug_label_text) : string(activity, R.string.release_label);
         versionText.setText(channel + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         versionText.setTextSize(14);
         versionText.setTextColor(textSecondary);
@@ -107,7 +110,7 @@ public final class AboutPage {
 
         // Section label
         TextView section = new TextView(activity);
-        section.setText("关于");
+        section.setText(string(activity, R.string.about));
         section.setTextSize(14);
         section.setTextColor(accent);
         section.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -123,13 +126,13 @@ public final class AboutPage {
         card.setClipToOutline(true);
 
         int dividerColor = NativeUi.divider(activity);
-        addActionRow(card, activity, ICON_CODE, "查看源代码", "在 GitHub 上查看源代码",
+        addActionRow(card, activity, ICON_CODE, string(activity, R.string.source_code), string(activity, R.string.view_source_on_github),
                 textPrimary, textSecondary, () -> openUrl(activity, OpenSourceLicenses.REPO_URL));
         addDivider(card, activity, dividerColor);
-        addActionRow(card, activity, ICON_COPYRIGHT, "开放源代码许可", "查看本应用所使用的第三方开源库及其许可证信息",
+        addActionRow(card, activity, ICON_COPYRIGHT, string(activity, R.string.licenses), string(activity, R.string.libraries_used_by_this_app_and_their_licenses),
                 textPrimary, textSecondary, openLicenses);
         addDivider(card, activity, dividerColor);
-        addActionRow(card, activity, ICON_UPDATE, "获取更新", "检查软件更新和新功能",
+        addActionRow(card, activity, ICON_UPDATE, string(activity, R.string.get_updates), string(activity, R.string.check_for_updates_and_new_features),
                 textPrimary, textSecondary, () -> openUrl(activity, OpenSourceLicenses.RELEASES_URL));
         root.addView(card, matchWrap());
 
@@ -151,10 +154,10 @@ public final class AboutPage {
         LinearLayout root = createPageColumn(activity);
         scroll.addView(root, readablePageParams(activity));
 
-        addTopHeader(root, activity, "开放源代码许可", cardBg, textPrimary);
+        addTopHeader(root, activity, string(activity, R.string.licenses), cardBg, textPrimary);
 
         TextView intro = new TextView(activity);
-        intro.setText("chromix 以 GNU GPL v3.0 or later 开源。以下列出本应用所使用或参考的第三方开源库，点击条目可展开查看许可证全文。");
+        intro.setText(string(activity, R.string.chromix_is_licensed_under_the_gnu_gpl_v3));
         intro.setTextSize(13);
         intro.setTextColor(textSecondary);
         LinearLayout.LayoutParams introLp = matchWrap();
@@ -220,7 +223,7 @@ public final class AboutPage {
         topRow.addView(indicator, indLp);
 
         TextView meta = new TextView(activity);
-        meta.setText(entry.author() + " · " + entry.description());
+        meta.setText(entry.author(ModuleStrings.forHost(activity)) + " · " + string(activity, entry.description()));
         meta.setTextSize(13);
         meta.setTextColor(textSecondary);
         LinearLayout.LayoutParams metaLp = matchWrap();
@@ -249,7 +252,7 @@ public final class AboutPage {
 
         if (entry.url() != null && !entry.url().isEmpty()) {
             TextView link = new TextView(activity);
-            link.setText("查看项目主页：" + entry.url());
+            link.setText(string(activity, R.string.project_website) + entry.url());
             link.setTextSize(13);
             link.setTextColor(accent);
             link.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -269,18 +272,18 @@ public final class AboutPage {
 
         final boolean[] loaded = {false};
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            header.setStateDescription("已收起");
+            header.setStateDescription(string(activity, R.string.collapsed));
         }
         header.setOnClickListener(v -> {
             boolean expanding = details.getVisibility() != View.VISIBLE;
             if (expanding && !loaded[0]) {
-                licenseText.setText(OpenSourceLicenses.readLicenseText(activity, entry));
+                licenseText.setText(OpenSourceLicenses.readLicenseText(activity, ModuleStrings.forHost(activity), entry));
                 loaded[0] = true;
             }
             details.setVisibility(expanding ? View.VISIBLE : View.GONE);
             indicator.setIconType(expanding ? ICON_CHEVRON_UP : ICON_CHEVRON_DOWN);
             if (android.os.Build.VERSION.SDK_INT >= 30) {
-                header.setStateDescription(expanding ? "已展开" : "已收起");
+                header.setStateDescription(expanding ? string(activity, R.string.expanded) : string(activity, R.string.collapsed));
             }
         });
 
@@ -317,7 +320,7 @@ public final class AboutPage {
         backButton.setClipToOutline(true);
         backButton.setClickable(true);
         backButton.setFocusable(true);
-        backButton.setContentDescription("返回");
+        backButton.setContentDescription(string(activity, R.string.back));
         NativeUi.selectable(backButton, 99);
         backButton.setOnClickListener(v -> activity.finish());
 
@@ -352,7 +355,7 @@ public final class AboutPage {
             try {
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (RuntimeException fallbackFailure) {
-                NativeUi.snackbar(activity.getWindow().getDecorView(), "无法打开链接：" + url, null, null);
+                NativeUi.snackbar(activity.getWindow().getDecorView(), string(activity, R.string.could_not_open_link) + url, null, null);
             }
         }
     }

@@ -24,8 +24,10 @@ public final class HookStatus {
     public static final class Entry {
         public final String id, group, title, state, target, error;
         public final Health health;
+        public final int titleResource;
         private final String checks;
         Entry(Mutable value) {
+            titleResource = value.titleResource;
             id = value.id; group = value.group; title = value.title; state = state(value);
             health = health(value);
             target = value.target; error = value.error;
@@ -45,10 +47,11 @@ public final class HookStatus {
     }
     private static final class Mutable {
         final String id, group, title;
+        final int titleResource;
         Phase phase = Phase.WAITING;
         String target = "", error = "", callbackError = "";
         final List<Target> targets = new ArrayList<>();
-        Mutable(String id, String group, String title) { this.id = id; this.group = group; this.title = title; }
+        Mutable(String id, String group, String title, int titleResource) { this.id = id; this.group = group; this.title = title; this.titleResource = titleResource; }
     }
     private static String runtime = "尚未收到框架加载回调";
     public static synchronized void runtime(String framework, String version, int api, String moduleVersion,
@@ -67,34 +70,34 @@ public final class HookStatus {
     }
     private static final Map<String, Mutable> entries = new LinkedHashMap<>();
     static {
-        define("attach", "启动", "Application.attach"); define("loader", "启动", "Chrome 类加载监听");
-        define("webrtc_profile", "启动", "Chrome 配置文件就绪");
-        define("document_dom", "网页", "主文档加载完成"); define("document_page", "网页", "主页面切换与恢复");
-        define("document_navigation", "网页", "主框架导航完成");
-        define("ui_intent", "系统回调", "通知 Intent 交付");
-        define("startup_view", "网页", "外部链接冷启动"); define("startup_tab_load", "网页", "首次导航脚本预注册");
-        define("menu_build", "网页菜单", "用户脚本菜单构建"); define("menu_click", "网页菜单", "用户脚本菜单点击");
-        define("page_info", "网站控件", "网站控件快捷入口");
-        define("omnibox_basic", "地址栏历史搜索", "普通候选模型");
-        define("omnibox_publish", "地址栏历史搜索", "下拉列表更新");
-        define("omnibox_build", "地址栏历史搜索", "候选列表构建");
-        define("omnibox_show", "地址栏历史搜索", "历史候选内联补全与回车");
-        define("settings_title_view", "设置", "自定义页面标题");
-        define("settings_view", "设置", "自定义页面创建");
-        define("settings_view_created", "设置", "自定义页面就绪"); define("settings_save", "设置", "页面状态保存");
-        define("settings_resume", "设置", "页面恢复"); define("settings_pause", "设置", "页面暂停");
-        define("settings_destroy", "设置", "页面视图销毁");
-        define("settings_back_activity", "设置", "Activity 返回导航"); define("settings_back_host", "设置", "宿主返回导航");
-        define("settings_main", "设置", "chromix 设置分组");
-        define("settings_result_activity", "设置", "Activity 文件选择结果"); define("settings_result_host", "设置", "宿主文件选择结果");
-        define("install_link", "脚本安装", "网页安装链接拦截");
-        define("download_delegate", "下载", "网页下载转交");
-        define("download_home", "下载内容", "下载器打开入口");
+        define("attach", "启动", "Application.attach", io.github.chromix.R.string.hook_attach); define("loader", "启动", "Chrome 类加载监听", io.github.chromix.R.string.hook_loader);
+        define("webrtc_profile", "启动", "Chrome 配置文件就绪", io.github.chromix.R.string.hook_webrtc_profile);
+        define("document_dom", "网页", "主文档加载完成", io.github.chromix.R.string.hook_document_dom); define("document_page", "网页", "主页面切换与恢复", io.github.chromix.R.string.hook_document_page);
+        define("document_navigation", "网页", "主框架导航完成", io.github.chromix.R.string.hook_document_navigation);
+        define("ui_intent", "系统回调", "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
+        define("startup_view", "网页", "外部链接冷启动", io.github.chromix.R.string.hook_startup_view); define("startup_tab_load", "网页", "首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
+        define("menu_build", "网页菜单", "用户脚本菜单构建", io.github.chromix.R.string.hook_menu_build); define("menu_click", "网页菜单", "用户脚本菜单点击", io.github.chromix.R.string.hook_menu_click);
+        define("page_info", "网站控件", "网站控件快捷入口", io.github.chromix.R.string.hook_page_info);
+        define("omnibox_basic", "地址栏历史搜索", "普通候选模型", io.github.chromix.R.string.hook_omnibox_basic);
+        define("omnibox_publish", "地址栏历史搜索", "下拉列表更新", io.github.chromix.R.string.hook_omnibox_publish);
+        define("omnibox_build", "地址栏历史搜索", "候选列表构建", io.github.chromix.R.string.hook_omnibox_build);
+        define("omnibox_show", "地址栏历史搜索", "历史候选内联补全与回车", io.github.chromix.R.string.hook_omnibox_show);
+        define("settings_title_view", "设置", "自定义页面标题", io.github.chromix.R.string.hook_settings_title_view);
+        define("settings_view", "设置", "自定义页面创建", io.github.chromix.R.string.hook_settings_view);
+        define("settings_view_created", "设置", "自定义页面就绪", io.github.chromix.R.string.hook_settings_view_created); define("settings_save", "设置", "页面状态保存", io.github.chromix.R.string.hook_settings_save);
+        define("settings_resume", "设置", "页面恢复", io.github.chromix.R.string.hook_settings_resume); define("settings_pause", "设置", "页面暂停", io.github.chromix.R.string.hook_settings_pause);
+        define("settings_destroy", "设置", "页面视图销毁", io.github.chromix.R.string.hook_settings_destroy);
+        define("settings_back_activity", "设置", "Activity 返回导航", io.github.chromix.R.string.hook_settings_back_activity); define("settings_back_host", "设置", "宿主返回导航", io.github.chromix.R.string.hook_settings_back_host);
+        define("settings_main", "设置", "chromix 设置分组", io.github.chromix.R.string.hook_settings_main);
+        define("settings_result_activity", "设置", "Activity 文件选择结果", io.github.chromix.R.string.hook_settings_result_activity); define("settings_result_host", "设置", "宿主文件选择结果", io.github.chromix.R.string.hook_settings_result_host);
+        define("install_link", "脚本安装", "网页安装链接拦截", io.github.chromix.R.string.hook_install_link);
+        define("download_delegate", "下载", "网页下载转交", io.github.chromix.R.string.hook_download_delegate);
+        define("download_home", "下载内容", "下载器打开入口", io.github.chromix.R.string.hook_download_home);
     }
-    private static void define(String id, String group, String title) { entries.put(id, new Mutable(id, group, title)); }
+    private static void define(String id, String group, String title, int titleResource) { entries.put(id, new Mutable(id, group, title, titleResource)); }
     static synchronized void attempting(String id, String target) {
         Mutable previous = get(id);
-        Mutable value = new Mutable(id, previous.group, previous.title);
+        Mutable value = new Mutable(id, previous.group, previous.title, previous.titleResource);
         value.target = target; value.phase = Phase.INSTALLING;
         entries.put(id, value);
     }

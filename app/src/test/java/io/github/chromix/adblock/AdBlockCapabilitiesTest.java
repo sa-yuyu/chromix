@@ -79,12 +79,12 @@ public final class AdBlockCapabilitiesTest {
 
     @Test
     public void pageLogMapsAllNewResourceTypes() {
-        assertEquals("主页面", AdBlockPageLogPage.typeLabel("main_frame"));
-        assertEquals("弹窗", AdBlockPageLogPage.typeLabel("popup"));
-        assertEquals("背后弹窗", AdBlockPageLogPage.typeLabel("popunder"));
-        assertEquals("WebSocket", AdBlockPageLogPage.typeLabel("websocket"));
-        assertEquals("插件对象", AdBlockPageLogPage.typeLabel("object"));
-        assertEquals("脚本", AdBlockPageLogPage.typeLabel("script"));
-        assertEquals("网络请求", AdBlockPageLogPage.typeLabel("unknown"));
+        assertEquals(io.github.chromix.R.string.resource_main_document, AdBlockPageLogPage.typeLabel("main_frame"));
+        assertEquals(io.github.chromix.R.string.resource_popup, AdBlockPageLogPage.typeLabel("popup"));
+        assertEquals(io.github.chromix.R.string.resource_pop_under, AdBlockPageLogPage.typeLabel("popunder"));
+        assertEquals(io.github.chromix.R.string.websocket, AdBlockPageLogPage.typeLabel("websocket"));
+        assertEquals(io.github.chromix.R.string.resource_plugin_object, AdBlockPageLogPage.typeLabel("object"));
+        assertEquals(io.github.chromix.R.string.resource_script, AdBlockPageLogPage.typeLabel("script"));
+        assertEquals(io.github.chromix.R.string.network_request, AdBlockPageLogPage.typeLabel("unknown"));
     }
 }

@@ -1,5 +1,10 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+
+import io.github.chromix.R;
+
 
 
 
@@ -92,7 +97,7 @@ public final class NativeScriptUi {
 
     Object activeTab(Activity activity) {
         try { return ChromeHost.activeTab(activity); }
-        catch (Exception failure) { throw new IllegalStateException("无法读取当前标签页", failure); }
+        catch (Exception failure) { throw new IllegalStateException(string(activity, R.string.could_not_read_the_active_tab), failure); }
     }
 
     static int dp(Context context, int value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
@@ -153,8 +158,8 @@ public final class NativeScriptUi {
         card.addView(body, new FrameLayout.LayoutParams(-1, -2)); return body;
     }
 
-    String updatedDate(long millis) {
-        return millis == 0 ? "暂无记录" : java.text.DateFormat.getDateTimeInstance(
+    String updatedDate(Context context, long millis) {
+        return millis == 0 ? string(context, R.string.no_records) : java.text.DateFormat.getDateTimeInstance(
                 java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(millis));
     }
 
@@ -174,7 +179,7 @@ public final class NativeScriptUi {
         if (home.isEmpty() && support.isEmpty()) return;
         Context context = parent.getContext();
         LinearLayout row = actions(parent);
-        for (String[] link : new String[][]{{"主页", home}, {"支持", support}}) {
+        for (String[] link : new String[][]{{string(context, R.string.homepage), home}, {string(context, R.string.support), support}}) {
             if (link[1].isEmpty()) continue;
             TextView view = new TextView(context); view.setText(link[0]); view.setTextSize(13);
             view.setGravity(Gravity.CENTER_VERTICAL); view.setMinHeight(dp(context, 48));
@@ -338,12 +343,12 @@ public final class NativeScriptUi {
                             rule -> AdBlockSettingsPage.appendAllowRule(this, page.activity, holder[0], rule)).root;
                     yield holder[0];
                 }
-                default -> throw new IllegalArgumentException("未知设置页面");
+                default -> throw new IllegalArgumentException(string(page.activity, R.string.unknown_settings_page));
             };
         } catch (Exception failure) {
             LinearLayout layout = column(page.activity);
-            text(layout, "页面打开失败：" + failure.getMessage(), 16);
-            button(layout, "返回", page::finish);
+            text(layout, string(page.activity, R.string.could_not_open_page) + failure.getMessage(), 16);
+            button(layout, string(page.activity, R.string.back), page::finish);
             return layout;
         }
     }
@@ -418,78 +423,79 @@ public final class NativeScriptUi {
 
     private void preferences(ChromeSettingsPages.Page page, NativePreferences prefs) {
         Activity activity = page.activity;
+        var strings = ModuleStrings.forHost(activity);
         switch (page.args.getString(ChromeSettingsPages.ROUTE, "")) {
             case "module" -> {
-                Object features = prefs.category("功能");
-                Object scripts = prefs.linkToggle(features, "启用用户脚本", "脚本设置与权限",
+                Object features = prefs.category(strings.getString(R.string.features));
+                Object scripts = prefs.linkToggle(features, strings.getString(R.string.enable_scripts), strings.getString(R.string.permissions_summary),
                         () -> pages.open(activity, "script_settings"), () -> store.allowed("global"), value -> {
                             store.policy("global", value);
-                            toast(activity, "刷新页面后生效；已运行脚本需刷新停止");
+                            toast(activity, strings.getString(R.string.refresh_scripts));
                             page.refresh.run();
                         });
-                Object adSwitch = prefs.toggle(features, "启用广告过滤", "普通标签页的网络过滤和元素隐藏，开启后请刷新网页",
+                Object adSwitch = prefs.toggle(features, strings.getString(R.string.enable_filter), strings.getString(R.string.filter_summary),
                         () -> adblockConfig().optBoolean("enabled"), value -> saveAdblock("enabled", value));
-                prefs.link(features, "Chrome 设置", "快捷入口、下载器、WebRTC、QUIC", "chrome_settings");
+                prefs.link(features, strings.getString(R.string.chrome_settings), strings.getString(R.string.chrome_summary), "chrome_settings");
                 page.refresh = () -> {
-                    prefs.summary(scripts, (store.allowed("global") ? "已启用" : "已关闭") + " · 脚本设置与权限");
+                    prefs.summary(scripts, strings.getString(store.allowed("global") ? R.string.scripts_enabled_summary : R.string.scripts_disabled_summary));
                     prefs.checked(adSwitch, adblockConfig().optBoolean("enabled"));
                 };
-                Object data = prefs.category("数据管理");
-                prefs.link(data, "备份与恢复", "用户脚本、广告拦截和 Chrome 设置", "backups");
-                Object debug = prefs.category("调试");
-                prefs.link(debug, "模块日志", "异常、警告与脚本输出", "module_log");
-                prefs.link(debug, "Hook 状态", "检查入口与回调状态", "hooks");
+                Object data = prefs.category(strings.getString(R.string.data_management));
+                prefs.link(data, strings.getString(R.string.backups), strings.getString(R.string.backup_summary), "backups");
+                Object debug = prefs.category(strings.getString(R.string.debug));
+                prefs.link(debug, strings.getString(R.string.module_log), strings.getString(R.string.log_summary), "module_log");
+                prefs.link(debug, strings.getString(R.string.hooks), strings.getString(R.string.hook_summary), "hooks");
                 if (BuildConfig.DEBUG) {
-                    prefs.link(debug, "自动测试", "用户脚本与广告拦截，查看结果与复制报告", "tests");
+                    prefs.link(debug, strings.getString(R.string.tests), strings.getString(R.string.test_summary), "tests");
                 }
-                Object about = prefs.category("关于");
-                prefs.row(about, "版本号", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+                Object about = prefs.category(strings.getString(R.string.about));
+                prefs.row(about, strings.getString(R.string.version), BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         () -> attempt(activity, () -> activity.startActivity(
                                 new Intent(Intent.ACTION_VIEW, Uri.parse(OpenSourceLicenses.REPO_URL))
                                         .setPackage(ChromixPolicy.PACKAGE))));
-                prefs.row(about, "已验证 Chrome", ChromixPolicy.TESTED_VERSION, null);
+                prefs.row(about, strings.getString(R.string.tested_chrome), ChromixPolicy.TESTED_VERSION, null);
             }
             case "chrome_settings", "downloader_settings" -> {
-                Object entries = prefs.category("快捷入口");
-                Object pageInfoEntry = prefs.toggle(entries, "网站控件入口",
+                Object entries = prefs.category(strings.getString(R.string.shortcuts));
+                Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                         ChromePageInfoHooks.isActive()
-                                ? "在地址栏左侧网站控件中显示「用户脚本」与「广告拦截」"
-                                : "当前 Chrome 版本的网站控件入口暂不可用，已自动保留右上角菜单",
+                                ? strings.getString(R.string.site_controls_summary)
+                                : strings.getString(R.string.site_controls_unavailable),
                         () -> store.allowed(ScriptStore.PAGE_INFO_ENTRY), value -> {
                             store.policy(ScriptStore.PAGE_INFO_ENTRY, value);
                             page.refresh.run();
                         });
-                Object appMenuEntry = prefs.toggle(entries, "右上角菜单入口",
-                        "保留 ⋮ 网页菜单快捷项（网站控件不可用或关闭时自动生效）",
+                Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry),
+                        strings.getString(R.string.menu_summary),
                         () -> store.allowed(ScriptStore.APP_MENU_ENTRY), value -> {
                             store.policy(ScriptStore.APP_MENU_ENTRY, value);
                             page.refresh.run();
                         });
-                Object omnibox = prefs.category("地址栏");
+                Object omnibox = prefs.category(strings.getString(R.string.omnibox));
                 if (omniboxHistoryAvailable) {
-                    prefs.toggle(omnibox, "隐藏历史搜索", "隐藏普通候选中的历史搜索词，下次输入或聚焦时生效",
+                    prefs.toggle(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.hide_history_summary),
                             () -> store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY),
                             value -> store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value));
                 } else {
-                    prefs.row(omnibox, "隐藏历史搜索", "当前 Chrome 版本不可用", null);
+                    prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
                 }
-                Object network = prefs.category("网络与下载");
+                Object network = prefs.category(strings.getString(R.string.network_download));
                 ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, network);
-                Object webRtc = prefs.toggle(network, "禁用 WebRTC", "",
+                Object webRtc = prefs.toggle(network, strings.getString(R.string.disable_webrtc), "",
                         store::webRtcBlocked, value -> {
                             store.setWebRtcBlocked(value);
                             ChromeNetworkPolicy.sync(store);
                             if (value && ChromeNetworkPolicy.webRtcState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
-                                toast(activity, ChromeNetworkPolicy.ENABLED_NOTICE_TOAST);
+                                toast(activity, strings.getString(R.string.policy_notice));
                             }
                             page.refresh.run();
                         });
-                Object quic = prefs.toggle(network, "禁用 QUIC", "",
+                Object quic = prefs.toggle(network, strings.getString(R.string.disable_quic), "",
                         store::quicDisabled, value -> {
                             store.setQuicDisabled(value);
                             ChromeNetworkPolicy.sync(store);
                             if (value && ChromeNetworkPolicy.quicState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
-                                toast(activity, ChromeNetworkPolicy.ENABLED_NOTICE_TOAST);
+                                toast(activity, strings.getString(R.string.policy_notice));
                             }
                             page.refresh.run();
                         });
@@ -499,102 +505,102 @@ public final class NativeScriptUi {
                     choice.refresh();
                     boolean webRtcBlocked = store.webRtcBlocked();
                     prefs.checked(webRtc, webRtcBlocked);
-                    prefs.summary(webRtc, ChromeNetworkPolicy.webRtcSummary(webRtcBlocked));
+                    prefs.summary(webRtc, strings.getString(ChromeNetworkPolicy.summaryResource(true, webRtcBlocked)));
                     boolean quicDisabled = store.quicDisabled();
                     prefs.checked(quic, quicDisabled);
-                    prefs.summary(quic, ChromeNetworkPolicy.quicSummary(quicDisabled));
+                    prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
                 };
             }
             case "tests" -> {
                 if (!BuildConfig.DEBUG) {
-                    prefs.row(prefs.screen, "自动测试仅在测试版可用", "正式版已隐藏内置自动测试。", null);
+                    prefs.row(prefs.screen, strings.getString(R.string.test_debug_only), strings.getString(R.string.test_release), null);
                     return;
                 }
-                prefs.link(prefs.screen, "用户脚本", "脚本 API、运行时机与浏览器通信", "selftest");
-                prefs.link(prefs.screen, "广告拦截", "订阅更新、失败回退与实际网页过滤", "adblock_selftest");
+                prefs.link(prefs.screen, strings.getString(R.string.userscripts), strings.getString(R.string.script_test_summary), "selftest");
+                prefs.link(prefs.screen, strings.getString(R.string.adblock), strings.getString(R.string.filter_test_summary), "adblock_selftest");
             }
             case "adblock_selftest" -> AdBlockSettingsPage.selfTestPreferences(this, page, prefs, selfTest);
             case "selftest" -> {
                 if (!BuildConfig.DEBUG) {
-                    prefs.row(prefs.screen, "自动测试仅在测试版可用", "正式版已隐藏内置自动测试。", null);
+                    prefs.row(prefs.screen, strings.getString(R.string.test_debug_only), strings.getString(R.string.test_release), null);
                     return;
                 }
-                Object status = prefs.row(prefs.screen, "测试状态", selfTest.summary(), null);
-                Object heavy = prefs.toggle(prefs.screen, "包含大容量压测",
-                        "默认关闭以加快日常回归；开启后加测 32 MiB 下载与大体积存储读写。",
+                Object status = prefs.row(prefs.screen, string(activity, R.string.test_status), selfTest.summary(ModuleStrings.forHost(activity)), null);
+                Object heavy = prefs.toggle(prefs.screen, string(activity, R.string.include_large_data_tests),
+                        string(activity, R.string.adds_a_32_mib_download_and_large_storage),
                         selfTest::includeHeavy, selfTest::includeHeavy);
-                Object savePicker = prefs.toggle(prefs.screen, "包含保存位置选择",
-                        "默认关闭；开启后按提示先保存、再取消。手选测试文件请自行删除。",
+                Object savePicker = prefs.toggle(prefs.screen, string(activity, R.string.test_save_location_picker),
+                        string(activity, R.string.save_a_file_and_then_cancel_when_prompted),
                         selfTest::includeSavePicker, selfTest::includeSavePicker);
-                Object system = prefs.toggle(prefs.screen, "包含系统交互",
-                        "临时写入剪贴板，结束后恢复；需允许 Chrome 通知，并按测试页提示点击通知。",
+                Object system = prefs.toggle(prefs.screen, string(activity, R.string.include_system_interactions),
+                        string(activity, R.string.temporarily_changes_and_restores_the_clipboard_allow_chrome),
                         selfTest::includeSystem, selfTest::includeSystem);
-                prefs.row(prefs.screen, "运行全部测试", "自动打开专用标签页；请保持该页在前台。",
+                prefs.row(prefs.screen, string(activity, R.string.run_all_tests), string(activity, R.string.opens_a_dedicated_tab_keep_it_in_the),
                         () -> {
-                            if (adblock.selfTest.busy()) throw new IllegalStateException("请等待广告拦截测试结束");
+                            if (adblock.selfTest.busy()) throw new IllegalStateException(string(activity, R.string.wait_for_ad_blocking_tests_to_finish));
                             selfTest.start(activity);
                         });
-                prefs.row(prefs.screen, "按分组运行", "单独回归基础注入/Page、跨源框架、存储网络或 BFCache", () -> {
-                    if (adblock.selfTest.busy()) throw new IllegalStateException("请等待广告拦截测试结束");
+                prefs.row(prefs.screen, string(activity, R.string.run_a_group), string(activity, R.string.test_injection_cross_origin_frames_storage_and_networking), () -> {
+                    if (adblock.selfTest.busy()) throw new IllegalStateException(string(activity, R.string.wait_for_ad_blocking_tests_to_finish));
                     ScriptSelfTest.Group[] groups = ScriptSelfTest.Group.values();
                     String[] labels = new String[groups.length];
-                    for (int i = 0; i < groups.length; i++) labels[i] = groups[i].label;
-                    showGroupPicker(activity, "选择用户脚本测试分组", labels, idx -> selfTest.start(activity, groups[idx]));
+                    for (int i = 0; i < groups.length; i++) labels[i] = string(activity, groups[i].title);
+                    showGroupPicker(activity, string(activity, R.string.choose_a_userscript_test_group), labels, idx -> selfTest.start(activity, groups[idx]));
                 });
-                prefs.row(prefs.screen, "重跑失败项", "仅重新执行包含上次失败用例的分组，保留其余结果", () -> {
-                    if (adblock.selfTest.busy()) throw new IllegalStateException("请等待广告拦截测试结束");
-                    if (!selfTest.retryFailed(activity)) toast(activity, "当前没有失败项");
+                prefs.row(prefs.screen, string(activity, R.string.retry_failed_tests), string(activity, R.string.run_the_groups_with_failed_tests_and_keep), () -> {
+                    if (adblock.selfTest.busy()) throw new IllegalStateException(string(activity, R.string.wait_for_ad_blocking_tests_to_finish));
+                    if (!selfTest.retryFailed(activity)) toast(activity, string(activity, R.string.no_failed_tests));
                 });
-                prefs.row(prefs.screen, "停止测试", "保留本轮已完成的结果", selfTest::cancel);
-                prefs.row(prefs.screen, "复制完整报告", "包含模块和 Chrome 版本、原生桥接、耗时及逐项结果", () -> {
-                    copySelfTestReport(activity, "用户脚本自动测试", selfTest.report(false));
+                prefs.row(prefs.screen, string(activity, R.string.stop_tests), string(activity, R.string.keep_completed_results), selfTest::cancel);
+                prefs.row(prefs.screen, string(activity, R.string.copy_full_report), string(activity, R.string.module_and_chrome_versions_native_bridge_timings_and), () -> {
+                    copySelfTestReport(activity, string(activity, R.string.userscript_tests), selfTest.report(ModuleStrings.forHost(activity), false));
                 });
-                prefs.row(prefs.screen, "仅复制失败与诊断", "仅复制环境摘要、失败用例与 JS 异常快照", () -> {
-                    copySelfTestReport(activity, "用户脚本失败诊断", selfTest.report(true));
+                prefs.row(prefs.screen, string(activity, R.string.copy_failures_and_diagnostics), string(activity, R.string.environment_summary_failed_tests_and_js_exception_snapshots), () -> {
+                    copySelfTestReport(activity, string(activity, R.string.userscript_diagnostics), selfTest.report(ModuleStrings.forHost(activity), true));
                 });
-                Object category = prefs.category("测试结果");
-                Object failedSummary = prefs.row(category, "失败项汇总", "当前无失败项", null);
+                Object category = prefs.category(string(activity, R.string.test_results));
+                Object failedSummary = prefs.row(category, string(activity, R.string.failed_tests), string(activity, R.string.no_failures), null);
                 Map<String, Object> rows = new java.util.LinkedHashMap<>();
                 for (Map.Entry<String, String> entry : ScriptSelfTest.CASES.entrySet()) {
-                    rows.put(entry.getKey(), prefs.row(category, entry.getValue(), "", null));
+                    rows.put(entry.getKey(), prefs.row(category, string(activity, ScriptSelfTest.CASE_TITLES.get(entry.getKey())), "", null));
                 }
-                prefs.row(prefs.screen, "测试说明", "内置用例使用独立临时数据，无需安装脚本，也不加入备份。"
-                        + "结果保留到下一次运行或 Chrome 进程结束。通过内置用例不代表所有网站和第三方脚本均兼容。", null);
+                prefs.row(prefs.screen, string(activity, R.string.about_these_tests), string(activity, R.string.tests_use_temporary_data_test_scripts_are_excluded)
+                        + string(activity, R.string.results_last_until_the_next_run_or_chrome), null);
                 page.refresh = () -> {
                     if (!alive(activity)) return;
-                    prefs.summary(status, selfTest.summary());
+                    prefs.summary(status, selfTest.summary(ModuleStrings.forHost(activity)));
                     prefs.checked(heavy, selfTest.includeHeavy());
                     prefs.checked(savePicker, selfTest.includeSavePicker());
                     prefs.checked(system, selfTest.includeSystem());
                     java.util.List<String> failedNames = new java.util.ArrayList<>();
                     for (Map.Entry<String, Object> entry : rows.entrySet()) {
                         ScriptSelfTest.Result result = selfTest.result(entry.getKey());
-                        if ("failed".equals(result.status)) failedNames.add(ScriptSelfTest.CASES.get(entry.getKey()));
-                        prefs.summary(entry.getValue(), result.labelWithDuration() + (result.detail.isEmpty() ? "" : " · " + result.detail));
+                        if ("failed".equals(result.status)) failedNames.add(string(activity, ScriptSelfTest.CASE_TITLES.get(entry.getKey())));
+                        prefs.summary(entry.getValue(), result.labelWithDuration(ModuleStrings.forHost(activity)) + (result.detail.isEmpty() ? "" : " · " + DiagnosticMessages.display(ModuleStrings.forHost(activity), result.detail)));
                     }
-                    prefs.summary(failedSummary, failedNames.isEmpty() ? "当前无失败项"
-                            : "共 " + failedNames.size() + " 项失败：" + String.join("、", failedNames));
+                    prefs.summary(failedSummary, failedNames.isEmpty() ? string(activity, R.string.no_failures)
+                            : string(activity, R.string.total) + failedNames.size() + string(activity, R.string.failed) + String.join("、", failedNames));
                 };
                 selfTest.observe(page.refresh); page.refresh.run();
             }
             case "script_settings" -> {
-                Object permissions = prefs.category("脚本权限");
-                Object httpOnly = prefs.toggle(permissions, "允许 GM_cookie 访问 HttpOnly Cookie",
-                        "可选兼容功能，默认关闭；读取或创建 HttpOnly Cookie 还需在脚本详情中单独允许。",
+                Object permissions = prefs.category(strings.getString(R.string.script_permissions));
+                Object httpOnly = prefs.toggle(permissions, strings.getString(R.string.allow_httponly),
+                        strings.getString(R.string.httponly_summary),
                         () -> store.optedIn(ScriptStore.COOKIE_HTTP_ONLY),
                         value -> store.policy(ScriptStore.COOKIE_HTTP_ONLY, value));
                 page.refresh = () -> prefs.checked(httpOnly, store.optedIn(ScriptStore.COOKIE_HTTP_ONLY));
             }
-            default -> throw new IllegalArgumentException("未知设置页面");
+            default -> throw new IllegalArgumentException(string(activity, R.string.unknown_settings_page));
         }
     }
 
     void copySelfTestReport(Activity activity, String label, String report) {
         android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                 activity.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard == null) throw new IllegalStateException("剪贴板不可用");
+        if (clipboard == null) throw new IllegalStateException(string(activity, R.string.clipboard_unavailable));
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, report));
-        toast(activity, "测试报告已复制");
+        toast(activity, string(activity, R.string.test_report_copied));
     }
 
     void showGroupPicker(Activity activity, String title, String[] labels, java.util.function.IntConsumer onPick) {
@@ -636,7 +642,7 @@ public final class NativeScriptUi {
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = dp(ctx, 16);
         Button cancel = material.tonalButton(ctx);
-        cancel.setText("取消");
+        cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
         NativeUi.presentDialog(activity, dialog, layout, 400);
@@ -678,12 +684,12 @@ public final class NativeScriptUi {
         catch (Exception ignored) { tabId = -1; }
         final int targetId = tabId;
         if (targetId < 0) {
-            toast(activity, "请手动刷新当前页面");
+            toast(activity, string(activity, R.string.reload_this_page_manually));
             return;
         }
         network.submit(() -> {
             boolean ok = ScriptDevTools.reloadTab(targetId);
-            if (!ok) post(() -> toast(activity, "自动刷新未就绪，请手动刷新页面"));
+            if (!ok) post(() -> toast(activity, string(activity, R.string.automatic_reload_unavailable_reload_the_page_manually)));
         });
     }
 
@@ -756,15 +762,15 @@ public final class NativeScriptUi {
         return transfers.handleActivityResult(activity, request, result, data);
     }
 
-    String version(UserScript script) { return script.version.isEmpty() ? "未声明" : script.version; }
+    String version(Context context, UserScript script) { return script.version.isEmpty() ? string(context, R.string.unspecified_label) : script.version; }
 
     void fileError(Activity activity, String title, String message) {
-        confirm(activity, title, message, "知道了", null, () -> {});
+        confirm(activity, title, message, string(activity, R.string.ok_label_text), null, () -> {});
     }
 
     void attempt(Context context, Runnable action) {
-        try { action.run(); } catch (Throwable failure) { toast(context, "操作失败：" + failure.getMessage()); }
+        try { action.run(); } catch (Throwable failure) { toast(context, string(context, R.string.action_failed_label) + failure.getMessage()); }
     }
-    void toast(Context context, String value) { Toast.makeText(context, value == null ? "操作失败" : value, Toast.LENGTH_LONG).show(); }
+    void toast(Context context, String value) { Toast.makeText(context, value == null ? string(context, R.string.action_failed) : value, Toast.LENGTH_LONG).show(); }
 
 }

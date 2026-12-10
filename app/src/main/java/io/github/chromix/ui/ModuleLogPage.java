@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 import io.github.chromix.script.UserScript;
@@ -91,7 +96,7 @@ final class ModuleLogPage extends LinearLayout {
 
         // 1. Search bar
         search = material.inputNoAutofill(context);
-        search.setHint("搜索标题、网址、规则、脚本名或详情");
+        search.setHint(string(page.activity, R.string.search_titles_urls_rules_scripts_or_details));
         search.setSingleLine(true);
         search.setTextSize(15);
         search.setMinHeight(dp(48));
@@ -115,7 +120,7 @@ final class ModuleLogPage extends LinearLayout {
         chipScroll.addView(chipRow, new ViewGroup.LayoutParams(-2, -2));
 
         chipFilter = Math.max(0, Math.min(CHIP_REQUEST, page.args.getInt("chip", CHIP_ALL)));
-        String[] chipNames = {"全部", "错误", "警告", "脚本输出", "网络请求"};
+        String[] chipNames = {string(page.activity, R.string.all), string(page.activity, R.string.errors_label_text), string(page.activity, R.string.warnings), string(page.activity, R.string.script_output), string(page.activity, R.string.network_request)};
         for (int i = 0; i < chipNames.length; i++) {
             final int idx = i;
             Button chip = material.button(context, false);
@@ -140,7 +145,7 @@ final class ModuleLogPage extends LinearLayout {
         sourceFilter = selection == 0 ? null : allSources[selection - 1];
 
         sourceChip = material.button(context, false);
-        sourceChip.setContentDescription("按来源筛选日志");
+        sourceChip.setContentDescription(string(page.activity, R.string.filter_log_by_source));
         sourceChip.setOnClickListener(v -> showSourcePicker());
         LayoutParams srcLp = new LayoutParams(-2, -2);
         srcLp.setMarginStart(dp(6));
@@ -158,14 +163,14 @@ final class ModuleLogPage extends LinearLayout {
         recWrap.setGravity(Gravity.CENTER_VERTICAL);
         recWrap.setMinimumHeight(dp(48));
         TextView recLabel = label(14, true);
-        recLabel.setText("录制网络请求");
+        recLabel.setText(string(page.activity, R.string.record_network_requests));
         recLabel.setSingleLine(true);
         recLabel.setEllipsize(TextUtils.TruncateAt.END);
         recWrap.addView(recLabel, new LayoutParams(-2, -2));
 
         record = material.toggle(context);
         record.setText("");
-        record.setContentDescription("录制网络请求");
+        record.setContentDescription(string(page.activity, R.string.record_network_requests));
         record.setMinHeight(dp(48));
         record.setChecked(log.recording());
         LayoutParams recSwitchLp = new LayoutParams(-2, -2);
@@ -177,9 +182,9 @@ final class ModuleLogPage extends LinearLayout {
         bar.addView(new View(context), new LayoutParams(0, 1, 1));
 
         exportBtn = material.compactOutlinedButton(context);
-        exportBtn.setText("导出");
-        exportBtn.setContentDescription("导出 .log 诊断日志");
-        exportBtn.setTooltipText("导出 .log 诊断日志");
+        exportBtn.setText(string(page.activity, R.string.export));
+        exportBtn.setContentDescription(string(page.activity, R.string.export_diagnostic_log));
+        exportBtn.setTooltipText(string(page.activity, R.string.export_diagnostic_log));
         exportBtn.setVisibility(exportAction != null ? VISIBLE : GONE);
         exportBtn.setOnClickListener(v -> { if (exportAction != null) exportAction.run(); });
         LayoutParams exportLp = new LayoutParams(-2, -2);
@@ -188,8 +193,8 @@ final class ModuleLogPage extends LinearLayout {
 
         clear = material.iconButton(context);
         clear.setText("");
-        clear.setContentDescription("清空日志");
-        clear.setTooltipText("清空日志");
+        clear.setContentDescription(string(page.activity, R.string.clear_log));
+        clear.setTooltipText(string(page.activity, R.string.clear_log));
         NativeUi.centeredIcon(clear, "删除");
         bar.addView(clear, new LayoutParams(dp(48), dp(48)));
 
@@ -211,7 +216,7 @@ final class ModuleLogPage extends LinearLayout {
         FrameLayout footer = new FrameLayout(context);
         footer.setPadding(0, dp(8), 0, dp(16));
         loadMoreBtn = material.outlinedButton(context);
-        loadMoreBtn.setText("加载更多日志");
+        loadMoreBtn.setText(string(page.activity, R.string.load_more_entries));
         loadMoreBtn.setOnClickListener(v -> {
             pageLimit += PAGE_SIZE;
             refresh(true);
@@ -273,7 +278,7 @@ final class ModuleLogPage extends LinearLayout {
     }
 
     private void showSourcePicker() {
-        Dialog dialog = page.dialog("按来源筛选");
+        Dialog dialog = page.dialog(string(page.activity, R.string.filter_by_source));
         Context ctx = dialog.getContext();
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(VERTICAL);
@@ -281,7 +286,7 @@ final class ModuleLogPage extends LinearLayout {
         box.setBackground(NativeUi.dialogBackground(ctx));
         box.setElevation(dp(6));
 
-        TextView title = NativeUi.dialogTitle(ctx, "按来源筛选", false);
+        TextView title = NativeUi.dialogTitle(ctx, string(page.activity, R.string.filter_by_source), false);
         title.setPaddingRelative(dp(24), 0, dp(24), dp(12));
         box.addView(title, new LayoutParams(-1, -2));
 
@@ -290,7 +295,7 @@ final class ModuleLogPage extends LinearLayout {
             final ModuleLog.Source choice = i == 0 ? null : all[i - 1];
             boolean selected = choice == sourceFilter;
             TextView opt = label(15, true);
-            opt.setText((selected ? "✓  " : "     ") + (choice == null ? "全部来源" : choice.label));
+            opt.setText((selected ? "✓  " : "     ") + (choice == null ? string(page.activity, R.string.all_sources) : sourceLabel(choice)));
             if (selected) {
                 opt.setTextColor(NativeUi.accent(ctx));
                 opt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -316,7 +321,7 @@ final class ModuleLogPage extends LinearLayout {
         footer.setGravity(Gravity.END);
         footer.setPaddingRelative(dp(20), dp(12), dp(20), 0);
         Button cancel = material.tonalButton(ctx);
-        cancel.setText("取消");
+        cancel.setText(string(page.activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         footer.addView(cancel, new LayoutParams(-2, -2));
         box.addView(footer, new LayoutParams(-1, -2));
@@ -362,8 +367,8 @@ final class ModuleLogPage extends LinearLayout {
         clear.setEnabled(!log.isEmpty());
         exportBtn.setEnabled(!log.isEmpty());
         if (rows.isEmpty()) {
-            empty.setText(!q.trim().isEmpty() ? "没有匹配的日志"
-                    : sourceFilter == null ? "暂无模块日志" : "暂无" + sourceFilter.label + "日志");
+            empty.setText(!q.trim().isEmpty() ? string(page.activity, R.string.no_matching_entries)
+                    : sourceFilter == null ? string(page.activity, R.string.no_log_entries) : string(page.activity, R.string.none) + sourceLabel(sourceFilter) + string(page.activity, R.string.log));
         }
     }
 
@@ -376,28 +381,46 @@ final class ModuleLogPage extends LinearLayout {
         for (int i = 0; i < items.size(); i++) {
             long t = items.get(i).time();
             if (t <= 0) {
-                keys[i] = "较早";
+                keys[i] = string(page.activity, R.string.earlier);
                 continue;
             }
             String day = fullDay.format(new Date(t));
-            keys[i] = todayKey.equals(day) ? "今天" : yesterdayKey.equals(day) ? "昨天" : day;
+            keys[i] = todayKey.equals(day) ? string(page.activity, R.string.today) : yesterdayKey.equals(day) ? string(page.activity, R.string.yesterday) : day;
         }
         return keys;
     }
 
+    private String sourceLabel(ModuleLog.Source source) {
+        return string(page.activity, switch (source) {
+            case NATIVE -> R.string.log_native_bridge;
+            case MODULE -> R.string.module;
+            case SCRIPT -> R.string.userscripts;
+            case ADBLOCK -> R.string.adblock;
+        });
+    }
+
+    private String levelLabel(ModuleLog.Level level) {
+        return string(page.activity, switch (level) {
+            case INFO -> R.string.log_info;
+            case DEBUG -> R.string.log_debug;
+            case WARN -> R.string.warnings;
+            case ERROR -> R.string.errors;
+        });
+    }
+
     private void updateChips(ModuleLog.Counts counts) {
         String[] labels = {
-                "全部 " + counts.total(),
-                "错误" + (counts.errors() > 0 ? " " + counts.errors() : ""),
-                "警告" + (counts.warnings() > 0 ? " " + counts.warnings() : ""),
-                "脚本输出" + (counts.outputs() > 0 ? " " + counts.outputs() : ""),
-                "网络请求" + (counts.requests() > 0 ? " " + counts.requests() : "")
+                string(page.activity, R.string.all_label) + counts.total(),
+                string(page.activity, R.string.errors_label_text) + (counts.errors() > 0 ? " " + counts.errors() : ""),
+                string(page.activity, R.string.warnings) + (counts.warnings() > 0 ? " " + counts.warnings() : ""),
+                string(page.activity, R.string.script_output) + (counts.outputs() > 0 ? " " + counts.outputs() : ""),
+                string(page.activity, R.string.network_request) + (counts.requests() > 0 ? " " + counts.requests() : "")
         };
         for (int i = 0; i < chips.length; i++) {
             NativeUi.styleFilterChip(chips[i], i == chipFilter, labels[i]);
         }
         boolean filteredSource = sourceFilter != null;
-        String srcLabel = filteredSource ? "来源: " + sourceFilter.label + " ▾" : "来源 ▾";
+        String srcLabel = filteredSource ? string(page.activity, R.string.source) + sourceLabel(sourceFilter) + " ▾" : string(page.activity, R.string.source_label);
         NativeUi.styleFilterChip(sourceChip, filteredSource, srcLabel);
         if (filteredSource) sourceChip.setText(srcLabel);
     }
@@ -421,18 +444,18 @@ final class ModuleLogPage extends LinearLayout {
     }
 
     private void copyText(String label, String text) {
-        NativeUi.copyText(getContext(), this, label, text, "已复制" + label);
+        NativeUi.copyText(getContext(), this, label, text, string(page.activity, R.string.copied) + label);
     }
 
     private void confirmClear() {
         if (log.isEmpty()) return;
-        Dialog dialog = page.dialog("清空日志");
+        Dialog dialog = page.dialog(string(page.activity, R.string.clear_log));
         Context ctx = dialog.getContext();
         LinearLayout box = NativeUi.dialogContainer(ctx);
         box.addView(NativeUi.dialogHeroIcon(ctx, "删除",
                 NativeUi.errorContainer(ctx), NativeUi.onErrorContainer(ctx)));
-        box.addView(NativeUi.dialogTitle(ctx, "清空日志", true), new LayoutParams(-1, -2));
-        TextView msg = NativeUi.dialogBody(ctx, "可仅清空网络请求记录以保留错误与脚本输出，或清空全部日志。", true);
+        box.addView(NativeUi.dialogTitle(ctx, string(page.activity, R.string.clear_log), true), new LayoutParams(-1, -2));
+        TextView msg = NativeUi.dialogBody(ctx, string(page.activity, R.string.clear_network_requests_only_to_keep_errors_and), true);
         LayoutParams msgLp = new LayoutParams(-1, -2);
         msgLp.topMargin = dp(12);
         box.addView(msg, msgLp);
@@ -444,27 +467,27 @@ final class ModuleLogPage extends LinearLayout {
         btnsLp.topMargin = dp(22);
 
         Button cancel = material.tonalButton(ctx);
-        cancel.setText("取消");
+        cancel.setText(string(page.activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         LayoutParams cp = new LayoutParams(-2, -2);
         cp.setMarginEnd(dp(8));
         btns.addView(cancel, cp);
         if (log.hasRequests()) {
             Button clearReq = material.outlinedButton(ctx);
-            clearReq.setText("仅清空请求");
+            clearReq.setText(string(page.activity, R.string.clear_requests));
             clearReq.setOnClickListener(v -> {
                 dialog.dismiss(); log.clearRequests(); expanded = 0; refresh(true);
-                NativeUi.snackbar(this, "已清空网络请求记录", null, null);
+                NativeUi.snackbar(this, string(page.activity, R.string.network_requests_cleared), null, null);
             });
             LayoutParams rp = new LayoutParams(-2, -2);
             rp.setMarginEnd(dp(8));
             btns.addView(clearReq, rp);
         }
         Button ok = material.dangerButton(ctx);
-        ok.setText("清空全部");
+        ok.setText(string(page.activity, R.string.clear_all));
         ok.setOnClickListener(v -> {
             dialog.dismiss(); log.clear(); expanded = 0; refresh(true);
-            NativeUi.snackbar(this, "已清空全部日志", null, null);
+            NativeUi.snackbar(this, string(page.activity, R.string.log_cleared), null, null);
         });
         btns.addView(ok, new LayoutParams(-2, -2));
         box.addView(btns, btnsLp);
@@ -499,6 +522,15 @@ final class ModuleLogPage extends LinearLayout {
         p.setMarginEnd(dp(8));
         parent.addView(b, p);
         return b;
+    }
+
+    private String display(String text) {
+        return DiagnosticMessages.display(ModuleStrings.forHost(getContext()), text);
+    }
+
+    private String title(ModuleLog.Entry entry) {
+        return entry.source() == ModuleLog.Source.ADBLOCK || entry.source() == ModuleLog.Source.NATIVE
+                ? display(entry.title()) : entry.title();
     }
 
     private final class Row extends LinearLayout {
@@ -571,21 +603,21 @@ final class ModuleLogPage extends LinearLayout {
             actionsRow = new LinearLayout(ctx);
             actionsRow.setOrientation(HORIZONTAL);
             actionsRow.setPadding(0, dp(6), 0, 0);
-            copyDetailBtn = smallAction(actionsRow, "复制详情", () -> {
+            copyDetailBtn = smallAction(actionsRow, string(page.activity, R.string.copy_details), () -> {
                 if (bound == null) return;
                 StringBuilder sb = new StringBuilder();
-                sb.append('[').append(bound.level().label).append("][").append(bound.source().label).append("] ")
-                        .append(bound.title());
-                if (!bound.status().isEmpty()) sb.append(" (").append(bound.status()).append(')');
+                sb.append('[').append(levelLabel(bound.level())).append("][").append(sourceLabel(bound.source())).append("] ")
+                        .append(title(bound));
+                if (!bound.status().isEmpty()) sb.append(" (").append(display(bound.status())).append(')');
                 if (!bound.context().isEmpty()) sb.append('\n').append(bound.context());
-                if (!bound.rule().isEmpty()) sb.append("\n命中规则：").append(bound.rule());
-                if (!bound.details().isEmpty()) sb.append('\n').append(bound.details());
-                copyText("日志详情", sb.toString());
+                if (!bound.rule().isEmpty()) sb.append(string(page.activity, R.string.matching_rule)).append(bound.rule());
+                if (!bound.details().isEmpty()) sb.append('\n').append(bound.displayDetails(ModuleStrings.forHost(getContext())));
+                copyText(string(page.activity, R.string.log_details), sb.toString());
             });
-            copyUrlBtn = smallAction(actionsRow, "复制网址", () -> {
-                if (bound != null && !bound.targetUrl().isEmpty()) copyText("网址", bound.targetUrl());
+            copyUrlBtn = smallAction(actionsRow, string(page.activity, R.string.copy_url), () -> {
+                if (bound != null && !bound.targetUrl().isEmpty()) copyText(string(page.activity, R.string.url), bound.targetUrl());
             });
-            allowBtn = smallAction(actionsRow, "放行域名", () -> {
+            allowBtn = smallAction(actionsRow, string(page.activity, R.string.allow_domain), () -> {
                 if (bound == null || allowRuleAction == null) return;
                 String h = UserScript.site(bound.targetUrl());
                 if (!h.isEmpty()) allowRuleAction.accept("@@||" + h + "^");
@@ -621,9 +653,9 @@ final class ModuleLogPage extends LinearLayout {
             stripe.setVisibility(showStripe ? VISIBLE : GONE);
             if (showStripe) stripe.setBackgroundColor(color);
 
-            host.setText(entry.title());
+            host.setText(title(entry));
 
-            String state = entry.status().isEmpty() ? entry.level().label : entry.status();
+            String state = entry.status().isEmpty() ? levelLabel(entry.level()) : display(entry.status());
             if (entry.count() > 1) state += " ×" + entry.count();
             badge.setText(state);
             badge.setTextColor(color);
@@ -635,14 +667,14 @@ final class ModuleLogPage extends LinearLayout {
             String clock = entry.time() > 0 ? timeOnly.format(new Date(entry.time())) : "";
             StringBuilder metaText = new StringBuilder();
             if (!clock.isEmpty()) metaText.append(clock).append(" · ");
-            metaText.append(entry.source().label);
+            metaText.append(sourceLabel(entry.source()));
             if (!entry.context().isEmpty()) metaText.append(" · ").append(entry.context());
             meta.setText(metaText.toString());
 
             boolean open = expanded == entry.id();
             boolean showDetail = open && !entry.details().isEmpty();
             detail.setVisibility(showDetail ? VISIBLE : GONE);
-            detail.setText(showDetail ? entry.details() : "");
+            detail.setText(showDetail ? entry.displayDetails(ModuleStrings.forHost(getContext())) : "");
             detail.setTextIsSelectable(showDetail);
             actionsRow.setVisibility(open ? VISIBLE : GONE);
             if (open) {

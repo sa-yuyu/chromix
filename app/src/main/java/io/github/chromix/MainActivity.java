@@ -115,32 +115,32 @@ public final class MainActivity extends Activity {
 
         LinearLayout summary = column();
         heroTop.addView(summary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        status = text("正在检测", 19, false);
+        status = text(getString(R.string.checking), 19, false);
         status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         status.setTextColor(getColor(R.color.home_on_status));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         summary.addView(status, matchWrap());
 
-        statusDetail = text("正在连接 Xposed 框架…", 13.5f, false);
+        statusDetail = text(getString(R.string.connecting_to_xposed), 13.5f, false);
         statusDetail.setTextColor(getColor(R.color.home_on_status));
         statusDetail.setAlpha(0.86f);
         summary.addView(statusDetail, below(3));
 
         NativeUi nativeUi = new NativeUi();
         openChromeBtn = nativeUi.button(this, true);
-        openChromeBtn.setText("打开 Chrome");
+        openChromeBtn.setText(getString(R.string.open_chrome));
         openChromeBtn.setVisibility(View.GONE);
         openChromeBtn.setOnClickListener(v -> performHeroAction());
         statusCard.addView(openChromeBtn, below(16));
 
         // 2. Environment 2x2 Bento grid
-        page.addView(sectionHeader("运行环境", accent), sectionParams());
+        page.addView(sectionHeader(getString(R.string.runtime_environment), accent), sectionParams());
 
         LinearLayout row1 = horizontalRow();
-        String channel = BuildConfig.DEBUG ? "测试版" : "正式版";
-        row1.addView(bentoTile(panel, "模块", BuildConfig.VERSION_NAME, channel + " · " + BuildConfig.VERSION_CODE),
+        String channel = BuildConfig.DEBUG ? getString(R.string.debug_label) : getString(R.string.release);
+        row1.addView(bentoTile(panel, getString(R.string.module), BuildConfig.VERSION_NAME, channel + " · " + BuildConfig.VERSION_CODE),
                 bentoParams(true));
-        TileRefs chromeTile = bentoTileRefs(panel, "Chrome", "读取中", "目标宿主");
+        TileRefs chromeTile = bentoTileRefs(panel, "Chrome", getString(R.string.loading), getString(R.string.target_browser));
         chromeValue = chromeTile.value;
         chromeSub = chromeTile.sub;
         row1.addView(chromeTile.card, bentoParams(false));
@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
         page.addView(row2, below(10));
 
         // 3. M3 Expressive grouped Settings list (Hide launcher icon + About chromix)
-        page.addView(sectionHeader("设置", accent), sectionParams());
+        page.addView(sectionHeader(getString(R.string.settings), accent), sectionParams());
 
         LinearLayout settings = column();
         page.addView(settings, matchWrap());
@@ -175,12 +175,12 @@ public final class MainActivity extends Activity {
 
         LinearLayout hideLabels = column();
         hideRow.addView(hideLabels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        hideLabels.addView(text("隐藏桌面图标", 16, false), matchWrap());
-        TextView hideHint = text("隐藏后仍可在 LSPosed 管理器中打开", 13, true);
+        hideLabels.addView(text(getString(R.string.hide_launcher_icon), 16, false), matchWrap());
+        TextView hideHint = text(getString(R.string.you_can_still_open_chromix_from_lsposed_manager), 13, true);
         hideLabels.addView(hideHint, below(2));
 
         hideIconToggle = nativeUi.toggle(this);
-        hideIconToggle.setContentDescription("隐藏桌面图标");
+        hideIconToggle.setContentDescription(getString(R.string.hide_launcher_icon));
         hideIconToggle.setOnCheckedChangeListener((button, checked) -> {
             if (bindingHideIcon) return;
             boolean actual = setLauncherHidden(checked);
@@ -188,7 +188,7 @@ public final class MainActivity extends Activity {
                 bindingHideIcon = true;
                 try { hideIconToggle.setChecked(actual); } finally { bindingHideIcon = false; }
             }
-            NativeUi.snackbar(scroll, actual ? "已隐藏桌面图标" : "已显示桌面图标", null, null);
+            NativeUi.snackbar(scroll, actual ? getString(R.string.launcher_icon_hidden) : getString(R.string.launcher_icon_visible), null, null);
         });
         hideRow.setOnClickListener(v -> hideIconToggle.toggle());
         LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(
@@ -210,7 +210,7 @@ public final class MainActivity extends Activity {
         aboutRow.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
 
         TextView aboutLabel = new TextView(this);
-        aboutLabel.setText("关于 chromix");
+        aboutLabel.setText(getString(R.string.about_chromix));
         aboutLabel.setTextSize(16);
         aboutLabel.setTextColor(textPrimary);
         aboutRow.addView(aboutLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -256,12 +256,12 @@ public final class MainActivity extends Activity {
                 browser = getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName;
                 chromeInstalled = true;
             } catch (PackageManager.NameNotFoundException e) {
-                browser = "未安装";
+                browser = getString(R.string.not_installed);
                 chromeInstalled = false;
             }
-            String name = "未连接", level = "API —";
-            String headline = "模块未激活";
-            String detail = "请在 LSPosed 管理器中激活模块并勾选 Chrome";
+            String name = getString(R.string.disconnected_label), level = "API —";
+            String headline = getString(R.string.module_inactive);
+            String detail = getString(R.string.activate_the_module_and_select_chrome_in_lsposed);
             int tone = 0; // 0 = inactive (red), 1 = warning (amber), 2 = active & ready (green/accent)
             HeroAction nextAction = HeroAction.NONE;
             long bindGraceRemainingMs = 0L;
@@ -269,14 +269,14 @@ public final class MainActivity extends Activity {
                 try {
                     name = service.getFrameworkName() + " " + service.getFrameworkVersion();
                     level = "API " + service.getApiVersion();
-                    headline = "模块已激活";
+                    headline = getString(R.string.module_active);
                     ChromeStatus chromeStatus = chromeStatus(service);
                     detail = chromeStatus.detail;
                     tone = chromeStatus.tone;
                     nextAction = resolveHeroAction(true, chromeInstalled, chromeStatus.hasScope);
                 } catch (RuntimeException unavailable) {
-                    headline = "模块状态异常";
-                    detail = "Xposed 服务暂不可用";
+                    headline = getString(R.string.module_error);
+                    detail = getString(R.string.xposed_service_unavailable);
                     tone = 1;
                     nextAction = HeroAction.NONE;
                 }
@@ -284,14 +284,14 @@ public final class MainActivity extends Activity {
                 long elapsed = android.os.SystemClock.elapsedRealtime() - app.startedAt;
                 if (elapsed < 800L) {
                     bindGraceRemainingMs = Math.max(100L, 800L - elapsed);
-                    name = "检测中";
-                    headline = "正在检测";
-                    detail = "正在连接 Xposed 框架…";
+                    name = getString(R.string.checking_label);
+                    headline = getString(R.string.checking);
+                    detail = getString(R.string.connecting_to_xposed);
                     tone = 2;
                     nextAction = HeroAction.NONE;
                 }
             }
-            String version = browser, chromeHint = chromeInstalled ? "目标宿主" : "请先安装 Chrome";
+            String version = browser, chromeHint = chromeInstalled ? getString(R.string.target_browser) : getString(R.string.install_chrome_first);
             String frameworkName = name, apiLabel = level;
             String currentHeadline = headline, currentDetail = detail;
             int currentTone = tone;
@@ -321,11 +321,11 @@ public final class MainActivity extends Activity {
     private void updateHeroButton(HeroAction action) {
         switch (action) {
             case REQUEST_SCOPE -> {
-                openChromeBtn.setText("授权 Chrome 作用域");
+                openChromeBtn.setText(getString(R.string.grant_chrome_scope));
                 openChromeBtn.setVisibility(View.VISIBLE);
             }
             case OPEN_CHROME -> {
-                openChromeBtn.setText("打开 Chrome");
+                openChromeBtn.setText(getString(R.string.open_chrome));
                 openChromeBtn.setVisibility(View.VISIBLE);
             }
             case NONE -> openChromeBtn.setVisibility(View.GONE);
@@ -339,7 +339,7 @@ public final class MainActivity extends Activity {
                 XposedService service = app.framework;
                 if (service == null || !requestChromeScope(service)) {
                     NativeUi.snackbar(openChromeBtn,
-                            "请在 LSPosed 管理器中为 chromix 勾选 Chrome 作用域", null, null);
+                            getString(R.string.select_chrome_for_chromix_in_lsposed_manager), null, null);
                 }
             }
             case NONE -> { }
@@ -352,7 +352,7 @@ public final class MainActivity extends Activity {
                     new XposedService.OnScopeEventListener() {
                         @Override public void onScopeRequestApproved(List<String> approved) {
                             runOnUiThread(() -> {
-                                NativeUi.snackbar(openChromeBtn, "已授权 Chrome 作用域", null, null);
+                                NativeUi.snackbar(openChromeBtn, getString(R.string.chrome_scope_granted), null, null);
                                 refresh();
                             });
                         }
@@ -360,13 +360,13 @@ public final class MainActivity extends Activity {
                         @Override public void onScopeRequestFailed(String message) {
                             runOnUiThread(() -> {
                                 String hint = message == null || message.isEmpty()
-                                        ? "请在 LSPosed 管理器中为 chromix 勾选 Chrome 作用域"
-                                        : "作用域请求失败（" + message + "），请在 LSPosed 中手动勾选 Chrome";
+                                        ? getString(R.string.select_chrome_for_chromix_in_lsposed_manager)
+                                        : getString(R.string.scope_request_failed) + message + getString(R.string.select_chrome_manually_in_lsposed);
                                 NativeUi.snackbar(openChromeBtn, hint, null, null);
                             });
                         }
                     });
-            NativeUi.snackbar(openChromeBtn, "已在 LSPosed 发起 Chrome 作用域授权请求", null, null);
+            NativeUi.snackbar(openChromeBtn, getString(R.string.requested_chrome_scope_in_lsposed), null, null);
             return true;
         } catch (RuntimeException failure) {
             return false;
@@ -376,13 +376,13 @@ public final class MainActivity extends Activity {
     private void openChrome() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(ChromixPolicy.PACKAGE);
         if (launch == null) {
-            NativeUi.snackbar(openChromeBtn, "未找到 Chrome 启动入口", null, null);
+            NativeUi.snackbar(openChromeBtn, getString(R.string.chrome_launcher_unavailable), null, null);
             return;
         }
         try {
             startActivity(launch);
         } catch (RuntimeException failure) {
-            NativeUi.snackbar(openChromeBtn, "无法打开 Chrome", null, null);
+            NativeUi.snackbar(openChromeBtn, getString(R.string.could_not_open_chrome), null, null);
         }
     }
 
@@ -421,15 +421,15 @@ public final class MainActivity extends Activity {
         for (HookedTarget target : service.getRunningTargets()) {
             if (!ChromixPolicy.PACKAGE.equals(target.getProcessName())) continue;
             return switch (target.getState()) {
-                case UP_TO_DATE -> new ChromeStatus("Chrome 已加载 · 引擎与桥接就绪", 2, true);
-                case STALE -> new ChromeStatus("Chrome 正在运行旧版模块，请重启 Chrome", 1, true);
-                case RELOADING -> new ChromeStatus("Chrome 正在重载模块", 1, true);
-                case FAILED -> new ChromeStatus("Chrome 重载失败，请重启 Chrome", 1, true);
+                case UP_TO_DATE -> new ChromeStatus(getString(R.string.chrome_loaded_engine_and_bridge_ready), 2, true);
+                case STALE -> new ChromeStatus(getString(R.string.restart_chrome_to_load_the_updated_module), 1, true);
+                case RELOADING -> new ChromeStatus(getString(R.string.chrome_is_reloading_the_module), 1, true);
+                case FAILED -> new ChromeStatus(getString(R.string.module_reload_failed_restart_chrome), 1, true);
             };
         }
         return service.getScope().contains(ChromixPolicy.PACKAGE)
-                ? new ChromeStatus("已勾选 Chrome 作用域 · 引擎就绪", 2, true)
-                : new ChromeStatus("未勾选 Chrome 作用域，请在 LSPosed 中启用", 1, false);
+                ? new ChromeStatus(getString(R.string.chrome_scope_granted_engine_ready), 2, true)
+                : new ChromeStatus(getString(R.string.enable_the_chrome_scope_in_lsposed), 1, false);
     }
 
     private record TileRefs(LinearLayout card, TextView value, TextView sub) { }

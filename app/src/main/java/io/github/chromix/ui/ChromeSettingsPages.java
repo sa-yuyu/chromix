@@ -4,6 +4,7 @@ package io.github.chromix.ui;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HostReflection;
+import io.github.chromix.R;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -97,27 +98,27 @@ final class ChromeSettingsPages {
     private Page page(Object fragment) {
         return (Page) HostReflection.getAdditionalInstanceField(fragment, PAGE);
     }
-    static String title(Bundle args) {
+    static int titleResource(Bundle args) {
         return switch (args.getString(ROUTE, "")) {
-            case "scripts" -> "用户脚本";
-            case "detail" -> "脚本详情";
-            case "adblock" -> "广告拦截";
-            case "adblock_requests" -> "拦截记录";
-            case "adblock_subscriptions" -> "订阅来源";
-            case "adblock_rules" -> "自定义规则";
-            case "adblock_sites" -> "站点例外";
-            case "module_log", "request_log" -> "模块日志";
-            case "module" -> "模块设置";
-            case "chrome_settings" -> "Chrome 设置";
-            case "downloader_settings" -> "Chrome 设置";
-            case "script_settings" -> "脚本设置";
-            case "tests" -> "自动测试";
-            case "selftest" -> "用户脚本测试";
-            case "adblock_selftest" -> "广告拦截测试";
-            case "hooks" -> "Hook 状态";
-            case "backups" -> "备份与恢复";
-            case "editor" -> args.containsKey("scriptId") ? "编辑脚本" : "安装脚本";
-            default -> "chromix";
+            case "scripts" -> R.string.userscripts;
+            case "detail" -> R.string.details;
+            case "adblock" -> R.string.adblock;
+            case "adblock_requests" -> R.string.requests;
+            case "adblock_subscriptions" -> R.string.subscriptions;
+            case "adblock_rules" -> R.string.rules;
+            case "adblock_sites" -> R.string.sites;
+            case "module_log", "request_log" -> R.string.module_log;
+            case "module" -> R.string.module_settings;
+            case "chrome_settings" -> R.string.chrome_settings;
+            case "downloader_settings" -> R.string.chrome_settings;
+            case "script_settings" -> R.string.script_settings;
+            case "tests" -> R.string.tests;
+            case "selftest" -> R.string.script_tests;
+            case "adblock_selftest" -> R.string.adblock_tests;
+            case "hooks" -> R.string.hooks;
+            case "backups" -> R.string.backups;
+            case "editor" -> args.containsKey("scriptId") ? R.string.edit_script : R.string.install_script;
+            default -> R.string.app_name;
         };
     }
     void install() {
@@ -129,7 +130,10 @@ final class ChromeSettingsPages {
             @Override protected void beforeCall(HookInstaller.Call hook) {
                 if (!ours(hook.thisObject)) return;
                 Object supplier = ChromeHostResolver.call("settings_title_factory", null);
-                HostReflection.callMethod(supplier, "set", title((Bundle) HostReflection.callMethod(hook.thisObject, "getArguments")));
+                Context host = (Context) ChromeHostResolver.call("fragment_activity", hook.thisObject);
+                if (host == null) return;
+                Bundle args = (Bundle) HostReflection.callMethod(hook.thisObject, "getArguments");
+                HostReflection.callMethod(supplier, "set", ModuleStrings.forHost(host).getString(titleResource(args)));
                 hook.setResult(supplier);
             }
         });

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -35,14 +39,14 @@ final class AdBlockPanels {
     static void showPanel(NativeScriptUi ui, Activity activity) {
         Object tab = ui.activeTab(activity);
         if (tab == null) { ui.pages.open(activity, "adblock"); return; }
-        Dialog dialog = ui.dialog(activity, "当前页面广告拦截", true);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.ad_blocking_on_this_page), true);
         Context ctx = dialog.getContext();
         ScriptPanelLayout sheet = new ScriptPanelLayout(ctx);
         NativeScriptUi.PanelHost host = new NativeScriptUi.PanelHost() {
             @Override public boolean isShowing() { return dialog.isShowing(); }
             @Override public void dismiss() { if (dialog.isShowing()) dialog.dismiss(); }
             @Override public void notifyChanged(String message, Runnable reloadAction) {
-                NativeUi.snackbar(sheet, message, "立即刷新", reloadAction);
+                NativeUi.snackbar(sheet, message, string(activity, R.string.reload_now), reloadAction);
             }
         };
         NativeScriptUi.PanelSession session = buildPanelContent(ui, activity, ctx, sheet.content, host);
@@ -55,10 +59,10 @@ final class AdBlockPanels {
                                                          LinearLayout container, NativeScriptUi.PanelHost host) {
         Object tab = ui.activeTab(activity);
         if (tab == null) {
-            TextView empty = ui.secondary(container, "当前没有打开的标签页");
+            TextView empty = ui.secondary(container, string(activity, R.string.no_open_tab));
             empty.setPadding(0, NativeUi.dp(ctx, 8), 0, NativeUi.dp(ctx, 12));
             Button settingsBtn = ui.material.compactOutlinedButton(ctx);
-            settingsBtn.setText("广告拦截设置");
+            settingsBtn.setText(string(activity, R.string.ad_blocking_settings));
             settingsBtn.setOnClickListener(v -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             container.addView(settingsBtn, new LinearLayout.LayoutParams(-2, -2));
             return new NativeScriptUi.PanelSession(() -> { }, () -> { });
@@ -71,10 +75,10 @@ final class AdBlockPanels {
 
         if (!host.embedded()) {
             LinearLayout header = ui.actions(container);
-            TextView title = ui.text(header, "广告拦截", 18);
+            TextView title = ui.text(header, string(activity, R.string.adblock), 18);
             title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            ui.iconAction(header, "设置", "广告拦截设置", () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+            ui.iconAction(header, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
         }
 
         LinearLayout identity;
@@ -108,28 +112,28 @@ final class AdBlockPanels {
             status.setPadding(0, NativeUi.dp(ctx, 4), 0, 0);
 
             try {
-                ui.panelSwitch(statusCard, "本站启用广告过滤", ui.adblock.siteEnabled(site), value -> {
+                ui.panelSwitch(statusCard, string(activity, R.string.enable_ad_blocking_on_this_site), ui.adblock.siteEnabled(site), value -> {
                     try {
                         ui.adblock.siteEnabled(site, value);
-                        host.notifyChanged((value ? "已恢复" : "已暂停") + "本站广告拦截",
+                        host.notifyChanged((value ? string(activity, R.string.resumed) : string(activity, R.string.paused)) + string(activity, R.string.ad_blocking_on_this_site),
                                 () -> ui.reloadTab(activity, tab, contents, host::dismiss));
                     } catch (Exception error) { ui.toast(activity, error.getMessage()); }
                 });
             } catch (Exception error) { ui.toast(activity, error.getMessage()); }
             if (host.embedded()) {
-                ui.iconAction(statusCard, "设置", "广告拦截设置", () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+                ui.iconAction(statusCard, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             }
 
             LinearLayout quickActions = ui.actions(container);
             ((LinearLayout.LayoutParams) quickActions.getLayoutParams()).topMargin = NativeUi.dp(ctx, host.embedded() ? 8 : 12);
 
             Button pickBtn = ui.material.tonalButton(ctx);
-            pickBtn.setText("手动标记元素");
+            pickBtn.setText(string(activity, R.string.pick_an_element));
             pickBtn.setTextSize(13);
             pickBtn.setOnClickListener(v -> ui.attempt(activity, () -> {
                 AdBlockSession session = ui.adblock.session(contents);
                 if (session == null || !session.ready) {
-                    host.notifyChanged("请先启用广告过滤，等待页面连接后重试", null);
+                    host.notifyChanged(string(activity, R.string.enable_ad_blocking_and_wait_for_the_page), null);
                     return;
                 }
                 host.dismiss(); showPicker(ui, activity, tab, url, session);
@@ -139,7 +143,7 @@ final class AdBlockPanels {
             quickActions.addView(pickBtn, pickLp);
 
             logBtn = ui.material.outlinedButton(ctx);
-            logBtn.setText("拦截记录");
+            logBtn.setText(string(activity, R.string.requests));
             logBtn.setTextSize(13);
             logBtn.setOnClickListener(v -> ui.attempt(activity, () -> {
                 Bundle args = ChromeSettingsPages.args("adblock_requests");
@@ -152,11 +156,11 @@ final class AdBlockPanels {
             identity = null;
             if (host.embedded()) {
                 LinearLayout row = ui.actions(container);
-                status = ui.secondary(row, privateTab ? "无痕标签页不执行过滤" : "此页面不支持过滤");
+                status = ui.secondary(row, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
                 status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                ui.iconAction(row, "设置", "广告拦截设置", () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+                ui.iconAction(row, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             } else {
-                status = ui.secondary(container, privateTab ? "无痕标签页不执行过滤" : "此页面不支持过滤");
+                status = ui.secondary(container, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
             }
         }
 
@@ -165,15 +169,15 @@ final class AdBlockPanels {
             if (!host.isShowing()) return;
             if (!ui.current(activity, tab, url)) { host.dismiss(); return; }
             if (identity != null) {
-                String state = ui.adblock.tabStatus(contents, site);
+                String state = ui.adblock.tabStatus(contents, site, ModuleStrings.forHost(activity));
                 String count = ui.adblock.tabBlocked(contents, url);
-                String label = state + " · 本页已拦截 " + count;
+                String label = state + string(activity, R.string.blocked_on_this_page_label) + count;
                 if (!TextUtils.equals(status.getText(), label)) {
                     status.setText(label);
-                    identity.setContentDescription(site + "，" + state + "，本页拦截 " + count);
+                    identity.setContentDescription(site + "，" + state + string(activity, R.string.blocked_on_this_page_label_text) + count);
                 }
                 if (finalLogBtn != null) {
-                    String btnLabel = "拦截记录 (" + count + ")";
+                    String btnLabel = string(activity, R.string.blocked_requests) + count + ")";
                     if (!TextUtils.equals(finalLogBtn.getText(), btnLabel)) finalLogBtn.setText(btnLabel);
                 }
             }
@@ -194,7 +198,7 @@ final class AdBlockPanels {
     }
 
     static void showPicker(NativeScriptUi ui, Activity activity, Object tab, String url, AdBlockSession session) {
-        Dialog dialog = ui.dialog(activity, "手动标记元素", true);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.pick_an_element), true);
         Context context = dialog.getContext();
         AdBlockPickerWindow floating = new AdBlockPickerWindow(activity, dialog);
         AdBlockPickerPresentation presentation = new AdBlockPickerPresentation();
@@ -206,13 +210,13 @@ final class AdBlockPanels {
         grip.setBackground(NativeUi.shape(context, NativeUi.color(context, android.R.attr.textColorSecondary), 2));
         LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(NativeUi.dp(context, 24), NativeUi.dp(context, 3));
         gripParams.bottomMargin = NativeUi.dp(context, 6); handle.addView(grip, gripParams);
-        TextView caption = ui.text(handle, "选择元素", 13); caption.setPadding(0, 0, 0, 0);
+        TextView caption = ui.text(handle, string(activity, R.string.pick_an_element_label), 13); caption.setPadding(0, 0, 0, 0);
         caption.setMaxLines(1); caption.setEllipsize(TextUtils.TruncateAt.END);
-        handle.setContentDescription("拖动移动，点击展开或收起元素选择器");
+        handle.setContentDescription(string(activity, R.string.drag_to_move_tap_to_expand_or_collapse));
         handle.setFocusable(true); NativeUi.selectable(handle, 16);
-        TextView status = ui.secondary(layout, "点击网页元素选择隐藏区域");
+        TextView status = ui.secondary(layout, string(activity, R.string.tap_an_element_on_the_page_to_hide));
         status.setMaxLines(3); status.setEllipsize(TextUtils.TruncateAt.END);
-        EditText selector = ui.material.inputNoAutofill(context); selector.setHint("CSS 选择器");
+        EditText selector = ui.material.inputNoAutofill(context); selector.setHint(string(activity, R.string.css_selector));
         selector.setMaxLines(2); selector.setTextSize(14);
         selector.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         LinearLayout.LayoutParams selectorParams = new LinearLayout.LayoutParams(-1, -2);
@@ -228,7 +232,7 @@ final class AdBlockPanels {
                 undo.setVisibility(previewing && !presentation.expanded ? View.VISIBLE : View.GONE);
                 quickSave.setVisibility(selected && !presentation.expanded ? View.VISIBLE : View.GONE);
                 NativeUi.centeredIcon(unfold, presentation.expanded ? "收起" : "展开");
-                String label = presentation.expanded ? "收起选择器" : "展开选择器";
+                String label = presentation.expanded ? string(activity, R.string.collapse_picker) : string(activity, R.string.expand_picker);
                 unfold.setContentDescription(label); unfold.setTooltipText(label);
                 floating.present(presentation.expanded, presentation.dockTop, newSelection);
             }
@@ -238,7 +242,7 @@ final class AdBlockPanels {
                 reselect.setEnabled(!busy);
                 parent.setEnabled(!busy && selected);
                 preview.setEnabled(!busy && selected);
-                preview.setText(previewing ? "取消预览" : "预览");
+                preview.setText(previewing ? string(activity, R.string.cancel_preview) : string(activity, R.string.preview));
                 save.setEnabled(!busy && selected);
                 selector.setEnabled(!busy && selected);
                 undo.setEnabled(!busy && previewing); quickSave.setEnabled(!busy && selected);
@@ -249,7 +253,7 @@ final class AdBlockPanels {
                 String name = state.optString("state");
                 if ("cancelled".equals(name)) { dialog.dismiss(); return; }
                 if ("saved".equals(name)) {
-                    ui.toast(activity, "已保存到自定义规则，正在加载新规则"); dialog.dismiss(); return;
+                    ui.toast(activity, string(activity, R.string.saved_to_custom_rules_loading_rules)); dialog.dismiss(); return;
                 }
                 selected = "selected".equals(name) || "preview".equals(name) || "saving".equals(name);
                 previewing = "preview".equals(name) || "saving".equals(name);
@@ -262,17 +266,17 @@ final class AdBlockPanels {
                     }
                     lastSelector = value;
                 }
-                status.setText(state.has("error") ? pickerMessage(state.optString("error")) : switch (name) {
-                    case "selected" -> "已选中，可调整父级或编辑选择器";
-                    case "preview" -> "预览已应用 · 匹配 " + state.optInt("count") + " 个元素";
-                    case "saving" -> "正在保存规则…";
-                    default -> "点击网页元素选择隐藏区域";
+                status.setText(state.has("error") ? pickerMessage(activity, state.optString("error")) : switch (name) {
+                    case "selected" -> string(activity, R.string.element_selected_choose_its_parent_or_edit_the);
+                    case "preview" -> string(activity, R.string.preview_matches) + state.optInt("count") + string(activity, R.string.elements);
+                    case "saving" -> string(activity, R.string.saving_rule);
+                    default -> string(activity, R.string.tap_an_element_on_the_page_to_hide);
                 });
-                caption.setText(state.has("error") ? "操作失败" : switch (name) {
-                    case "selected" -> "已选中";
-                    case "preview" -> "预览 · " + state.optInt("count") + " 项";
-                    case "saving" -> "正在保存";
-                    default -> "选择元素";
+                caption.setText(state.has("error") ? string(activity, R.string.action_failed) : switch (name) {
+                    case "selected" -> string(activity, R.string.selected_label);
+                    case "preview" -> string(activity, R.string.preview_label) + state.optInt("count") + string(activity, R.string.items);
+                    case "saving" -> string(activity, R.string.saving);
+                    default -> string(activity, R.string.pick_an_element_label);
                 });
                 boolean newSelection = presentation.accept(name, state.optLong("selectionId", 0),
                         state.optDouble("anchorY", Double.NaN), state.has("error"));
@@ -283,7 +287,7 @@ final class AdBlockPanels {
                 if (!ui.current(activity, tab, url)) { dialog.dismiss(); return; }
                 boolean usesSelector = "preview".equals(operation) || "save".equals(operation);
                 if (usesSelector && edited && selector.getText().toString().trim().isEmpty()) {
-                    selector.setError("选择器不能为空"); status.setText("请输入 CSS 选择器，或点击重选");
+                    selector.setError(string(activity, R.string.enter_a_selector)); status.setText(string(activity, R.string.enter_a_css_selector_or_tap_reselect));
                     presentation.expanded = true; presentation(false); return;
                 }
                 String displayed = selector.getText().toString().trim();
@@ -302,10 +306,10 @@ final class AdBlockPanels {
                     if (error != null) {
                         Throwable reason = error;
                         while (reason.getCause() != null) reason = reason.getCause();
-                        String message = pickerMessage(reason.getMessage());
-                        status.setText(message); caption.setText("操作失败"); presentation.expanded = true;
+                        String message = pickerMessage(activity, reason.getMessage());
+                        status.setText(message); caption.setText(string(activity, R.string.action_failed)); presentation.expanded = true;
                         ui.log.failure(ModuleLog.Source.ADBLOCK, "element_picker_" + operation,
-                                "手动选择元素失败", message, reason);
+                                string(activity, R.string.could_not_pick_element), message, reason);
                     } else if (observed == notifications) {
                         render(result);
                     }
@@ -314,10 +318,10 @@ final class AdBlockPanels {
             }
         }
         PickerControls controls = new PickerControls();
-        controls.undo = ui.iconAction(floating.header, "撤回", "取消预览", () -> controls.action("unpreview"));
-        controls.quickSave = ui.iconAction(floating.header, "保存", "保存规则", () -> controls.action("save"));
-        controls.unfold = ui.iconAction(floating.header, "展开", "展开选择器", controls::fold);
-        ui.iconAction(floating.header, "关闭", "取消元素选择", dialog::dismiss);
+        controls.undo = ui.iconAction(floating.header, "撤回", string(activity, R.string.cancel_preview), () -> controls.action("unpreview"));
+        controls.quickSave = ui.iconAction(floating.header, "保存", string(activity, R.string.save_rule), () -> controls.action("save"));
+        controls.unfold = ui.iconAction(floating.header, "展开", string(activity, R.string.expand_picker), controls::fold);
+        ui.iconAction(floating.header, "关闭", string(activity, R.string.cancel_selection), dialog::dismiss);
         floating.draggable(handle, controls::fold, () -> ui.hideKeyboard(selector));
         selector.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -328,12 +332,12 @@ final class AdBlockPanels {
         });
         LinearLayout adjust = ui.actions(layout);
         ((LinearLayout.LayoutParams) adjust.getLayoutParams()).topMargin = NativeUi.dp(context, 12);
-        controls.reselect = ui.button(adjust, "重选", () -> controls.action("reselect"));
-        controls.parent = ui.button(adjust, "父级", () -> controls.action("parent"));
-        controls.preview = ui.button(adjust, "预览", () -> controls.action(controls.previewing ? "unpreview" : "preview"));
+        controls.reselect = ui.button(adjust, string(activity, R.string.reselect), () -> controls.action("reselect"));
+        controls.parent = ui.button(adjust, string(activity, R.string.parent), () -> controls.action("parent"));
+        controls.preview = ui.button(adjust, string(activity, R.string.preview), () -> controls.action(controls.previewing ? "unpreview" : "preview"));
         LinearLayout finish = ui.actions(layout);
         ((LinearLayout.LayoutParams) finish.getLayoutParams()).topMargin = NativeUi.dp(context, 12);
-        controls.save = ui.button(finish, "保存规则", true, () -> controls.action("save"));
+        controls.save = ui.button(finish, string(activity, R.string.save_rule), true, () -> controls.action("save"));
         controls.enabled();
         Runnable watch = new Runnable() {
             @Override public void run() {
@@ -348,21 +352,21 @@ final class AdBlockPanels {
         floating.show(); controls.action("start"); watch.run();
     }
 
-    static String pickerMessage(String message) {
-        if (message == null) return "元素操作失败，请重试";
-        if (message.contains("Empty selector")) return "选择器为空，请重新选择元素";
-        if (message.contains("Invalid selector")) return "CSS 选择器无效，请修改或重新选择元素";
-        if (message.contains("Selector is too long")) return "选择器过长，请选择更具体的元素";
-        if (message.contains("does not match any elements")) return "没有匹配的元素，请重新选择";
-        if (message.contains("would hide the document or picker")) return "不能隐藏整个页面，请选择更具体的元素";
-        if (message.contains("Select an element") || message.contains("Picker is not active")) return "请先点击网页选择一个元素";
-        if (message.contains("Could not build a bounded selector")) return "无法生成有效选择器，请选择其他元素";
-        if (message.contains("Preview was cancelled")) return "预览已取消，请重试";
-        if (message.contains("Document URL changed")) return "网页已变化，请重新选择元素";
+    static String pickerMessage(Activity activity, String message) {
+        if (message == null) return string(activity, R.string.element_action_failed_try_again);
+        if (message.contains("Empty selector")) return string(activity, R.string.empty_selector_select_an_element_again);
+        if (message.contains("Invalid selector")) return string(activity, R.string.invalid_css_selector_edit_it_or_select_another);
+        if (message.contains("Selector is too long")) return string(activity, R.string.selector_too_long_choose_a_more_specific_element);
+        if (message.contains("does not match any elements")) return string(activity, R.string.no_matching_elements_select_another_element);
+        if (message.contains("would hide the document or picker")) return string(activity, R.string.this_would_hide_the_entire_page_select_a);
+        if (message.contains("Select an element") || message.contains("Picker is not active")) return string(activity, R.string.select_an_element_on_the_page_first);
+        if (message.contains("Could not build a bounded selector")) return string(activity, R.string.could_not_generate_a_selector_select_another_element);
+        if (message.contains("Preview was cancelled")) return string(activity, R.string.preview_canceled_try_again);
+        if (message.contains("Document URL changed")) return string(activity, R.string.the_page_changed_select_an_element_again);
         String firstLine = message.split("[\r\n]", 2)[0];
         if (firstLine.startsWith("当前页面") || firstLine.startsWith("元素") || firstLine.startsWith("Chrome 未提供")) {
             return firstLine.substring(0, Math.min(80, firstLine.length()));
         }
-        return "元素操作失败，请重试；详情见模块日志";
+        return string(activity, R.string.element_action_failed_see_the_module_log_for);
     }
 }

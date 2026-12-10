@@ -12,18 +12,23 @@ public final class OpenSourceLicenses {
     public static final String REPO_URL = "https://github.com/sa-yuyu/chromix";
     public static final String RELEASES_URL = "https://github.com/sa-yuyu/chromix/releases";
 
-    public record Entry(String name, String author, String license, String description, String url, String assetFile) { }
+    public record Entry(String name, String author, String license, int description, String url, String assetFile) {
+        public String author(android.content.res.Resources strings) {
+            return name.equals("Brave adblock-resources") || name.equals("uBlock Origin scriptlets")
+                    ? strings.getString(io.github.chromix.R.string.contributors, author) : author;
+        }
+    }
 
     public static final List<Entry> ENTRIES = List.of(
-            new Entry("Brave adblock-resources", "Brave Software 与贡献者", "MPL-2.0", "Cookie 同意提示脚本",
+            new Entry("Brave adblock-resources", "Brave Software", "MPL-2.0", io.github.chromix.R.string.license_brave_adblock_resources,
                     "https://github.com/brave/adblock-resources", "adblock-mpl.txt"),
-            new Entry("uBlock Origin scriptlets", "Raymond Hill 与贡献者", "GPL-3.0-or-later", "页面过滤脚本",
+            new Entry("uBlock Origin scriptlets", "Raymond Hill", "GPL-3.0-or-later", io.github.chromix.R.string.license_ublock_origin_scriptlets,
                     "https://github.com/brave/uBlock", "brave-scriptlets-gpl.txt"),
             new Entry(
                     "Violentmonkey",
                     "Gerald",
                     "MIT",
-                    "GM_* / GM.* 用户脚本运行时语义与兼容层参考",
+                    io.github.chromix.R.string.license_violentmonkey,
                     "https://github.com/violentmonkey/violentmonkey",
                     "violentmonkey.txt"
             ),
@@ -31,7 +36,7 @@ public final class OpenSourceLicenses {
                     "libxposed (API & Service)",
                     "LSPosed",
                     "Apache-2.0",
-                    "Xposed API 102 模块接口",
+                    io.github.chromix.R.string.license_libxposed_api_service,
                     "https://github.com/libxposed/api",
                     null
             ),
@@ -39,7 +44,7 @@ public final class OpenSourceLicenses {
                     "sora-editor",
                     "Rosemoe",
                     "LGPL-2.1",
-                    "用户脚本代码编辑器与语法高亮组件",
+                    io.github.chromix.R.string.license_sora_editor,
                     "https://github.com/Rosemoe/sora-editor",
                     null
             ),
@@ -47,7 +52,7 @@ public final class OpenSourceLicenses {
                     "OkHttp",
                     "Square",
                     "Apache-2.0",
-                    "HTTP/TLS 传输、流式请求体与取消控制",
+                    io.github.chromix.R.string.license_okhttp,
                     "https://github.com/square/okhttp",
                     "okhttp.txt"
             ),
@@ -55,7 +60,7 @@ public final class OpenSourceLicenses {
                     "Okio",
                     "Square",
                     "Apache-2.0",
-                    "OkHttp 底层缓冲 I/O 支持库",
+                    io.github.chromix.R.string.license_okio,
                     "https://github.com/square/okio",
                     "okio.txt"
             ),
@@ -63,7 +68,7 @@ public final class OpenSourceLicenses {
                     "Kotlin Standard Library",
                     "JetBrains",
                     "Apache-2.0",
-                    "OkHttp / Okio 运行时依赖标准库",
+                    io.github.chromix.R.string.license_kotlin_standard_library,
                     "https://github.com/JetBrains/kotlin",
                     "kotlin.txt"
             ),
@@ -71,7 +76,7 @@ public final class OpenSourceLicenses {
                     "smali / dexlib2",
                     "JesusFreke",
                     "BSD-3-Clause",
-                    "Chrome 安装包 DEX 静态入口定位解析",
+                    io.github.chromix.R.string.license_smali_dexlib2,
                     "https://github.com/JesusFreke/smali",
                     "dexlib2.txt"
             ),
@@ -79,7 +84,7 @@ public final class OpenSourceLicenses {
                     "Guava",
                     "Google",
                     "Apache-2.0",
-                    "dexlib2 核心集合与基础工具依赖",
+                    io.github.chromix.R.string.license_guava,
                     "https://github.com/google/guava",
                     "guava.txt"
             ),
@@ -87,17 +92,17 @@ public final class OpenSourceLicenses {
                     "RE2/J",
                     "Google",
                     "BSD-3-Clause",
-                    "线性时间正则表达式引擎（防回溯 DoS）",
+                    io.github.chromix.R.string.license_re2_j,
                     "https://github.com/google/re2j",
                     null
             ),
-            new Entry("adblock-rust", "Brave Software", "MPL-2.0", "网络和页面规则匹配",
+            new Entry("adblock-rust", "Brave Software", "MPL-2.0", io.github.chromix.R.string.license_adblock_rust,
                     "https://github.com/brave/adblock-rust", "adblock-mpl.txt"),
             new Entry(
                     "Mozilla Public Suffix List",
                     "Mozilla",
                     "MPL-2.0",
-                    "可注册域名与站点例外后缀数据",
+                    io.github.chromix.R.string.license_mozilla_public_suffix_list,
                     "https://github.com/publicsuffix/list",
                     "public-suffix-list.txt"
             )
@@ -105,7 +110,7 @@ public final class OpenSourceLicenses {
 
     private OpenSourceLicenses() { }
 
-    public static String readLicenseText(Context context, Entry entry) {
+    public static String readLicenseText(Context context, android.content.res.Resources strings, Entry entry) {
         if (entry == null) return "";
         if (entry.assetFile() != null && !entry.assetFile().isEmpty()) {
             String assetPath = "licenses/" + entry.assetFile();
@@ -115,10 +120,8 @@ public final class OpenSourceLicenses {
             if (loaded != null && !loaded.isEmpty()) return loaded;
         }
         return entry.name() + "\n"
-                + "作者 / 组织：" + entry.author() + "\n"
-                + "许可证：" + entry.license() + "\n"
-                + "用途：" + entry.description() + "\n"
-                + "项目地址：" + entry.url();
+                + strings.getString(io.github.chromix.R.string.license_meta, entry.author(strings), entry.license(),
+                        strings.getString(entry.description()), entry.url());
     }
 
     private static String readFromContextAssets(Context context, String assetPath) {

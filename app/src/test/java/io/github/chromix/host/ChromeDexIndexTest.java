@@ -264,16 +264,16 @@ public class ChromeDexIndexTest {
         assertEquals("iconView", result.members().get("page_info_row_icon").name());
         assertEquals("titleView", result.members().get("page_info_row_title").name());
         assertEquals("subView", result.members().get("page_info_row_subtitle").name());
-        assertEquals("匹配 2 · 当前页面已启用", ChromePageInfoHooks.scriptSummary(true, true, 2).subtitle());
+        assertEquals(io.github.chromix.R.string.matches_label + "2 · " + io.github.chromix.R.string.enabled_on_this_page, ChromePageInfoHooks.scriptSummary(String::valueOf, true, true, 2).subtitle());
 
-        assertEquals(ChromePageInfoHooks.Tone.ACCENT, ChromePageInfoHooks.scriptSummary(true, true, 2).tone());
-        assertEquals("匹配 2", ChromePageInfoHooks.scriptSummary(true, true, 2).badge());
-        assertEquals(ChromePageInfoHooks.Tone.WARNING, ChromePageInfoHooks.scriptSummary(true, false, 2).tone());
-        assertEquals(ChromePageInfoHooks.Tone.MUTED, ChromePageInfoHooks.scriptSummary(true, true, 0).tone());
-        assertEquals("已拦截 14", ChromePageInfoHooks.adblockSummary(true, true, "正在过滤", "14").badge());
-        assertEquals(ChromePageInfoHooks.Tone.SUCCESS, ChromePageInfoHooks.adblockSummary(true, true, "正在过滤", "14").tone());
-        assertEquals("站点已放行", ChromePageInfoHooks.adblockSummary(true, false, "本站已暂停", "0").badge());
-        assertEquals(ChromePageInfoHooks.Tone.WARNING, ChromePageInfoHooks.adblockSummary(true, false, "本站已暂停", "0").tone());
+        assertEquals(ChromePageInfoHooks.Tone.ACCENT, ChromePageInfoHooks.scriptSummary(String::valueOf, true, true, 2).tone());
+        assertEquals(io.github.chromix.R.string.matches_label + "2", ChromePageInfoHooks.scriptSummary(String::valueOf, true, true, 2).badge());
+        assertEquals(ChromePageInfoHooks.Tone.WARNING, ChromePageInfoHooks.scriptSummary(String::valueOf, true, false, 2).tone());
+        assertEquals(ChromePageInfoHooks.Tone.MUTED, ChromePageInfoHooks.scriptSummary(String::valueOf, true, true, 0).tone());
+        assertEquals(io.github.chromix.R.string.blocked + "14", ChromePageInfoHooks.adblockSummary(String::valueOf, true, true, "正在过滤", "14").badge());
+        assertEquals(ChromePageInfoHooks.Tone.SUCCESS, ChromePageInfoHooks.adblockSummary(String::valueOf, true, true, "正在过滤", "14").tone());
+        assertEquals(String.valueOf(io.github.chromix.R.string.site_allowed), ChromePageInfoHooks.adblockSummary(String::valueOf, true, false, "本站已暂停", "0").badge());
+        assertEquals(ChromePageInfoHooks.Tone.WARNING, ChromePageInfoHooks.adblockSummary(String::valueOf, true, false, "本站已暂停", "0").tone());
     }
 
     @Test public void nativePrefServiceBindingsResolveDespiteObfuscatedNames() {

@@ -37,6 +37,11 @@ public final class ModuleLog implements AutoCloseable {
     public record Entry(long id, long order, long time, Level level, Kind kind, Source source,
                         String title, String status, String context, String targetUrl, String rule,
                         String details, long count) {
+        public String displayDetails(android.content.res.Resources strings) {
+            if (kind == Kind.OUTPUT) return details;
+            return DiagnosticMessages.display(strings, details);
+        }
+
         public Entry {
             level = level == null ? Level.INFO : level;
             kind = kind == null ? Kind.EVENT : kind;
@@ -501,7 +506,9 @@ public final class ModuleLog implements AutoCloseable {
                 || entry.details.toLowerCase(Locale.ROOT).contains(q);
     }
 
-    public synchronized String exportLog(String environmentHeader) {
+    public String exportLog(String environmentHeader) { return exportLog(environmentHeader, null); }
+
+    public synchronized String exportLog(String environmentHeader, android.content.res.Resources strings) {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT);
         Counts c = counts();
         StringBuilder out = new StringBuilder();
@@ -523,9 +530,10 @@ public final class ModuleLog implements AutoCloseable {
         for (Entry e : all) {
             out.append('[').append(fmt.format(new Date(e.time))).append("] ")
                     .append('[').append(e.level.name()).append("] ")
-                    .append('[').append(e.source.label).append("] ")
-                    .append(e.title);
-            if (!e.status.isEmpty()) out.append(" (").append(e.status);
+                    .append('[').append(DiagnosticMessages.display(strings, e.source.label)).append("] ")
+                    .append(e.source == Source.ADBLOCK || e.source == Source.NATIVE
+                            ? DiagnosticMessages.display(strings, e.title) : e.title);
+            if (!e.status.isEmpty()) out.append(" (").append(DiagnosticMessages.display(strings, e.status));
             if (e.count > 1) out.append(e.status.isEmpty() ? " (×" + e.count + ")" : " ×" + e.count + ")");
             else if (!e.status.isEmpty()) out.append(')');
             out.append('\n');
@@ -533,7 +541,7 @@ public final class ModuleLog implements AutoCloseable {
             if (!e.targetUrl.isEmpty()) out.append("  url: ").append(e.targetUrl).append('\n');
             if (!e.rule.isEmpty()) out.append("  rule: ").append(e.rule).append('\n');
             if (!e.details.isEmpty()) {
-                for (String line : e.details.split("\\R")) {
+                for (String line : e.displayDetails(strings).split("\\R")) {
                     out.append("  ").append(line).append('\n');
                 }
             }

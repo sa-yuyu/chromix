@@ -4,6 +4,7 @@ package io.github.chromix.script;
 
 
 
+import io.github.chromix.core.DiagnosticMessages;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.host.ChromeHost;
@@ -30,91 +31,96 @@ import java.util.concurrent.*;
 /** Explicit, local diagnostics using the production engine and a separate in-memory store. */
 public final class ScriptSelfTest {
     public enum Group {
-        ALL("全部用例", "all"),
-        CORE("基础注入、Page 与 CSP", "core"),
-        FRAMES("跨源、嵌套与短命框架", "frames"),
-        STORAGE_NET("存储、Cookie 与网络", "storage_net"),
-        LIFECYCLE("BFCache 与页面生命周期", "lifecycle");
+        ALL(io.github.chromix.R.string.script_group_all, "全部用例", "all"),
+        CORE(io.github.chromix.R.string.script_group_core, "基础注入、Page 与 CSP", "core"),
+        FRAMES(io.github.chromix.R.string.script_group_frames, "跨源、嵌套与短命框架", "frames"),
+        STORAGE_NET(io.github.chromix.R.string.script_group_storage_net, "存储、Cookie 与网络", "storage_net"),
+        LIFECYCLE(io.github.chromix.R.string.script_group_lifecycle, "BFCache 与页面生命周期", "lifecycle");
 
+        public final int title;
         public final String label;
         final String key;
-        Group(String label, String key) { this.label = label; this.key = key; }
+        Group(int title, String label, String key) { this.title = title; this.label = label; this.key = key; }
     }
 
     public static final Map<String, String> CASES;
+    public static final Map<String, Integer> CASE_TITLES;
     static final Map<String, Group> CASE_GROUP;
     static {
         Map<String, String> result = new LinkedHashMap<>();
+        Map<String, Integer> titles = new LinkedHashMap<>();
         Map<String, Group> groups = new LinkedHashMap<>();
         Object[][] names = {
-            {"native_bridge", "原生 DevTools 桥接状态", Group.CORE},
-            {"inject", "Chrome 注入与原生通信", Group.CORE},
-            {"early_content", "document-start 隔离环境", Group.CORE},
-            {"early_page", "document-start 与 unsafeWindow", Group.CORE},
-            {"auto_page", "auto 页面环境选择", Group.CORE},
-            {"body_content", "document-body 隔离环境", Group.CORE},
-            {"body_page", "document-body 页面环境", Group.CORE},
-            {"await_content", "顶层 await 隔离环境与 GM 往返", Group.CORE},
-            {"await_page", "顶层 await 页面环境与依赖顺序", Group.CORE},
-            {"csp_content", "严格 CSP 隔离环境", Group.CORE},
-            {"csp_page", "严格 CSP 页面环境", Group.CORE},
-            {"csp_auto", "严格 CSP auto 环境", Group.CORE},
-            {"info", "GM_info 浏览器与脚本信息", Group.CORE},
-            {"dom", "添加元素与样式", Group.CORE},
-            {"iframe_same", "同源 iframe 与独立通信", Group.FRAMES},
-            {"iframe_cross", "跨源 iframe 与独立通信", Group.FRAMES},
-            {"iframe_nested", "嵌套 iframe", Group.FRAMES},
-            {"iframe_noframes", "@noframes 排除子框架", Group.FRAMES},
-            {"iframe_menu", "多框架菜单路由", Group.FRAMES},
-            {"iframe_churn", "短命跨源 iframe 频繁插拔", Group.FRAMES},
-            {"storage", "存储读写、复制与删除", Group.STORAGE_NET},
-            {"storage_numbers", "特殊数值存储", Group.STORAGE_NET},
-            {"batch", "批量存储接口", Group.STORAGE_NET},
-            {"listener", "值变化监听与注销", Group.STORAGE_NET},
-            {"resources", "依赖、资源与资源 URL", Group.STORAGE_NET},
-            {"menu", "菜单注册与原生回调", Group.STORAGE_NET},
-            {"storage_capacity", "大容量存储与多键写入", Group.STORAGE_NET},
-            {"capacity_restore", "大容量存储刷新后读取", Group.STORAGE_NET},
-            {"tabdata", "标签页数据", Group.STORAGE_NET},
-            {"cookie_modern", "Cookie Promise 读写与删除", Group.STORAGE_NET},
-            {"cookie_legacy", "Cookie 传统回调与参数快照", Group.STORAGE_NET},
-            {"cookie_scope", "Cookie 范围与默认权限", Group.STORAGE_NET},
-            {"download_blob", "Blob 分块与对象地址下载", Group.STORAGE_NET},
-            {"download_data", "data 地址下载", Group.STORAGE_NET},
-            {"download_http", "HTTP 文件下载", Group.STORAGE_NET},
-            {"download_abort", "下载取消与结束回调", Group.STORAGE_NET},
-            {"download_saveas", "选择下载保存位置", Group.STORAGE_NET},
-            {"download_saveas_cancel", "取消保存位置选择", Group.STORAGE_NET},
-            {"download_files", "下载文件内容与清理", Group.STORAGE_NET},
-            {"download_capacity", "超过 32 MiB 的文件下载", Group.STORAGE_NET},
-            {"xhr_capacity", "大请求正文与分块响应", Group.STORAGE_NET},
-            {"xhr_json", "跨主机 JSON 请求", Group.STORAGE_NET},
-            {"xhr_post", "PATCH 与中文正文", Group.STORAGE_NET},
-            {"xhr_identity", "浏览器请求标识与自定义方法", Group.STORAGE_NET},
-            {"xhr_stream_body", "流式请求正文与取消", Group.STORAGE_NET},
-            {"xhr_legacy", "传统网络回调", Group.STORAGE_NET},
-            {"xhr_options", "请求参数与回调快照", Group.STORAGE_NET},
-            {"xhr_document", "XML 与文档响应", Group.STORAGE_NET},
-            {"xhr_error", "HTTP 错误状态", Group.STORAGE_NET},
-            {"xhr_abort", "请求取消", Group.STORAGE_NET},
-            {"bfcache", "BFCache 返回后的原生通信", Group.LIFECYCLE},
-            {"urlchange", "同文档网址变化", Group.LIFECYCLE},
-            {"reload", "自动刷新后的数据保留", Group.LIFECYCLE},
-            {"matching", "网址匹配与自定义排除", Group.STORAGE_NET},
-            {"backup", "独立测试数据备份与恢复", Group.STORAGE_NET},
-            {"tabs_lifecycle", "标签页打开与关闭回调", Group.STORAGE_NET},
-            {"notifications", "通知显示、替换、移除与超时", Group.STORAGE_NET},
-            {"notification_click", "通知点击与完成回调", Group.STORAGE_NET},
-            {"notification_leave", "刷新后的通知清理", Group.STORAGE_NET},
-            {"clipboard", "系统剪贴板", Group.STORAGE_NET},
-            {"gm_log", "GM 日志与原生记录", Group.STORAGE_NET},
-            {"external", "其他兼容性", Group.ALL}
+            {"native_bridge", "原生 DevTools 桥接状态", Group.CORE, io.github.chromix.R.string.script_test_native_bridge},
+            {"inject", "Chrome 注入与原生通信", Group.CORE, io.github.chromix.R.string.script_test_inject},
+            {"early_content", "document-start 隔离环境", Group.CORE, io.github.chromix.R.string.script_test_early_content},
+            {"early_page", "document-start 与 unsafeWindow", Group.CORE, io.github.chromix.R.string.script_test_early_page},
+            {"auto_page", "auto 页面环境选择", Group.CORE, io.github.chromix.R.string.script_test_auto_page},
+            {"body_content", "document-body 隔离环境", Group.CORE, io.github.chromix.R.string.script_test_body_content},
+            {"body_page", "document-body 页面环境", Group.CORE, io.github.chromix.R.string.script_test_body_page},
+            {"await_content", "顶层 await 隔离环境与 GM 往返", Group.CORE, io.github.chromix.R.string.script_test_await_content},
+            {"await_page", "顶层 await 页面环境与依赖顺序", Group.CORE, io.github.chromix.R.string.script_test_await_page},
+            {"csp_content", "严格 CSP 隔离环境", Group.CORE, io.github.chromix.R.string.script_test_csp_content},
+            {"csp_page", "严格 CSP 页面环境", Group.CORE, io.github.chromix.R.string.script_test_csp_page},
+            {"csp_auto", "严格 CSP auto 环境", Group.CORE, io.github.chromix.R.string.script_test_csp_auto},
+            {"info", "GM_info 浏览器与脚本信息", Group.CORE, io.github.chromix.R.string.script_test_info},
+            {"dom", "添加元素与样式", Group.CORE, io.github.chromix.R.string.script_test_dom},
+            {"iframe_same", "同源 iframe 与独立通信", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_same},
+            {"iframe_cross", "跨源 iframe 与独立通信", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_cross},
+            {"iframe_nested", "嵌套 iframe", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_nested},
+            {"iframe_noframes", "@noframes 排除子框架", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_noframes},
+            {"iframe_menu", "多框架菜单路由", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_menu},
+            {"iframe_churn", "短命跨源 iframe 频繁插拔", Group.FRAMES, io.github.chromix.R.string.script_test_iframe_churn},
+            {"storage", "存储读写、复制与删除", Group.STORAGE_NET, io.github.chromix.R.string.script_test_storage},
+            {"storage_numbers", "特殊数值存储", Group.STORAGE_NET, io.github.chromix.R.string.script_test_storage_numbers},
+            {"batch", "批量存储接口", Group.STORAGE_NET, io.github.chromix.R.string.script_test_batch},
+            {"listener", "值变化监听与注销", Group.STORAGE_NET, io.github.chromix.R.string.script_test_listener},
+            {"resources", "依赖、资源与资源 URL", Group.STORAGE_NET, io.github.chromix.R.string.script_test_resources},
+            {"menu", "菜单注册与原生回调", Group.STORAGE_NET, io.github.chromix.R.string.script_test_menu},
+            {"storage_capacity", "大容量存储与多键写入", Group.STORAGE_NET, io.github.chromix.R.string.script_test_storage_capacity},
+            {"capacity_restore", "大容量存储刷新后读取", Group.STORAGE_NET, io.github.chromix.R.string.script_test_capacity_restore},
+            {"tabdata", "标签页数据", Group.STORAGE_NET, io.github.chromix.R.string.script_test_tabdata},
+            {"cookie_modern", "Cookie Promise 读写与删除", Group.STORAGE_NET, io.github.chromix.R.string.script_test_cookie_modern},
+            {"cookie_legacy", "Cookie 传统回调与参数快照", Group.STORAGE_NET, io.github.chromix.R.string.script_test_cookie_legacy},
+            {"cookie_scope", "Cookie 范围与默认权限", Group.STORAGE_NET, io.github.chromix.R.string.script_test_cookie_scope},
+            {"download_blob", "Blob 分块与对象地址下载", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_blob},
+            {"download_data", "data 地址下载", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_data},
+            {"download_http", "HTTP 文件下载", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_http},
+            {"download_abort", "下载取消与结束回调", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_abort},
+            {"download_saveas", "选择下载保存位置", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_saveas},
+            {"download_saveas_cancel", "取消保存位置选择", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_saveas_cancel},
+            {"download_files", "下载文件内容与清理", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_files},
+            {"download_capacity", "超过 32 MiB 的文件下载", Group.STORAGE_NET, io.github.chromix.R.string.script_test_download_capacity},
+            {"xhr_capacity", "大请求正文与分块响应", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_capacity},
+            {"xhr_json", "跨主机 JSON 请求", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_json},
+            {"xhr_post", "PATCH 与中文正文", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_post},
+            {"xhr_identity", "浏览器请求标识与自定义方法", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_identity},
+            {"xhr_stream_body", "流式请求正文与取消", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_stream_body},
+            {"xhr_legacy", "传统网络回调", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_legacy},
+            {"xhr_options", "请求参数与回调快照", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_options},
+            {"xhr_document", "XML 与文档响应", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_document},
+            {"xhr_error", "HTTP 错误状态", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_error},
+            {"xhr_abort", "请求取消", Group.STORAGE_NET, io.github.chromix.R.string.script_test_xhr_abort},
+            {"bfcache", "BFCache 返回后的原生通信", Group.LIFECYCLE, io.github.chromix.R.string.script_test_bfcache},
+            {"urlchange", "同文档网址变化", Group.LIFECYCLE, io.github.chromix.R.string.script_test_urlchange},
+            {"reload", "自动刷新后的数据保留", Group.LIFECYCLE, io.github.chromix.R.string.script_test_reload},
+            {"matching", "网址匹配与自定义排除", Group.STORAGE_NET, io.github.chromix.R.string.script_test_matching},
+            {"backup", "独立测试数据备份与恢复", Group.STORAGE_NET, io.github.chromix.R.string.script_test_backup},
+            {"tabs_lifecycle", "标签页打开与关闭回调", Group.STORAGE_NET, io.github.chromix.R.string.script_test_tabs_lifecycle},
+            {"notifications", "通知显示、替换、移除与超时", Group.STORAGE_NET, io.github.chromix.R.string.script_test_notifications},
+            {"notification_click", "通知点击与完成回调", Group.STORAGE_NET, io.github.chromix.R.string.script_test_notification_click},
+            {"notification_leave", "刷新后的通知清理", Group.STORAGE_NET, io.github.chromix.R.string.script_test_notification_leave},
+            {"clipboard", "系统剪贴板", Group.STORAGE_NET, io.github.chromix.R.string.script_test_clipboard},
+            {"gm_log", "GM 日志与原生记录", Group.STORAGE_NET, io.github.chromix.R.string.script_test_gm_log},
+            {"external", "其他兼容性", Group.ALL, io.github.chromix.R.string.script_test_external}
         };
         for (Object[] entry : names) {
             String id = (String) entry[0];
             result.put(id, (String) entry[1]);
             groups.put(id, (Group) entry[2]);
+            titles.put(id, (Integer) entry[3]);
         }
+        CASE_TITLES = Collections.unmodifiableMap(titles);
         CASES = Collections.unmodifiableMap(result);
         CASE_GROUP = Collections.unmodifiableMap(groups);
     }
@@ -157,9 +163,20 @@ public final class ScriptSelfTest {
                 case "cancelled" -> "已停止"; default -> "待运行";
             };
         }
-        public String labelWithDuration() {
-            if (durationMs < 0 || !("passed".equals(status) || "failed".equals(status))) return label();
-            return label() + " (" + durationMs + " ms)";
+        public String labelWithDuration(android.content.res.Resources strings) {
+            String label = strings.getString(switch (status) {
+                case "passed" -> io.github.chromix.R.string.test_pass;
+                case "failed" -> io.github.chromix.R.string.test_fail;
+                case "cancelled" -> io.github.chromix.R.string.test_stop;
+                case "skipped" -> io.github.chromix.R.string.test_skip;
+                default -> io.github.chromix.R.string.test_pending;
+            });
+            return withDuration(label);
+        }
+        public String labelWithDuration() { return withDuration(label()); }
+        private String withDuration(String label) {
+            if (durationMs < 0 || !("passed".equals(status) || "failed".equals(status))) return label;
+            return label + " (" + durationMs + " ms)";
         }
     }
 
@@ -173,7 +190,7 @@ public final class ScriptSelfTest {
     private long lastTotalDurationMs = -1L;
     private Run current;
     private int preparations;
-    private String summary = "点击运行后自动打开测试标签页，无需安装测试脚本。";
+    private String summary;
     private String browser = "未知";
     private long startedAt;
     private boolean includeSavePicker, includeSystem, includeHeavy;
@@ -286,7 +303,10 @@ public final class ScriptSelfTest {
         includeHeavy = enabled;
     }
     public boolean running() { return current != null && current.running; }
-    public String summary() { return summary; }
+    public String summary() { return summary == null ? "点击运行后自动打开测试标签页，无需安装测试脚本。" : summary; }
+    public String summary(android.content.res.Resources strings) {
+        return summary == null ? strings.getString(io.github.chromix.R.string.test_idle_script) : DiagnosticMessages.display(strings, summary);
+    }
     public Result result(String id) { return results.get(id); }
     public List<String> orderedCases() { return orderedCaseIds(results); }
     public boolean hasFailed() { return results.values().stream().anyMatch(r -> "failed".equals(r.status)); }
@@ -702,11 +722,16 @@ public final class ScriptSelfTest {
 
     public String report() { return report(false); }
 
-    public String report(boolean failuresOnly) {
+    public String report(boolean failuresOnly) { return report(null, failuresOnly); }
+
+    public String report(android.content.res.Resources strings, boolean failuresOnly) {
         String abi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
-        return AdBlockSelfTest.formatReport("chromix 用户脚本自动测试", BuildConfig.VERSION_NAME, browser, abi,
-                (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") + " (" + NativeDevToolsBridge.status() + ")",
-                startedAt, lastTotalDurationMs, summary, CASES, results, lastDiagSummary, lastJsExceptions, failuresOnly);
+        Map<String, String> titles = new LinkedHashMap<>();
+        CASE_TITLES.forEach((id, title) -> titles.put(id, strings == null ? CASES.get(id) : strings.getString(title)));
+        return AdBlockSelfTest.formatReport(strings, strings == null ? "chromix 用户脚本自动测试" : strings.getString(io.github.chromix.R.string.script_tests), BuildConfig.VERSION_NAME, browser, abi,
+                (strings == null ? (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") : strings.getString(
+                        NativeDevToolsBridge.isActive() ? io.github.chromix.R.string.report_bridge_active : io.github.chromix.R.string.report_bridge_off)) + " (" + DiagnosticMessages.display(strings, NativeDevToolsBridge.status()) + ")",
+                startedAt, lastTotalDurationMs, strings == null ? summary() : summary(strings), titles, results, lastDiagSummary, lastJsExceptions, failuresOnly);
     }
 
     static String resource(String name) throws Exception {

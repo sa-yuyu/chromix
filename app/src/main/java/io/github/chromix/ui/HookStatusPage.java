@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -83,8 +88,8 @@ public final class HookStatusPage {
 
         coreItems.add(nativeBridge);
         for (HookStatus.Entry entry : hooks) {
-            Item item = new Item(entry.title, entry.summary(), entry.details(),
-                    entry.health, badgeFor(entry.health, entry.summary()));
+            Item item = new Item(string(context, entry.titleResource), diagnostic(entry.summary()), diagnostic(entry.details()),
+                    entry.health, string(context, badgeFor(entry.health, entry.summary())));
             switch (bucket(entry)) {
                 case "init" -> initItems.add(item);
                 case "core" -> coreItems.add(item);
@@ -92,8 +97,8 @@ public final class HookStatusPage {
             }
         }
         for (AdBlockHookStatus.Entry entry : adEntries) {
-            adItems.add(new Item(entry.title(), entry.summary(), entry.summary() + "\n" + entry.details(),
-                    entry.health(), badgeFor(entry.health(), entry.summary())));
+            adItems.add(new Item(adTitle(entry), diagnostic(entry.summary()), diagnostic(entry.summary()) + "\n" + diagnostic(entry.details()),
+                    entry.health(), string(context, badgeFor(entry.health(), entry.summary()))));
         }
 
         int ok = 0, pending = 0, errors = 0, done = 0;
@@ -111,9 +116,9 @@ public final class HookStatusPage {
             }
         }
 
-        String headline = errors > 0 ? "发现 " + errors + " 项异常"
-                : pending > 0 ? "运行中 · " + pending + " 项待验证"
-                : ok > 0 ? "全部入口正常" : "当前无运行中的入口";
+        String headline = errors > 0 ? string(context, R.string.detected) + errors + string(context, R.string.errors)
+                : pending > 0 ? string(context, R.string.running) + pending + string(context, R.string.pending)
+                : ok > 0 ? string(context, R.string.all_entry_points_healthy) : string(context, R.string.no_active_entry_points);
         HookStatus.Health overall = errors > 0 ? HookStatus.Health.ERROR
                 : pending > 0 ? HookStatus.Health.PENDING
                 : ok > 0 ? HookStatus.Health.OK : HookStatus.Health.DONE;
@@ -141,10 +146,10 @@ public final class HookStatusPage {
         hero.addView(headlineRow, new LinearLayout.LayoutParams(-1, -2));
 
         StringBuilder metrics = new StringBuilder();
-        metrics.append("正常 ").append(ok)
-                .append(" · 待验证 ").append(pending)
-                .append(" · 异常 ").append(errors);
-        if (done > 0) metrics.append(" · 已结束 ").append(done);
+        metrics.append(string(context, R.string.ok)).append(ok)
+                .append(string(context, R.string.pending_label)).append(pending)
+                .append(string(context, R.string.errors_label)).append(errors);
+        if (done > 0) metrics.append(string(context, R.string.finished)).append(done);
         TextView metricView = label(metrics.toString(), 13, false, secondary());
         LinearLayout.LayoutParams metricLp = new LinearLayout.LayoutParams(-1, -2);
         metricLp.topMargin = dp(6);
@@ -157,14 +162,14 @@ public final class HookStatusPage {
         actLp.topMargin = dp(10);
 
         Button checkBtn = material.compactPrimaryButton(context);
-        checkBtn.setText("重新检查");
+        checkBtn.setText(string(context, R.string.check_again));
         checkBtn.setOnClickListener(v -> refresh(true));
         LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(-2, -2);
         checkLp.setMarginEnd(dp(8));
         actions.addView(checkBtn, checkLp);
 
         Button copyBtn = material.compactOutlinedButton(context);
-        copyBtn.setText("复制报告");
+        copyBtn.setText(string(context, R.string.copy_report));
         copyBtn.setOnClickListener(v -> copyFullReport());
         actions.addView(copyBtn, new LinearLayout.LayoutParams(-2, -2));
 
@@ -173,12 +178,12 @@ public final class HookStatusPage {
 
         // 2. Pinned Errors (only when present)
         if (!errorItems.isEmpty()) {
-            addSection("需要关注（" + errorItems.size() + "）", NativeUi.error(context), errorItems);
+            addSection(string(context, R.string.needs_attention) + errorItems.size() + "）", NativeUi.error(context), errorItems);
         }
 
         // 3. Compact Runtime Environment Card
-        addSectionHeader("运行环境", NativeUi.accent(context));
-        String envText = HookStatus.runtimeCore() + "\nChrome：" + chromeVersion();
+        addSectionHeader(string(context, R.string.runtime_environment), NativeUi.accent(context));
+        String envText = diagnostic(HookStatus.runtimeCore()) + "\nChrome：" + chromeVersion();
         TextView envCard = label(envText, 13, false, secondary());
         envCard.setLineSpacing(0f, 1.35f);
         envCard.setTextIsSelectable(true);
@@ -189,21 +194,21 @@ public final class HookStatusPage {
         contents.addView(envCard, envLp);
 
         // 4. Consolidated 4 Expressive Groups
-        addSection("网页与核心", NativeUi.accent(context), coreItems);
-        addSection("广告拦截入口", NativeUi.accent(context), adItems);
-        addSection("设置与系统", NativeUi.accent(context), settingsItems);
-        addSection("启动与初始化", NativeUi.accent(context), initItems);
+        addSection(string(context, R.string.browser_and_core), NativeUi.accent(context), coreItems);
+        addSection(string(context, R.string.ad_blocking_hooks), NativeUi.accent(context), adItems);
+        addSection(string(context, R.string.settings_and_system), NativeUi.accent(context), settingsItems);
+        addSection(string(context, R.string.startup), NativeUi.accent(context), initItems);
 
         // 5. Subtle Explanatory Footer
-        TextView note = label("检查当前进程的目标方法与 Hook 句柄，结合实际回调显示状态。"
-                + "未触发的入口保留待验证；回调正常不代表功能测试通过；初始化监听结束后显示已结束。",
+        TextView note = label(string(context, R.string.status_reflects_installed_hooks_and_callbacks_in_the)
+                + string(context, R.string.an_entry_stays_pending_until_triggered_a_callback),
                 12, false, secondary());
         note.setLineSpacing(0f, 1.3f);
         note.setPaddingRelative(dp(16), dp(4), dp(16), dp(8));
         contents.addView(note, new LinearLayout.LayoutParams(-1, -2));
 
         if (announce) {
-            NativeUi.snackbar(root, "已刷新 · " + headline, null, null);
+            NativeUi.snackbar(root, string(context, R.string.checked) + headline, null, null);
         }
     }
 
@@ -318,14 +323,14 @@ public final class HookStatusPage {
         actLp.topMargin = dp(16);
 
         Button closeBtn = material.compactNeutralButton(ctx);
-        closeBtn.setText("关闭");
+        closeBtn.setText(string(context, R.string.close));
         closeBtn.setOnClickListener(v -> dialog.dismiss());
         actions.addView(closeBtn, new LinearLayout.LayoutParams(-2, -2));
 
         Button copyBtn = material.compactPrimaryButton(ctx);
-        copyBtn.setText("复制详情");
+        copyBtn.setText(string(context, R.string.copy_details));
         copyBtn.setOnClickListener(v -> {
-            copyText(item.title, item.title + "\n" + item.details, "已复制条目详情");
+            copyText(item.title, item.title + "\n" + item.details, string(context, R.string.details_copied));
             dialog.dismiss();
         });
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(-2, -2);
@@ -336,19 +341,34 @@ public final class HookStatusPage {
         NativeUi.presentDialog(activity, dialog, box, 420);
     }
 
+    private String adTitle(AdBlockHookStatus.Entry entry) {
+        return switch (entry.id()) {
+            case "engine" -> string(context, R.string.ad_hook_engine);
+            case "connection" -> string(context, R.string.ad_hook_connection);
+            case "requests" -> string(context, R.string.ad_hook_requests);
+            case "cosmetics" -> string(context, R.string.ad_hook_cosmetics);
+            case "scriptlets" -> string(context, R.string.ad_hook_scriptlets);
+            default -> entry.title();
+        };
+    }
+
+    private String diagnostic(String value) {
+        return DiagnosticMessages.display(ModuleStrings.forHost(context), value);
+    }
+
     private void copyFullReport() {
         refresh(false);
-        StringBuilder report = new StringBuilder("chromix Hook 状态\n").append(HookStatus.runtime());
+        StringBuilder report = new StringBuilder(string(context, R.string.chromix_hook_status)).append(diagnostic(HookStatus.runtime()));
         String version = chromeVersion();
-        if (!version.equals("未知")) report.append("\nChrome：").append(version);
+        if (!version.equals(string(context, R.string.unknown))) report.append("\nChrome：").append(version);
         for (HookStatus.Entry entry : HookStatus.all()) {
-            report.append("\n\n").append(entry.title).append("\n").append(entry.details());
+            report.append("\n\n").append(string(context, entry.titleResource)).append("\n").append(diagnostic(entry.details()));
         }
         for (AdBlockHookStatus.Entry entry : adblock.hookStatus()) {
-            report.append("\n\n").append(entry.title()).append("\n")
-                    .append(entry.summary()).append("\n").append(entry.details());
+            report.append("\n\n").append(adTitle(entry)).append("\n")
+                    .append(diagnostic(entry.summary())).append("\n").append(diagnostic(entry.details()));
         }
-        copyText("Hook 状态", report.toString(), "Hook 报告已复制");
+        copyText(string(context, R.string.hooks), report.toString(), string(context, R.string.hook_report_copied));
     }
 
     private void copyText(String label, String text, String message) {
@@ -358,15 +378,15 @@ public final class HookStatusPage {
     private String chromeVersion() {
         try {
             String v = activity.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName;
-            return v == null || v.isEmpty() ? "未知" : v;
+            return v == null || v.isEmpty() ? string(context, R.string.unknown) : v;
         } catch (Exception ignored) {
-            return "未知";
+            return string(context, R.string.unknown);
         }
     }
 
-    static Item nativeBridgeItem() {
+    Item nativeBridgeItem() {
         NativeDevToolsBridge.State bridgeState = NativeDevToolsBridge.bridgeState();
-        String status = NativeDevToolsBridge.status();
+        String status = diagnostic(NativeDevToolsBridge.status());
         HookStatus.Health health;
         String summary;
         String badge;
@@ -374,27 +394,27 @@ public final class HookStatusPage {
             case ACTIVE -> {
                 health = HookStatus.Health.OK;
                 summary = status;
-                badge = "正常";
+                badge = string(context, R.string.ok_label);
             }
             case PREPARING -> {
                 health = HookStatus.Health.PENDING;
                 summary = status;
-                badge = "准备中";
+                badge = string(context, R.string.preparing);
             }
             case DEGRADED -> {
                 health = HookStatus.Health.ERROR;
-                summary = "已降级（纯 CDP） · " + status;
-                badge = "降级";
+                summary = string(context, R.string.degraded_cdp_only) + status;
+                badge = string(context, R.string.degraded);
             }
             default -> {
                 health = HookStatus.Health.PENDING;
                 summary = status;
-                badge = "待激活";
+                badge = string(context, R.string.awaiting_activation);
             }
         }
-        String details = "状态：" + status
-                + "\n\n用于跨站点子框架（OOPIF）同步继承预加载脚本；未激活或不支持当前 Chrome 构建时自动降级为纯 CDP 模式，不影响主页面常规功能。";
-        return new Item("原生 DevTools 桥接", summary, details, health, badge);
+        String details = string(context, R.string.status_label) + status
+                + string(context, R.string.cross_site_child_frames_oopifs_inherit_preload_scripts);
+        return new Item(string(context, R.string.native_devtools_bridge), summary, details, health, badge);
     }
 
     public static String bucket(HookStatus.Entry entry) {
@@ -407,13 +427,13 @@ public final class HookStatusPage {
         };
     }
 
-    public static String badgeFor(HookStatus.Health health, String summary) {
+    public static int badgeFor(HookStatus.Health health, String summary) {
         return switch (health) {
-            case OK -> "正常";
-            case PENDING -> "待验证";
-            case ERROR -> "异常";
-            case DONE -> summary.contains("已关闭") ? "已关闭"
-                    : summary.contains("没有适用") ? "未启用" : "已结束";
+            case OK -> R.string.ok_label;
+            case PENDING -> R.string.pending_label_text;
+            case ERROR -> R.string.error;
+            case DONE -> summary.contains("已关闭") ? R.string.off
+                    : summary.contains("没有适用") ? R.string.disabled : R.string.finished_label;
         };
     }
 

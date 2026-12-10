@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 import io.github.chromix.script.ScriptDetails;
 import io.github.chromix.script.ScriptStore;
@@ -50,11 +54,11 @@ final class ScriptDetailsPage {
         TextView name = ui.text(titleLabels, "", 18);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         TextView authorName = ui.secondary(titleLabels, "");
-        ui.iconAction(titleRow, "编辑", "编辑脚本", () -> {
+        ui.iconAction(titleRow, "编辑", string(page.activity, R.string.edit_script), () -> {
             ScriptStore.Entry entry = detailEntry(page);
             ui.openEditor(activity, entry, entry.script.source);
         });
-        ui.iconAction(titleRow, "导出", "导出脚本", () ->
+        ui.iconAction(titleRow, "导出", string(page.activity, R.string.export_script), () ->
                 ui.export(activity, detailEntry(page).script.source, "userscript.user.js", "text/javascript"));
         TextView description = ui.secondary(heading, "");
         description.setLineSpacing(0f, 1.35f);
@@ -63,17 +67,17 @@ final class ScriptDetailsPage {
 
         // 2. Version & Size
         LinearLayout info = ui.detailGroup(contents);
-        TextView versionRow = detailRow(info, "版本", null);
+        TextView versionRow = detailRow(info, string(page.activity, R.string.version_label), null);
         TextView updated = ui.secondary((LinearLayout) versionRow.getParent(), "");
         updated.setTextSize(12);
         updated.setPadding(0, NativeUi.dp(context, 2), 0, 0);
-        TextView size = detailRow(info, "大小", null);
+        TextView size = detailRow(info, string(page.activity, R.string.size), null);
 
         // 3. Related Links
         LinearLayout related = ui.detailGroup(contents);
         related.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 8),
                 NativeUi.dp(context, 16), NativeUi.dp(context, 4));
-        ui.text(related, "相关链接", 14);
+        ui.text(related, string(page.activity, R.string.related_links), 14);
         LinearLayout links = ui.column(context);
         links.setPadding(0, 0, 0, 0);
         related.addView(links);
@@ -83,24 +87,24 @@ final class ScriptDetailsPage {
         exclusions.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 4),
                 NativeUi.dp(context, 8), NativeUi.dp(context, 12));
         LinearLayout exclusionHeader = ui.actions(exclusions);
-        TextView exclusionCount = ui.text(exclusionHeader, "自定义排除规则", 14);
+        TextView exclusionCount = ui.text(exclusionHeader, string(page.activity, R.string.custom_exclusions), 14);
         exclusionCount.setAccessibilityHeading(true);
         exclusionCount.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Runnable exclusionsChanged = () -> {
             page.refresh.run();
-            NativeUi.snackbar(scroll, "已保存，刷新网页后生效", null, null);
+            NativeUi.snackbar(scroll, string(page.activity, R.string.saved_reload_the_page_to_apply), null, null);
         };
-        ui.iconAction(exclusionHeader, "添加", "添加排除规则", () ->
+        ui.iconAction(exclusionHeader, "添加", string(page.activity, R.string.add_exclusion), () ->
                 ui.editExclusion(activity, detailEntry(page).id, null, exclusionsChanged));
-        ui.secondary(exclusions, "点击规则编辑，修改后刷新网页生效");
+        ui.secondary(exclusions, string(page.activity, R.string.tap_a_rule_to_edit_it_reload_the));
         LinearLayout exclusionList = new LinearLayout(context);
         exclusionList.setOrientation(LinearLayout.VERTICAL);
         exclusions.addView(exclusionList);
 
         // 5. Scope (Sites & Features)
         LinearLayout scope = ui.detailGroup(contents);
-        TextView sites = detailRow(scope, "站点", null);
-        TextView features = detailRow(scope, "特性", null);
+        TextView sites = detailRow(scope, string(page.activity, R.string.site), null);
+        TextView features = detailRow(scope, string(page.activity, R.string.features_label), null);
 
         // 6. Update / Download URLs
         LinearLayout metadata = ui.detailGroup(contents);
@@ -109,13 +113,13 @@ final class ScriptDetailsPage {
         LinearLayout permissions = ui.detailGroup(contents);
         permissions.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 8),
                 NativeUi.dp(context, 12), NativeUi.dp(context, 12));
-        ui.text(permissions, "脚本权限", 14);
+        ui.text(permissions, string(page.activity, R.string.script_permissions), 14);
         LinearLayout permissionRow = new LinearLayout(context);
         permissionRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView permissionLabel = ui.text(permissionRow, "允许此脚本访问 HttpOnly Cookie", 16);
+        TextView permissionLabel = ui.text(permissionRow, string(page.activity, R.string.allow_this_script_to_access_httponly_cookies), 16);
         permissionLabel.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         CompoundButton httpOnly = ui.material.toggle(context);
-        httpOnly.setContentDescription("允许此脚本访问 HttpOnly Cookie");
+        httpOnly.setContentDescription(string(page.activity, R.string.allow_this_script_to_access_httponly_cookies));
         httpOnly.setMinHeight(NativeUi.dp(context, 48));
         permissionRow.addView(httpOnly);
         permissions.addView(permissionRow);
@@ -126,7 +130,7 @@ final class ScriptDetailsPage {
                 ScriptStore.Entry entry = detailEntry(page);
                 ui.store.policy(ScriptStore.cookiePermission(entry.id), enabled);
             } catch (RuntimeException failure) {
-                NativeUi.snackbar(scroll, "设置保存失败", null, null);
+                NativeUi.snackbar(scroll, string(page.activity, R.string.could_not_save_settings), null, null);
             }
             page.refresh.run();
         };
@@ -144,8 +148,8 @@ final class ScriptDetailsPage {
             httpOnly.setChecked(ui.store.optedIn(ScriptStore.cookiePermission(entry.id)));
             httpOnly.setOnCheckedChangeListener(permissionChange);
             permissionHint.setText(ui.store.optedIn(ScriptStore.COOKIE_HTTP_ONLY)
-                    ? "允许读取和创建脚本匹配网站的 HttpOnly Cookie，后续调用生效。"
-                    : "HttpOnly 权限总开关已关闭；请到模块设置 → 脚本设置中允许。");
+                    ? string(page.activity, R.string.allow_reading_and_creating_httponly_cookies_on_matching)
+                    : string(page.activity, R.string.enable_httponly_cookie_access_under_module_settings_script));
             name.setText(script.name);
             ui.icons.bind(icon, script, entry.sourceUrl);
             links.removeAllViews();
@@ -156,23 +160,23 @@ final class ScriptDetailsPage {
             authorName.setVisibility(author.isEmpty() ? View.GONE : View.VISIBLE);
             description.setText(script.description);
             description.setVisibility(description.length() == 0 ? View.GONE : View.VISIBLE);
-            versionRow.setText(ui.version(script));
+            versionRow.setText(ui.version(activity, script));
             size.setText(ScriptDetails.size(script));
             sites.setText(ScriptDetails.sites(script));
             features.setText(ScriptDetails.features(script));
-            exclusionCount.setText("自定义排除规则 · "
+            exclusionCount.setText(string(page.activity, R.string.custom_exclusions_label)
                     + (ui.store.exclusions(entry.id).rules.size() + ui.store.legacyExcludedSites(entry.id).size()));
             exclusionList.removeAllViews();
             ui.exclusionRules(exclusionList, entry.id,
                     rule -> ui.editExclusion(activity, entry.id, rule, exclusionsChanged), exclusionsChanged);
-            updated.setText("更新于 " + ui.updatedDate(entry.updatedAt));
-            updated.setContentDescription("本地源码更新时间：" + ui.updatedDate(entry.updatedAt));
+            updated.setText(string(page.activity, R.string.updated_label) + ui.updatedDate(activity, entry.updatedAt));
+            updated.setContentDescription(string(page.activity, R.string.local_source_updated) + ui.updatedDate(activity, entry.updatedAt));
             metadata.removeAllViews();
-            for (String[] field : new String[][]{{"updateURL", "检查更新地址"}, {"downloadURL", "下载更新地址"}}) {
+            for (String[] field : new String[][]{{"updateURL", string(page.activity, R.string.update_check_url)}, {"downloadURL", string(page.activity, R.string.update_download_url)}}) {
                 String value = String.join("\n", script.values(field[0]));
                 if (!value.isEmpty()) {
                     TextView url = detailRow(metadata, field[1], null);
-                    url.setText(value.startsWith("data:") ? "内嵌图片（data URL）" : value);
+                    url.setText(value.startsWith("data:") ? string(page.activity, R.string.embedded_image_data_url) : value);
                     url.setTextIsSelectable(true);
                     url.setFocusable(false);
                     url.setFocusableInTouchMode(false);
@@ -192,7 +196,7 @@ final class ScriptDetailsPage {
 
     private ScriptStore.Entry detailEntry(ChromeSettingsPages.Page page) {
         ScriptStore.Entry entry = ui.store.find(page.args.getString("scriptId"));
-        if (entry == null) throw new IllegalStateException("脚本已删除");
+        if (entry == null) throw new IllegalStateException(string(page.activity, R.string.script_deleted));
         return entry;
     }
 

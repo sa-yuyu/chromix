@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 import android.content.Context;
 import android.graphics.Typeface;
@@ -71,7 +75,7 @@ final class NativePreferences {
             NativeUi.selectable(row);
             row.setOnClickListener(view -> {
                 try { action.run(); }
-                catch (RuntimeException failure) { NativeUi.snackbar(row, "操作失败：" + failure.getMessage(), null, null); }
+                catch (RuntimeException failure) { NativeUi.snackbar(row, string(activity, R.string.action_failed_label) + failure.getMessage(), null, null); }
             });
         }
         group(parent).append(row);
@@ -170,7 +174,7 @@ final class NativePreferences {
                 NativeUi.selectable(item, 0);
                 item.setContentDescription(option.title()
                         + (option.subtitle().isEmpty() ? "" : "，" + option.subtitle())
-                        + (isSelected ? "，已选中" : ""));
+                        + (isSelected ? string(activity, R.string.selected_label_text) : ""));
 
                 if (option.icon() != null) {
                     android.widget.ImageView iconView = new android.widget.ImageView(ctx);
@@ -245,7 +249,7 @@ final class NativePreferences {
                         selected = idx;
                         valueView.setText(option.title());
                         try { change.accept(idx); }
-                        catch (RuntimeException failure) { NativeUi.snackbar(row, "设置保存失败", null, null); }
+                        catch (RuntimeException failure) { NativeUi.snackbar(row, string(activity, R.string.could_not_save_settings), null, null); }
                     }
                 });
                 LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(-1, -2);
@@ -262,7 +266,7 @@ final class NativePreferences {
             LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
             footLp.topMargin = dp(20);
             android.widget.Button cancel = material.tonalButton(ctx);
-            cancel.setText("取消");
+            cancel.setText(string(activity, R.string.cancel));
             cancel.setOnClickListener(v -> dialog.dismiss());
             footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
             box.addView(footer, footLp);
@@ -306,7 +310,7 @@ final class NativePreferences {
         control.setOnCheckedChangeListener((button, checked) -> {
             if (row.syncing) return;
             try { change.accept(checked); }
-            catch (RuntimeException failure) { NativeUi.snackbar(row, "设置保存失败", null, null); }
+            catch (RuntimeException failure) { NativeUi.snackbar(row, string(activity, R.string.could_not_save_settings), null, null); }
             finally { row.checked(value.getAsBoolean()); }
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);

@@ -1,5 +1,9 @@
 package io.github.chromix.ui;
 
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.ColorStateList;
@@ -741,7 +745,7 @@ public final class NativeUi {
                 ? clip.getItemAt(0).coerceToText(activity) : null;
         String pasted = text == null ? "" : text.toString().trim();
         if (pasted.isEmpty()) {
-            field.setError("剪贴板为空");
+            field.setError(string(activity, R.string.clipboard_is_empty));
             return;
         }
         String current = field.input.getText().toString();
@@ -769,7 +773,7 @@ public final class NativeUi {
         android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                 context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) {
-            if (snackbarAnchor != null) snackbar(snackbarAnchor, "剪贴板不可用", null, null);
+            if (snackbarAnchor != null) snackbar(snackbarAnchor, string(context, R.string.clipboard_unavailable), null, null);
             return false;
         }
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, text));

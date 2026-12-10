@@ -1,5 +1,7 @@
 # chromix
 
+**简体中文** | [English](README.en.md)
+
 **让官方 Android Chrome 用上桌面级扩展体验的 LSPosed 模块。**
 
 无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、Rust 广告拦截、外部下载器接管、原生网络隐私增强**。

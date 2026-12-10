@@ -4,6 +4,7 @@ package io.github.chromix.adblock;
 
 
 
+import io.github.chromix.core.DiagnosticMessages;
 import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptTestServer;
 import io.github.chromix.BuildConfig;
@@ -33,50 +34,55 @@ import java.util.concurrent.*;
 /** Explicit diagnostics. All rules, cache, counters and HTTP routes belong to one temporary run. */
 public final class AdBlockSelfTest {
     public enum Group {
-        ALL("全部用例", "all"),
-        OFFLINE("订阅、回滚与规则引擎", "offline"),
-        WEB_FILTER("网页拦截、改写与隐藏", "web_filter"),
-        SCRIPTLET_OOPIF("Scriptlet 与短命框架压测", "scriptlet_oopif");
+        ALL(io.github.chromix.R.string.ad_group_all, "全部用例", "all"),
+        OFFLINE(io.github.chromix.R.string.ad_group_offline, "订阅、回滚与规则引擎", "offline"),
+        WEB_FILTER(io.github.chromix.R.string.ad_group_web_filter, "网页拦截、改写与隐藏", "web_filter"),
+        SCRIPTLET_OOPIF(io.github.chromix.R.string.ad_group_scriptlet_oopif, "Scriptlet 与短命框架压测", "scriptlet_oopif");
 
+        public final int title;
         public final String label;
         public final String queryKey;
-        Group(String label, String queryKey) { this.label = label; this.queryKey = queryKey; }
+        Group(int title, String label, String queryKey) { this.title = title; this.label = label; this.queryKey = queryKey; }
     }
 
     public static final Map<String, String> CASES;
+    public static final Map<String, Integer> CASE_TITLES;
     public static final Map<String, Group> CASE_GROUP;
     static {
         Map<String, String> cases = new LinkedHashMap<>();
+        Map<String, Integer> titles = new LinkedHashMap<>();
         Map<String, Group> groups = new LinkedHashMap<>();
         Object[][] rows = {
-            {"native_bridge", "原生 DevTools 桥接与继承", Group.SCRIPTLET_OOPIF},
-            {"includes", "订阅条件分支与子列表加载", Group.OFFLINE},
-            {"origins", "命中规则的订阅来源", Group.OFFLINE},
-            {"update", "父列表 304 与子列表更新", Group.OFFLINE},
-            {"rollback", "更新失败保留规则与缓存", Group.OFFLINE},
-            {"paths", "循环、越界、重定向与深度限制", Group.OFFLINE},
-            {"offline", "关闭数据库后的离线恢复", Group.OFFLINE},
-            {"core", "规则匹配与站点例外", Group.OFFLINE},
-            {"connection", "Chrome 实际过滤连接", Group.WEB_FILTER},
-            {"web_scriptlet_early", "Scriptlet 早期执行与例外", Group.SCRIPTLET_OOPIF},
-            {"web_scriptlet_frames", "Scriptlet 同源、跨源与嵌套框架早期执行", Group.SCRIPTLET_OOPIF},
-            {"web_oopif_churn", "短命跨源 iframe 频繁插拔", Group.SCRIPTLET_OOPIF},
-            {"web_frame_network", "同源、跨源与嵌套框架请求过滤", Group.WEB_FILTER},
-            {"web_frame_cosmetic", "框架静态与动态元素隐藏", Group.WEB_FILTER},
-            {"web_allow", "网页正常请求与例外放行", Group.WEB_FILTER},
-            {"web_block", "网页拦截与旧规则移除", Group.WEB_FILTER},
-            {"web_rewrite", "网页请求参数清理", Group.WEB_FILTER},
-            {"web_worker_query", "专用 Worker 请求参数清理", Group.WEB_FILTER},
-            {"web_cosmetic", "静态与动态元素隐藏", Group.WEB_FILTER},
-            {"records", "实际拦截计数与来源记录", Group.WEB_FILTER},
-            {"cleanup", "临时资源清理", Group.ALL},
-            {"external", "其他网页与过滤能力", Group.ALL}
+            {"native_bridge", "原生 DevTools 桥接与继承", Group.SCRIPTLET_OOPIF, io.github.chromix.R.string.ad_test_native_bridge},
+            {"includes", "订阅条件分支与子列表加载", Group.OFFLINE, io.github.chromix.R.string.ad_test_includes},
+            {"origins", "命中规则的订阅来源", Group.OFFLINE, io.github.chromix.R.string.ad_test_origins},
+            {"update", "父列表 304 与子列表更新", Group.OFFLINE, io.github.chromix.R.string.ad_test_update},
+            {"rollback", "更新失败保留规则与缓存", Group.OFFLINE, io.github.chromix.R.string.ad_test_rollback},
+            {"paths", "循环、越界、重定向与深度限制", Group.OFFLINE, io.github.chromix.R.string.ad_test_paths},
+            {"offline", "关闭数据库后的离线恢复", Group.OFFLINE, io.github.chromix.R.string.ad_test_offline},
+            {"core", "规则匹配与站点例外", Group.OFFLINE, io.github.chromix.R.string.ad_test_core},
+            {"connection", "Chrome 实际过滤连接", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_connection},
+            {"web_scriptlet_early", "Scriptlet 早期执行与例外", Group.SCRIPTLET_OOPIF, io.github.chromix.R.string.ad_test_web_scriptlet_early},
+            {"web_scriptlet_frames", "Scriptlet 同源、跨源与嵌套框架早期执行", Group.SCRIPTLET_OOPIF, io.github.chromix.R.string.ad_test_web_scriptlet_frames},
+            {"web_oopif_churn", "短命跨源 iframe 频繁插拔", Group.SCRIPTLET_OOPIF, io.github.chromix.R.string.ad_test_web_oopif_churn},
+            {"web_frame_network", "同源、跨源与嵌套框架请求过滤", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_frame_network},
+            {"web_frame_cosmetic", "框架静态与动态元素隐藏", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_frame_cosmetic},
+            {"web_allow", "网页正常请求与例外放行", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_allow},
+            {"web_block", "网页拦截与旧规则移除", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_block},
+            {"web_rewrite", "网页请求参数清理", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_rewrite},
+            {"web_worker_query", "专用 Worker 请求参数清理", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_worker_query},
+            {"web_cosmetic", "静态与动态元素隐藏", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_web_cosmetic},
+            {"records", "实际拦截计数与来源记录", Group.WEB_FILTER, io.github.chromix.R.string.ad_test_records},
+            {"cleanup", "临时资源清理", Group.ALL, io.github.chromix.R.string.ad_test_cleanup},
+            {"external", "其他网页与过滤能力", Group.ALL, io.github.chromix.R.string.ad_test_external}
         };
         for (Object[] row : rows) {
             String id = (String) row[0];
             cases.put(id, (String) row[1]);
             groups.put(id, (Group) row[2]);
+            titles.put(id, (Integer) row[3]);
         }
+        CASE_TITLES = Collections.unmodifiableMap(titles);
         CASES = Collections.unmodifiableMap(cases);
         CASE_GROUP = Collections.unmodifiableMap(groups);
     }
@@ -119,7 +125,7 @@ public final class AdBlockSelfTest {
     private volatile Run current;
     private boolean closed;
     private volatile int cleanups;
-    private String summary = "使用临时订阅和本机网页，不改动现有配置。", browser = "未知";
+    private String summary, browser = "未知";
     private long startedAt;
 
     private static final class Run {
@@ -205,7 +211,10 @@ public final class AdBlockSelfTest {
     }
 
     public boolean busy() { return current != null && current.running || cleanups != 0; }
-    public String summary() { return summary; }
+    public String summary() { return summary == null ? "使用临时订阅和本机网页，不改动现有配置。" : summary; }
+    public String summary(android.content.res.Resources strings) {
+        return summary == null ? strings.getString(io.github.chromix.R.string.test_idle_ad) : DiagnosticMessages.display(strings, summary);
+    }
     public ScriptSelfTest.Result result(String id) { return results.get(id); }
     public List<String> orderedCases() { return orderedCaseIds(results); }
     public boolean hasFailed() { return results.values().stream().anyMatch(r -> "failed".equals(r.status)); }
@@ -607,24 +616,36 @@ public final class AdBlockSelfTest {
 
     public String report() { return report(false); }
 
-    public String report(boolean failuresOnly) {
+    public String report(boolean failuresOnly) { return report(null, failuresOnly); }
+
+    public String report(android.content.res.Resources strings, boolean failuresOnly) {
         String abi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
-        return formatReport("Chrome 广告拦截自动测试", BuildConfig.VERSION_NAME, browser, abi,
-                (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") + " (" + NativeDevToolsBridge.status() + ")",
-                startedAt, lastTotalDurationMs, summary, CASES, results, lastSessionDiag, lastJsExceptions, failuresOnly);
+        Map<String, String> titles = new LinkedHashMap<>();
+        CASE_TITLES.forEach((id, title) -> titles.put(id, strings == null ? CASES.get(id) : strings.getString(title)));
+        return formatReport(strings, strings == null ? "Chrome 广告拦截自动测试" : strings.getString(io.github.chromix.R.string.adblock_tests), BuildConfig.VERSION_NAME, browser, abi,
+                (strings == null ? (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") : strings.getString(
+                        NativeDevToolsBridge.isActive() ? io.github.chromix.R.string.report_bridge_active : io.github.chromix.R.string.report_bridge_off)) + " (" + DiagnosticMessages.display(strings, NativeDevToolsBridge.status()) + ")",
+                startedAt, lastTotalDurationMs, strings == null ? summary() : summary(strings), titles, results, lastSessionDiag, lastJsExceptions, failuresOnly);
     }
 
     public static String formatReport(String title, String version, String browser, String abi, String bridge,
                                long startedAt, long totalDurationMs, String summary,
                                Map<String, String> cases, Map<String, ScriptSelfTest.Result> results,
                                String sessionDiag, List<String> jsExceptions, boolean failuresOnly) {
+        return formatReport(null, title, version, browser, abi, bridge, startedAt, totalDurationMs, summary, cases, results, sessionDiag, jsExceptions, failuresOnly);
+    }
+
+    public static String formatReport(android.content.res.Resources strings, String title, String version, String browser, String abi, String bridge,
+                               long startedAt, long totalDurationMs, String summary,
+                               Map<String, String> cases, Map<String, ScriptSelfTest.Result> results,
+                               String sessionDiag, List<String> jsExceptions, boolean failuresOnly) {
         StringBuilder text = new StringBuilder(title)
-                .append("\n模块：").append(version)
-                .append("\nChrome：").append(browser).append(" (").append(abi).append(')')
-                .append("\n原生桥接：").append(bridge)
-                .append("\n时间：").append(startedAt == 0 ? "尚未运行"
+                .append((strings == null ? "\n模块：" : "\n" + strings.getString(io.github.chromix.R.string.report_module) + ": ")).append(version)
+                .append("\nChrome：").append(DiagnosticMessages.display(strings, browser)).append(" (").append(abi).append(')')
+                .append((strings == null ? "\n原生桥接：" : "\n" + strings.getString(io.github.chromix.R.string.report_bridge) + ": ")).append(bridge)
+                .append((strings == null ? "\n时间：" : "\n" + strings.getString(io.github.chromix.R.string.report_time) + ": ")).append(startedAt == 0 ? (strings == null ? "尚未运行" : strings.getString(io.github.chromix.R.string.report_never))
                         : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date(startedAt)));
-        if (totalDurationMs >= 0) text.append("\n耗时：").append(formatSeconds(totalDurationMs));
+        if (totalDurationMs >= 0) text.append((strings == null ? "\n耗时：" : "\n" + strings.getString(io.github.chromix.R.string.report_duration) + ": ")).append(formatSeconds(totalDurationMs));
         text.append('\n').append(summary).append('\n');
 
         List<String> ordered = new ArrayList<>();
@@ -637,20 +658,20 @@ public final class AdBlockSelfTest {
         ordered.addAll(failed);
         if (!failuresOnly) ordered.addAll(others);
         if (failuresOnly && failed.isEmpty()) {
-            text.append("\n（无失败项）");
+            text.append((strings == null ? "\n（无失败项）" : "\n" + strings.getString(io.github.chromix.R.string.no_failures)));
         } else {
             for (String id : ordered) {
                 ScriptSelfTest.Result r = results.get(id);
                 if (r == null) continue;
-                text.append('\n').append(r.labelWithDuration()).append(" · ").append(cases.get(id));
-                if (!r.detail.isEmpty()) text.append("\n  ").append(r.detail);
+                text.append('\n').append(strings == null ? r.labelWithDuration() : r.labelWithDuration(strings)).append(" · ").append(cases.get(id));
+                if (!r.detail.isEmpty()) text.append("\n  ").append(DiagnosticMessages.display(strings, r.detail));
             }
         }
         if ((sessionDiag != null && !sessionDiag.isEmpty()) || (jsExceptions != null && !jsExceptions.isEmpty())) {
-            text.append("\n\n诊断快照：");
-            if (sessionDiag != null && !sessionDiag.isEmpty()) text.append("\n  ").append(sessionDiag);
+            text.append((strings == null ? "\n\n诊断快照：" : "\n\n" + strings.getString(io.github.chromix.R.string.report_diag) + ": "));
+            if (sessionDiag != null && !sessionDiag.isEmpty()) text.append("\n  ").append(DiagnosticMessages.display(strings, sessionDiag));
             if (jsExceptions != null && !jsExceptions.isEmpty()) {
-                for (String ex : jsExceptions) text.append("\n  JS异常：").append(ex);
+                for (String ex : jsExceptions) text.append((strings == null ? "\n  JS异常：" : "\n  " + strings.getString(io.github.chromix.R.string.report_exception) + ": ")).append(ex);
             }
         }
         return text.toString();

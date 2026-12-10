@@ -14,6 +14,8 @@ import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Resources;
+import io.github.chromix.R;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONObject;
@@ -41,7 +43,10 @@ public final class AdBlockService {
     private volatile AdBlockEngine engine;
     private volatile JSONObject config;
     private volatile String status = "广告过滤默认关闭";
-    private volatile String progressLabel = "";
+    private record Progress(int message, int done, int total) {
+        Progress(int message) { this(message, 0, 0); }
+    }
+    private volatile Progress progress;
     private volatile String loadedConfigKey = "";
     private volatile String loadedRulesKey = "";
     private String requested = "";
@@ -58,9 +63,10 @@ public final class AdBlockService {
     private long nextAutoRecoveryAt;
 
     public boolean preparing() { return preparing; }
-    public String preparingLabel() {
-        String label = progressLabel;
-        return label.isEmpty() ? "正在更新规则" : label;
+    public String preparingLabel(Resources strings) {
+        Progress current = progress;
+        return current == null ? strings.getString(R.string.progress_update)
+                : strings.getString(current.message, current.done, current.total);
     }
     public long subscriptionVersion() { return subscriptionVersion; }
     public long configVersion() { return revision; }
@@ -235,9 +241,9 @@ public final class AdBlockService {
         prepare(config, enabled);
     }
 
-    private void updateProgress(long generation, String label) {
-        if (closed || generation != revision || label == null || label.equals(progressLabel)) return;
-        progressLabel = label;
+    private void updateProgress(long generation, Progress label) {
+        if (closed || generation != revision || label == null || label.equals(progress)) return;
+        progress = label;
         main.post(() -> {
             if (!closed && generation == revision && preparing) changed();
         });
@@ -246,7 +252,8 @@ public final class AdBlockService {
     private void prepare(JSONObject next, Set<String> refresh) {
         long generation = revision; preparing = true; prepareError = "";
         updating = refresh;
-        progressLabel = engine == null ? "正在准备规则引擎…" : refresh.isEmpty() ? "正在编译规则…" : "正在检查更新…";
+        progress = new Progress(engine == null ? R.string.progress_prepare
+                : refresh.isEmpty() ? R.string.progress_compile : R.string.progress_check);
         status = engine == null ? "正在准备规则引擎…" : "正在更新规则，继续使用上一版规则";
         refresh.forEach(sourceNotes::remove);
         subscriptionsChanged();
@@ -263,7 +270,7 @@ public final class AdBlockService {
                     if (generation != revision) throw new CancellationException();
                     main.post(() -> {
                         preparing = false;
-                        progressLabel = "";
+                        progress = null;
                         updating = Collections.emptySet();
                         if (closed) return;
                         if (generation != revision || engine != existingEngine || existingEngine.isUnavailable()) {
@@ -285,7 +292,7 @@ public final class AdBlockService {
             final AdBlockListDirectives planner = new AdBlockListDirectives();
             try {
                 AdBlockLists.Batch batch = lists.prepare(next, refresh, () -> generation == revision, planner, true,
-                        (done, total) -> updateProgress(generation, "正在下载规则 (" + done + "/" + total + ")…"));
+                        (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
                 if (generation != revision) throw new CancellationException();
                 boolean applyEngine = next.optBoolean("enabled");
                 if (applyEngine && sameConfig && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
@@ -293,7 +300,7 @@ public final class AdBlockService {
                     Map<String, Long> dates = lists.updateDates();
                     main.post(() -> {
                         preparing = false;
-                        progressLabel = "";
+                        progress = null;
                         updating = Collections.emptySet();
                         if (closed) return;
                         updateDates = dates;
@@ -314,10 +321,10 @@ public final class AdBlockService {
                     });
                     return;
                 }
-                updateProgress(generation, "正在启动 Rust 规则引擎…");
+                updateProgress(generation, new Progress(R.string.progress_start));
                 candidate = new AdBlockEngine(module, planner);
                 candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
-                        step <= total ? "正在编译规则 (" + step + "/" + total + ")…" : "正在优化规则索引…"));
+                        step <= total ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
                 AdBlockEngine prepared = candidate;
                 if (generation != revision) throw new CancellationException();
                 lists.commit(batch, () -> generation == revision);
@@ -336,7 +343,7 @@ public final class AdBlockService {
                 }
                 main.post(() -> {
                     preparing = false;
-                    progressLabel = "";
+                    progress = null;
                     updating = Collections.emptySet();
                     if (closed) { if (applyEngine) prepared.close(); return; }
                     updateDates = dates;
@@ -380,7 +387,7 @@ public final class AdBlockService {
                 String reason = message(failure);
                 main.post(() -> {
                     preparing = false;
-                    progressLabel = "";
+                    progress = null;
                     updating = Collections.emptySet();
                     if (closed) return;
                     if (generation != revision) { reload(true); return; }
@@ -582,27 +589,27 @@ public final class AdBlockService {
         }
         return status + "\n已连接 " + connected + " 个普通标签页" + (retrying == 0 ? "" : "，" + retrying + " 个正在重连");
     }
-    public String briefStatus() {
-        if (config == null) return "配置不可用";
-        if (!config.optBoolean("enabled")) return "未启用";
-        if (preparing) return preparingLabel();
+    public String briefStatus(Resources strings) {
+        if (config == null) return strings.getString(R.string.filter_config_unavailable);
+        if (!config.optBoolean("enabled")) return strings.getString(R.string.disabled);
+        if (preparing) return preparingLabel(strings);
         AdBlockEngine current = engine;
-        if (current == null || current.failed) return "过滤未就绪";
-        return "运行中";
+        if (current == null || current.failed) return strings.getString(R.string.filter_not_ready);
+        return strings.getString(R.string.filter_running);
     }
-    public String tabStatus(Object contents, String site) {
+    public String tabStatus(Object contents, String site, Resources strings) {
         if (config == null || !config.optBoolean("enabled") || preparing || engine == null || engine.failed) {
-            return briefStatus();
+            return briefStatus(strings);
         }
         JSONArray disabled = config.optJSONArray("disabledSites");
         for (int i = 0; disabled != null && i < disabled.length(); i++) {
-            if (site.equalsIgnoreCase(disabled.optString(i))) return "本站已暂停";
+            if (site.equalsIgnoreCase(disabled.optString(i))) return strings.getString(R.string.filter_paused);
         }
         for (Tab tab : tabs) if (contents != null && tab.contents.get() == contents) {
-            if (tab.session != null && tab.session.ready) return "正在过滤";
-            return tab.lastFailure == null ? "正在连接" : "正在重连";
+            if (tab.session != null && tab.session.ready) return strings.getString(R.string.filter_active);
+            return tab.lastFailure == null ? strings.getString(R.string.filter_connecting) : strings.getString(R.string.filter_reconnecting);
         }
-        return "等待网页连接";
+        return strings.getString(R.string.filter_wait);
     }
     // -1 means not loaded, so the overview does not display a misleading zero.
     public long ruleCount() {

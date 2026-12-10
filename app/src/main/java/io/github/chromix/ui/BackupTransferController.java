@@ -1,5 +1,10 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.core.DiagnosticMessages;
+import static io.github.chromix.ui.ModuleStrings.string;
+import io.github.chromix.R;
+
+
 
 
 
@@ -77,7 +82,7 @@ final class BackupTransferController {
     }
 
     void startBackupExport(Activity activity, EnumSet<BackupArchive.Part> selected) {
-        ui.toast(activity, "正在准备备份…");
+        ui.toast(activity, string(activity, R.string.preparing_backup));
         runFile(() -> {
             File temp = null;
             try {
@@ -92,7 +97,7 @@ final class BackupTransferController {
             } catch (Exception failure) {
                 if (temp != null) temp.delete();
                 ui.main.post(() -> {
-                    if (ui.alive(activity)) ui.fileError(activity, "导出失败", failure.getMessage());
+                    if (ui.alive(activity)) ui.fileError(activity, string(activity, R.string.export_failed), failure.getMessage());
                 });
             }
         });
@@ -100,19 +105,19 @@ final class BackupTransferController {
 
     void exportModuleLog(Activity activity) {
         try {
-            String chromeVersion = "未知";
+            String chromeVersion = string(activity, R.string.unknown);
             try { chromeVersion = activity.getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName; }
             catch (Exception ignored) { }
             String header = "Module: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
                     + " | Chrome: " + chromeVersion
                     + " | Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")\n"
-                    + "Runtime: " + HookStatus.runtime() + "\n"
-                    + "Native DevTools: " + NativeDevToolsBridge.status();
-            String content = log.exportLog(header);
+                    + "Runtime: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), HookStatus.runtime()) + "\n"
+                    + "Native DevTools: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), NativeDevToolsBridge.status());
+            String content = log.exportLog(header, ModuleStrings.forHost(activity));
             String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new java.util.Date());
             export(activity, content, "chrome-userscripts-" + stamp + ".log", "text/plain");
         } catch (Exception failure) {
-            ui.fileError(activity, "导出日志失败", failure.getMessage());
+            ui.fileError(activity, string(activity, R.string.could_not_export_log), failure.getMessage());
         }
     }
 
@@ -154,7 +159,7 @@ final class BackupTransferController {
         } catch (RuntimeException failure) {
             imports.remove(activity);
             if (request == IMPORT_SCRIPT) {
-                log.failure(ModuleLog.Source.SCRIPT, "", "打开脚本文件选择器失败", "", failure);
+                log.failure(ModuleLog.Source.SCRIPT, "", string(activity, R.string.could_not_open_file_picker), "", failure);
             }
             throw failure;
         }
@@ -180,8 +185,8 @@ final class BackupTransferController {
         try { uri = DocumentResult.singleUri(data); }
         catch (IllegalArgumentException failure) {
             if (output != null) output.cleanup();
-            if (request == IMPORT_SCRIPT) log.failure(ModuleLog.Source.SCRIPT, "", "脚本文件导入失败", "", failure);
-            ui.fileError(activity, "文件操作失败", failure.getMessage());
+            if (request == IMPORT_SCRIPT) log.failure(ModuleLog.Source.SCRIPT, "", string(activity, R.string.script_import_failed), "", failure);
+            ui.fileError(activity, string(activity, R.string.file_operation_failed), failure.getMessage());
             return true;
         }
         WeakReference<Activity> owner = new WeakReference<>(activity);
@@ -190,7 +195,7 @@ final class BackupTransferController {
             try {
                 if (request == EXPORT) {
                     try (OutputStream stream = context.getContentResolver().openOutputStream(uri, "wt")) {
-                        if (stream == null) throw new IllegalArgumentException("无法写入文件");
+                        if (stream == null) throw new IllegalArgumentException(string(activity, R.string.could_not_write_file));
                         if (output.tempFile != null) {
                             try (InputStream in = new FileInputStream(output.tempFile)) {
                                 byte[] buf = new byte[8192];
@@ -203,7 +208,7 @@ final class BackupTransferController {
                     } finally {
                         output.cleanup();
                     }
-                    ui.main.post(() -> ui.toast(context, "已导出"));
+                    ui.main.post(() -> ui.toast(context, string(activity, R.string.exported)));
                 } else {
                     String source;
                     ScriptStore.BackupPreview preview;
@@ -222,8 +227,8 @@ final class BackupTransferController {
                         if (target == null || !ui.alive(target)) return;
                         ui.attempt(target, () -> {
                             if (preview != null) {
-                                BackupPage.showRestoreDialog(target, ui.dialog(target, "恢复数据备份", false), ui.material, preview, (chosenParts, mode) -> {
-                                    ui.toast(target, mode == ScriptStore.RestoreMode.MERGE ? "正在合并恢复…" : "正在恢复…");
+                                BackupPage.showRestoreDialog(target, ui.dialog(target, string(activity, R.string.restore_backup_label), false), ui.material, preview, (chosenParts, mode) -> {
+                                    ui.toast(target, mode == ScriptStore.RestoreMode.MERGE ? string(activity, R.string.merging_backup) : string(activity, R.string.restoring));
                                     runFile(() -> {
                                         try {
                                             store.restore(preview, chosenParts, mode);
@@ -231,12 +236,12 @@ final class BackupTransferController {
                                                 if (chosenParts.contains(BackupArchive.Part.ADBLOCK)) adblock.reload(true);
                                                 if (chosenParts.contains(BackupArchive.Part.CHROME)) ChromeNetworkPolicy.sync(store);
                                                 ui.notifyUpdates();
-                                                String verb = mode == ScriptStore.RestoreMode.MERGE ? "已合并" : "已恢复";
-                                                ui.toast(context, verb + "：" + preview.contents(chosenParts) + "；刷新网页后生效");
+                                                String verb = mode == ScriptStore.RestoreMode.MERGE ? string(activity, R.string.merged) : string(activity, R.string.resumed);
+                                                ui.toast(context, verb + "：" + chosenParts.stream().map(part -> BackupPage.partTitle(activity, part)).collect(java.util.stream.Collectors.joining(", ")) + string(activity, R.string.reload_pages_to_apply));
                                             });
                                         } catch (Exception failure) {
                                             ui.main.post(() -> {
-                                                if (ui.alive(target)) ui.fileError(target, "恢复失败", "原数据已保留。\n" + failure.getMessage());
+                                                if (ui.alive(target)) ui.fileError(target, string(activity, R.string.restore_failed), string(activity, R.string.original_data_retained) + failure.getMessage());
                                             });
                                         }
                                     });
@@ -250,10 +255,10 @@ final class BackupTransferController {
             } catch (Exception failure) {
                 if (output != null) output.cleanup();
                 ui.post(() -> {
-                    if (request == IMPORT_SCRIPT) log.failure(ModuleLog.Source.SCRIPT, "", "脚本文件导入失败", "", failure);
+                    if (request == IMPORT_SCRIPT) log.failure(ModuleLog.Source.SCRIPT, "", string(activity, R.string.script_import_failed), "", failure);
                     Activity target = owner.get();
-                    if (target != null && ui.alive(target)) ui.fileError(target, "文件操作失败",
-                            (request != EXPORT ? "原数据未更改。\n" : "") + failure.getMessage());
+                    if (target != null && ui.alive(target)) ui.fileError(target, string(activity, R.string.file_operation_failed),
+                            (request != EXPORT ? string(activity, R.string.original_data_unchanged) : "") + failure.getMessage());
                 });
             }
         });
