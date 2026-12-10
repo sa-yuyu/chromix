@@ -2,10 +2,10 @@ name: Build & Release
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, adblock-rust]
     tags: ['[0-9]*-*']
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, adblock-rust]
   workflow_dispatch:
     inputs:
       publish_dev:
