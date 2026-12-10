@@ -295,7 +295,12 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_saveSnapshot
             if data.len() > 256 * 1024 * 1024 {
                 return Err("snapshot engine too large".into());
             }
-            let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+            // Java owns the temporary file and may unlink it if its wait times out.
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(path)
+                .map_err(|e| e.to_string())?;
             file.write_all(key.as_bytes())
                 .and_then(|_| file.write_all(&(meta.len() as u32).to_le_bytes()))
                 .and_then(|_| file.write_all(&seahash::hash(meta.as_bytes()).to_le_bytes()))

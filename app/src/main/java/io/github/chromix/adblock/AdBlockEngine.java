@@ -98,7 +98,7 @@ final class AdBlockEngine implements AutoCloseable {
                 .put("status", status).put("hasCsp", hasCsp);
         java.io.File temp = java.io.File.createTempFile("adblock-", ".tmp", file.getParentFile());
         try {
-            worker.writeSnapshot(temp, key, meta.toString()).get();
+            worker.writeSnapshot(temp, key, meta.toString()).get(60, TimeUnit.SECONDS);
             java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } finally {

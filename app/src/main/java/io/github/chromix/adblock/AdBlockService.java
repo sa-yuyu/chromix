@@ -344,22 +344,21 @@ public final class AdBlockService {
             final AdBlockListDirectives planner = new AdBlockListDirectives();
             try {
                 boolean applyEngine = next.optBoolean("enabled");
-                candidate = new AdBlockEngine(module, planner);
                 if (applyEngine && existingEngine == null && refresh.isEmpty() && snapshot.isFile()) {
+                    candidate = new AdBlockEngine(module, planner);
                     try {
                         candidate.restore(snapshot, snapshotKey(rulesKey, lists.snapshotVersion()), next);
                     } catch (Exception miss) {
                         candidate.close();
-                        candidate = new AdBlockEngine(module, planner);
+                        candidate = null;
                     }
                 }
                 long listStart = android.os.SystemClock.elapsedRealtime();
-                AdBlockLists.Batch batch = candidate.snapshotHit ? new AdBlockLists.Batch() : lists.prepare(next, refresh, () -> generation == revision, planner, true,
+                AdBlockLists.Batch batch = candidate != null ? new AdBlockLists.Batch() : lists.prepare(next, refresh, () -> generation == revision, planner, true,
                         (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
                 if (generation != revision) throw new CancellationException();
                 listPrepareMs = android.os.SystemClock.elapsedRealtime() - listStart;
                 if (applyEngine && sameConfig && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
-                    candidate.close();
                     lists.commit(batch, () -> generation == revision);
                     Map<String, Long> dates = lists.updateDates();
                     main.post(() -> {
@@ -386,8 +385,11 @@ public final class AdBlockService {
                     return;
                 }
                 updateProgress(generation, new Progress(R.string.progress_start));
-                if (!candidate.snapshotHit) candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
-                        step <= total ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
+                if (candidate == null) {
+                    candidate = new AdBlockEngine(module, planner);
+                    candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
+                            step <= total ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
+                }
                 AdBlockEngine prepared = candidate;
                 if (generation != revision) throw new CancellationException();
                 String version = prepared.snapshotHit ? null : lists.commit(batch, () -> generation == revision);
