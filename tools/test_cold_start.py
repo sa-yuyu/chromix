@@ -102,7 +102,7 @@ def run_case(phase, helper, report):
                 event = events.get(timeout=12)
             except queue.Empty:
                 event = {}
-            pid = adb("shell", "pidof", CHROME)
+            pid = adb("shell", "pidof", "-s", CHROME)
             logs = adb("shell", "logcat", "-d", "--pid=" + pid, "-s", "LSPosedFramework:I")
             row.update(pid=pid, page=event, timing=[line for line in logs.splitlines() if "STARTUP_" in line])
             passed = (re.search(r"LaunchState:\s+COLD", launch)
