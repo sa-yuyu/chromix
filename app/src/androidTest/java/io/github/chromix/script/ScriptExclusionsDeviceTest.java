@@ -115,7 +115,7 @@ public final class ScriptExclusionsDeviceTest extends AndroidTestCase {
         store.policy(ScriptStore.cookiePermission(id), true);
         store.getWritableDatabase().execSQL("DROP TABLE script_rules");
         store.getWritableDatabase().setVersion(5); store.close(); store = new ScriptStore(getContext());
-        assertEquals(7, store.getReadableDatabase().getVersion());
+        assertEquals(8, store.getReadableDatabase().getVersion());
         assertEquals(SOURCE, store.find(id).script.source);
         assertTrue(store.exclusions(id).rules.isEmpty());
         assertFalse(store.runnable(store.find(id), "https://example.com/a"));

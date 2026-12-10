@@ -81,6 +81,6 @@ public final class ScriptOnlineDeviceTest extends AndroidTestCase {
         store = new ScriptStore(getContext());
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
         assertFalse(store.allowed("global")); assertEquals("", store.find(id).sourceUrl);
-        assertEquals(7, store.getReadableDatabase().getVersion()); assertEquals(0, store.find(id).updatedAt);
+        assertEquals(8, store.getReadableDatabase().getVersion()); assertEquals(0, store.find(id).updatedAt);
     }
 }

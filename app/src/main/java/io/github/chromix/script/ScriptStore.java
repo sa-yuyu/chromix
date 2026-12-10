@@ -118,7 +118,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     /** A null name creates a private in-memory database for the built-in diagnostic run. */
     public ScriptStore(Context context, String name) {
         super(context.getApplicationContext() == null ? context : context.getApplicationContext(),
-                name, null, 7);
+                name, null, 8);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -141,11 +141,16 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         if (before < 4) db.execSQL("ALTER TABLE scripts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
         if (before < 5) createValues(db);
         if (before < 6) createRules(db);
-        if (before < 7) {
+        if (before < 8) {
             String payload = readLargeText(db, "module_settings", "payload", "section", "adblock", AdBlockConfig.MAX_BYTES);
             if (payload != null) try {
-                JSONObject config = new JSONObject(payload).put("subscriptions", new JSONArray()).put("version", 2);
-                writeAdBlockInTx(db, AdBlockConfig.parse(config));
+                JSONObject config = new JSONObject(payload);
+                if (Integer.valueOf(1).equals(config.get("version"))) {
+                    JSONArray defaults = new JSONArray();
+                    AdBlockPresets.addMissing(defaults, AdBlockPresets.systemCountry());
+                    config.put("subscriptions", defaults).put("version", 2);
+                    writeAdBlockInTx(db, AdBlockConfig.parse(config));
+                }
             } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
         }
     }

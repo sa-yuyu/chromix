@@ -119,7 +119,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         db.execSQL("INSERT INTO policy VALUES ('global', 0)"); db.setVersion(1); db.close();
         store = new ScriptStore(getContext());
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
-        assertFalse(store.allowed("global")); assertEquals(7, store.getReadableDatabase().getVersion());
+        assertFalse(store.allowed("global")); assertEquals(8, store.getReadableDatabase().getVersion());
         JSONObject regional = AdBlockConfig.defaults().toJson();
         AdBlockPresets.addMissing(regional.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
         assertEquals(regional.toString(), store.adBlockConfig().toJson().toString());
@@ -130,6 +130,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     public void testExplicitlyEmptySubscriptionsSurviveReopen() throws Exception {
         assertTrue(store.adBlockConfig().subscriptionCount > 0);
         store.saveAdBlockConfig(AdBlockConfig.defaults());
+        store.getWritableDatabase().setVersion(7);
         store.close();
         store = new ScriptStore(getContext());
         assertEquals(0, store.adBlockConfig().subscriptionCount);
@@ -146,7 +147,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertTrue(store.adBlockConfig().toJson().getBoolean("enabled"));
     }
 
-    public void testVersionSixClearsSubscriptionsOnlyOnce() throws Exception {
+    public void testLegacyUboSubscriptionsResetToRegionalDefaultsOnlyOnce() throws Exception {
         String id = store.save(null, SOURCE, true);
         JSONObject legacy = config().toJson().put("version", 1);
         store.saveAdBlockConfig(config());
@@ -156,7 +157,11 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         store.close();
         store = new ScriptStore(getContext());
         JSONObject migrated = store.adBlockConfig().toJson();
-        assertEquals(0, migrated.getJSONArray("subscriptions").length());
+        JSONArray defaults = new JSONArray();
+        AdBlockPresets.addMissing(defaults, AdBlockPresets.systemCountry());
+        assertEquals(defaults.toString(), migrated.getJSONArray("subscriptions").toString());
+        assertEquals(2, migrated.getInt("version"));
+        assertTrue(migrated.getBoolean("enabled"));
         assertEquals(legacy.getString("customRules"), migrated.getString("customRules"));
         assertEquals(legacy.getJSONArray("disabledSites").toString(), migrated.getJSONArray("disabledSites").toString());
         assertEquals(SOURCE, store.find(id).script.source);
