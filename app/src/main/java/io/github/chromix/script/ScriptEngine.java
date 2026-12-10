@@ -304,8 +304,13 @@ public final class ScriptEngine {
         return false;
     }
 
+    private java.util.function.Consumer<Object> startupListener;
+
+    public void setStartupListener(java.util.function.Consumer<Object> listener) { startupListener = listener; }
+
     void onEarlyConnected(Object contents) {
         if (closed || contents == null) return;
+        if (startupListener != null) startupListener.accept(contents);
         Session session = sessions.get(contents);
         if (session == null || session.stopped || session.suspended || session.deferredContentConfigs.isEmpty()) return;
         dispatchDeferredContent(session, session.epoch);
@@ -1230,7 +1235,6 @@ public final class ScriptEngine {
         sessions.remove(contents); primaryPages.remove(contents); early.forget(contents);
     }
 
-    public void observeTab(Object contents) { early.observe(contents); }
     public void prepareNavigation(Object contents, int tabId, long deadline) { early.prepareNavigation(contents, tabId, deadline); }
 
     public void close() {

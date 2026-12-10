@@ -108,22 +108,28 @@ public final class ChromixModule extends XposedModule {
         NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo());
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
             @Override public boolean isWebUrl(String url) { return UserScript.webUri(url) != null; }
-            @Override public boolean hasDocumentStartScript(String url) {
+            @Override public boolean hasEarlyScript(String url) {
                 return store.allowed("global")
-                        && store.all().stream().anyMatch(e -> e.script.runAt.equals("document-start") && store.runnable(e, url));
+                        && store.all().stream().anyMatch(e -> e.script.earlyRuntime() && store.runnable(e, url));
             }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline) {
                 userscripts.prepareNavigation(contents, tabId, deadline);
             }
         });
-        try { startupNavigation.watchLaunch(); }
+        userscripts.setStartupListener(startupNavigation::onEarlyConnected);
+        try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store);
         selfTest = new ScriptSelfTest(app);
-        watchClassLoading();
-        Class<?> type = HostReflection.findClassIfExists(OBSERVER, app.getClassLoader());
+        ClassLoader loader = app.getClassLoader();
+        Class<?> type = HostReflection.findClassIfExists(OBSERVER, loader);
+        if (type == null) {
+            watchClassLoading();
+            // Close the gap between the first lookup and registering the loader hooks.
+            type = HostReflection.findClassIfExists(OBSERVER, loader);
+        }
         if (type != null) install(type);
     }
 
@@ -232,6 +238,7 @@ public final class ChromixModule extends XposedModule {
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
+            if (startupNavigation != null) startupNavigation.onHostResolved();
             ChromeNetworkPolicy.installAndSync(loader, store, moduleLog);
             installUi(loader);
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
