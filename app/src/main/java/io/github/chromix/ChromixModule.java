@@ -113,6 +113,11 @@ public final class ChromixModule extends XposedModule {
                         && store.all().stream().anyMatch(e -> e.script.earlyRuntime() && store.runnable(e, url));
             }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
+            @Override public boolean needsRestoreFilter(String url) { return adblock.needsRestoreFilter(url); }
+            @Override public java.util.concurrent.CompletableFuture<Boolean> prepareRestoreFilter(
+                    Object contents, int tabId, String url, long deadline) {
+                return adblock.prepareRestore(contents, tabId, url, deadline);
+            }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline) {
                 userscripts.prepareNavigation(contents, tabId, deadline);
             }

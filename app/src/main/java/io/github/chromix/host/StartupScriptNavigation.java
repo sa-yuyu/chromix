@@ -16,6 +16,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.concurrent.CompletableFuture;
 
 /** Prepare early scripts before the first external navigation or launcher tab restore. */
 public final class StartupScriptNavigation {
@@ -23,6 +24,8 @@ public final class StartupScriptNavigation {
         boolean isWebUrl(String url);
         boolean hasEarlyScript(String url);
         boolean earlyReady(Object contents);
+        boolean needsRestoreFilter(String url);
+        CompletableFuture<Boolean> prepareRestoreFilter(Object contents, int tabId, String url, long deadline);
         void prepareNavigation(Object contents, int tabId, long deadline);
     }
 
@@ -41,6 +44,8 @@ public final class StartupScriptNavigation {
     private Runnable restoreWhenIndexed;
     private Object restoreContents;
     private Runnable restoreResume;
+    private boolean waitForScripts;
+    private CompletableFuture<Boolean> restoreFilter;
 
     public StartupScriptNavigation(Delegate delegate) {
         this.delegate = delegate;
@@ -260,7 +265,10 @@ public final class StartupScriptNavigation {
                         || !(boolean) HostReflection.callMethod(tab, "isFrozen")) return;
                 if (ChromeHostResolver.ready() && !restoreBindingsAvailable()) return;
                 String url = (String) spec.get(getUrl.invoke(tab));
-                if (!delegate.isWebUrl(url) || !delegate.hasEarlyScript(url)) return;
+                if (!delegate.isWebUrl(url)) return;
+                waitForScripts = delegate.hasEarlyScript(url);
+                boolean filter = delegate.needsRestoreFilter(url);
+                if (!waitForScripts && !filter) return;
                 started = true;
                 pendingTab = tab;
                 forceSize = (boolean) call.args[0];
@@ -280,7 +288,7 @@ public final class StartupScriptNavigation {
                         boolean indexed = restoreBindingsAvailable();
                         HookInstaller.log("STARTUP_RESTORE_INDEX ready=" + indexed + " waitMs=" + (indexedAt - start));
                         if (indexedAt < deadline && indexed) {
-                            try { handle = deferControllerLoad(tab, getUrl, spec, url, deadline); }
+                            try { handle = deferControllerLoad(tab, getUrl, spec, url, deadline, filter); }
                             catch (RuntimeException | LinkageError failure) {
                                 HookInstaller.log("STARTUP_RESTORE_HOOK " + failure.getClass().getSimpleName());
                             }
@@ -315,7 +323,7 @@ public final class StartupScriptNavigation {
         }
     }
 
-    private HookHandle deferControllerLoad(Object tab, Method getUrl, Field spec, String url, long deadline) {
+    private HookHandle deferControllerLoad(Object tab, Method getUrl, Field spec, String url, long deadline, boolean filter) {
         Method restore = ChromeHostResolver.require("restore_controller_load");
         return HookInstaller.method(restore, new HookInstaller.Callback("startup_tab_load") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
@@ -327,11 +335,13 @@ public final class StartupScriptNavigation {
                     call.setResult(null);
                     return;
                 }
-                if (delegate.earlyReady(contents)) return;
+                if (ChromeHost.incognito(contents) || (!filter && delegate.earlyReady(contents))) return;
                 long prepareStart = SystemClock.uptimeMillis();
                 ChromeHostResolver.call("contents_warm_renderer", contents, "void 0");
-                delegate.prepareNavigation(contents, ChromeHost.tabId(tab), deadline);
-                if (delegate.earlyReady(contents)) return;
+                int tabId = ChromeHost.tabId(tab);
+                if (waitForScripts) delegate.prepareNavigation(contents, tabId, deadline);
+                if (filter) restoreFilter = delegate.prepareRestoreFilter(contents, tabId, url, deadline);
+                if (restoreReady(contents)) return;
                 Object initialSelection = selectedTab(contents);
                 Runnable resume = () -> {
                     restoreContents = null;
@@ -343,16 +353,22 @@ public final class StartupScriptNavigation {
                         Object selected = selectedTab(contents);
                         if (selected != null && selected != tab && selected != initialSelection) return;
                         // Chrome rechecks whether the history entry still needs loading.
-                        HookInstaller.log("STARTUP_RESTORE ready=" + delegate.earlyReady(contents)
+                        HookInstaller.log("STARTUP_RESTORE tab=" + tabId + " ready=" + restoreReady(contents)
                                 + " waitMs=" + (SystemClock.uptimeMillis() - prepareStart));
                         restore.invoke(controller);
                     } catch (ReflectiveOperationException | RuntimeException failure) {
                         HookInstaller.log("STARTUP_RESTORE_LOAD " + failure.getClass().getSimpleName());
+                    } finally {
+                        if (restoreFilter != null) restoreFilter.cancel(false);
+                        restoreFilter = null;
                     }
                 };
                 if (!main.postAtTime(resume, deadline)) return;
                 restoreContents = contents;
                 restoreResume = resume;
+                if (restoreFilter != null) restoreFilter.thenAccept(ok -> {
+                    if (ok) main.post(() -> onEarlyConnected(contents));
+                });
                 call.setResult(null);
             }
         });
@@ -360,9 +376,14 @@ public final class StartupScriptNavigation {
 
     public void onEarlyConnected(Object contents) {
         Runnable resume = restoreResume;
-        if (resume == null || restoreContents != contents || !delegate.earlyReady(contents)) return;
+        if (resume == null || restoreContents != contents || !restoreReady(contents)) return;
         main.removeCallbacks(resume);
         resume.run();
+    }
+
+    private boolean restoreReady(Object contents) {
+        return (!waitForScripts || delegate.earlyReady(contents))
+                && (restoreFilter == null || restoreFilter.getNow(false));
     }
 
     private static Object selectedTab(Object contents) {

@@ -5,6 +5,7 @@ package io.github.chromix.adblock;
 
 
 import io.github.chromix.script.ScriptStore;
+import io.github.chromix.script.UserScript;
 import io.github.chromix.script.ScriptTestServer;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HostReflection;
@@ -31,6 +32,9 @@ public final class AdBlockService {
     private String prepareError = "";
     public final AdBlockSelfTest selfTest;
     private final AdBlockLists lists;
+    private final java.io.File snapshot;
+    private long engineReadyAt;
+    private volatile long listPrepareMs;
     private final android.content.pm.ApplicationInfo module;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long startedAt = android.os.SystemClock.elapsedRealtime();
@@ -115,8 +119,10 @@ public final class AdBlockService {
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
         AdBlockSession session;
+        Restore restore;
         long retryAfter;
         int disconnectStreak;
+        boolean retriedStartupConnection;
         String lastFailure;
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
     }
@@ -125,6 +131,7 @@ public final class AdBlockService {
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
                 log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
         this.store = store; lists = new AdBlockLists(context);
+        snapshot = new java.io.File(context.getCacheDir(), "chromix-adblock.snapshot");
         this.module = module;
         selfTest = new AdBlockSelfTest(context, module);
         preparation.execute(() -> {
@@ -159,6 +166,36 @@ public final class AdBlockService {
             connectIfReady(tab);
         } catch (Exception ignored) { }
     }
+    record Restore(String host, long deadline, CompletableFuture<Boolean> result) {
+        boolean pending() {
+            return !result.isDone() && android.os.SystemClock.uptimeMillis() < deadline;
+        }
+    }
+
+    public boolean needsRestoreFilter(String url) {
+        try {
+            JSONObject settings = config == null ? config() : config;
+            return !closed && settings.optBoolean("enabled") && (engine == null || ruleCount() > 0)
+                    && !ScriptTestServer.reserved(url) && siteEnabled(UserScript.site(url));
+        } catch (Exception unavailable) { return false; }
+    }
+
+    public CompletableFuture<Boolean> prepareRestore(Object contents, int tabId, String url, long deadline) {
+        if (!needsRestoreFilter(url)) return CompletableFuture.completedFuture(true);
+        Tab target = null;
+        for (Tab tab : tabs) if (tab.contents.get() == contents) { target = tab; break; }
+        if (target == null) {
+            target = new Tab(contents, tabId);
+            tabs.add(target);
+        }
+        if (target.id != tabId) return CompletableFuture.completedFuture(false);
+        Restore request = new Restore(UserScript.site(url), deadline, new CompletableFuture<>());
+        target.restore = request;
+        if (target.session == null) connectIfReady(target);
+        else target.session.prepareRestore(request);
+        return request.result();
+    }
+
     public void observeActivity(Activity activity) {
         try {
             Object model = ChromeHost.model(activity);
@@ -185,6 +222,7 @@ public final class AdBlockService {
         JSONArray pages = new JSONArray();
         for (Tab tab : tabs) {
             if (tab.session != null) pages.put(new JSONObject().put("tab", tab.id)
+                    .put("fetchFromProcessStartMs", fromProcessStart(tab.session.fetchEnabledAt))
                     .put("ready", tab.session.ready).put("cosmetics", tab.session.cosmeticStatus())
                     .put("scriptlets", tab.session.scriptletStatus()));
         }
@@ -195,7 +233,21 @@ public final class AdBlockService {
                 .put("enabled", config != null && config.optBoolean("enabled"))
                 .put("ready", !closed && !preparing && current != null && !current.isUnavailable() && appliedRevision == revision)
                 .put("preparing", preparing)
+                .put("snapshotHit", current != null && current.snapshotHit)
+                .put("snapshotBytes", snapshot.length()).put("listPrepareMs", listPrepareMs)
+                .put("serviceFromProcessStartMs", fromProcessStart(startedAt))
+                .put("engineFromProcessStartMs", fromProcessStart(engineReadyAt))
                 .put("prepareMs", current == null ? 0 : current.lastPrepareMs).put("error", prepareError);
+    }
+    private static long fromProcessStart(long elapsed) {
+        return elapsed == 0 ? -1 : elapsed - android.os.Process.getStartElapsedRealtime();
+    }
+
+    private String snapshotKey(String rules, String version) throws Exception {
+        String input = module.sourceDir + "\n" + new java.io.File(module.sourceDir).lastModified()
+                + "\n1\n" + version + "\n" + rules;
+        return android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)), android.util.Base64.NO_WRAP);
     }
     // Editing an unrelated field always rereads the current configuration, preserving backups and other editors.
     public void save(String field, Object value) throws Exception {
@@ -291,11 +343,23 @@ public final class AdBlockService {
             AdBlockEngine candidate = null;
             final AdBlockListDirectives planner = new AdBlockListDirectives();
             try {
-                AdBlockLists.Batch batch = lists.prepare(next, refresh, () -> generation == revision, planner, true,
+                boolean applyEngine = next.optBoolean("enabled");
+                candidate = new AdBlockEngine(module, planner);
+                if (applyEngine && existingEngine == null && refresh.isEmpty() && snapshot.isFile()) {
+                    try {
+                        candidate.restore(snapshot, snapshotKey(rulesKey, lists.snapshotVersion()), next);
+                    } catch (Exception miss) {
+                        candidate.close();
+                        candidate = new AdBlockEngine(module, planner);
+                    }
+                }
+                long listStart = android.os.SystemClock.elapsedRealtime();
+                AdBlockLists.Batch batch = candidate.snapshotHit ? new AdBlockLists.Batch() : lists.prepare(next, refresh, () -> generation == revision, planner, true,
                         (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
                 if (generation != revision) throw new CancellationException();
-                boolean applyEngine = next.optBoolean("enabled");
+                listPrepareMs = android.os.SystemClock.elapsedRealtime() - listStart;
                 if (applyEngine && sameConfig && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
+                    candidate.close();
                     lists.commit(batch, () -> generation == revision);
                     Map<String, Long> dates = lists.updateDates();
                     main.post(() -> {
@@ -322,12 +386,11 @@ public final class AdBlockService {
                     return;
                 }
                 updateProgress(generation, new Progress(R.string.progress_start));
-                candidate = new AdBlockEngine(module, planner);
-                candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
+                if (!candidate.snapshotHit) candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
                         step <= total ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
                 AdBlockEngine prepared = candidate;
                 if (generation != revision) throw new CancellationException();
-                lists.commit(batch, () -> generation == revision);
+                String version = prepared.snapshotHit ? null : lists.commit(batch, () -> generation == revision);
                 Map<String, Long> dates = lists.updateDates();
                 Map<String, Integer> countsBySource = new HashMap<>();
                 JSONObject countsJson = prepared.status.optJSONObject("sourceCounts");
@@ -363,6 +426,7 @@ public final class AdBlockService {
                         return;
                     }
                     AdBlockEngine old = engine; engine = prepared; loadedConfigKey = configKey; loadedRulesKey = rulesKey;
+                    engineReadyAt = android.os.SystemClock.elapsedRealtime();
                     appliedRevision = generation;
                     autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;
                     if (old != null) preparation.execute(old::close);
@@ -381,6 +445,14 @@ public final class AdBlockService {
                             : "已加载可用规则（" + batch.failures.size() + " 个订阅更新失败），刷新网页后生效";
                     subscriptionsChanged();
                     for (Tab tab : tabs) connectIfReady(tab);
+                    if (version != null && batch.failures.isEmpty()) preparation.execute(() -> {
+                        if (closed || revision != generation || engine != prepared) return;
+                        try {
+                            prepared.saveSnapshot(snapshot, snapshotKey(rulesKey, version));
+                        } catch (Exception error) {
+                            log.failure(ModuleLog.Source.ADBLOCK, "snapshot", "规则快照写入失败", "", error);
+                        }
+                    });
                 });
             } catch (Exception | LinkageError failure) {
                 if (candidate != null) candidate.close();
@@ -440,12 +512,29 @@ public final class AdBlockService {
             Object frame = ChromeHost.mainFrame(contents);
             if (frame != null && ScriptTestServer.reserved(ChromeHost.frameUrl(frame))) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
-            sessions.add(session); tab.session = session; connections.execute(session::connect);
+            sessions.add(session);
+            tab.session = session;
+            if (tab.restore != null && tab.restore.pending()) session.prepareRestore(tab.restore);
+            connections.execute(() -> {
+                session.connect();
+                if (session.startupServiceUnavailable) main.post(() -> retryStartupConnection(tab, session));
+            });
         } catch (Exception failure) {
             tab.retryAfter = android.os.SystemClock.elapsedRealtime() + 10000;
             tab.lastFailure = message(failure);
         }
     }
+    private void retryStartupConnection(Tab tab, AdBlockSession failed) {
+        if (closed || tab.session != failed || tab.retriedStartupConnection
+                || android.os.SystemClock.elapsedRealtime() - startedAt >= 15_000) return;
+        tab.retriedStartupConnection = true;
+        main.postDelayed(() -> {
+            if (closed || tab.session != failed || !tabs.contains(tab)) return;
+            tab.session = null;
+            connectIfReady(tab);
+        }, 100);
+    }
+
     private void tick() {
         if (closed) return;
         try {

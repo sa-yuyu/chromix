@@ -34,6 +34,17 @@ public final class AdBlockNative implements AutoCloseable {
 
     CompletableFuture<int[]> finishBuild() { return submit(AdBlockNative::compile); }
 
+    CompletableFuture<String> restoreSnapshot(java.io.File file, String key) {
+        return submit(() -> loadSnapshot(file.getPath(), key));
+    }
+
+    CompletableFuture<Void> writeSnapshot(java.io.File file, String key, String metadata) {
+        return submit(() -> { saveSnapshot(file.getPath(), key, metadata); return null; });
+    }
+
+    private static native String loadSnapshot(String path, String key);
+    private static native void saveSnapshot(String path, String key, String metadata);
+
     CompletableFuture<org.json.JSONObject> cosmetic(String url, String survey) {
         return submit(() -> new org.json.JSONObject(pagePlan(url, survey)));
     }

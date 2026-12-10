@@ -218,3 +218,90 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_pagePlan(
 pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_destroy(_: JNIEnv, _: JClass) {
     ENGINE.set(State::Empty);
 }
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_loadSnapshot(
+    env: JNIEnv,
+    _: JClass,
+    path: JString,
+    key: JString,
+) -> jni::sys::jstring {
+    use std::io::Read;
+    run(env, |env| {
+        let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
+        let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut stored_key = vec![0; key.len()];
+        file.read_exact(&mut stored_key)
+            .map_err(|e| e.to_string())?;
+        if stored_key != key.as_bytes() {
+            return Err("snapshot key changed".into());
+        }
+        let mut length = [0; 4];
+        file.read_exact(&mut length).map_err(|e| e.to_string())?;
+        let length = u32::from_le_bytes(length) as usize;
+        if length > 16 * 1024 * 1024 {
+            return Err("snapshot metadata too large".into());
+        }
+        let mut meta = vec![0; length];
+        let mut checksum = [0; 8];
+        file.read_exact(&mut checksum).map_err(|e| e.to_string())?;
+        file.read_exact(&mut meta).map_err(|e| e.to_string())?;
+        if seahash::hash(&meta) != u64::from_le_bytes(checksum) {
+            return Err("invalid snapshot metadata checksum".into());
+        }
+        let metadata = String::from_utf8(meta).map_err(|e| e.to_string())?;
+        let remaining = file
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .len()
+            .checked_sub((key.len() + 4 + checksum.len() + length) as u64)
+            .ok_or("invalid snapshot length")?;
+        if remaining > 256 * 1024 * 1024 {
+            return Err("snapshot engine too large".into());
+        }
+        let mut bytes = vec![0; remaining as usize];
+        file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        let mut engine = Engine::default();
+        engine.deserialize(&bytes).map_err(|e| e.to_string())?;
+        engine.use_resource_storage(crate::BundledScriptlets);
+        let result = env.new_string(metadata).map_err(|e| e.to_string())?;
+        ENGINE.set(State::Ready(engine));
+        Ok(result.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_saveSnapshot(
+    env: JNIEnv,
+    _: JClass,
+    path: JString,
+    key: JString,
+    metadata: JString,
+) {
+    use std::io::Write;
+    run(env, |env| {
+        let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
+        let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
+        let meta: String = env.get_string(&metadata).map_err(|e| e.to_string())?.into();
+        ENGINE.with_borrow(|state| {
+            let State::Ready(engine) = state else {
+                return Err("engine is not ready".into());
+            };
+            if meta.len() > 16 * 1024 * 1024 {
+                return Err("snapshot metadata too large".into());
+            }
+            let data = engine.serialize();
+            if data.len() > 256 * 1024 * 1024 {
+                return Err("snapshot engine too large".into());
+            }
+            let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+            file.write_all(key.as_bytes())
+                .and_then(|_| file.write_all(&(meta.len() as u32).to_le_bytes()))
+                .and_then(|_| file.write_all(&seahash::hash(meta.as_bytes()).to_le_bytes()))
+                .and_then(|_| file.write_all(meta.as_bytes()))
+                .and_then(|_| file.write_all(&data))
+                .map_err(|e| e.to_string())
+        })
+    })
+}

@@ -119,6 +119,22 @@ final class AdBlockListDirectives implements AdBlockLists.IncludePlanner {
             Location start = run.getValue();
             return new Location(start.resource(), start.line() + (line - run.getKey()));
         }
+
+        JSONArray snapshot() {
+            JSONArray entries = new JSONArray();
+            runs.forEach((offset, start) -> entries.put(new JSONArray().put(offset)
+                    .put(start.resource()).put(start.line())));
+            return entries;
+        }
+
+        static SourceMap restore(JSONArray entries) throws org.json.JSONException {
+            SourceMap map = new SourceMap();
+            for (int i = 0; i < entries.length(); i++) {
+                JSONArray run = entries.getJSONArray(i);
+                map.runs.put(run.getInt(0), new Location(run.getString(1), run.getInt(2)));
+            }
+            return map;
+        }
     }
 
     String expanded(JSONObject root, SourceMap positions) throws Exception {

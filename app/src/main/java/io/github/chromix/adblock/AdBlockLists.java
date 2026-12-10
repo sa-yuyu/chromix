@@ -84,6 +84,17 @@ public final class AdBlockLists extends SQLiteOpenHelper {
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int version) { db.execSQL("DELETE FROM lists"); }
 
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS snapshot_version (id INTEGER PRIMARY KEY, token TEXT NOT NULL)");
+        db.execSQL("INSERT OR IGNORE INTO snapshot_version VALUES (1, hex(randomblob(16)))");
+    }
+
+    String snapshotVersion() {
+        return android.database.DatabaseUtils.stringForQuery(getReadableDatabase(),
+                "SELECT token FROM snapshot_version WHERE id=1", null);
+    }
+
     private synchronized boolean hasCached(String url) {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM lists WHERE url=? LIMIT 1", new String[]{url})) {
             return c.moveToFirst();
@@ -443,9 +454,10 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         commit(batch, () -> true);
     }
 
-    void commit(Batch batch, java.util.function.BooleanSupplier current) {
+    String commit(Batch batch, java.util.function.BooleanSupplier current) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
+            boolean changed = !batch.incremental || !batch.dirtyUrls.isEmpty();
             if (!batch.incremental) {
                 db.delete("lists", null, null);
                 for (ContentValues row : batch.rows) db.insertOrThrow("lists", null, row);
@@ -460,21 +472,26 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     }
                 }
                 for (String staleUrl : stale) db.delete("lists", "url=?", new String[]{staleUrl});
+                changed |= !stale.isEmpty();
                 for (ContentValues row : batch.rows) {
                     String rowUrl = row.getAsString("url");
                     if (batch.checkedOnlyUrls.contains(rowUrl)) {
                         ContentValues checkedOnly = new ContentValues();
                         checkedOnly.put("checked", row.getAsLong("checked"));
                         if (db.update("lists", checkedOnly, "url=?", new String[]{rowUrl}) == 0) {
-                            db.insertWithOnConflict("lists", null, row, SQLiteDatabase.CONFLICT_REPLACE);
+                            db.insertOrThrow("lists", null, row);
+                            changed = true;
                         }
                     } else if (batch.dirtyUrls.contains(rowUrl)) {
-                        db.insertWithOnConflict("lists", null, row, SQLiteDatabase.CONFLICT_REPLACE);
+                        db.replaceOrThrow("lists", null, row);
                     }
                 }
             }
             if (!current.getAsBoolean()) throw new CancellationException();
+            if (changed) db.execSQL("UPDATE snapshot_version SET token=hex(randomblob(16)) WHERE id=1");
+            String version = snapshotVersion();
             db.setTransactionSuccessful();
+            return version;
         } finally { db.endTransaction(); }
     }
 

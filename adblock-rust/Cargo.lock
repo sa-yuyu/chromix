@@ -92,6 +92,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "jni",
+ "seahash",
  "serde_json",
 ]
 

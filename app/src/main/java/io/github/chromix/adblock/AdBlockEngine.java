@@ -18,6 +18,7 @@ final class AdBlockEngine implements AutoCloseable {
     volatile JSONObject status = new JSONObject();
     volatile boolean failed;
     volatile long lastPrepareMs;
+    boolean snapshotHit;
     private volatile JSONObject settings;
     private boolean hasCsp;
     private final AdBlockNative worker;
@@ -33,6 +34,12 @@ final class AdBlockEngine implements AutoCloseable {
 
     void prepare(JSONObject config, JSONArray lists, BiConsumer<Integer, Integer> progress) throws Exception {
         long start = android.os.SystemClock.elapsedRealtime();
+        configureSources(config);
+        compileLists(lists, progress);
+        lastPrepareMs = android.os.SystemClock.elapsedRealtime() - start;
+    }
+
+    private void configureSources(JSONObject config) throws Exception {
         configure(config);
         titles.put("user-rules", "自定义规则");
         JSONArray subscriptions = config.optJSONArray("subscriptions");
@@ -40,6 +47,9 @@ final class AdBlockEngine implements AutoCloseable {
             JSONObject source = subscriptions.getJSONObject(i);
             titles.put(source.getString("url"), source.optString("title"));
         }
+    }
+
+    private void compileLists(JSONArray lists, BiConsumer<Integer, Integer> progress) throws Exception {
         // Page block records need the matched rule and its source even when request logging is off.
         worker.start(true).get(10, TimeUnit.SECONDS);
         for (int i = 0; i < lists.length(); i++) {
@@ -63,7 +73,37 @@ final class AdBlockEngine implements AutoCloseable {
             cosmetic += counts[2 * i + 1];
         }
         status = new JSONObject().put("ready", true).put("networkRules", total).put("cosmeticRules", cosmetic).put("sourceCounts", sources);
+    }
+
+    void restore(java.io.File file, String key, JSONObject config) throws Exception {
+        long start = android.os.SystemClock.elapsedRealtime();
+        configureSources(config);
+        JSONObject meta = new JSONObject(worker.restoreSnapshot(file, key).get(60, TimeUnit.SECONDS));
+        JSONArray sources = meta.getJSONArray("ids"), maps = meta.getJSONArray("maps");
+        if (maps.length() != sources.length()) throw new java.io.IOException("Invalid snapshot source count");
+        for (int i = 0; i < sources.length(); i++) {
+            sourceIds.put(sources.getString(i));
+            sourceMaps.add(AdBlockListDirectives.SourceMap.restore(maps.getJSONArray(i)));
+        }
+        status = meta.getJSONObject("status");
+        hasCsp = meta.getBoolean("hasCsp");
         lastPrepareMs = android.os.SystemClock.elapsedRealtime() - start;
+        snapshotHit = true;
+    }
+
+    void saveSnapshot(java.io.File file, String key) throws Exception {
+        JSONArray maps = new JSONArray();
+        for (var map : sourceMaps) maps.put(map.snapshot());
+        JSONObject meta = new JSONObject().put("ids", sourceIds).put("maps", maps)
+                .put("status", status).put("hasCsp", hasCsp);
+        java.io.File temp = java.io.File.createTempFile("adblock-", ".tmp", file.getParentFile());
+        try {
+            worker.writeSnapshot(temp, key, meta.toString()).get();
+            java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp.toPath());
+        }
     }
 
     CompletableFuture<JSONObject> match(JSONObject details, boolean explain) {
