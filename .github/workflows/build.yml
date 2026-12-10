@@ -33,7 +33,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Run C++ ASan/UBSan native bridge tests
         run: |
@@ -53,7 +53,7 @@ jobs:
       release_artifact_name: ${{ steps.artifacts.outputs.release_artifact_name }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Resolve build and release metadata
         id: release_meta
@@ -139,7 +139,7 @@ jobs:
           cargo test --locked --manifest-path adblock-rust/Cargo.toml
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Prepare optional signing keystore
         id: signing
@@ -221,7 +221,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload CI APK artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.artifacts.outputs.ci_artifact_name }}
           path: dist/*
@@ -229,7 +229,7 @@ jobs:
 
       - name: Upload Release APK artifact
         if: steps.signing.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.artifacts.outputs.release_artifact_name }}
           path: release-dist/*
@@ -237,7 +237,7 @@ jobs:
 
       - name: Upload Lint report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lint-report
           path: app/build/reports/lint-results-debug.html
@@ -252,7 +252,7 @@ jobs:
       contents: write
     steps:
       - name: Download Release APK artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: ${{ needs.android-build.outputs.release_artifact_name }}
           path: release-dist
@@ -282,7 +282,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.android-build.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
