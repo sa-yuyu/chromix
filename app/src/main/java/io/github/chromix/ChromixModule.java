@@ -54,6 +54,7 @@ public final class ChromixModule extends XposedModule {
     private Application application;
     private NativeScriptUi ui;
     private StartupScriptNavigation startupNavigation;
+    private StartupRestoreReload startupReload;
     private record PendingDocument(java.lang.ref.WeakReference<Object> page, int process, int routing) { }
     // Only the latest completed document for a live observer may be replayed after DEX discovery.
     private final WeakHashMap<Object, PendingDocument> pendingDocuments = new WeakHashMap<>();
@@ -106,26 +107,21 @@ public final class ChromixModule extends XposedModule {
         store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo());
+        adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
+        startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
             @Override public boolean isWebUrl(String url) { return UserScript.webUri(url) != null; }
-            @Override public boolean hasEarlyScript(String url) {
-                return store.allowed("global")
-                        && store.all().stream().anyMatch(e -> e.script.earlyRuntime() && store.runnable(e, url));
-            }
+            @Override public boolean hasEarlyScript(String url) { return ChromixModule.this.hasEarlyScript(url); }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
-            @Override public boolean needsRestoreFilter(String url) { return adblock.needsRestoreFilter(url); }
-            @Override public java.util.concurrent.CompletableFuture<Boolean> prepareRestoreFilter(
-                    Object contents, int tabId, String url, long deadline) {
-                return adblock.prepareRestore(contents, tabId, url, deadline);
-            }
+            @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline) {
                 userscripts.prepareNavigation(contents, tabId, deadline);
             }
         });
-        userscripts.setStartupListener(startupNavigation::onEarlyConnected);
+        userscripts.setStartupListener(startupReload::onReady);
+        adblock.setSessionReadyListener(startupReload::onReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
-        adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store);
         selfTest = new ScriptSelfTest(app);
         ClassLoader loader = app.getClassLoader();
@@ -203,6 +199,7 @@ public final class ChromixModule extends XposedModule {
                         pendingDocuments.remove(hook.thisObject);
                         Object contents = owner(hook.thisObject);
                         if (contents != null) {
+                            startupReload.pageChanged(contents, hook.args[0]);
                             ChromeNetworkPolicy.syncIfPending(store);
                             ScriptEngine engine = engine(contents);
                             if (engine != null) engine.primaryPage(contents, hook.args[0]);
@@ -237,13 +234,13 @@ public final class ChromixModule extends XposedModule {
         // System callbacks must not wait for DEX discovery or any optional UI mapping.
         try {
             ui = new NativeScriptUi(loader, store, userscripts, selfTest, adblock, moduleLog);
+            ChromeUiHooks.installDownload(loader, ui, startupReload::downloadAllowed);
             application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
         } catch (Throwable failure) {
             HookStatus.unavailable("系统回调", failure, false);
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
-            if (startupNavigation != null) startupNavigation.onHostResolved();
             ChromeNetworkPolicy.installAndSync(loader, store, moduleLog);
             installUi(loader);
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
@@ -294,6 +291,13 @@ public final class ChromixModule extends XposedModule {
         } catch (Throwable failure) {
             error("US_DOCUMENT", failure);
         }
+        try { startupReload.document(contents, page, frame, url); }
+        catch (Exception failure) { error("STARTUP_RELOAD_DOCUMENT", failure); }
+    }
+
+    private boolean hasEarlyScript(String url) {
+        return store.allowed("global") && store.all().stream()
+                .anyMatch(entry -> entry.script.earlyRuntime() && store.runnable(entry, url));
     }
 
     private ScriptEngine engine(Object contents) throws Exception {

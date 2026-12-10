@@ -81,8 +81,11 @@ public final class ChromeUiHooks {
             try { ChromeScriptInstallHooks.install(loader, ui); }
             catch (Exception failure) { throw new IllegalStateException("Script install hook unavailable", failure); }
         });
+    }
+
+    public static void installDownload(ClassLoader loader, NativeScriptUi ui, java.util.function.Consumer<Object> downloadAllowed) {
         installGroup("下载", () -> {
-            try { ChromeDownloadHooks.install(loader, ui); }
+            try { ChromeDownloadHooks.install(loader, ui, downloadAllowed); }
             catch (Exception failure) { throw new IllegalStateException("Download hook unavailable", failure); }
         });
     }

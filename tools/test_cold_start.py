@@ -48,7 +48,7 @@ def handler(path, events):
                 body = b"""<!doctype html><script>
 const first = window.chromixStart === 1;
 setTimeout(() => fetch(location.pathname + '/report?' + new URLSearchParams({
-    first, count: document.documentElement.dataset.runs || 0,
+    doc: performance.timeOrigin, first, count: document.documentElement.dataset.runs || 0,
     nav: performance.getEntriesByType('navigation')[0].type
 })), 1500);
 </script><body>Chromix cold start test</body>"""
@@ -98,15 +98,27 @@ def run_case(phase, helper, report):
             launch = adb("shell", "am", "start", "-W", *intent, "-p", CHROME)
             row = {"phase": phase, "restore": restore, "launch": launch}
             report.append(row)
-            try:
-                event = events.get(timeout=12)
-            except queue.Empty:
-                event = {}
+            pages = []
+            until = time.monotonic() + (7 if restore else 12)
+            while time.monotonic() < until:
+                try:
+                    pages.append(events.get(timeout=max(0, until - time.monotonic())))
+                except queue.Empty:
+                    break
+                if not restore:
+                    break
+            event = pages[-1] if pages else {}
             pid = adb("shell", "pidof", "-s", CHROME)
             logs = adb("shell", "logcat", "-d", "--pid=" + pid, "-s", "LSPosedFramework:I")
-            row.update(pid=pid, page=event, timing=[line for line in logs.splitlines() if "STARTUP_" in line])
+            timing = [line for line in logs.splitlines() if "STARTUP_" in line]
+            sent = sum("STARTUP_RELOAD tab=" in line for line in timing)
+            ack = sum("STARTUP_RELOAD_ACK " in line and "ok=true" in line for line in timing)
+            row.update(pid=pid, pages=pages, timing=timing)
+            expected_nav = ("reload" if sent else "back_forward") if restore else "navigate"
             passed = (re.search(r"LaunchState:\s+COLD", launch)
-                      and event.get("nav") == ("back_forward" if restore else "navigate")
+                      and sent == ack and sent <= int(restore)
+                      and len({page["doc"] for page in pages}) == len(pages)
+                      and len(pages) <= 1 + sent and event.get("nav") == expected_nav
                       and (event.get("first") == "true" if early else event.get("count") == "1"))
             row["passed"] = bool(passed)
             print(phase, "restore" if restore else "external", "PASS" if passed else "FAIL", flush=True)

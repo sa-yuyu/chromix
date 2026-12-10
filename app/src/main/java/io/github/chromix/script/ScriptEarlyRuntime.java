@@ -226,6 +226,11 @@ public final class ScriptEarlyRuntime {
         }
     }
 
+    ScriptDevTools reloadClient(Object contents) {
+        Connection c = connection(contents);
+        return c == null ? null : c.client;
+    }
+
     boolean ready(Object contents) {
         Connection c = connection(contents);
         return !closed && c != null && !c.busy && c.failure == null && c.client != null

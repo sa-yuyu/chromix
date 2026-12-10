@@ -1224,6 +1224,22 @@ public final class ScriptEngine {
         if (downloadObserver != null) try { downloadObserver.accept(name, uri); }
         catch (RuntimeException ignored) { }
     }
+    public io.github.chromix.core.ScriptDevTools reloadClient(Object contents) { return early.reloadClient(contents); }
+
+    public void restoredNavigationStart(Object frame, Consumer<Object> callback) {
+        evaluate(frame, "performance.getEntriesByType('navigation')[0]?.type === 'back_forward' ? performance.timeOrigin : null", callback);
+    }
+
+    public boolean missedEarlyScript(Object page, String url) {
+        Session session = documents.get(page);
+        if (!store.allowed("global")) return false;
+        for (ScriptStore.Entry entry : store.all()) {
+            if (entry.script.earlyRuntime() && store.runnable(entry, url)
+                    && (session == null || !hasMainFrameChild(session, entry.id))) return true;
+        }
+        return false;
+    }
+
     public boolean earlyReady(Object contents) { return early.ready(contents); }
 
     /** Switching to/from the diagnostic engine must invalidate the previous owner's sessions. */

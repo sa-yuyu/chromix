@@ -34,7 +34,6 @@ public final class AdBlockSession implements AutoCloseable {
     private final java.util.function.Predicate<String> testScope;
     private final String testRoot;
     private volatile FrameTarget rootTarget;
-    private volatile AdBlockService.Restore restore;
     private final String inheritSecret = UUID.randomUUID().toString().replace("-", "");
     private final String strictBypassParam = "__cpab_allow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     private final Map<String, Long> strictBypass = new HashMap<>();
@@ -349,20 +348,18 @@ public final class AdBlockSession implements AutoCloseable {
         }
     }
 
-    void prepareRestore(AdBlockService.Restore request) {
-        restore = request;
-        dispatch(this::confirmRestore);
+    public CompletableFuture<Boolean> prepareReload(String host) {
+        return CompletableFuture.supplyAsync(() -> rootTarget, loop).thenComposeAsync(root -> {
+            if (!ready || closed || root == null) return CompletableFuture.completedFuture(false);
+            return root.scripts.refreshForHost(host).thenApplyAsync(ignored ->
+                    !closed && ready && root == rootTarget && root.scripts.matchesHost(host), loop);
+        }, loop);
     }
 
-    private void confirmRestore() {
-        AdBlockService.Restore request = restore;
-        FrameTarget root = rootTarget;
-        if (!ready || closed || root == null || request == null || !request.pending()) return;
-        root.scripts.refreshForHost(request.host()).thenRunAsync(() -> {
-            if (!closed && request.pending() && root.scripts.matchesHost(request.host())) {
-                request.result().complete(true);
-            }
-        }, this::dispatch);
+    public ScriptDevTools reloadClient() { return ready && !closed ? cdp : null; }
+
+    public boolean filteringAt(long navigationElapsedMs) {
+        return ready && fetchEnabledAt > 0 && fetchEnabledAt <= navigationElapsedMs;
     }
 
     void connect() {
@@ -407,8 +404,7 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<?> cosmeticsReady = root.installStylesAsync();
             CompletableFuture<Void> registered = new CompletableFuture<>();
             dispatch(() -> {
-                AdBlockService.Restore request = restore;
-                String host = request != null && request.pending() ? request.host() : UserScript.site(rootFrames.topUrl());
+                String host = UserScript.site(rootFrames.topUrl());
                 root.scripts.refreshForHost(host).whenComplete((value, error) -> registered.complete(null));
             });
             try { registered.get(10, TimeUnit.SECONDS); }
@@ -470,7 +466,6 @@ public final class AdBlockSession implements AutoCloseable {
             synchronized (this) {
                 if (!closed) ready = true;
             }
-            if (restore != null) dispatch(this::confirmRestore);
         } catch (Exception error) {
             startupServiceUnavailable = error instanceof io.github.chromix.core.CdpErrors.ServiceUnavailableException;
             fail("请求入口不可用：" + AdBlockService.message(error));

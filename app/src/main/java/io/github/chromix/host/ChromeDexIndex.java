@@ -19,7 +19,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 17;
+    public static final int SCHEMA = 18;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -56,7 +56,7 @@ public final class ChromeDexIndex {
             "omnibox_type", "omnibox_matches", "omnibox_result",
             "omnibox_manager", "omnibox_source", "omnibox_default_allowed", "omnibox_last_text",
             "omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size",
-            "omnibox_header", "restore_controller_load", "contents_controller", "contents_warm_renderer"};
+            "omnibox_header"};
 
     public record Member(String owner, String name, String result, List<String> parameters, boolean isStatic) {
         static Member of(MethodReference method, boolean isStatic) {
@@ -103,20 +103,6 @@ public final class ChromeDexIndex {
         return index.discover();
     }
     private Result discover() {
-        resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
-                method -> instance(method) && signature(method, "V", STRING)
-                        && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
-                        && references(method).stream().anyMatch(ref -> signature(ref, "V", "I", "J",
-                                "Ljava/lang/Object;", "Ljava/lang/Object;"))));
-        String controller = "Lorg/chromium/content_public/browser/NavigationController;";
-        resolve("contents_controller", () -> unique(methods(CONTENTS),
-                method -> instance(method) && signature(method, controller)));
-        resolve("restore_controller_load", () -> {
-            Method caller = unique(methods("Lorg/chromium/chrome/browser/tab/TabImpl;"),
-                    method -> strings(method).contains("Tab.restoreIfNeeded"));
-            Method load = referenced(caller, ref -> ref.getDefiningClass().equals(controller) && signature(ref, "V"));
-            return named("Lorg/chromium/content/browser/framehost/NavigationControllerImpl;", load.getName(), "V");
-        });
         resolve("activity_tab", () -> unique(activityMethods(), method -> instance(method) && signature(method, TAB)
                 && references(method).stream().anyMatch(ref -> ref.getReturnType().equals(MODEL))));
         resolve("activity_from_contents", () -> unique(activityMethods(), method -> !instance(method)

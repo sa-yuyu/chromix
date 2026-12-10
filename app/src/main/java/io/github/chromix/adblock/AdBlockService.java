@@ -119,7 +119,6 @@ public final class AdBlockService {
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
         AdBlockSession session;
-        Restore restore;
         long retryAfter;
         int disconnectStreak;
         boolean retriedStartupConnection;
@@ -166,13 +165,7 @@ public final class AdBlockService {
             connectIfReady(tab);
         } catch (Exception ignored) { }
     }
-    record Restore(String host, long deadline, CompletableFuture<Boolean> result) {
-        boolean pending() {
-            return !result.isDone() && android.os.SystemClock.uptimeMillis() < deadline;
-        }
-    }
-
-    public boolean needsRestoreFilter(String url) {
+    public boolean needsColdReload(String url) {
         try {
             JSONObject settings = config == null ? config() : config;
             return !closed && settings.optBoolean("enabled") && (engine == null || ruleCount() > 0)
@@ -180,20 +173,17 @@ public final class AdBlockService {
         } catch (Exception unavailable) { return false; }
     }
 
-    public CompletableFuture<Boolean> prepareRestore(Object contents, int tabId, String url, long deadline) {
-        if (!needsRestoreFilter(url)) return CompletableFuture.completedFuture(true);
-        Tab target = null;
-        for (Tab tab : tabs) if (tab.contents.get() == contents) { target = tab; break; }
-        if (target == null) {
-            target = new Tab(contents, tabId);
-            tabs.add(target);
+    public AdBlockSession readySession(Object contents) {
+        for (Tab tab : tabs) {
+            if (tab.contents.get() == contents && tab.session != null && tab.session.ready) return tab.session;
         }
-        if (target.id != tabId) return CompletableFuture.completedFuture(false);
-        Restore request = new Restore(UserScript.site(url), deadline, new CompletableFuture<>());
-        target.restore = request;
-        if (target.session == null) connectIfReady(target);
-        else target.session.prepareRestore(request);
-        return request.result();
+        return null;
+    }
+
+    private java.util.function.Consumer<Object> sessionReadyListener;
+
+    public void setSessionReadyListener(java.util.function.Consumer<Object> listener) {
+        sessionReadyListener = listener;
     }
 
     public void observeActivity(Activity activity) {
@@ -516,9 +506,11 @@ public final class AdBlockService {
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
             sessions.add(session);
             tab.session = session;
-            if (tab.restore != null && tab.restore.pending()) session.prepareRestore(tab.restore);
             connections.execute(() -> {
                 session.connect();
+                if (session.ready) main.post(() -> {
+                    if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
+                });
                 if (session.startupServiceUnavailable) main.post(() -> retryStartupConnection(tab, session));
             });
         } catch (Exception failure) {
