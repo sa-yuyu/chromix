@@ -1,0 +1,126 @@
+name: 缺陷报告 / Bug Report
+description: 反馈崩溃、卡死、脚本或广告拦截异常、Chrome 适配问题 / Report a crash, freeze, broken feature, or Chrome compatibility issue
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了更快定位问题，请尽量完整填写版本信息并附上日志。
+        提交前请确认已在 LSPosed 中仅勾选 `com.android.chrome`，且更新模块 APK 后已强行停止并重启 Chrome。
+
+        Thanks for reporting! Please include complete version details and logs. Make sure only `com.android.chrome` is selected in LSPosed and Chrome was restarted after updating.
+
+  - type: input
+    id: chromix_version
+    attributes:
+      label: chromix 版本 / chromix Version
+      description: 可在 chromix 应用首页查看，或填写下载的 APK 文件名（注明 release / debug）
+      placeholder: 例如：0.4.106 (150) release
+    validations:
+      required: true
+
+  - type: input
+    id: chrome_version
+    attributes:
+      label: Chrome 版本与架构 / Chrome Version & ABI
+      description: 可在 Chrome 设置 → 关于 Chrome 或 chromix 首页查看
+      placeholder: 例如：158.0.8127.107 (arm64-v8a)
+    validations:
+      required: true
+
+  - type: input
+    id: lsposed_version
+    attributes:
+      label: LSPosed 版本与分支 / LSPosed Version & Fork
+      description: 可在 LSPosed 管理器或 chromix 首页查看（如分支、版本号与 API 版本）
+      placeholder: 例如：LSPosed (JingMatrix) 1.10.x / API 102
+    validations:
+      required: true
+
+  - type: input
+    id: android_version
+    attributes:
+      label: Android 版本与机型 / Android Version & Device
+      placeholder: 例如：Android 16 / HyperOS / Redmi K80
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 问题类型 / Issue Category
+      options:
+        - Chrome 崩溃或卡死 / Chrome crash or freeze (ANR)
+        - chromix 应用崩溃 / chromix app crash
+        - 油猴用户脚本 / Userscripts
+        - 广告拦截 / Ad blocking
+        - Chrome 原生增强（下载器 / WebRTC / QUIC / 地址栏）/ Chrome enhancements
+        - 界面或菜单入口 / UI or menu entry
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Description
+      description: 请说明实际现象、预期表现；若是更新后出现的问题，请顺便注明上一个正常使用的版本，以及是否开启了广告拦截或安装了用户脚本。
+      placeholder: |
+        - 实际现象：
+        - 预期表现：
+        - 上个正常版本（如有）：
+        - 相关开关/脚本（如广告拦截开关、订阅列表或具体脚本）：
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        ### 日志获取方式 / How to Collect Logs
+
+        - **Chrome 可正常打开时（推荐）**：进入 `Chrome 设置 → chromix → 模块设置`，查看 **Hook 状态**，并在 **模块日志** 中点击 **导出 .log 诊断日志**（`Chrome Settings → chromix → Module settings → Hook status / Module log`）。
+        - **LSPosed 模块日志**：打开 LSPosed 管理器 → **日志** → 切换到 **模块** → 先清空日志再复现问题 → 保存/导出上传。
+        - **发生闪退或卡死时（最关键）**：在刚复现完问题后**立刻**通过电脑 ADB 或手机 Root 终端抓取日志：
+
+        ```bash
+        # 电脑 ADB
+        adb logcat -d -b crash > chromix_crash.log
+        adb logcat -d -s Chromix:V ChromixDevTools:V AndroidRuntime:E DEBUG:F libc:F ActivityManager:E > chromix_logcat.log
+        ```
+
+        ```bash
+        # 手机 Root 终端（如 Termux）
+        su -c 'logcat -d -b crash -b main -s Chromix:V ChromixDevTools:V AndroidRuntime:E DEBUG:F libc:F ActivityManager:E > /sdcard/chromix_crash.log'
+        ```
+
+        > 若表现为**卡死无响应（ANR）**，Root 环境下可额外附上 `/data/anr/` 中最新文件里与 `com.android.chrome` 相关的片段。上传前请自行检查并移除敏感信息或隐私网址。
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图 / Logs or Screenshots
+      description: 可直接粘贴日志文本，或将 `.log` / `.txt` 文件及截图拖拽到下方输入框中。
+      placeholder: 在此粘贴日志或拖入附件...
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认 / Checklist
+      options:
+        - label: 我已在 LSPosed 中勾选 Chrome (`com.android.chrome`)，并在更新模块后重启过 Chrome / Enabled Chrome scope in LSPosed and restarted Chrome after updating
+          required: true
+        - label: 我已搜索现有 Issue，确认没有重复提交 / Searched existing issues for duplicates
+          required: true
