@@ -3,7 +3,7 @@ package io.github.chromix.core;
 
 import java.net.URI;
 
-/** Validates explicit HTTP/HTTPS URLs shared across host, MCP, script, and UI layers. */
+/** Validates explicit HTTP/HTTPS URLs shared across host, script, and UI layers. */
 public final class RemoteUrls {
     private RemoteUrls() { }
 

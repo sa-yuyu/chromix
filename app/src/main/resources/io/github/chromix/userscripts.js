@@ -189,8 +189,6 @@
             S.fire(globalThis, event);
           }
         }
-        if (reply.event === 'mcpRestore') for (const record of S.iterate(records.values())) record.mcpRestore?.(reply.sequence);
-        if (reply.event === 'mcpCall') records.get(reply.script)?.mcpCall?.(reply);
         if (reply.event === 'tabClosed' && !reply.error) browser.tabClosed(reply.tab);
         const task = pending.get(reply.id);
         if (task) {
@@ -270,82 +268,6 @@
     const xhr = (details, modern) => android.xhr(backend, details, modern);
     const { openInTab, notification, clipboard } = browser.forScript(script.id, script.info?.name, backend, imageAddress);
     const download = (details, modern) => downloadNative(backend, details, modern);
-    // GM_mcp handlers stay in this script's realm; native only stores metadata and JSON results.
-    const mcpHandlers = new Map();
-    let mcpRegistration = 0, mcpCallSequence = 0, mcpRestoreSequence = 0;
-    const mcpRequest = (op, data) => new Promise((resolve, reject) => {
-      request(script, op, data, reply => reply.error ? reject(new Error(reply.error)) : resolve());
-    });
-    const mcpSend = (op, callId, value, options) => Promise.resolve().then(() => {
-      const json = JSON.stringify(value === undefined ? null : value);
-      if (json === undefined) throw new TypeError('MCP result must be JSON serializable');
-      if (json.length > 256 * 1024) throw new Error('MCP result exceeds 256k characters');
-      return mcpRequest(op, { __proto__: null, callId, value: JSON.parse(json),
-        error: options?.error == null ? undefined : S.slice(String(options.error), 0, 4096) });
-    });
-    const mcpApi = Object.freeze({ __proto__: null,
-      report: (value, options) => mcpSend('mcpReport', undefined, value, options),
-      register: defs => Promise.resolve().then(() => {
-        if (!defs || typeof defs !== 'object' || Array.isArray(defs)) throw new TypeError('MCP handlers must be an object');
-        const added = new Map(), previous = new Map(), handlers = S.array([]);
-        const registration = String(++mcpRegistration);
-        for (const name of S.iterate(Object.keys(defs))) {
-          if (!S.regex(/^[\w.-]{1,64}$/).test(name)) throw new Error('Invalid MCP handler name');
-          const def = defs[name], handle = def?.handle;
-          if (typeof handle !== 'function') throw new TypeError('MCP handler needs a handle function');
-          if (def.description != null && (typeof def.description !== 'string' || def.description.length > 1024))
-            throw new TypeError('MCP description must be a string up to 1024 characters');
-          let inputSchema;
-          if (def.inputSchema != null) {
-            const json = JSON.stringify(def.inputSchema);
-            if (json === undefined || json.length > 16 * 1024) throw new Error('MCP schema exceeds 16k characters');
-            inputSchema = JSON.parse(json);
-            if (!inputSchema || typeof inputSchema !== 'object' || Array.isArray(inputSchema)) throw new TypeError('MCP schema must be a JSON object');
-          }
-          const metadata = { __proto__: null, name, description: def.description, inputSchema };
-          added.set(name, { __proto__: null, def, handle, registration, metadata });
-          handlers.push(metadata);
-        }
-        if (!handlers.length || new Set(S.array([...S.iterate(mcpHandlers.keys()), ...S.iterate(added.keys())])).size > 32)
-          throw new Error('Register 1 to 32 MCP handlers per script');
-        // Install first, so a call arriving with the acknowledgement can already find its handler.
-        for (const [name, entry] of S.iterate(added)) { previous.set(name, mcpHandlers.get(name)); mcpHandlers.set(name, entry); }
-        return mcpRequest('mcpRegister', { __proto__: null, registration, handlers }).then(() => () => {
-          const names = S.array([]);
-          for (const [name, entry] of S.iterate(added)) if (mcpHandlers.get(name) === entry) names.push(name);
-          if (!names.length) return Promise.resolve();
-          return mcpRequest('mcpUnregister', { __proto__: null, registration, names }).then(() => {
-            for (const name of S.iterate(names)) if (mcpHandlers.get(name) === added.get(name)) mcpHandlers.delete(name);
-          });
-        }, error => {
-          for (const [name, entry] of S.iterate(added)) if (mcpHandlers.get(name) === entry) {
-            if (previous.has(name) && previous.get(name)) mcpHandlers.set(name, previous.get(name)); else mcpHandlers.delete(name);
-          }
-          throw error;
-        });
-      })
-    });
-    record.mcpRestore = sequence => {
-      if (sequence <= mcpRestoreSequence) return;
-      mcpRestoreSequence = sequence;
-      const groups = new Map();
-      for (const entry of S.iterate(mcpHandlers.values())) {
-        if (!groups.has(entry.registration)) groups.set(entry.registration, S.array([]));
-        groups.get(entry.registration).push(entry.metadata);
-      }
-      for (const [registration, handlers] of S.iterate(groups)) mcpRequest('mcpRegister', { __proto__: null, registration, handlers }).catch(error => record.fail(error));
-    };
-    record.mcpCall = reply => {
-      if (!grants.has('GM_mcp') && !grants.has('GM.mcp') || reply.sequence <= mcpCallSequence) return;
-      mcpCallSequence = reply.sequence; // Native delivery retries must never run a handler twice.
-      Promise.resolve().then(() => {
-        const entry = mcpHandlers.get(reply.handler);
-        if (!entry || entry.registration !== reply.registration) throw new Error('MCP handler is no longer registered');
-        return S.call(entry.handle, entry.def, S.publicObject({ __proto__: null, params: S.publicData(reply.params),
-          report: (value, options) => mcpSend('mcpReport', reply.callId, value, options) }));
-      }).then(value => mcpSend('mcpReturn', reply.callId, value), error => mcpSend('mcpReturn', reply.callId, null, { __proto__: null, error: describeError(error) }))
-        .catch(error => mcpSend('mcpReturn', reply.callId, null, { __proto__: null, error: describeError(error) }).catch(() => {}));
-    };
     const tabData = (op, value, callback, modern) => {
       if (!modern && op !== 'saveTab' && typeof callback !== 'function') throw new TypeError('Tab callback must be a function');
       if (op === 'saveTab') {
@@ -391,7 +313,7 @@
     S.publicObject(info); S.publicObject(info.platform);
     freeze(info);
     const tables = makeApi({ __proto__: null, id: script.id, storage, xhr, download, notification, requestInitError: android.requestInitError,
-      cookieBridge: cookieBridge(backend), mcp: mcpApi,
+      cookieBridge: cookieBridge(backend),
       tabData: (op, value, callback, modern) => modern
         ? Promise.resolve().then(() => tabData(op, value, null, true)) : tabData(op, value, callback, false),
       appendElement: page.appendElement, resources: page.resources(script), menus: page.menus(record.menus, imageAddress),

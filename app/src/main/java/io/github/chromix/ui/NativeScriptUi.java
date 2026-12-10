@@ -322,11 +322,6 @@ public final class NativeScriptUi {
                             () -> transfers.selectFile(page.activity, BackupTransferController.IMPORT_BACKUP)).root;
                 }
                 case "hooks" -> new HookStatusPage(page, material, adblock).root;
-                case "mcp" -> new McpSettingsPage(page, material, engine.mcp(), () -> {
-                    Bundle args = ChromeSettingsPages.args("module_log");
-                    args.putInt("source", ModuleLog.Source.MCP.ordinal() + 1);
-                    pages.open(page.activity, args);
-                }).root;
                 case "adblock_subscriptions" -> new AdBlockSubscriptionPage(this, page).root;
                 case "adblock_rules" -> new AdBlockListPage(this, page, false).layout;
                 case "adblock_sites" -> new AdBlockListPage(this, page, true).layout;
@@ -442,9 +437,8 @@ public final class NativeScriptUi {
                 Object data = prefs.category("数据管理");
                 prefs.link(data, "备份与恢复", "用户脚本、广告拦截和 Chrome 设置", "backups");
                 Object debug = prefs.category("调试");
-                prefs.link(debug, "模块日志", "异常、警告、MCP 与脚本输出", "module_log");
+                prefs.link(debug, "模块日志", "异常、警告与脚本输出", "module_log");
                 prefs.link(debug, "Hook 状态", "检查入口与回调状态", "hooks");
-                prefs.link(debug, "MCP", "全局接管普通标签页 · 供本地 AI 助手控制", "mcp");
                 if (BuildConfig.DEBUG) {
                     prefs.link(debug, "自动测试", "用户脚本与广告拦截，查看结果与复制报告", "tests");
                 }

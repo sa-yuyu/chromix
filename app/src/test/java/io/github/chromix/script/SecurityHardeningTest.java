@@ -57,15 +57,15 @@ public final class SecurityHardeningTest {
     @Test public void scriptNetworkBlocksConnectStarToLoopbackLanAndCrossPortSameHost() {
         UserScript wild = UserScript.parse("// ==UserScript==\n// @name x\n// @match https://site.test/*\n// @connect *\n// ==/UserScript==\nvoid 0;");
         assertTrue(ScriptNetwork.allowed(wild, "https://site.test/", "https://api.example.com/v1"));
-        assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://127.0.0.1:18766/mcp"));
-        assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://localhost:18766/health"));
+        assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://127.0.0.1:8081/api"));
+        assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://localhost:8081/health"));
         assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://192.168.1.1/"));
         assertFalse(ScriptNetwork.allowed(wild, "https://site.test/", "http://169.254.169.254/latest/meta-data/"));
 
         // Explicit literal host allowed
         UserScript local = UserScript.parse("// ==UserScript==\n// @name x\n// @match http://127.0.0.1/*\n// @connect 192.168.1.1\n// ==/UserScript==\nvoid 0;");
         assertTrue(ScriptNetwork.allowed(local, "http://127.0.0.1:8080/a", "http://127.0.0.1:8080/b"));
-        assertFalse(ScriptNetwork.allowed(local, "http://127.0.0.1:8080/a", "http://127.0.0.1:18766/mcp"));
+        assertFalse(ScriptNetwork.allowed(local, "http://127.0.0.1:8080/a", "http://127.0.0.1:8081/api"));
         assertTrue(ScriptNetwork.allowed(local, "http://127.0.0.1:8080/a", "http://192.168.1.1/"));
     }
 

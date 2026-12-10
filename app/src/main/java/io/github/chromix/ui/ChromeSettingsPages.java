@@ -115,7 +115,6 @@ final class ChromeSettingsPages {
             case "selftest" -> "用户脚本测试";
             case "adblock_selftest" -> "广告拦截测试";
             case "hooks" -> "Hook 状态";
-            case "mcp" -> "MCP";
             case "backups" -> "备份与恢复";
             case "editor" -> args.containsKey("scriptId") ? "编辑脚本" : "安装脚本";
             default -> "chromix";

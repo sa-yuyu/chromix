@@ -3,10 +3,6 @@ package io.github.chromix.script;
 
 
 
-import io.github.chromix.mcp.BrowserMcpBridge;
-import io.github.chromix.mcp.ChromeMcpHost;
-import io.github.chromix.mcp.McpSettings;
-import io.github.chromix.mcp.ScriptMcp;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HostReflection;
@@ -149,9 +145,6 @@ public final class ScriptEngine {
     java.util.function.BiConsumer<String, Object> tabObserver;
     java.util.function.BiConsumer<String, String> notificationObserver;
     java.util.function.Consumer<String> clipboardObserver;
-    private final ScriptMcp mcp;
-    private final BrowserMcpBridge browserMcp;
-    private final ChromeMcpHost mcpHost;
     private final ScriptCookies cookies;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<Object, Session> documents = new WeakHashMap<>();
@@ -172,30 +165,6 @@ public final class ScriptEngine {
         this.log = log;
         // Application.attach runs before LoadedApk publishes getApplicationContext().
         this.context = application; this.store = store;
-        final ScriptMcp[] mcpRef = new ScriptMcp[1];
-        Runnable notifyMcp = () -> { if (mcpRef[0] != null) mcpRef[0].notifyChanged(); };
-        mcpHost = new ChromeMcpHost(() -> new java.util.ArrayList<>(sessions.keySet()), notifyMcp);
-        browserMcp = new BrowserMcpBridge(main, mcpHost, notifyMcp);
-        mcp = new ScriptMcp(main, new ScriptMcp.Access() {
-            @Override public boolean allowed(Object owner, String script) {
-                if (!mcp.enabled() || !(owner instanceof Instance instance) || !currentInstance(instance)) return false;
-                Object contents = instance.contents();
-                if (contents == null || ChromeHost.incognito(contents)) return false;
-                ScriptStore.Entry entry = authorized(instance, script);
-                return entry != null && grant(entry.script, "GM_mcp", "GM.mcp");
-            }
-            @Override public String url(Object owner) { return ((Instance) owner).url; }
-            @Override public void send(Object owner, JSONObject event) { enqueueReply((Instance) owner, event); }
-            @Override public void cancel(Object owner, String script, String callId) {
-                ((Instance) owner).replies.removeIf(item -> "mcpCall".equals(item.optString("event"))
-                        && (script == null || script.equals(item.optString("script")))
-                        && (callId == null || callId.equals(item.optString("callId"))));
-            }
-        }, browserMcp, new ScriptMcp.SettingsStore() {
-            @Override public McpSettings load() { return store.mcpSettings(); }
-            @Override public void save(McpSettings settings) { store.saveMcpSettings(settings); }
-        }, null);
-        mcpRef[0] = mcp;
         this.cookies = new ScriptCookies();
         platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
         String[] abis = android.os.Process.is64Bit() ? android.os.Build.SUPPORTED_64_BIT_ABIS : android.os.Build.SUPPORTED_32_BIT_ABIS;
@@ -228,15 +197,6 @@ public final class ScriptEngine {
                 .replace("__GM_API__", runtimeResource("violentmonkey/gm-api.js"))
                 .replace("__GM_API_WRAPPER__", runtimeResource("violentmonkey/gm-api-wrapper.js"));
         early = new ScriptEarlyRuntime(store, this, runtime, platform);
-        mcp.attachLog(log);
-        try {
-            mcp.restorePersisted();
-            if (mcp.enabled()) {
-                Log.i(ChromixPolicy.LOG_TAG, "MCP_AUTO_START lan=" + mcp.lanEnabled() + " port=" + mcp.httpPort());
-            }
-        } catch (Throwable err) {
-            Log.i(ChromixPolicy.LOG_TAG, "MCP_AUTO_START_FAILED " + err.getMessage());
-        }
     }
 
     static String runtimeResource(String name) throws Exception {
@@ -269,7 +229,6 @@ public final class ScriptEngine {
         restored.suspended = false; restored.epoch++;
         for (Instance child : restored.children) if (!child.stopped) {
             child.suspended = false; child.epoch++; child.revision = -1;
-            restoreMcp(child);
             int epoch = child.epoch;
             main.post(() -> pump(child, epoch));
         }
@@ -361,7 +320,6 @@ public final class ScriptEngine {
                 child.suspended = false;
                 child.epoch++;
                 child.revision = -1;
-                restoreMcp(child);
                 int epoch = child.epoch;
                 main.post(() -> pump(child, epoch));
             }
@@ -504,7 +462,6 @@ public final class ScriptEngine {
         clearPump(instance);
         cancelCookies(instance);
         if (notifications != null) notifications.leave(instance, false);
-        mcp.leave(instance);
         for (Map.Entry<String, ScriptNetwork.Cancellation> request : instance.requests.entrySet()) {
             request.getValue().abort();
             try { instance.replies.add(new JSONObject().put("id", request.getKey().split(":", 2)[1])
@@ -526,7 +483,6 @@ public final class ScriptEngine {
         cancelCookies(instance);
         instance.pendingCookieReads.clear();
         if (notifications != null) notifications.leave(instance, true);
-        mcp.leave(instance);
         for (ScriptNetwork.Cancellation request : instance.requests.values()) request.abort();
         instance.requests.clear(); instance.downloads.clear(); instance.responses.clear();
         instance.replies.clear(); instance.tabs.clear(); instance.valueSnapshots.clear();
@@ -671,7 +627,6 @@ public final class ScriptEngine {
                 exchange(instance, epoch, -1, new JSONObject(), java.util.Collections.emptyList());
                 return;
             }
-            mcp.prune();
             if (notifications != null) notifications.prune(id -> {
                 ScriptStore.Entry entry = store.find(id); return entry != null && entry.enabled;
             });
@@ -819,7 +774,7 @@ public final class ScriptEngine {
     private static boolean needsBridge(UserScript script) {
         return grant(script, "window.onurlchange", "window.close", "window.focus")
                 || script.values("grant").stream().anyMatch(grant -> grant.matches(
-                "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|getTab[s]?|saveTab|download|notification|cookie|mcp|log)"));
+                "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|getTab[s]?|saveTab|download|notification|cookie|log)"));
     }
 
     private int documentCount(Instance instance, java.util.function.ToIntFunction<Instance> count) {
@@ -858,10 +813,7 @@ public final class ScriptEngine {
             ScriptStore.Entry entry = authorized(session, scriptId);
             if (entry == null) throw new IllegalStateException("脚本已停用、修改或删除");
             JSONObject data = request.getJSONObject("data");
-            if (op.startsWith("mcp")) {
-                if (!grant(entry.script, "GM_mcp", "GM.mcp")) throw new IllegalArgumentException("未授权的 MCP 操作");
-                mcp.message(session, scriptId, op, data);
-            } else if ("cookie".equals(op)) {
+            if ("cookie".equals(op)) {
                 cookieRequest(session, entry, data, reply); return;
             } else if ("values".equals(op)) {
                 JSONObject set = data.getJSONObject("set"); JSONArray remove = data.getJSONArray("remove");
@@ -1287,7 +1239,6 @@ public final class ScriptEngine {
         for (Session session : new java.util.ArrayList<>(documents.values())) stopPage(session);
         ScriptDownloadPicker.cancelOwner(this);
         documents.clear(); sessions.clear(); primaryPages.clear();
-        mcp.close(); browserMcp.shutdown();
         cookies.close();
         if (notifications != null) notifications.close();
         main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); network.shutdownNow();
@@ -1301,17 +1252,10 @@ public final class ScriptEngine {
         cleanup.setDaemon(true); cleanup.start();
     }
 
-    private void restoreMcp(Instance instance) {
-        Object contents = instance.contents();
-        if (mcp.enabled() && contents != null && currentInstance(instance) && !ChromeHost.incognito(contents)) try {
-            instance.replies.add(new JSONObject().put("event", "mcpRestore").put("sequence", instance.epoch));
-        } catch (Exception ignored) { }
-    }
     public void observeActivity(android.app.Activity activity) {
         if (closed || activity == null || activity.isFinishing() || activity.isDestroyed() || !ChromeHostResolver.ready()) return;
         try {
             Object model = ChromeHost.model(activity);
-            mcpHost.remember(activity);
             int count = (Integer) HostReflection.callMethod(model, "getCount");
             for (int i = 0; i < count; i++) {
                 Object tab = HostReflection.callMethod(model, "getTabAt", i);
@@ -1319,8 +1263,6 @@ public final class ScriptEngine {
             }
         } catch (Throwable ignored) { /* SettingsActivity and non-tabbed activities have no TabModel. */ }
     }
-
-    public ScriptMcp mcp() { return mcp; }
 
     public Session session(Object contents) { return sessions.get(contents); }
 

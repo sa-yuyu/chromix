@@ -2,7 +2,7 @@
 
 **让官方 Android Chrome 用上桌面级扩展体验的 LSPosed 模块。**
 
-无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、Rust 广告拦截、外部下载器接管、原生网络隐私增强** 以及 **可选的本地 AI（MCP）控制**。
+无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、Rust 广告拦截、外部下载器接管、原生网络隐私增强**。
 
 ---
 
@@ -27,9 +27,6 @@ Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP �
 
 ### 4. 分区备份与恢复
 - 将「用户脚本」「广告拦截」「Chrome 设置」打包导出为带清单的 ZIP 备份文件；恢复时支持先预览包内内容、按分区勾选，并自由选择**覆盖替换**或**合并导入**。
-
-### 5. 本地 AI 控制（MCP，默认关闭）
-- 可选开启本地 MCP 服务，让桌面或本机 AI 客户端控制 Chrome 普通标签页；支持 Streamable HTTP / SSE 或通过 `adb forward` + [tools/mcp_stdio.py](tools/mcp_stdio.py) 桥接。
 
 ---
 

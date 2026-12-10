@@ -179,15 +179,15 @@ public class ModuleLogTest {
         assertEquals(ModuleLog.LIMIT_OUTPUTS, log.recent(SCRIPT).size());
     }
 
-    @Test public void mcpSourceFoldedEventsWarnFailureAndHistoryRestorePreserveKindAndFolding() {
-        log.foldedInfo(MCP, "mcp_server", "MCP 服务已启动", "仅本机", "端口　127.0.0.1:18765");
-        log.foldedInfo(MCP, "mcp_server", "MCP 服务已启动", "仅本机", "端口　127.0.0.1:18765");
-        assertEquals(1, log.recent(MCP).size());
-        assertEquals(2, log.recent(MCP).get(0).count());
-        assertEquals(ModuleLog.Level.INFO, log.recent(MCP).get(0).level());
+    @Test public void adBlockSourceFoldedEventsWarnFailureAndHistoryRestorePreserveKindAndFolding() {
+        log.foldedInfo(ADBLOCK, "engine_ready", "广告规则已就绪", "运行中", "规则数　10");
+        log.foldedInfo(ADBLOCK, "engine_ready", "广告规则已就绪", "运行中", "规则数　10");
+        assertEquals(1, log.recent(ADBLOCK).size());
+        assertEquals(2, log.recent(ADBLOCK).get(0).count());
+        assertEquals(ModuleLog.Level.INFO, log.recent(ADBLOCK).get(0).level());
 
-        log.foldedWarn(MCP, "mcp_lan", "MCP 局域网访问已开启", "临时 30m", "监听　0.0.0.0:18765");
-        log.foldedWarn(MCP, "mcp_lan", "MCP 局域网访问已开启", "临时 30m", "监听　0.0.0.0:18765");
+        log.foldedWarn(ADBLOCK, "subscription_update", "部分订阅更新失败", "已降级", "失败订阅数　1");
+        log.foldedWarn(ADBLOCK, "subscription_update", "部分订阅更新失败", "已降级", "失败订阅数　1");
         IllegalStateException fallback = new IllegalStateException("secret token");
         log.warnFailure(MODULE, "download", "外部下载器启动失败", "已回退 Chrome", fallback);
         log.warnFailure(MODULE, "download", "外部下载器启动失败", "已回退 Chrome", fallback);
@@ -199,15 +199,15 @@ public class ModuleLogTest {
         assertEquals(4, counts.total());
         assertEquals(0, counts.errors());
         assertEquals(2, counts.warnings());
-        assertEquals(2, log.counts(MCP).total());
-        assertEquals(1, log.counts(MCP).warnings());
+        assertEquals(2, log.counts(ADBLOCK).total());
+        assertEquals(1, log.counts(ADBLOCK).warnings());
         assertEquals(1, log.counts(NATIVE).total());
         assertEquals(0, log.counts(NATIVE).warnings());
-        assertEquals(2, log.recent(MCP).size());
+        assertEquals(2, log.recent(ADBLOCK).size());
         assertEquals(1, log.recent(NATIVE).size());
         assertEquals(2, log.recent(NATIVE).get(0).count());
         assertFalse(log.recent(MODULE).get(0).details().contains("secret"));
-        assertTrue(log.exportLog("Test").contains("[MCP 桥接] MCP 服务已启动"));
+        assertTrue(log.exportLog("Test").contains("[广告拦截] 广告规则已就绪"));
 
         ModuleLog.History saved = log.history();
         ModuleLog restored = new ModuleLog();
@@ -216,12 +216,12 @@ public class ModuleLogTest {
         assertEquals(0, restored.counts().errors());
         assertEquals(2, restored.counts().warnings());
         assertEquals(ModuleLog.Kind.EVENT, restored.recent(NATIVE).get(0).kind());
-        assertEquals(ModuleLog.Kind.EVENT, restored.recent(MCP).get(0).kind());
+        assertEquals(ModuleLog.Kind.EVENT, restored.recent(ADBLOCK).get(0).kind());
 
         restored.nativeEvent(ModuleLog.Level.INFO, "原生 DevTools 桥接", "已激活", "状态　installed");
-        restored.foldedWarn(MCP, "mcp_lan", "MCP 局域网访问已开启", "临时 30m", "监听　0.0.0.0:18765");
+        restored.foldedWarn(ADBLOCK, "subscription_update", "部分订阅更新失败", "已降级", "失败订阅数　1");
         assertEquals(4, restored.counts().total());
         assertEquals(3, restored.recent(NATIVE).get(0).count());
-        assertEquals(3, restored.query(MCP, ModuleLog.Level.WARN, null, "", 0, 10).get(0).count());
+        assertEquals(3, restored.query(ADBLOCK, ModuleLog.Level.WARN, null, "", 0, 10).get(0).count());
     }
 }

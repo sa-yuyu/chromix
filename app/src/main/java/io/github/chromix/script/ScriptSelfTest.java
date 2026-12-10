@@ -108,7 +108,6 @@ public final class ScriptSelfTest {
             {"notification_leave", "刷新后的通知清理", Group.STORAGE_NET},
             {"clipboard", "系统剪贴板", Group.STORAGE_NET},
             {"gm_log", "GM 日志与原生记录", Group.STORAGE_NET},
-            {"mcp", "MCP 注册与调用", Group.ALL},
             {"external", "其他兼容性", Group.ALL}
         };
         for (Object[] entry : names) {
@@ -123,7 +122,6 @@ public final class ScriptSelfTest {
     private static final Set<String> SYSTEM_CASES = Set.of("notifications", "notification_click", "notification_leave", "clipboard");
     private static final Set<String> HEAVY_CASES = Set.of("storage_capacity", "capacity_restore", "download_capacity", "xhr_capacity");
     private static final Map<String, String> UNCOVERED = Map.of(
-            "mcp", "尚未接入一键测试；注册、调用、撤权及离页处理需另行验证。",
             "external", "下载超时/离页/撤权、Cookie 完整权限与浏览器配置隔离、跨标签页同步、auto 回退、跨站 BFCache/前进恢复、CSP 下的样式/脚本元素及浏览器重启需另行验证。");
 
     static Set<Group> groupsForCases(Collection<String> caseIds) {

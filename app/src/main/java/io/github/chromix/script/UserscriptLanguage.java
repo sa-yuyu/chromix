@@ -54,7 +54,7 @@ public final class UserscriptLanguage extends EmptyLanguage {
             "GM_addElement", "GM_xmlhttpRequest", "GM_download", "GM_openInTab",
             "GM_registerMenuCommand", "GM_unregisterMenuCommand", "GM_notification",
             "GM_setClipboard", "GM_getResourceText", "GM_getResourceURL", "GM_getTab",
-            "GM_saveTab", "GM_getTabs", "GM_cookie", "GM_log", "GM_mcp",
+            "GM_saveTab", "GM_getTabs", "GM_cookie", "GM_log",
             "unsafeWindow", "window", "document", "console", "fetch", "Promise",
             "MutationObserver", "URL", "URLSearchParams", "Response", "Request",
             "Headers", "ReadableStream", "JSON", "Math", "Object", "Array", "Map", "Set",
@@ -75,11 +75,11 @@ public final class UserscriptLanguage extends EmptyLanguage {
             "GM_addElement", "GM_registerMenuCommand", "GM_unregisterMenuCommand", "GM_openInTab",
             "GM_notification", "GM_setClipboard", "GM_download", "GM_getResourceText",
             "GM_getResourceURL", "GM_getTab", "GM_saveTab", "GM_getTabs", "GM_cookie",
-            "GM_info", "GM_log", "GM_mcp",
+            "GM_info", "GM_log",
             "GM.xmlHttpRequest", "GM.getValue", "GM.setValue", "GM.deleteValue", "GM.listValues",
             "GM.addStyle", "GM.addElement", "GM.registerMenuCommand", "GM.unregisterMenuCommand",
             "GM.openInTab", "GM.notification", "GM.setClipboard", "GM.download",
-            "GM.getResourceUrl", "GM.getResourceText", "GM.cookie", "GM.info", "GM.mcp",
+            "GM.getResourceUrl", "GM.getResourceText", "GM.cookie", "GM.info",
             "unsafeWindow", "document.querySelector", "document.querySelectorAll",
             "MutationObserver", "addEventListener", "console.log"
     };

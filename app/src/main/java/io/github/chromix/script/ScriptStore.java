@@ -6,7 +6,6 @@ package io.github.chromix.script;
 
 
 import io.github.chromix.BuildConfig;
-import io.github.chromix.mcp.McpSettings;
 import io.github.chromix.adblock.AdBlockConfig;
 import io.github.chromix.adblock.AdBlockPresets;
 import io.github.chromix.host.ChromeNetworkPolicy;
@@ -118,7 +117,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     /** A null name creates a private in-memory database for the built-in diagnostic run. */
     public ScriptStore(Context context, String name) {
         super(context.getApplicationContext() == null ? context : context.getApplicationContext(),
-                name, null, 8);
+                name, null, 9);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -153,6 +152,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 }
             } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
         }
+        if (before < 9) db.delete("module_settings", "section = ?", new String[]{"mcp"});
     }
 
     private static void createRules(SQLiteDatabase db) {
@@ -433,24 +433,6 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         }
     }
 
-    synchronized McpSettings mcpSettings() {
-        try (Cursor c = getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"mcp"}, null, null, null)) {
-            return c.moveToFirst() ? McpSettings.fromJson(c.getString(0)) : McpSettings.DISABLED;
-        }
-    }
-
-    synchronized void saveMcpSettings(McpSettings settings) {
-        McpSettings target = settings == null ? McpSettings.DISABLED : settings;
-        ContentValues row = new ContentValues();
-        row.put("section", "mcp");
-        try {
-            row.put("payload", target.toJson().toString());
-        } catch (JSONException e) {
-            throw new IllegalStateException("MCP 设置保存失败", e);
-        }
-        getWritableDatabase().replaceOrThrow("module_settings", null, row);
-    }
     private JSONObject chromeBackup() throws JSONException {
         return new JSONObject()
                 .put("disableWebRtc", webRtcBlocked())

@@ -29,7 +29,7 @@
             list: (opts, cb) => S.call(invoke, ctx, 'CookieList', true, opts, cb),
             set: (opts, cb) => S.call(invoke, ctx, 'CookieSet', false, opts, cb),
           });
-        } else fn = name === 'GM_mcp' ? S.call(fn, ctx) : S.bind(fn, ctx);
+        } else fn = S.bind(fn, ctx);
       } else if (!(fn = GM_API[name]) && (fn = name === 'window.close' && host.close
           || name === 'window.focus' && host.focus)) name = S.slice(name, 7);
       if (fn) {

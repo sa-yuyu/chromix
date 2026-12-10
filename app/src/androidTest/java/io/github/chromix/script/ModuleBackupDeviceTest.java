@@ -119,12 +119,26 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         db.execSQL("INSERT INTO policy VALUES ('global', 0)"); db.setVersion(1); db.close();
         store = new ScriptStore(getContext());
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
-        assertFalse(store.allowed("global")); assertEquals(8, store.getReadableDatabase().getVersion());
+        assertFalse(store.allowed("global")); assertEquals(9, store.getReadableDatabase().getVersion());
         JSONObject regional = AdBlockConfig.defaults().toJson();
         AdBlockPresets.addMissing(regional.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
         assertEquals(regional.toString(), store.adBlockConfig().toJson().toString());
         store.saveAdBlockConfig(config());
         assertEquals(config().toJson().toString(), new JSONObject(store.backup()).getJSONObject("adblock").toString());
+    }
+
+    public void testUpgradeFromEightDeletesOnlyRetiredServiceSettings() throws Exception {
+        store.save(null, SOURCE, true);
+        store.saveAdBlockConfig(config());
+        String before = store.backup();
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("INSERT INTO module_settings VALUES ('mcp', '{}')");
+        db.setVersion(8);
+        store.close();
+        store = new ScriptStore(getContext());
+        assertEquals(0L, android.database.DatabaseUtils.longForQuery(store.getReadableDatabase(),
+                "SELECT COUNT(*) FROM module_settings WHERE section='mcp'", null));
+        assertEquals(before, store.backup());
     }
 
     public void testExplicitlyEmptySubscriptionsSurviveReopen() throws Exception {

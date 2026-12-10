@@ -31,7 +31,7 @@ public final class UserScript {
             "GM_addElement", "GM.addElement", "GM_log", "GM.log",
             "GM_setClipboard", "GM.setClipboard", "GM_openInTab", "GM.openInTab",
             "GM_getTab", "GM.getTab", "GM_saveTab", "GM.saveTab", "GM_getTabs", "GM.getTabs",
-            "GM_mcp", "GM.mcp", "GM_cookie", "GM.cookie", "GM_download", "GM.download", "GM_notification", "GM.notification",
+            "GM_cookie", "GM.cookie", "GM_download", "GM.download", "GM_notification", "GM.notification",
             "window.onurlchange", "window.close", "window.focus")));
     public final String source;
     public final String name;

@@ -21,7 +21,7 @@ public final class ModuleLog implements AutoCloseable {
     public static final long MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
 
     public enum Source {
-        MODULE("模块"), NATIVE("原生桥"), SCRIPT("用户脚本"), ADBLOCK("广告拦截"), MCP("MCP 桥接");
+        MODULE("模块"), NATIVE("原生桥"), SCRIPT("用户脚本"), ADBLOCK("广告拦截");
         public final String label;
         Source(String label) { this.label = label; }
     }

@@ -46,7 +46,6 @@
     };
     const GM_API_CTX = {
       __proto__: null,
-      GM_mcp() { return host.mcp; },
       GM_addValueChangeListener: storage.addValueChangeListener,
       GM_removeValueChangeListener: storage.removeValueChangeListener,
       GM_getResourceText(name) { return getResource(this, name); },

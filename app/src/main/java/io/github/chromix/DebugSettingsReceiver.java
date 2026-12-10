@@ -12,7 +12,6 @@ import android.os.Looper;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
-import io.github.chromix.mcp.ScriptMcp;
 import io.github.chromix.script.ScriptStore;
 import java.util.List;
 import org.json.JSONArray;
@@ -24,23 +23,20 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.disableWebRtc", "chrome.disableQuic",
-            "mcp.enabled", "mcp.lan", "mcp.eval", "mcp.persist");
+            "chrome.hideSearchHistory", "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
     private final Context context;
     private final AdBlockService service;
     private final ScriptStore store;
-    private final ScriptMcp mcp;
     private final ExecutorService io = Executors.newSingleThreadExecutor(ReloadWorkers.named("Chromix-debug-settings"));
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean busy;
 
-    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store, ScriptMcp mcp) {
+    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store) {
         this.context = context;
         this.service = service;
         this.store = store;
-        this.mcp = mcp;
         IntentFilter filter = new IntentFilter(ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(this, filter, Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
@@ -75,11 +71,6 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             Object value = intent.getExtras().get("value");
             if (write && !(value instanceof Boolean)) throw new IllegalArgumentException("expected --ez value");
             if (busy) throw new IllegalStateException("busy");
-            if (key.startsWith("mcp.")) {
-                boolean enabled = mcpSetting(key, write ? (Boolean) value : null);
-                setResult(Activity.RESULT_OK, result(key, enabled).toString(), null);
-                return;
-            }
             PendingResult pending = goAsync();
             busy = true;
             io.execute(() -> {
@@ -147,30 +138,6 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.disableQuic" -> {
                 if (value != null) store.setQuicDisabled(value);
                 yield store.quicDisabled();
-            }
-            default -> throw new IllegalArgumentException("unknown setting");
-        };
-    }
-
-    private boolean mcpSetting(String key, Boolean value) throws Exception {
-        if (Boolean.TRUE.equals(value) && ("mcp.lan".equals(key) || "mcp.eval".equals(key)) && !mcp.enabled())
-            throw new IllegalStateException("enable mcp.enabled first");
-        return switch (key) {
-            case "mcp.enabled" -> {
-                if (value != null && value != mcp.enabled()) mcp.setEnabled(value);
-                yield mcp.enabled();
-            }
-            case "mcp.lan" -> {
-                if (value != null) mcp.setLanEnabled(value);
-                yield mcp.lanEnabled();
-            }
-            case "mcp.eval" -> {
-                if (value != null) mcp.setEvalEnabled(value);
-                yield mcp.evalEnabled();
-            }
-            case "mcp.persist" -> {
-                if (value != null) mcp.setPersistEnabled(value);
-                yield mcp.persistEnabled();
             }
             default -> throw new IllegalArgumentException("unknown setting");
         };

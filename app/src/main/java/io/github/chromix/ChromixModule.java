@@ -120,7 +120,7 @@ public final class ChromixModule extends XposedModule {
         try { startupNavigation.watchLaunch(); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
-        if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store, userscripts.mcp());
+        if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store);
         selfTest = new ScriptSelfTest(app);
         watchClassLoading();
         Class<?> type = HostReflection.findClassIfExists(OBSERVER, app.getClassLoader());

@@ -33,9 +33,7 @@ tab handles, clipboard return values, notification controls, XHR body/event cont
 inline resource selection, browser information accessors, zombie notification lifetime,
 lazy XHR response/responseXML parsing, initialization error callbacks, option/callback snapshots,
 non-finite numeric storage tags/no-op updates,
-and GM_log serialization/buffering (web/logs.js and content/logs.js),
-and GM_mcp registration/report/handler contracts (web/mcp.js and background/utils/mcp-execution.js).
-The Android MCP registry, socket server and Python stdio relay are host-specific adaptations.
+and GM_log serialization/buffering (web/logs.js and content/logs.js).
 `sandbox-global.js` ports the Chromium global Proxy implementation from
 `src/injected/web/gm-global-wrapper.js`, with host helpers and event handling adaptations.
 `sandbox-safe.js` adapts native-reference capture from `web/safe-globals.js` and
