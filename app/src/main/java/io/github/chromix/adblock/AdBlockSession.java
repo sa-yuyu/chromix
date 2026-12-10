@@ -667,7 +667,8 @@ public final class AdBlockSession implements AutoCloseable {
                     java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                     Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
                     ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);
-                    CompletableFuture<Void> registration = mainFrame ? root.scripts.refreshForHost(reqHost)
+                    CompletableFuture<Void> registration = mainFrame
+                            ? root.scripts.refreshForHost(reqHost, local == root ? dispatchOnce : null)
                             : root.scripts.prepareFrame(reqHost);
                     if (!mainFrame && local != root) registration = CompletableFuture.allOf(registration, local.scripts.prepareFrame(reqHost));
                     registration.whenComplete((v, e) -> {

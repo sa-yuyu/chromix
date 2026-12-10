@@ -95,6 +95,12 @@ public final class ScriptDevTools implements AutoCloseable {
     }
 
     public CompletableFuture<JSONObject> commandAsync(String sessionId, String method, JSONObject params, long timeoutMs, boolean closeOnTimeout) {
+        return commandAsync(sessionId, method, params, timeoutMs, closeOnTimeout, null);
+    }
+
+    /** onWritten runs on the writer after the complete message has been sent. */
+    public CompletableFuture<JSONObject> commandAsync(String sessionId, String method, JSONObject params,
+            long timeoutMs, boolean closeOnTimeout, Runnable onWritten) {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         Pending request = new Pending(sessionId, result);
         int id;
@@ -118,7 +124,11 @@ public final class ScriptDevTools implements AutoCloseable {
                     JSONObject message = new JSONObject().put("id", id).put("method", method).put("params", params);
                     if (!sessionId.isEmpty()) message.put("sessionId", sessionId);
                     wire.sendLarge(message.toString());
-                } catch (Exception failure) { closeWithReason(method + " 写入失败（" + failure.getClass().getSimpleName() + "）"); }
+                } catch (Exception failure) {
+                    closeWithReason(method + " 写入失败（" + failure.getClass().getSimpleName() + "）");
+                    return;
+                }
+                if (onWritten != null) onWritten.run();
             });
         } catch (RejectedExecutionException failure) { result.completeExceptionally(new IOException(closeReason, failure)); }
         return result;

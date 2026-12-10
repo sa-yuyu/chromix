@@ -44,6 +44,15 @@ public final class AdBlockScriptletsTest {
     @Test public void emptyCleanupRequiresNoProtocolCommand() {
         AdBlockScriptlets.removeAll(new ArrayList<>(), id -> { throw new AssertionError(); }, Runnable::run).join();
     }
+    @Test public void lateRemovalKeepsNewRegistrationWithReusedRendererId() {
+        List<String> ids = new ArrayList<>(List.of("4"));
+        CompletableFuture<Void> reply = new CompletableFuture<>();
+        CompletableFuture<Void> removed = AdBlockScriptlets.removeAll(ids, id -> reply, Runnable::run);
+        ids.add("4");
+        reply.complete(null);
+        removed.join();
+        assertEquals(List.of("4"), ids);
+    }
     @Test public void alreadyRemovedSessionOrIdentifierErrorsDropStaleIdsCleanly() {
         List<String> ids = new ArrayList<>(List.of("gone-session", "stale-id", "missing-binding"));
         CompletableFuture<Void> goneSession = new CompletableFuture<>();

@@ -152,6 +152,10 @@ final class AdBlockScriptlets {
     }
 
     CompletableFuture<Void> refreshForHost(String host) {
+        return refreshForHost(host, null);
+    }
+
+    CompletableFuture<Void> refreshForHost(String host, Runnable onMainWritten) {
         String targetHost = normalizeHost(host);
         if (stopped) return operation;
         if (matchesHost(targetHost)) return CompletableFuture.completedFuture(null);
@@ -199,7 +203,11 @@ final class AdBlockScriptlets {
             activeSpecs.clear();
             framePrograms.clear();
             status = "正在注册 Scriptlet";
-            CompletableFuture<Void> reg = removeRegistrations();
+            // Chrome can defer renderer replies until navigation resumes. The CDP writer
+            // preserves remove/add order even when the acknowledgements arrive later.
+            boolean releaseOnWrite = onMainWritten != null && !nextMain.isEmpty() && nextIsolated.isEmpty();
+            CompletableFuture<Void> removed = removeRegistrations();
+            CompletableFuture<Void> reg = releaseOnWrite ? CompletableFuture.completedFuture(null) : removed;
             if (enabled) {
                 for (String target : List.of("MAIN", "ISOLATED")) {
                     String program = target.equals("MAIN") ? nextMain : nextIsolated;
@@ -212,7 +220,8 @@ final class AdBlockScriptlets {
                         String worldName = target.equals("ISOLATED") ? world : "";
                         JSONObject params = json("source", wrapped, "runImmediately", false);
                         if (!worldName.isEmpty()) put(params, "worldName", worldName);
-                        return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", params, 15000, false)
+                        return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", params, 15000, false,
+                                        releaseOnWrite ? onMainWritten : null)
                                 .thenAcceptAsync(response -> {
                                     if (detached) return;
                                     String id = response.optString("identifier");
@@ -226,7 +235,7 @@ final class AdBlockScriptlets {
                     }, loop);
                 }
             }
-            return reg.thenRunAsync(() -> {
+            return CompletableFuture.allOf(removed, reg).thenRunAsync(() -> {
                 if (!stopped && !detached && selected == engine.get() && settings == config.get() && targetHost.equals(activeHost)) {
                     hasRegisteredPrograms = true;
                     registeredHost = targetHost;
