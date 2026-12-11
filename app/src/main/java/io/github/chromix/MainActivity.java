@@ -463,11 +463,12 @@ public final class MainActivity extends Activity {
     private LinearLayout horizontalRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
         return row;
     }
 
     private LinearLayout.LayoutParams bentoParams(boolean left) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         if (left) lp.setMarginEnd(dp(5));
         else lp.setMarginStart(dp(5));
         return lp;

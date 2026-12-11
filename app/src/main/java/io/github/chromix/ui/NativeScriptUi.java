@@ -650,7 +650,9 @@ public final class NativeScriptUi {
 
     boolean openDownloaderDownloads(Activity activity) { return downloaders.openDownloaderDownloads(activity); }
 
-    boolean externalDownload(Object contents, String url, String method) { return downloaders.externalDownload(contents, url, method); }
+    boolean externalDownload(Object contents, String url, String method) {
+        return downloaders.externalDownload(contents, url, method, engine.downloadUserAgent(contents));
+    }
 
     JSONObject adblockConfig() {
         try { return adblock.config(); } catch (Exception failure) { throw new IllegalStateException(failure); }

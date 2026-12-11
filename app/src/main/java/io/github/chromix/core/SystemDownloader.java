@@ -38,20 +38,20 @@ public final class SystemDownloader {
         return !DownloadRequest.hasExtension(resolved);
     }
 
-    public static Metadata probeMetadata(String address) {
-        return probeMetadata(address, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+    public static Metadata probeMetadata(String address, String userAgent) {
+        return probeMetadata(address, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, userAgent);
     }
 
-    public static Metadata probeMetadata(String address, int connectTimeoutMs, int readTimeoutMs) {
+    static Metadata probeMetadata(String address, int connectTimeoutMs, int readTimeoutMs, String userAgent) {
         String safe = DownloadRequest.address(address, "GET");
         if (safe == null) return Metadata.empty(address);
         try {
-            ProbeAttempt head = probeWithMethod(safe, "HEAD", connectTimeoutMs, readTimeoutMs);
+            ProbeAttempt head = probeWithMethod(safe, "HEAD", connectTimeoutMs, readTimeoutMs, userAgent);
             if (head.status >= 200 && head.status < 300) {
                 return new Metadata(head.finalUrl, head.contentDisposition, head.contentType);
             }
             if (head.status == 405 || head.status == 501 || head.status == 403 || head.status == 400) {
-                ProbeAttempt rangeGet = probeWithMethod(safe, "GET", connectTimeoutMs, readTimeoutMs);
+                ProbeAttempt rangeGet = probeWithMethod(safe, "GET", connectTimeoutMs, readTimeoutMs, userAgent);
                 if (rangeGet.status >= 200 && rangeGet.status < 300) {
                     return new Metadata(rangeGet.finalUrl, rangeGet.contentDisposition, rangeGet.contentType);
                 }
@@ -62,7 +62,7 @@ public final class SystemDownloader {
         }
     }
 
-    private static ProbeAttempt probeWithMethod(String startUrl, String method, int connectTimeoutMs, int readTimeoutMs)
+    private static ProbeAttempt probeWithMethod(String startUrl, String method, int connectTimeoutMs, int readTimeoutMs, String userAgent)
             throws IOException {
         String current = startUrl;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -73,7 +73,7 @@ public final class SystemDownloader {
                 conn.setReadTimeout(readTimeoutMs);
                 conn.setUseCaches(false);
                 conn.setRequestMethod(method);
-                conn.setRequestProperty("User-Agent", PROBE_USER_AGENT);
+                conn.setRequestProperty("User-Agent", userAgent == null ? PROBE_USER_AGENT : userAgent);
                 conn.setRequestProperty("Accept", "*/*");
                 if ("GET".equals(method)) conn.setRequestProperty("Range", "bytes=0-0");
                 int code = conn.getResponseCode();
@@ -116,7 +116,7 @@ public final class SystemDownloader {
         }
     }
 
-    public static Task enqueue(Context context, String address, Metadata metadata) {
+    public static Task enqueue(Context context, String address, Metadata metadata, String userAgent) {
         String safe = DownloadRequest.address(address, "GET");
         if (safe == null) throw new IllegalArgumentException("Invalid download URL");
         DownloadManager manager = context.getSystemService(DownloadManager.class);
@@ -134,6 +134,7 @@ public final class SystemDownloader {
             }
         }
         DownloadManager.Request request = new DownloadManager.Request(Uri.parse(safe));
+        if (userAgent != null) request.addRequestHeader("User-Agent", userAgent);
         request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
         request.setTitle(name);
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);

@@ -8,6 +8,7 @@ import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.ChromixPolicy;
+import io.github.chromix.core.DownloadRequest;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.app.Application;
@@ -149,6 +150,12 @@ public final class ScriptEngine {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<Object, Session> documents = new WeakHashMap<>();
     private final Map<Object, WeakReference<Object>> primaryPages = new WeakHashMap<>();
+    private final Map<Object, String> downloadUserAgents = new WeakHashMap<>();
+
+    public String downloadUserAgent(Object contents) {
+        WeakReference<Object> primary = primaryPages.get(contents);
+        return primary == null ? null : downloadUserAgents.get(primary.get());
+    }
     private final ScriptTabData tabData = new ScriptTabData();
     private final Map<Object, Session> sessions = new WeakHashMap<>();
     private final String runtime;
@@ -241,6 +248,12 @@ public final class ScriptEngine {
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
         if (closed || UserScript.webUri(url) == null || ChromeHost.incognito(contents)) return;
         primaryPage(contents, page);
+        if (store.externalDownloaderEnabled() && !downloadUserAgents.containsKey(page)) {
+            evaluate(frame, "navigator.userAgent", value -> {
+                String ua = DownloadRequest.userAgent(value);
+                if (ua != null) downloadUserAgents.put(page, ua);
+            });
+        }
         if (!store.allowed("global")) return;
         Session session = documentSession(contents, page, frame, url);
         if (session.runtimeStarted || session.stopped) return;

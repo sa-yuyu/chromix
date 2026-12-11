@@ -11,6 +11,13 @@ import java.util.Map;
 
 /** Only replayable web GET links can be handed to another application. */
 public final class DownloadRequest {
+    public static String userAgent(Object value) {
+        if (!(value instanceof String text) || text.length() > 1024
+                || !text.chars().allMatch(c -> c >= 0x20 && c <= 0x7e)) return null;
+        String trimmed = text.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     private static final int MAX_FILENAME_BYTES = 200;
     private static final Map<String, String> MIME_EXTENSIONS = Map.ofEntries(
             Map.entry("application/zip", ".zip"),

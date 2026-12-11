@@ -13,6 +13,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DownloadRequestTest {
+    @Test public void onlyNonemptyPrintableUserAgentsAreForwarded() {
+        assertEquals("Fixture/1 Mobile", DownloadRequest.userAgent("  Fixture/1 Mobile  "));
+        for (Object invalid : new Object[]{null, 42, "", "  ", "bad\r", "\ninvalid",
+                "bad\tua", "bad\u007f", "x".repeat(1025)}) assertNull(DownloadRequest.userAgent(invalid));
+    }
+
     @Test public void onlyReplayableWebGetRequestsAreTransferred() {
         assertEquals("https://files.test/a.zip?token=a%2Fb", DownloadRequest.address("https://files.test/a.zip?token=a%2Fb#section", "GET"));
         assertEquals("http://files.test/a", DownloadRequest.address("http://files.test/a", "get"));
@@ -100,6 +106,7 @@ public final class DownloadRequestTest {
     @Test public void systemDownloaderProbesHeadRedirectAndRangeGetFallback() throws Exception {
         AtomicInteger headCalls = new AtomicInteger();
         AtomicReference<String> rangeHeader = new AtomicReference<>();
+        AtomicReference<String> rangeUserAgent = new AtomicReference<>();
         try (ServerSocket server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))) {
             Thread loop = new Thread(() -> {
                 while (!server.isClosed()) {
@@ -115,6 +122,10 @@ public final class DownloadRequestTest {
                         String range = null;
                         while ((line = reader.readLine()) != null && !line.isEmpty()) {
                             if (line.regionMatches(true, 0, "Range:", 0, 6)) range = line.substring(6).trim();
+                            if ("/no-head".equals(path) && "GET".equals(method)
+                                    && line.regionMatches(true, 0, "User-Agent:", 0, 11)) {
+                                rangeUserAgent.set(line.substring(11).trim());
+                            }
                         }
                         OutputStream out = client.getOutputStream();
                         String resp;
@@ -156,15 +167,16 @@ public final class DownloadRequestTest {
 
             String base = "http://127.0.0.1:" + server.getLocalPort();
 
-            SystemDownloader.Metadata direct = SystemDownloader.probeMetadata(base + "/root", 2000, 2000);
+            SystemDownloader.Metadata direct = SystemDownloader.probeMetadata(base + "/root", 2000, 2000, null);
             assertEquals("LSPosed-v2.2.2-7954-release.zip", DownloadRequest.resolveFilename(
                     base + "/root", direct.finalUrl(), direct.contentDisposition(), direct.contentType()));
 
-            SystemDownloader.Metadata redir = SystemDownloader.probeMetadata(base + "/redir", 2000, 2000);
+            SystemDownloader.Metadata redir = SystemDownloader.probeMetadata(base + "/redir", 2000, 2000, null);
             assertEquals("package.apk", DownloadRequest.resolveFilename(
                     base + "/redir", redir.finalUrl(), redir.contentDisposition(), redir.contentType()));
 
-            SystemDownloader.Metadata fallback = SystemDownloader.probeMetadata(base + "/no-head", 2000, 2000);
+            SystemDownloader.Metadata fallback = SystemDownloader.probeMetadata(base + "/no-head", 2000, 2000, "Fixture/1");
+            assertEquals("Fixture/1", rangeUserAgent.get());
             assertEquals(1, headCalls.get());
             assertEquals("bytes=0-0", rangeHeader.get());
             assertEquals("测试.zip", DownloadRequest.resolveFilename(

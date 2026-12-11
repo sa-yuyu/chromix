@@ -74,7 +74,7 @@ public final class ExternalDownloader {
         // Launch the app's existing task; never manufacture a download URL to reach its UI.
         return context.getPackageManager().getLaunchIntentForPackage(target);
     }
-    public static Intent resolve(Context context, String target, String address) {
+    public static Intent resolve(Context context, String target, String address, String userAgent) {
         if (target.isEmpty() || context.getPackageName().equals(target)) return null;
         for (String mime : TYPES) {
             Intent intent = intent(address, mime, target);
@@ -83,6 +83,11 @@ public final class ExternalDownloader {
                 if (!available(context, info)) continue;
                 // Explicitly target the selected receiver; never transfer browser cookies or credentials.
                 intent.setComponent(new ComponentName(info.packageName, info.name));
+                if (userAgent != null) {
+                    android.os.Bundle headers = new android.os.Bundle();
+                    headers.putString("User-Agent", userAgent);
+                    intent.putExtra(android.provider.Browser.EXTRA_HEADERS, headers);
+                }
                 return intent;
             }
         }

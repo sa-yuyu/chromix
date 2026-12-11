@@ -127,7 +127,7 @@ final class ExternalDownloaderController {
         return true;
     }
 
-    boolean externalDownload(Object contents, String url, String method) {
+    boolean externalDownload(Object contents, String url, String method, String userAgent) {
         if (ui.isClosed()) return false;
         String address = DownloadRequest.address(url, method);
         if (address == null || ScriptInstallLink.address(address) != null) return false;
@@ -147,15 +147,16 @@ final class ExternalDownloaderController {
             if (!configured.isEmpty() && target.isEmpty() && !ExternalDownloader.systemTarget(configured)) {
                 detail += string(activity, R.string.fallback_the_app_was_removed_or_disabled);
             }
-            if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail);
-            Intent intent = ExternalDownloader.resolve(activity, target, address);
+            // canDownload supplies no initiator or referrer policy for this request.
+            if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail, userAgent);
+            Intent intent = ExternalDownloader.resolve(activity, target, address, userAgent);
             if (intent == null) return enqueueSystemDownload(activity, address,
-                    detail + string(activity, R.string.fallback_the_app_cannot_open_links));
+                    detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent);
             detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
                     + "\nMIME　" + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
             try { activity.startActivity(intent); }
             catch (android.content.ActivityNotFoundException removed) {
-                return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable));
+                return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable), userAgent);
             }
             catch (RuntimeException failure) {
                 log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
@@ -174,7 +175,7 @@ final class ExternalDownloaderController {
         }
     }
 
-    private boolean enqueueSystemDownload(Activity activity, String address, String detail) {
+    private boolean enqueueSystemDownload(Activity activity, String address, String detail, String userAgent) {
         if (!SystemDownloader.available(activity)) {
             log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.download_service_unavailable_using_chrome), detail,
                     new IllegalStateException(string(activity, R.string.system_download_service_unavailable)));
@@ -185,7 +186,7 @@ final class ExternalDownloaderController {
         if (!SystemDownloader.needsMetadataProbe(address)) {
             SystemDownloader.Task task;
             try {
-                task = SystemDownloader.enqueue(appContext, address, SystemDownloader.Metadata.empty(address));
+                task = SystemDownloader.enqueue(appContext, address, SystemDownloader.Metadata.empty(address), userAgent);
             } catch (RuntimeException failure) {
                 log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_download_using_chrome), detail, failure);
                 ui.toast(activity, string(activity, R.string.could_not_create_download_continuing_in_chrome));
@@ -202,10 +203,10 @@ final class ExternalDownloaderController {
         WeakReference<Activity> activityRef = new WeakReference<>(activity);
         try {
             network.execute(() -> {
-                SystemDownloader.Metadata metadata = SystemDownloader.probeMetadata(address);
+                SystemDownloader.Metadata metadata = SystemDownloader.probeMetadata(address, userAgent);
                 SystemDownloader.Task task;
                 try {
-                    task = SystemDownloader.enqueue(appContext, address, metadata);
+                    task = SystemDownloader.enqueue(appContext, address, metadata, userAgent);
                 } catch (RuntimeException failure) {
                     log.failure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_system_download), detail, failure);
                     ui.post(() -> {

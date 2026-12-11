@@ -424,7 +424,7 @@
     <string name="target_app">"Target app: "</string>
     <string name="request_url">"\nRequest URL: "</string>
     <string name="method">"\nMethod: "</string>
-    <string name="sent_the_original_encoded_url_and_query_without">\nSent the original encoded URL and query without cookies or request headers.</string>
+    <string name="sent_the_original_encoded_url_and_query_without">\nThe download URL retains its encoding and query. The page user agent is included when available.</string>
     <string name="external_downloader">External downloader</string>
     <string name="use_chrome">Use Chrome</string>
     <string name="reason_the_source_tab_or_window_lost_focus">\nReason: The source tab or window lost focus.</string>

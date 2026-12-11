@@ -423,7 +423,7 @@
     <string name="target_app">"目标应用　"</string>
     <string name="request_url">"\n请求地址　"</string>
     <string name="method">"\n请求方法　"</string>
-    <string name="sent_the_original_encoded_url_and_query_without">\n传递内容　原始链接（保留编码及查询参数）；不附加 Cookie 或请求头</string>
+    <string name="sent_the_original_encoded_url_and_query_without">\n传递内容　原始链接（保留编码及查询参数），可用时附带页面 UA。</string>
     <string name="external_downloader">外部下载器</string>
     <string name="use_chrome">使用 Chrome</string>
     <string name="reason_the_source_tab_or_window_lost_focus">\n原因　来源标签页不在前台或窗口没有焦点</string>
