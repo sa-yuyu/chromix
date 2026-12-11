@@ -408,6 +408,7 @@ final class ScriptManagerPage {
         Dialog dialog = ui.dialog(activity, strings.getString(R.string.add_script), false);
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
+        layout.getBackground().setAlpha(0);
         layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.add_script), false), new LinearLayout.LayoutParams(-1, -2));
         TextView subtitle = NativeUi.dialogBody(ctx, strings.getString(R.string.add_method), false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
