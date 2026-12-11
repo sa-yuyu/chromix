@@ -1,134 +1,18 @@
 name: 缺陷报告 / Bug Report
-description: 反馈崩溃、卡死、脚本或广告拦截异常、Chrome 适配问题 / Report a crash, freeze, broken feature, or Chrome compatibility issue
+description: 报告故障或兼容性问题 / Report a bug or compatibility issue
 labels: ["bug"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        感谢反馈！为了更快定位问题，请尽量完整填写版本信息并附上日志。
-        提交前请确认已在 LSPosed 中仅勾选 `com.android.chrome`，且更新模块 APK 后已强行停止并重启 Chrome。
-
-        Thanks for reporting! Please include complete version details and logs. Make sure only `com.android.chrome` is selected in LSPosed and Chrome was restarted after updating.
-
-  - type: input
-    id: chromix_version
-    attributes:
-      label: chromix 版本 / chromix Version
-      description: 可在 chromix 应用首页查看，或填写下载的 APK 文件名（注明 release / debug）
-      placeholder: 例如：0.4.106 (150) release
-    validations:
-      required: true
-
-  - type: input
-    id: chrome_version
-    attributes:
-      label: Chrome 版本与架构 / Chrome Version & ABI
-      description: 可在 Chrome 设置 → 关于 Chrome 或 chromix 首页查看
-      placeholder: 例如：158.0.8127.107 (arm64-v8a)
-    validations:
-      required: true
-
-  - type: input
-    id: lsposed_version
-    attributes:
-      label: LSPosed 版本与分支 / LSPosed Version & Fork
-      description: 可在 LSPosed 管理器或 chromix 首页查看（如分支、版本号与 API 版本）
-      placeholder: 例如：LSPosed (JingMatrix) 1.10.x / API 102
-    validations:
-      required: true
-
-  - type: input
-    id: android_version
-    attributes:
-      label: Android 版本与机型 / Android Version & Device
-      placeholder: 例如：Android 16 / HyperOS / Redmi K80
-    validations:
-      required: true
-
-  - type: dropdown
-    id: category
-    attributes:
-      label: 问题类型 / Issue Category
-      options:
-        - Chrome 崩溃或卡死 / Chrome crash or freeze (ANR)
-        - chromix 应用崩溃 / chromix app crash
-        - 油猴用户脚本 / Userscripts
-        - 广告拦截 / Ad blocking
-        - Chrome 原生增强（下载器 / WebRTC / QUIC / 地址栏）/ Chrome enhancements
-        - 界面或菜单入口 / UI or menu entry
-        - 其他 / Other
-    validations:
-      required: true
-
   - type: textarea
     id: description
     attributes:
-      label: 问题描述 / Description
-      description: 请说明实际现象、预期表现；若是更新后出现的问题，请顺便注明上一个正常使用的版本，以及是否开启了广告拦截或安装了用户脚本。
-      placeholder: |
-        - 实际现象：
-        - 预期表现：
-        - 上个正常版本（如有）：
-        - 相关开关/脚本（如广告拦截开关、订阅列表或具体脚本）：
+      label: 问题描述 / What happened?
+      description: 请简述如何触发及实际现象，可附截图或日志。 / Describe what you did and what happened. Screenshots or logs are optional.
     validations:
       required: true
-
   - type: textarea
-    id: steps
+    id: environment
     attributes:
-      label: 复现步骤 / Steps to Reproduce
-      placeholder: |
-        1. ...
-        2. ...
-        3. ...
+      label: 环境信息 / Environment
+      description: 在 chromix 应用首页点击「导出环境信息」，将 .txt 文件拖到这里或粘贴内容。无法导出时请说明原因。 / On the chromix app home screen, tap “Export environment info”. Attach the .txt file or paste its contents. If export is unavailable, mention why.
     validations:
       required: true
-
-  - type: markdown
-    attributes:
-      value: |
-        ### 日志获取方式 / How to Collect Logs
-
-        - **Chrome 能打开时**，进入 `Chrome 设置 → chromix → 模块设置`，在「调试」分组查看 **Hook 状态**，或进入 **模块日志** 点击 **导出** 获取 `.log` 文件。
-          In Chrome Settings → chromix → Module settings, find **Debugging**. Open **Hook status** to check hooks, or choose **Module log → Export** to save a log file.
-        - **收集 LSPosed 模块日志时**，复现后立即打开 LSPosed 管理器 → 日志 → 模块，导出日志并注明复现时间。遇到偶发故障先导出已有日志。只有能稳定复现且已保存现场时，才考虑清空后重新抓取。
-          In LSPosed Manager → Logs → Modules, export the log immediately after reproducing the issue and note the time. For intermittent issues, save the existing log first. Only clear it for a repeat capture after saving it.
-        - **遇到闪退或卡死时**，复现后立即运行下方对应的一组命令，附上两个文件和复现时间。
-          For a crash or freeze, run either pair of commands immediately afterward. Attach both files and include the time of the issue.
-
-        ```bash
-        # 电脑 ADB / ADB on a computer
-        adb logcat -d -v threadtime -b crash > chromix_crash.log
-        adb logcat -d -v threadtime -b main -b system -b events -s LSPosedFramework:V Chromix:V ChromixDevTools:V chromium:W AndroidRuntime:E DEBUG:V libc:W ActivityManager:W am_anr:I > chromix_logcat.log
-        ```
-
-        ```bash
-        # 手机 Root 终端 / Root terminal on the phone (e.g. Termux)
-        su -c 'logcat -d -v threadtime -b crash > /sdcard/chromix_crash.log'
-        su -c 'logcat -d -v threadtime -b main -b system -b events -s LSPosedFramework:V Chromix:V ChromixDevTools:V chromium:W AndroidRuntime:E DEBUG:V libc:W ActivityManager:W am_anr:I > /sdcard/chromix_logcat.log'
-        ```
-
-        **ANR**：有 Root 权限时，在 `/data/anr/` 中按复现时间和进程名查找记录。稳定版、Beta 和 Dev 的包名分别是 `com.android.chrome`、`com.chrome.beta` 和 `com.chrome.dev`。请附上匹配记录的进程信息和主线程堆栈。卡顿时若没有 ANR 记录，仍可提交 logcat 和复现时间。
-
-        For an ANR on a rooted device, match the trace in `/data/anr/` to the incident time and the Chrome channel’s process name listed above. Include the process header and main thread stack. If a freeze produced no ANR trace, attach logcat and the incident time.
-
-        上传前请检查日志，移除敏感信息和隐私网址。Review the logs and remove sensitive information and private URLs before uploading.
-
-  - type: textarea
-    id: logs
-    attributes:
-      label: 日志或截图 / Logs or Screenshots
-      description: 可直接粘贴日志文本，或将 `.log` / `.txt` 文件及截图拖拽到下方输入框中。
-      placeholder: 在此粘贴日志或拖入附件...
-    validations:
-      required: false
-
-  - type: checkboxes
-    id: checklist
-    attributes:
-      label: 提交前确认 / Checklist
-      options:
-        - label: 我已在 LSPosed 中勾选 Chrome (`com.android.chrome`)，并在更新模块后重启过 Chrome / Enabled Chrome scope in LSPosed and restarted Chrome after updating
-          required: true
-        - label: 我已搜索现有 Issue，确认没有重复提交 / Searched existing issues for duplicates
-          required: true

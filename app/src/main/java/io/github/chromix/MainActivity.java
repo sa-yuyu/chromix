@@ -9,11 +9,14 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -28,6 +31,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +42,7 @@ import io.github.libxposed.service.HookedTarget;
 import io.github.libxposed.service.XposedService;
 
 public final class MainActivity extends Activity {
+    private static final int EXPORT_ENVIRONMENT = 1;
     enum HeroAction { NONE, REQUEST_SCOPE, OPEN_CHROME }
 
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
@@ -154,6 +161,21 @@ public final class MainActivity extends Activity {
                 bentoParams(false));
         page.addView(row2, below(10));
 
+        Button export = nativeUi.button(this, false);
+        export.setText(R.string.export_environment);
+        export.setOnClickListener(v -> {
+            Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, "chromix-environment.txt");
+            try {
+                startActivityForResult(create, EXPORT_ENVIRONMENT);
+            } catch (ActivityNotFoundException unavailable) {
+                NativeUi.snackbar(v, getString(R.string.export_failed), null, null);
+            }
+        });
+        page.addView(export, below(10));
+
         // 3. M3 Expressive grouped Settings list (Hide launcher icon + About chromix)
         page.addView(sectionHeader(getString(R.string.settings), accent), sectionParams());
 
@@ -242,6 +264,61 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         reader.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_ENVIRONMENT || resultCode != RESULT_OK || data == null) return;
+        Uri destination = data.getData();
+        if (destination == null) return;
+        XposedService service = app.framework;
+        reader.execute(() -> {
+            int message = R.string.saved;
+            try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                if (output == null) throw new IOException("No output stream");
+                output.write(environmentReport(service).getBytes(StandardCharsets.UTF_8));
+            } catch (IOException | RuntimeException failure) {
+                message = R.string.export_failed;
+            }
+            int result = message;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed())
+                    NativeUi.snackbar(status, getString(result), null, null);
+            });
+        });
+    }
+
+    private String environmentReport(XposedService service) {
+        StringBuilder report = new StringBuilder("chromix ").append(BuildConfig.VERSION_NAME)
+                .append(" (").append(BuildConfig.VERSION_CODE).append(") ").append(BuildConfig.BUILD_TYPE)
+                .append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
+                .append(")\nDevice: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append("\nDevice ABI: ").append(String.join(", ", Build.SUPPORTED_ABIS)).append('\n');
+        String framework = getString(R.string.disconnected_label);
+        List<String> scope = null;
+        if (service != null) {
+            try {
+                framework = service.getFrameworkName() + " " + service.getFrameworkVersion()
+                        + " (" + service.getFrameworkVersionCode() + ") · API " + service.getApiVersion();
+                scope = service.getScope();
+            } catch (RuntimeException unavailable) {
+                report.append(getString(R.string.xposed_service_unavailable)).append('\n');
+            }
+        }
+        report.append("Xposed: ").append(framework).append('\n');
+        for (String browser : ChromixPolicy.BROWSERS) {
+            report.append(browser).append(": ");
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(browser, 0);
+                report.append(info.versionName).append(" (").append(info.getLongVersionCode()).append(')');
+            } catch (PackageManager.NameNotFoundException missing) {
+                report.append(getString(R.string.not_installed));
+            }
+            int scopeLabel = scope == null ? R.string.unknown
+                    : scope.contains(browser) ? R.string.enabled : R.string.disabled;
+            report.append(" · scope: ").append(getString(scopeLabel)).append('\n');
+        }
+        return report.toString();
     }
 
     private void refresh() {

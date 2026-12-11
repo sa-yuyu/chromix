@@ -884,4 +884,5 @@
     <string name="item_added">Added %1$s</string>
     <string name="item_saved">Saved %1$s</string>
     <string name="item_enter">Enter %1$s</string>
+    <string name="export_environment">Export environment info</string>
 </resources>

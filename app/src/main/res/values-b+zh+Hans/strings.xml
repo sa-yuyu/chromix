@@ -883,4 +883,5 @@
     <string name="item_added">已添加%1$s</string>
     <string name="item_saved">已保存%1$s</string>
     <string name="item_enter">请输入%1$s</string>
+    <string name="export_environment">导出环境信息</string>
 </resources>
