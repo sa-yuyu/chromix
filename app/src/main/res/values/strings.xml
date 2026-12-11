@@ -893,7 +893,6 @@
     <string name="confirm_download_title">Confirm download</string>
     <string name="downloader_label">Downloader</string>
     <string name="select_downloader">Select downloader</string>
-    <string name="downloader_default_label">Default</string>
     <string name="choose_another_downloader">Downloader unavailable. Choose another.</string>
     <string name="download_filename_unknown">Unknown filename</string>
     <string name="download_filename_hint">The server may provide a filename when the download starts.</string>

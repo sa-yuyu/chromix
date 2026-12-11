@@ -284,17 +284,19 @@ public final class MainActivity extends Activity {
             }
         }
         report.append("Xposed: ").append(framework).append('\n');
-        String browser = ChromixPolicy.PACKAGE;
-        report.append(browser).append(": ");
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(browser, 0);
-            report.append(info.versionName).append(" (").append(info.getLongVersionCode()).append(')');
-        } catch (PackageManager.NameNotFoundException missing) {
-            report.append(getString(R.string.not_installed));
+        for (String browser : ChromixPolicy.BROWSERS) {
+            boolean scoped = scope != null && scope.contains(browser);
+            String version;
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(browser, 0);
+                version = info.versionName + " (" + info.getLongVersionCode() + ")";
+            } catch (PackageManager.NameNotFoundException missing) {
+                if (!browser.equals(ChromixPolicy.PACKAGE) && !scoped) continue;
+                version = getString(R.string.not_installed);
+            }
+            int scopeLabel = scope == null ? R.string.unknown : scoped ? R.string.enabled : R.string.disabled;
+            report.append(browser).append(": ").append(version).append(" · scope: ").append(getString(scopeLabel)).append('\n');
         }
-        int scopeLabel = scope == null ? R.string.unknown
-                : scope.contains(browser) ? R.string.enabled : R.string.disabled;
-        report.append(" · scope: ").append(getString(scopeLabel)).append('\n');
         return report.toString();
     }
 

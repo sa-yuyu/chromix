@@ -892,7 +892,6 @@
     <string name="confirm_download_title">确认下载</string>
     <string name="downloader_label">下载器</string>
     <string name="select_downloader">选择下载器</string>
-    <string name="downloader_default_label">当前默认</string>
     <string name="choose_another_downloader">下载器不可用，请重新选择</string>
     <string name="download_filename_unknown">文件名未知</string>
     <string name="download_filename_hint">开始下载后，服务器可能会提供文件名</string>

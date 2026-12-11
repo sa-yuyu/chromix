@@ -142,7 +142,7 @@ final class ExternalDownloaderController {
         return true;
     }
 
-    boolean externalDownload(Object contents, String url, String method, String userAgent) {
+    boolean externalDownload(Object sourceTab, Object contents, String url, String method, String userAgent) {
         if (ui.isClosed()) return false;
         String address = DownloadRequest.address(url, method);
         if (address == null || ScriptInstallLink.address(address) != null) return false;
@@ -155,9 +155,8 @@ final class ExternalDownloaderController {
             Activity activity = ChromeHost.activity(contents);
             if (activity == null) return false;
             String target = external ? ExternalDownloader.effectiveTarget(activity, configured) : activity.getPackageName();
-            String detail = string(activity, R.string.target_app) + (target.isEmpty() ? string(activity, R.string.system_downloader) : target) + string(activity, R.string.request_url) + ModuleLog.safeUrl(address)
-                    + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
-            if (!ui.foregroundContents(activity, contents) || !activity.hasWindowFocus()) {
+            String detail = downloadDetail(activity, target, address, method);
+            if (!ui.foregroundContents(activity, sourceTab, contents) || !activity.hasWindowFocus()) {
                 log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.use_chrome), detail + string(activity, R.string.reason_the_source_tab_or_window_lost_focus));
                 return false;
             }
@@ -165,15 +164,15 @@ final class ExternalDownloaderController {
                 detail += string(activity, R.string.fallback_the_app_was_removed_or_disabled);
             }
             if (confirm) {
-                return new DownloadConfirmation(ui, activity, address, target, selected -> {
-                    if (!ui.foregroundContents(activity, contents)) return false;
+                return new DownloadConfirmation(ui, activity, address, target,
+                        () -> ui.foregroundContents(activity, sourceTab, contents) && !ChromeHost.destroyed(contents), selected -> {
                     if (activity.getPackageName().equals(selected)) {
                         var download = ChromeHostResolver.require("download_in_chrome");
-                        Object delegate = HostReflection.newInstance(download.getDeclaringClass(), ui.activeTab(activity), null, null, null);
+                        Object delegate = HostReflection.newInstance(download.getDeclaringClass(), sourceTab, null, null, null);
                         ChromeHostResolver.call("download_in_chrome", delegate, address);
                         return true;
                     }
-                    return handoff(activity, selected, address, userAgent, ModuleLog.safeUrl(address), true);
+                    return handoff(activity, selected, address, userAgent, downloadDetail(activity, selected, address, method), true);
                 }).show();
             }
             return handoff(activity, target, address, userAgent, detail, false);
@@ -181,6 +180,12 @@ final class ExternalDownloaderController {
             log.warnFailure(ModuleLog.Source.MODULE, "external_download", "下载转交失败，保留 Chrome 下载", "", failure);
             return false;
         }
+    }
+
+    private String downloadDetail(Activity activity, String target, String address, String method) {
+        return string(activity, R.string.target_app) + (target.isEmpty() ? string(activity, R.string.system_downloader) : target)
+                + string(activity, R.string.request_url) + ModuleLog.safeUrl(address)
+                + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
     }
 
     private boolean handoff(Activity activity, String target, String address, String userAgent, String detail, boolean confirmed) {

@@ -61,7 +61,7 @@ final class ChromeDownloadHooks {
                 String address = ChromeHost.urlSpec(url);
                 Object contents = HostReflection.callMethod(sourceTab, "getWebContents");
                 // A visible confirmation sheet also owns the request until download or cancellation.
-                if (ui.externalDownload(contents, address, (String) hook.args[1])) hook.setResult(false);
+                if (ui.externalDownload(sourceTab, contents, address, (String) hook.args[1])) hook.setResult(false);
             }
         });
     }

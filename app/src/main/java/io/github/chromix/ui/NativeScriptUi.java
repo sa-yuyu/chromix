@@ -403,9 +403,14 @@ public final class NativeScriptUi {
     }
 
     boolean foregroundContents(Activity activity, Object contents) {
+        return foregroundContents(activity, null, contents);
+    }
+
+    boolean foregroundContents(Activity activity, Object sourceTab, Object contents) {
         if (!alive(activity)) return false;
         Object tab = activeTab(activity);
-        return tab != null && !(Boolean) HostReflection.callMethod(tab, "isIncognito")
+        return tab != null && (sourceTab == null || sourceTab == tab)
+                && !(Boolean) HostReflection.callMethod(tab, "isIncognito")
                 && HostReflection.callMethod(tab, "getWebContents") == contents;
     }
 
@@ -651,8 +656,8 @@ public final class NativeScriptUi {
 
     boolean openDownloaderDownloads(Activity activity) { return downloaders.openDownloaderDownloads(activity); }
 
-    boolean externalDownload(Object contents, String url, String method) {
-        return downloaders.externalDownload(contents, url, method, engine.downloadUserAgent(contents));
+    boolean externalDownload(Object sourceTab, Object contents, String url, String method) {
+        return downloaders.externalDownload(sourceTab, contents, url, method, engine.downloadUserAgent(contents));
     }
 
     JSONObject adblockConfig() {

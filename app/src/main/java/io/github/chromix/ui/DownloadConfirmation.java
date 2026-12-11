@@ -25,6 +25,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.BooleanSupplier;
 
 /** One pending download. The chooser only changes the target held by this dialog. */
 final class DownloadConfirmation {
@@ -38,6 +39,7 @@ final class DownloadConfirmation {
     private final NativeUi material = new NativeUi();
     private final String address;
     private final Predicate<String> deliver;
+    private final BooleanSupplier sourceCurrent;
     private final String defaultTarget;
     private NativePreferences.DropDown.Option currentOption;
     private String selected;
@@ -46,13 +48,15 @@ final class DownloadConfirmation {
     private boolean submitting;
     private int revision;
 
-    DownloadConfirmation(NativeScriptUi ui, Activity activity, String address, String target, Predicate<String> deliver) {
+    DownloadConfirmation(NativeScriptUi ui, Activity activity, String address, String target,
+            BooleanSupplier sourceCurrent, Predicate<String> deliver) {
         this.ui = ui;
         this.activity = activity;
         this.address = address;
         this.selected = target;
         this.defaultTarget = target;
         this.deliver = deliver;
+        this.sourceCurrent = sourceCurrent;
         dialog = ui.dialog(activity, label(R.string.confirm_download_title), true);
         root = NativeUi.dialogContainer(dialog.getContext());
         root.setPaddingRelative(dp(22), dp(22), dp(22), dp(18));
@@ -120,7 +124,10 @@ final class DownloadConfirmation {
             back.setContentDescription(label(R.string.back));
             NativeUi.selectable(back, 24);
             back.setOnClickListener(v -> confirmation());
-            header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            LinearLayout.LayoutParams backSize = new LinearLayout.LayoutParams(dp(48), dp(48));
+            backSize.setMarginStart(-dp(12));
+            header.setClipChildren(false);
+            header.addView(back, backSize);
         }
         header.addView(heading);
         if (chooser) action(R.string.back, this::confirmation);
@@ -274,7 +281,7 @@ final class DownloadConfirmation {
                 for (int i = 0; i < 2; i++) {
                     LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
                     boolean primary = i == (stack ? 0 : 1);
-                    lp.width = primary ? (stack ? LayoutParams.MATCH_PARENT : 0) : LayoutParams.WRAP_CONTENT;
+                    lp.width = stack ? LayoutParams.MATCH_PARENT : (primary ? 0 : LayoutParams.WRAP_CONTENT);
                     lp.weight = primary && !stack ? 1f : 0f;
                 }
             }
@@ -283,7 +290,11 @@ final class DownloadConfirmation {
     }
 
     private void submit() {
-        if (submitting || choosing || !dialog.isShowing() || !ui.alive(activity)) return;
+        if (submitting || choosing || !dialog.isShowing()) return;
+        if (!sourceCurrent.getAsBoolean()) {
+            dialog.cancel();
+            return;
+        }
         submitting = true;
         try {
             if (deliver.test(selected)) {
@@ -307,6 +318,7 @@ final class DownloadConfirmation {
             error.setTextColor(NativeUi.onErrorContainer(ctx));
             error.setBackground(NativeUi.shape(ctx, NativeUi.errorContainer(ctx), 14));
             error.setPadding(dp(12), dp(10), dp(12), dp(10));
+            ((LinearLayout.LayoutParams) error.getLayoutParams()).bottomMargin = dp(12);
             error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
         LinearLayout list = new LinearLayout(ctx);
