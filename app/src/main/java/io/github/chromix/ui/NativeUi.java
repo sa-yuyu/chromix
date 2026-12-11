@@ -769,7 +769,7 @@ public final class NativeUi {
         };
     }
 
-    static boolean copyText(Context context, View snackbarAnchor, String clipLabel, String text, String message) {
+    public static boolean copyText(Context context, View snackbarAnchor, String clipLabel, String text, String message) {
         android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                 context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) {

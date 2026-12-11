@@ -220,6 +220,8 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     }
 
     public void testDownloaderSelectionPersistsAndOnlyChromeBackupSelectionRestoresIt() throws Exception {
+        assertFalse(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
+        store.policy(ScriptStore.CONFIRM_DOWNLOAD, true);
         assertEquals("", store.externalDownloader());
         assertFalse(store.externalDownloaderEnabled());
         store.setExternalDownloaderEnabled(true);
@@ -230,12 +232,15 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertFalse(store.externalDownloaderEnabled());
         byte[] zip = store.backup(EnumSet.allOf(BackupArchive.Part.class));
         store.setExternalDownloader("com.example.other");
+        store.policy(ScriptStore.CONFIRM_DOWNLOAD, false);
         store.setExternalDownloaderEnabled(true);
         store.restore(preview(zip, ADBLOCK, USERSCRIPTS));
         assertEquals("com.example.other", store.externalDownloader());
+        assertFalse(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
         assertTrue(store.externalDownloaderEnabled());
         store.restore(preview(zip, CHROME));
         assertEquals("com.example.downloader", store.externalDownloader());
+        assertTrue(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
         assertFalse(store.externalDownloaderEnabled());
         store.setExternalDownloaderEnabled(true);
         assertEquals("com.example.downloader", store.externalDownloader());

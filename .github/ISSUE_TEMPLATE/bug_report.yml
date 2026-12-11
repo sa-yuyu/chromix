@@ -13,6 +13,6 @@ body:
     id: environment
     attributes:
       label: 环境信息 / Environment
-      description: 在 chromix 应用首页点击「导出环境信息」，将 .txt 文件拖到这里或粘贴内容。无法导出时请说明原因。 / On the chromix app home screen, tap “Export environment info”. Attach the .txt file or paste its contents. If export is unavailable, mention why.
+      description: 在 chromix 应用首页点「复制环境信息」，然后粘贴到这里。无法复制时请说明原因。 / On the chromix app home screen, tap “Copy environment info”, then paste it here. If you can’t copy it, tell us why.
     validations:
       required: true

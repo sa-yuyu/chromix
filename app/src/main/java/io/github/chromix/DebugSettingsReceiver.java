@@ -23,7 +23,7 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.disableWebRtc", "chrome.disableQuic");
+            "chrome.hideSearchHistory", "chrome.confirmDownload", "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
     private final Context context;
@@ -130,6 +130,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.hideSearchHistory" -> {
                 if (value != null) store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value);
                 yield store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY);
+            }
+            case "chrome.confirmDownload" -> {
+                if (value != null) store.policy(ScriptStore.CONFIRM_DOWNLOAD, value);
+                yield store.optedIn(ScriptStore.CONFIRM_DOWNLOAD);
             }
             case "chrome.disableWebRtc" -> {
                 if (value != null) store.setWebRtcBlocked(value);

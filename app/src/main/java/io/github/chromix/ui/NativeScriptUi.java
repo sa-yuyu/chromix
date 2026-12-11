@@ -479,8 +479,9 @@ public final class NativeScriptUi {
                 } else {
                     prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
                 }
-                Object network = prefs.category(strings.getString(R.string.network_download));
-                ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, network);
+                Object downloads = prefs.category(strings.getString(R.string.downloads));
+                ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, downloads);
+                Object network = prefs.category(strings.getString(R.string.network));
                 Object webRtc = prefs.toggle(network, strings.getString(R.string.disable_webrtc), "",
                         store::webRtcBlocked, value -> {
                             store.setWebRtcBlocked(value);

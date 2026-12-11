@@ -60,7 +60,7 @@ final class ChromeDownloadHooks {
                 Object url = hook.args[0];
                 String address = ChromeHost.urlSpec(url);
                 Object contents = HostReflection.callMethod(sourceTab, "getWebContents");
-                // Only cancel Chrome's attempt after Android accepted the explicit target intent.
+                // A visible confirmation sheet also owns the request until download or cancellation.
                 if (ui.externalDownload(contents, address, (String) hook.args[1])) hook.setResult(false);
             }
         });

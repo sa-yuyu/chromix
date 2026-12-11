@@ -190,6 +190,27 @@ public final class DownloadRequest {
         return shortName + safeExt;
     }
 
+    /** Name hints available before handoff, without requesting the download. */
+    public static String previewFilename(URI uri) {
+        String query = uri.getRawQuery();
+        if (query != null) {
+            for (String part : query.split("&")) {
+                int equals = part.indexOf('=');
+                if (equals < 1) continue;
+                String key = part.substring(0, equals).toLowerCase(Locale.ROOT);
+                if (!key.equals("filename") && !key.equals("response-content-disposition")) continue;
+                String name = percentDecode(part.substring(equals + 1), StandardCharsets.UTF_8, true);
+                if (key.equals("response-content-disposition")) name = parseContentDispositionFilename(name);
+                name = sanitizeFilename(name);
+                if (!name.isEmpty()) return name;
+            }
+        }
+        String name = sanitizeFilename(urlPathBasename(uri.toString()));
+        if (name.equalsIgnoreCase("download") || name.equalsIgnoreCase("getfile")
+                || name.toLowerCase(Locale.ROOT).matches(".*\\.(php|aspx?|jsp)")) return "";
+        return name;
+    }
+
     public static String urlPathBasename(String address) {
         if (address == null || address.isEmpty()) return "";
         try {

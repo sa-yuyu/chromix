@@ -65,6 +65,7 @@ final class ChromeUiIcon extends Drawable {
                 for (int y : new int[]{5, 12, 19}) path.addCircle(12, y, 1.6f, Path.Direction.CW);
             }
             case "命令" -> { line(4, 5, 4, 12, 19, 12); line(14, 7, 19, 12, 14, 17); }
+            case "返回" -> { line(19, 12, 5, 12); line(12, 5, 5, 12, 12, 19); }
             case "展开" -> line(6, 9, 12, 15, 18, 9);
             case "收起" -> line(6, 15, 12, 9, 18, 15);
             case "保存" -> line(4, 12, 9, 17, 20, 6);

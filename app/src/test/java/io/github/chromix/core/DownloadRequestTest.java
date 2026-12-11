@@ -66,6 +66,15 @@ public final class DownloadRequestTest {
                 "attachment; filename=\"%E4%B8%AD%E6%96%87%E6%96%87%E4%BB%B6.zip\"", null));
     }
 
+    @Test public void previewsLocalFilenameHintsWithoutShowingArbitraryQueryValues() {
+        assertEquals("README", DownloadRequest.previewFilename(java.net.URI.create("https://files.test/README")));
+        assertEquals("报告.zip", DownloadRequest.previewFilename(java.net.URI.create(
+                "https://files.test/download.php?token=secret&filename=%E6%8A%A5%E5%91%8A.zip")));
+        assertEquals("guide.pdf", DownloadRequest.previewFilename(java.net.URI.create(
+                "https://files.test/?response-content-disposition=attachment%3B%20filename%3Dguide.pdf")));
+        assertEquals("", DownloadRequest.previewFilename(java.net.URI.create("https://files.test/download?id=secret")));
+    }
+
     @Test public void fallsBackToRedirectUrlInitialUrlAndMimeExtension() {
         assertEquals("LSPosed-v2.2.2.zip", DownloadRequest.resolveFilename(
                 "https://lsposed.zip/", "https://cdn.example.com/files/LSPosed-v2.2.2.zip?sig=abc", null, "application/zip"));

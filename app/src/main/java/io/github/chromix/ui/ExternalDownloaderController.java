@@ -10,6 +10,8 @@ import io.github.chromix.R;
 import io.github.chromix.script.ScriptInstallLink;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.host.ChromeHost;
+import io.github.chromix.host.ChromeHostResolver;
+import io.github.chromix.host.HostReflection;
 import io.github.chromix.core.DownloadRequest;
 import io.github.chromix.core.ExternalDownloader;
 import io.github.chromix.core.ModuleLog;
@@ -36,6 +38,16 @@ final class ExternalDownloaderController {
         this.log = log;
     }
 
+    static NativePreferences.DropDown.Option option(Activity activity, ExternalDownloader.App app, android.graphics.drawable.Drawable icon) {
+        String pkg = app.packageName();
+        String subtitle = activity.getPackageName().equals(pkg) ? string(activity, R.string.use_chrome_downloads)
+                : pkg.isEmpty() ? string(activity, R.string.use_the_system_download_service)
+                : pkg;
+        String name = activity.getPackageName().equals(pkg) ? string(activity, R.string.chrome_downloader)
+                : pkg.isEmpty() ? string(activity, R.string.system_downloader) : app.name();
+        return new NativePreferences.DropDown.Option(name, subtitle, icon);
+    }
+
     final class Choice {
         final ChromeSettingsPages.Page page;
         final NativePreferences.DropDown dropdown;
@@ -43,11 +55,13 @@ final class ExternalDownloaderController {
         final java.util.Map<String, android.graphics.drawable.Drawable> icons = new java.util.HashMap<>();
         boolean loading;
 
+
         Choice(ChromeSettingsPages.Page page, NativePreferences prefs, Object parent) {
             this.page = page;
+
             apps.add(new ExternalDownloader.App(page.activity.getPackageName(), "Chrome"));
             apps.add(new ExternalDownloader.App("", string(page.activity, R.string.system_downloader)));
-            dropdown = prefs.dropdown(parent, string(page.activity, R.string.external_download_app), position -> {
+            dropdown = prefs.dropdown(parent, string(page.activity, R.string.default_downloader), position -> {
                 if (position < 0 || position >= apps.size()) return;
                 String target = apps.get(position).packageName();
                 boolean enabled = !page.activity.getPackageName().equals(target);
@@ -55,9 +69,13 @@ final class ExternalDownloaderController {
                 sync();
             });
             dropdown.dialogSubtitle(string(page.activity, R.string.choose_an_app_to_handle_downloads));
+            prefs.toggle(parent, string(page.activity, R.string.confirm_before_download), string(page.activity, R.string.confirm_download_summary),
+                    () -> store.optedIn(ScriptStore.CONFIRM_DOWNLOAD),
+                    checked -> store.policy(ScriptStore.CONFIRM_DOWNLOAD, checked));
         }
 
         void sync() {
+
             List<NativePreferences.DropDown.Option> options = new ArrayList<>();
             String chromePkg = page.activity.getPackageName();
             String selected = store.externalDownloaderEnabled()
@@ -67,10 +85,7 @@ final class ExternalDownloaderController {
             for (int i = 0; i < apps.size(); i++) {
                 ExternalDownloader.App app = apps.get(i);
                 String pkg = app.packageName();
-                String subtitle = chromePkg.equals(pkg) ? string(page.activity, R.string.use_chrome_downloads)
-                        : pkg.isEmpty() ? string(page.activity, R.string.use_the_system_download_service)
-                        : pkg;
-                options.add(new NativePreferences.DropDown.Option(app.name(), subtitle, icons.get(pkg)));
+                options.add(option(page.activity, app, icons.get(pkg)));
                 if (selected.equals(pkg)) index = i;
             }
             dropdown.options(options, index);
@@ -132,12 +147,14 @@ final class ExternalDownloaderController {
         String address = DownloadRequest.address(url, method);
         if (address == null || ScriptInstallLink.address(address) != null) return false;
         try {
-            if (!store.externalDownloaderEnabled()) return false;
+            boolean external = store.externalDownloaderEnabled();
+            boolean confirm = store.optedIn(ScriptStore.CONFIRM_DOWNLOAD);
+            if (!external && (!confirm || !ChromeHostResolver.has("download_in_chrome"))) return false;
             String configured = store.externalDownloader();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
             Activity activity = ChromeHost.activity(contents);
             if (activity == null) return false;
-            String target = ExternalDownloader.effectiveTarget(activity, configured);
+            String target = external ? ExternalDownloader.effectiveTarget(activity, configured) : activity.getPackageName();
             String detail = string(activity, R.string.target_app) + (target.isEmpty() ? string(activity, R.string.system_downloader) : target) + string(activity, R.string.request_url) + ModuleLog.safeUrl(address)
                     + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
             if (!ui.foregroundContents(activity, contents) || !activity.hasWindowFocus()) {
@@ -147,39 +164,57 @@ final class ExternalDownloaderController {
             if (!configured.isEmpty() && target.isEmpty() && !ExternalDownloader.systemTarget(configured)) {
                 detail += string(activity, R.string.fallback_the_app_was_removed_or_disabled);
             }
-            // canDownload supplies no initiator or referrer policy for this request.
-            if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail, userAgent);
-            Intent intent = ExternalDownloader.resolve(activity, target, address, userAgent);
-            if (intent == null) return enqueueSystemDownload(activity, address,
-                    detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent);
-            detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
-                    + "\nMIME　" + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
-            try { activity.startActivity(intent); }
-            catch (android.content.ActivityNotFoundException removed) {
-                return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable), userAgent);
+            if (confirm) {
+                return new DownloadConfirmation(ui, activity, address, target, selected -> {
+                    if (!ui.foregroundContents(activity, contents)) return false;
+                    if (activity.getPackageName().equals(selected)) {
+                        var download = ChromeHostResolver.require("download_in_chrome");
+                        Object delegate = HostReflection.newInstance(download.getDeclaringClass(), ui.activeTab(activity), null, null, null);
+                        ChromeHostResolver.call("download_in_chrome", delegate, address);
+                        return true;
+                    }
+                    return handoff(activity, selected, address, userAgent, ModuleLog.safeUrl(address), true);
+                }).show();
             }
-            catch (RuntimeException failure) {
-                log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
-                ui.toast(activity, string(activity, R.string.could_not_open_downloader_continuing_in_chrome));
-                return false;
-            }
-            // Delivery already succeeded; logging failure must not also start Chrome's download.
-            try {
-                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.link_handed_off), detail
-                        + string(activity, R.string.android_accepted_the_request_the_target_app_handles));
-            } catch (RuntimeException ignored) { }
-            return true;
+            return handoff(activity, target, address, userAgent, detail, false);
         } catch (Exception failure) {
             log.warnFailure(ModuleLog.Source.MODULE, "external_download", "下载转交失败，保留 Chrome 下载", "", failure);
             return false;
         }
     }
 
-    private boolean enqueueSystemDownload(Activity activity, String address, String detail, String userAgent) {
+    private boolean handoff(Activity activity, String target, String address, String userAgent, String detail, boolean confirmed) {
+        if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail, userAgent, confirmed);
+        Intent intent = ExternalDownloader.resolve(activity, target, address, userAgent);
+        if (intent == null && confirmed) return false;
+        if (intent == null) return enqueueSystemDownload(activity, address,
+                detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent, confirmed);
+        detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
+                + "\nMIME　" + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
+        try { activity.startActivity(intent); }
+        catch (android.content.ActivityNotFoundException removed) {
+            if (confirmed) return false;
+            return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable), userAgent, confirmed);
+        }
+        catch (RuntimeException failure) {
+            if (confirmed) return false;
+            log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
+            ui.toast(activity, string(activity, R.string.could_not_open_downloader_continuing_in_chrome));
+            return false;
+        }
+        // Delivery already succeeded; logging failure must not also start Chrome's download.
+        try {
+            log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.link_handed_off), detail
+                    + string(activity, R.string.android_accepted_the_request_the_target_app_handles));
+        } catch (RuntimeException ignored) { }
+        return true;
+    }
+
+    private boolean enqueueSystemDownload(Activity activity, String address, String detail, String userAgent, boolean confirmed) {
         if (!SystemDownloader.available(activity)) {
             log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.download_service_unavailable_using_chrome), detail,
                     new IllegalStateException(string(activity, R.string.system_download_service_unavailable)));
-            ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
+            if (!confirmed) ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }
         Context appContext = activity.getApplicationContext();
@@ -189,7 +224,7 @@ final class ExternalDownloaderController {
                 task = SystemDownloader.enqueue(appContext, address, SystemDownloader.Metadata.empty(address), userAgent);
             } catch (RuntimeException failure) {
                 log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_download_using_chrome), detail, failure);
-                ui.toast(activity, string(activity, R.string.could_not_create_download_continuing_in_chrome));
+                if (!confirmed) ui.toast(activity, string(activity, R.string.could_not_create_download_continuing_in_chrome));
                 return false;
             }
             try {
@@ -231,7 +266,7 @@ final class ExternalDownloaderController {
             });
         } catch (RuntimeException failure) {
             log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_schedule_download_using_chrome), detail, failure);
-            ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
+            if (!confirmed) ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }
         return true;

@@ -439,6 +439,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 .put("disableQuic", quicDisabled())
                 .put("externalDownloader", externalDownloader())
                 .put("externalDownloaderEnabled", externalDownloaderEnabled())
+                .put("confirmDownload", optedIn(CONFIRM_DOWNLOAD))
                 .put("pageInfoEntry", allowed(PAGE_INFO_ENTRY))
                 .put("hideSearchHistory", optedIn(HIDE_SEARCH_HISTORY))
                 .put("appMenuEntry", allowed(APP_MENU_ENTRY));
@@ -688,6 +689,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public static final String COOKIE_HTTP_ONLY = "permission:cookieHttpOnly";
     public static final String PAGE_INFO_ENTRY = "ui:page_info_entry";
     public static final String HIDE_SEARCH_HISTORY = "ui:hide_search_history";
+    public static final String CONFIRM_DOWNLOAD = "ui:confirm_download";
     public static final String APP_MENU_ENTRY = "ui:app_menu_entry";
 
     public static String cookiePermission(String id) { return "script:" + id + ":permission:cookieHttpOnly"; }
@@ -835,6 +837,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         Boolean disableQuic;
         String externalDownloader;
         Boolean externalDownloaderEnabled;
+        Boolean confirmDownload;
         Boolean pageInfoEntry;
         Boolean hideSearchHistory;
         Boolean appMenuEntry;
@@ -966,6 +969,11 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                     Object enabled = data.get("externalDownloaderEnabled");
                     if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("备份中的自定义下载器开关无效");
                     backup.externalDownloaderEnabled = (Boolean) enabled;
+                }
+                if (data.has("confirmDownload")) {
+                    if (!(data.get("confirmDownload") instanceof Boolean enabled))
+                        throw new IllegalArgumentException("Invalid download confirmation setting");
+                    backup.confirmDownload = enabled;
                 }
                 if (data.has("pageInfoEntry")) {
                     Object enabled = data.get("pageInfoEntry");
@@ -1148,6 +1156,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 }
                 if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
                 if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
+                if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
                 if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
             }
             db.setTransactionSuccessful();

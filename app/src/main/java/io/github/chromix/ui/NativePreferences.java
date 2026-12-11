@@ -142,137 +142,154 @@ final class NativePreferences {
             if (options.isEmpty() || activity.isFinishing() || activity.isDestroyed()) return;
             android.app.Dialog dialog = new android.app.Dialog(NativeUi.settingsContext(activity));
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-            Context ctx = dialog.getContext();
-            NativeUi material = new NativeUi();
-            LinearLayout box = NativeUi.dialogContainer(ctx);
-            box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
-            if (!dialogSubtitle.isEmpty()) {
-                TextView sub = NativeUi.dialogBody(ctx, dialogSubtitle, false);
-                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-                subLp.topMargin = dp(4);
-                box.addView(sub, subLp);
-            }
-
-            ScrollView scroll = NativeUi.boundedScroll(ctx, .62f);
-            LinearLayout list = new LinearLayout(ctx);
-            list.setOrientation(LinearLayout.VERTICAL);
-            int total = options.size();
-            int iconSize = dp(36);
-            for (int i = 0; i < total; i++) {
-                final int idx = i;
-                Option option = options.get(idx);
-                boolean isSelected = idx == selected;
-
-                LinearLayout item = new LinearLayout(ctx);
-                item.setOrientation(LinearLayout.HORIZONTAL);
-                item.setGravity(Gravity.CENTER_VERTICAL);
-                item.setMinimumHeight(dp(60));
-                item.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
-                item.setBackground(NativeUi.groupedItemShape(ctx,
-                        isSelected ? NativeUi.secondaryContainer(ctx) : NativeUi.groupSurface(ctx), i, total));
-                item.setClipToOutline(true);
-                NativeUi.selectable(item, 0);
-                item.setContentDescription(option.title()
-                        + (option.subtitle().isEmpty() ? "" : "，" + option.subtitle())
-                        + (isSelected ? string(activity, R.string.selected_label_text) : ""));
-
-                if (option.icon() != null) {
-                    android.widget.ImageView iconView = new android.widget.ImageView(ctx);
-                    iconView.setImageDrawable(option.icon());
-                    iconView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-                    iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                    LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-                    iconLp.setMarginEnd(dp(14));
-                    item.addView(iconView, iconLp);
-                } else {
-                    android.widget.FrameLayout badge = new android.widget.FrameLayout(ctx);
-                    badge.setBackground(NativeUi.shape(ctx,
-                            isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));
-                    badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                    android.widget.ImageView glyph = new android.widget.ImageView(ctx);
-                    ChromeUiIcon drawable = new ChromeUiIcon(ctx, "下载");
-                    drawable.setTint(isSelected ? NativeUi.onAccent(ctx) : NativeUi.accent(ctx));
-                    glyph.setImageDrawable(drawable);
-                    int glyphPx = dp(22);
-                    badge.addView(glyph, new android.widget.FrameLayout.LayoutParams(glyphPx, glyphPx, Gravity.CENTER));
-                    LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-                    iconLp.setMarginEnd(dp(14));
-                    item.addView(badge, iconLp);
-                }
-
-                LinearLayout copy = new LinearLayout(ctx);
-                copy.setOrientation(LinearLayout.VERTICAL);
-                TextView name = new TextView(ctx);
-                name.setText(option.title());
-                name.setTextSize(15);
-                name.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
-                        : NativeUi.color(ctx, android.R.attr.textColorPrimary));
-                name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                name.setSingleLine(true);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                copy.addView(name, new LinearLayout.LayoutParams(-1, -2));
-
-                if (!option.subtitle().isEmpty()) {
-                    TextView detail = new TextView(ctx);
-                    detail.setText(option.subtitle());
-                    detail.setTextSize(12);
-                    detail.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
-                            : NativeUi.color(ctx, android.R.attr.textColorSecondary));
-                    if (isSelected) detail.setAlpha(0.82f);
-                    detail.setSingleLine(true);
-                    detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
-                    detailLp.topMargin = dp(2);
-                    copy.addView(detail, detailLp);
-                }
-                item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-
-                android.widget.FrameLayout radio = new android.widget.FrameLayout(ctx);
-                radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                int radioSize = dp(20);
-                android.graphics.drawable.GradientDrawable ring = NativeUi.shape(ctx, android.graphics.Color.TRANSPARENT, 10);
-                ring.setStroke(dp(2), isSelected ? NativeUi.accent(ctx) : NativeUi.outlineVariant(ctx));
-                radio.setBackground(ring);
-                if (isSelected) {
-                    View dot = new View(ctx);
-                    dot.setBackground(NativeUi.shape(ctx, NativeUi.accent(ctx), 5));
-                    int dotSize = dp(10);
-                    radio.addView(dot, new android.widget.FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER));
-                }
-                LinearLayout.LayoutParams radioLp = new LinearLayout.LayoutParams(radioSize, radioSize);
-                radioLp.setMarginStart(dp(12));
-                item.addView(radio, radioLp);
-
-                item.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    if (idx != selected) {
-                        selected = idx;
-                        valueView.setText(option.title());
-                        try { change.accept(idx); }
+            List<Option> displayed = List.copyOf(options);
+            LinearLayout box = pickerContent(dialog.getContext(), title, dialogSubtitle, displayed, selected,
+                    string(activity, R.string.cancel), dialog::dismiss, idx -> {
+                        dialog.dismiss();
+                        Option picked = displayed.get(idx);
+                        int current = -1;
+                        for (int i = 0; i < options.size(); i++) {
+                            Option candidate = options.get(i);
+                            if (candidate.title().equals(picked.title()) && candidate.subtitle().equals(picked.subtitle())) {
+                                current = i;
+                                break;
+                            }
+                        }
+                        if (current < 0 || current == selected) return;
+                        try { change.accept(current); }
                         catch (RuntimeException failure) { NativeUi.snackbar(row, string(activity, R.string.could_not_save_settings), null, null); }
-                    }
-                });
-                LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) optLp.topMargin = dp(3);
-                list.addView(item, optLp);
-            }
-            scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
-            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
-            scrollLp.topMargin = dp(16);
-            box.addView(scroll, scrollLp);
-
-            LinearLayout footer = new LinearLayout(ctx);
-            footer.setGravity(Gravity.END);
-            LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
-            footLp.topMargin = dp(20);
-            android.widget.Button cancel = material.tonalButton(ctx);
-            cancel.setText(string(activity, R.string.cancel));
-            cancel.setOnClickListener(v -> dialog.dismiss());
-            footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-            box.addView(footer, footLp);
-
+                    });
             NativeUi.presentDialog(activity, dialog, box, 420);
         }
+    }
+
+    static LinearLayout pickerContent(Context ctx, String title, String dialogSubtitle,
+            List<DropDown.Option> options, int selected, String footerLabel, Runnable close, Consumer<Integer> choose) {
+        NativeUi material = new NativeUi();
+        LinearLayout box = NativeUi.dialogContainer(ctx);
+        box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
+        if (!dialogSubtitle.isEmpty()) {
+            TextView sub = NativeUi.dialogBody(ctx, dialogSubtitle, false);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+            subLp.topMargin = NativeUi.dp(ctx, 4);
+            box.addView(sub, subLp);
+        }
+
+        ScrollView scroll = NativeUi.boundedScroll(ctx, .62f);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int total = options.size();
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            DropDown.Option option = options.get(idx);
+            boolean isSelected = idx == selected;
+
+            LinearLayout item = pickerRow(ctx, option, "下载", isSelected, i, total);
+
+            item.setOnClickListener(v -> choose.accept(idx));
+            LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) optLp.topMargin = NativeUi.dp(ctx, 3);
+            list.addView(item, optLp);
+        }
+        scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
+        scrollLp.topMargin = NativeUi.dp(ctx, 16);
+        box.addView(scroll, scrollLp);
+
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setGravity(Gravity.END);
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
+        footLp.topMargin = NativeUi.dp(ctx, 20);
+        android.widget.Button cancel = material.tonalButton(ctx);
+        cancel.setText(footerLabel);
+        cancel.setOnClickListener(v -> close.run());
+        footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
+        box.addView(footer, footLp);
+        return box;
+    }
+
+    static LinearLayout pickerRow(Context ctx, DropDown.Option option, String fallbackIcon, boolean isSelected,
+            int i, int total) {
+        int iconSize = NativeUi.dp(ctx, 36);
+        LinearLayout item = new LinearLayout(ctx);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setMinimumHeight(NativeUi.dp(ctx, 60));
+        item.setPaddingRelative(NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12), NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12));
+        item.setBackground(NativeUi.groupedItemShape(ctx,
+                isSelected ? NativeUi.secondaryContainer(ctx) : NativeUi.groupSurface(ctx), i, total));
+        item.setClipToOutline(true);
+        item.setContentDescription(option.title()
+                + (option.subtitle().isEmpty() ? "" : "，" + option.subtitle())
+                + (isSelected ? string(ctx, R.string.selected_label_text) : ""));
+
+        if (option.icon() != null) {
+            android.widget.ImageView iconView = new android.widget.ImageView(ctx);
+            iconView.setImageDrawable(option.icon());
+            iconView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+            iconLp.setMarginEnd(NativeUi.dp(ctx, 14));
+            item.addView(iconView, iconLp);
+        } else {
+            android.widget.FrameLayout badge = new android.widget.FrameLayout(ctx);
+            badge.setBackground(NativeUi.shape(ctx,
+                    isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));
+            badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            android.widget.ImageView glyph = new android.widget.ImageView(ctx);
+            ChromeUiIcon drawable = new ChromeUiIcon(ctx, fallbackIcon);
+            drawable.setTint(isSelected ? NativeUi.onAccent(ctx) : NativeUi.accent(ctx));
+            glyph.setImageDrawable(drawable);
+            int glyphPx = NativeUi.dp(ctx, 22);
+            badge.addView(glyph, new android.widget.FrameLayout.LayoutParams(glyphPx, glyphPx, Gravity.CENTER));
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+            iconLp.setMarginEnd(NativeUi.dp(ctx, 14));
+            item.addView(badge, iconLp);
+        }
+
+        LinearLayout copy = new LinearLayout(ctx);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(ctx);
+        name.setText(option.title());
+        name.setTextSize(15);
+        name.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
+                : NativeUi.color(ctx, android.R.attr.textColorPrimary));
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        copy.addView(name, new LinearLayout.LayoutParams(-1, -2));
+
+        if (!option.subtitle().isEmpty()) {
+            TextView detail = new TextView(ctx);
+            detail.setText(option.subtitle());
+            detail.setTextSize(12);
+            detail.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
+                    : NativeUi.color(ctx, android.R.attr.textColorSecondary));
+            if (isSelected) detail.setAlpha(0.82f);
+            detail.setMaxLines(2);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
+            detailLp.topMargin = NativeUi.dp(ctx, 2);
+            copy.addView(detail, detailLp);
+        }
+        item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        NativeUi.selectable(item, 0);
+        android.widget.FrameLayout radio = new android.widget.FrameLayout(ctx);
+        radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int radioSize = NativeUi.dp(ctx, 20);
+        android.graphics.drawable.GradientDrawable ring = NativeUi.shape(ctx, android.graphics.Color.TRANSPARENT, 10);
+        ring.setStroke(NativeUi.dp(ctx, 2), isSelected ? NativeUi.accent(ctx) : NativeUi.outlineVariant(ctx));
+        radio.setBackground(ring);
+        if (isSelected) {
+            View dot = new View(ctx);
+            dot.setBackground(NativeUi.shape(ctx, NativeUi.accent(ctx), 5));
+            int dotSize = NativeUi.dp(ctx, 10);
+            radio.addView(dot, new android.widget.FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER));
+        }
+        LinearLayout.LayoutParams radioLp = new LinearLayout.LayoutParams(radioSize, radioSize);
+        radioLp.setMarginStart(NativeUi.dp(ctx, 12));
+        item.addView(radio, radioLp);
+        return item;
     }
 
     Object linkToggle(Object parent, String title, String summary, Runnable open,

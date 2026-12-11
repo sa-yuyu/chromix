@@ -2,6 +2,7 @@ package io.github.chromix.host;
 
 import org.jf.dexlib2.DexFileFactory;
 import org.jf.dexlib2.Opcodes;
+import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Field;
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
@@ -19,7 +20,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 19;
+    public static final int SCHEMA = 20;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -46,7 +47,7 @@ public final class ChromeDexIndex {
             "menu_set", "menu_click", "nav_primary", "nav_same_document", "nav_transition", "nav_gesture",
             "nav_contents", "nav_error", "nav_committed", "nav_page", "lifecycle_resume", "lifecycle_pause",
             "lifecycle_destroy", "menu_key_id", "menu_key_title", "menu_key_description", "menu_key_icon",
-            "download_home", "page_info_update", "page_info_view", "page_info_row", "page_info_contents",
+            "download_home", "download_in_chrome", "page_info_update", "page_info_view", "page_info_row", "page_info_contents",
             "page_info_dismiss", "page_info_launch", "page_info_subpage_removed",
             "page_info_row_icon", "page_info_row_title", "page_info_row_subtitle",
             "profile_manager_regular", "profile_manager_initialized", "user_prefs_get",
@@ -412,6 +413,10 @@ public final class ChromeDexIndex {
                     && method.getParameterTypes().size()==4 && method.getParameterTypes().subList(0,3).equals(List.of("I","Z",BUNDLE)));
             return unique(methods("Lorg/chromium/chrome/browser/ChromeTabbedActivity;"), method -> method.getName().equals(base.getName()) && method.getParameterTypes().equals(base.getParameterTypes()) && method.getReturnType().equals("Z"));
         });
+        resolve("download_in_chrome", () -> {
+            indexMethods();
+            return unique(downloadDelegates, this::tabDownloadDelegate);
+        });
         resolve("download_home", () -> {
             Method menu = implementation(require("menu_click"));
             if (!strings(menu).contains("MobileMenuDownloadManager"))
@@ -499,6 +504,26 @@ public final class ChromeDexIndex {
             "MobileMenuDefaultBrowserPromoShown");
     private List<FieldReference> cachedPageInfoRowTextFields;
     private List<Method> cachedActivityMethods;
+    private final List<Method> downloadDelegates = new ArrayList<>();
+
+    // NativePageHost.downloadUrl uses only the tab. Accept a standalone delegate only
+    // when its constructor merely stores arguments and downloadUrl reads only that tab.
+    private boolean tabDownloadDelegate(Method method) {
+        String owner = method.getDefiningClass();
+        List<FieldReference> reads = fieldReferences(method, "iget");
+        if (reads.isEmpty() || reads.stream().anyMatch(f -> !owner.equals(f.getDefiningClass()) || !TAB.equals(f.getType()))
+                || references(method).stream().noneMatch(m -> m.getName().equals("getWebContents") && signature(m, CONTENTS))) return false;
+        Method init = unique(methods(owner), m -> m.getName().equals("<init>"));
+        var args = init.getParameterTypes();
+        if (args.size() != 4 || !TAB.contentEquals(args.get(0)) || args.stream().anyMatch(p -> p.charAt(0) != 'L')) return false;
+        for (Instruction i : init.getImplementation().getInstructions()) {
+            if (i.getOpcode() == Opcode.INVOKE_DIRECT && i instanceof ReferenceInstruction ref
+                    && ref.getReference() instanceof MethodReference m && m.getDefiningClass().equals("Ljava/lang/Object;")
+                    && m.getName().equals("<init>") && signature(m, "V")) continue;
+            if (i.getOpcode() != Opcode.IPUT_OBJECT && i.getOpcode() != Opcode.RETURN_VOID) return false;
+        }
+        return reads.stream().allMatch(f -> f.equals(parameterStore(init, 0)));
+    }
 
     private FieldReference pageInfoRowTextField(boolean title) {
         if (cachedPageInfoRowTextFields == null) {
@@ -519,10 +544,16 @@ public final class ChromeDexIndex {
         return cachedPageInfoRowTextFields.get(title ? 0 : 1);
     }
     private List<Method> anchored(String text) {
+        indexMethods();
+        return stringIndex.getOrDefault(text, List.of());
+    }
+    private void indexMethods() {
         if (stringIndex == null) {
             stringIndex = new HashMap<>();
             for (ClassDef type : classes.values()) for (Method method : type.getMethods()) {
                 if (method.getImplementation() == null) continue;
+                if (method.getName().equals("downloadUrl") && instance(method) && signature(method, "V", STRING))
+                    downloadDelegates.add(method);
                 Set<String> matched = null;
                 for (Instruction instruction : method.getImplementation().getInstructions()) {
                     if (instruction instanceof ReferenceInstruction ref && ref.getReference() instanceof StringReference sr) {
@@ -535,7 +566,6 @@ public final class ChromeDexIndex {
                 }
             }
         }
-        return stringIndex.getOrDefault(text, List.of());
     }
     private Method anchor(String text) { return unique(anchored(text), method -> true); }
     private Method named(String owner,String name,String result,String... parameters) {

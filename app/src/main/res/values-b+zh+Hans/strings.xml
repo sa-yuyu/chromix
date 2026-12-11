@@ -92,7 +92,8 @@
     <string name="hide_history">隐藏历史搜索</string>
     <string name="hide_history_summary">隐藏普通候选中的历史搜索词，下次输入或聚焦时生效</string>
     <string name="unavailable">当前 Chrome 版本不可用</string>
-    <string name="network_download">网络与下载</string>
+    <string name="downloads">下载</string>
+    <string name="network">网络</string>
     <string name="disable_webrtc">禁用 WebRTC</string>
     <string name="disable_quic">禁用 QUIC</string>
     <string name="script_permissions">脚本权限</string>
@@ -883,5 +884,20 @@
     <string name="item_added">已添加%1$s</string>
     <string name="item_saved">已保存%1$s</string>
     <string name="item_enter">请输入%1$s</string>
-    <string name="export_environment">导出环境信息</string>
+    <string name="copy_environment">复制环境信息</string>
+    <string name="default_downloader">默认下载器</string>
+    <string name="confirm_before_download">下载前确认</string>
+    <string name="confirm_download_summary">下载前可临时更换下载器</string>
+    <string name="chrome_downloader">Chrome 内置下载器</string>
+    <string name="confirm_download_title">确认下载</string>
+    <string name="downloader_label">下载器</string>
+    <string name="select_downloader">选择下载器</string>
+    <string name="downloader_default_label">当前默认</string>
+    <string name="choose_another_downloader">下载器不可用，请重新选择</string>
+    <string name="download_filename_unknown">文件名未知</string>
+    <string name="download_filename_hint">开始下载后，服务器可能会提供文件名</string>
+    <string name="download_for_this_time">本次使用</string>
+    <string name="download_picker_once">仅用于本次下载，不会更改默认设置</string>
+    <string name="download_picker_loading">正在加载其他可用下载器…</string>
+    <string name="download_target_removed">已卸载或无法接收此下载链接</string>
 </resources>
