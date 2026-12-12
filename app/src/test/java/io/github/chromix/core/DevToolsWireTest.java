@@ -1,6 +1,7 @@
 package io.github.chromix.core;
 
 import org.junit.Test;
+import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -60,6 +61,38 @@ public class DevToolsWireTest {
             byte[] decoded = new byte[length];
             for (int i = 0; i < length; i++) decoded[i] = (byte) (bytes[offset + 4 + i] ^ bytes[offset + i % 4]);
             assertEquals(value, new String(decoded, StandardCharsets.UTF_8));
+        }
+    }
+    @Test public void largeRegistrationRoundTripsSourceAndSessionOptions() throws Exception {
+        String method = "Page.addScriptToEvaluateOnNewDocument";
+        for (String tail : new String[]{"", "\"\\\n\t\r/", "中文", "\u0000\b\f"}) {
+            String source = "a".repeat(65536) + tail;
+            String session = tail.isEmpty() ? "" : "child-\"1";
+            JSONObject params = new JSONObject().put("source", source);
+            if (!session.isEmpty()) params.put("worldName", "世界\\").put("runImmediately", false)
+                    .put("extra", new JSONObject().put("n", 7));
+            String original = params.toString();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            new DevToolsWire(new ByteArrayInputStream(new byte[0]), out)
+                    .sendLarge(DevToolsWire.encodeCommand(42, method, params, session));
+            assertEquals(original, params.toString());
+            byte[] frame = out.toByteArray();
+            assertEquals(0xff, frame[1] & 255);
+            assertEquals(frame.length - 14, java.nio.ByteBuffer.wrap(frame).getLong(2));
+            for (int i = 14; i < frame.length; i++) frame[i] ^= frame[10 + (i - 14) % 4];
+            JSONObject decoded = new JSONObject(new String(frame, 14, frame.length - 14, StandardCharsets.UTF_8));
+            assertEquals(42, decoded.getInt("id"));
+            assertEquals(method, decoded.getString("method"));
+            assertEquals(!session.isEmpty(), decoded.has("sessionId"));
+            assertEquals(session, decoded.optString("sessionId"));
+            JSONObject actual = decoded.getJSONObject("params");
+            assertEquals(params.length(), actual.length());
+            assertEquals(source, actual.getString("source"));
+            if (!session.isEmpty()) {
+                assertEquals(params.getString("worldName"), actual.getString("worldName"));
+                assertFalse(actual.getBoolean("runImmediately"));
+                assertEquals(7, actual.getJSONObject("extra").getInt("n"));
+            }
         }
     }
     @Test public void rejectsBrokenFramesAndOversizedLengths() throws Exception {

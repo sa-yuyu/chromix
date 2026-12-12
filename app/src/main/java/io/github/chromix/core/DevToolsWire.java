@@ -1,5 +1,8 @@
 package io.github.chromix.core;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -18,6 +21,7 @@ import java.util.Map;
 /** RFC 6455 client for Chrome's authenticated local socket. No TCP listener. */
 public final class DevToolsWire {
     public static final int MAX_MESSAGE = 8 * 1024 * 1024;
+    private static final int MAX_REGISTRATION = 256 * 1024 * 1024;
     private final InputStream input;
     private final OutputStream output;
     private final SecureRandom random = new SecureRandom();
@@ -97,30 +101,77 @@ public final class DevToolsWire {
         frame(1, bytes);
     }
 
-    public void sendLarge(String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > 256 * 1024 * 1024) throw new IOException("脚本预注册消息超过传输上限");
+    static byte[] encodeCommand(int id, String method, JSONObject params, String sessionId)
+            throws JSONException, IOException {
+        JSONObject message = new JSONObject().put("id", id).put("method", method);
+        if (!sessionId.isEmpty()) message.put("sessionId", sessionId);
+        if ("Page.addScriptToEvaluateOnNewDocument".equals(method) && params != null
+                && params.opt("source") instanceof String source && source.length() >= 64 * 1024) {
+            byte[] encoded = registration(message, params, source);
+            if (encoded != null) return encoded;
+        }
+        return message.put("params", params).toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    // Only inline the large ASCII source. Keep JSON handling for arbitrary options and session IDs.
+    private static byte[] registration(JSONObject message, JSONObject params, String source)
+            throws JSONException, IOException {
+        if (source.length() > MAX_REGISTRATION) throw new IOException("脚本预注册消息超过传输上限");
+        int escaped = 0;
+        for (int i = 0; i < source.length(); i++) {
+            char c = source.charAt(i);
+            if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') escaped++;
+            else if (c < ' ' || c > 127) return null;
+        }
+        JSONObject options = new JSONObject();
+        for (var keys = params.keys(); keys.hasNext();) {
+            String key = keys.next();
+            if (!key.equals("source")) options.put(key, params.get(key));
+        }
+        String envelope = message.toString(), fields = options.toString();
+        byte[] prefix = (envelope.substring(0, envelope.length() - 1) + ",\"params\":"
+                + fields.substring(0, fields.length() - 1) + (options.length() == 0 ? "" : ",")
+                + "\"source\":\"").getBytes(StandardCharsets.UTF_8);
+        long size = (long) prefix.length + source.length() + escaped + 3;
+        if (size > MAX_REGISTRATION) throw new IOException("脚本预注册消息超过传输上限");
+        byte[] bytes = java.util.Arrays.copyOf(prefix, (int) size);
+        int at = prefix.length;
+        for (int i = 0; i < source.length(); i++) {
+            char c = source.charAt(i);
+            if (c == '"' || c == '\\' || c < ' ') {
+                bytes[at++] = '\\';
+                if (c == '\n') c = 'n';
+                else if (c == '\r') c = 'r';
+                else if (c == '\t') c = 't';
+            }
+            bytes[at++] = (byte) c;
+        }
+        bytes[at++] = '"'; bytes[at++] = '}'; bytes[at] = '}';
+        return bytes;
+    }
+
+    void sendLarge(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_REGISTRATION) throw new IOException("脚本预注册消息超过传输上限");
         frame(1, bytes);
     }
 
     private synchronized void frame(int opcode, byte[] payload) throws IOException {
-        if (payload.length > 256 * 1024 * 1024) throw new IOException("CDP 调试消息过大");
-        output.write(0x80 | opcode);
-        if (payload.length < 126) output.write(0x80 | payload.length);
-        else if (payload.length <= 65535) {
-            output.write(0x80 | 126); output.write(payload.length >>> 8); output.write(payload.length);
-        } else {
-            output.write(0x80 | 127);
-            for (int shift = 56; shift >= 0; shift -= 8) output.write((int) ((long) payload.length >>> shift) & 255);
+        int length = payload.length;
+        int key = length < 126 ? 2 : length <= 65535 ? 4 : 10;
+        byte[] header = new byte[key + 4];
+        random.nextBytes(header);
+        header[0] = (byte) (0x80 | opcode);
+        header[1] = (byte) (0x80 | (key == 2 ? length : key == 4 ? 126 : 127));
+        for (int i = 2; i < key; i++) header[i] = (byte) ((long) length >>> (8 * (key - i - 1)));
+        output.write(header);
+        // Each payload belongs to this frame, including received ping bodies used for pong.
+        int i = 0;
+        for (; i <= length - 4; i += 4) {
+            payload[i] ^= header[key]; payload[i + 1] ^= header[key + 1];
+            payload[i + 2] ^= header[key + 2]; payload[i + 3] ^= header[key + 3];
         }
-        byte[] mask = new byte[4]; random.nextBytes(mask); output.write(mask);
-        // Do not duplicate a large script registration merely to mask its bytes.
-        byte[] masked = new byte[Math.min(payload.length, 16 * 1024)];
-        for (int offset = 0; offset < payload.length; offset += masked.length) {
-            int count = Math.min(masked.length, payload.length - offset);
-            for (int i = 0; i < count; i++) masked[i] = (byte) (payload[offset + i] ^ mask[(offset + i) % 4]);
-            output.write(masked, 0, count);
-        }
+        for (; i < length; i++) payload[i] ^= header[key + (i & 3)];
+        output.write(payload);
         output.flush();
     }
 

@@ -322,13 +322,20 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         }
     }
 
-    synchronized JSONObject assets(Entry entry) throws JSONException {
+    synchronized String assetPayload(Entry entry) {
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery("SELECT 1 FROM script_assets WHERE script_id = ? AND source = ?",
                 new String[]{entry.id, entry.script.source})) {
             if (!c.moveToFirst()) return null;
         }
-        String payload = readLargeText(db, "script_assets", "payload", "script_id", entry.id, ScriptDependencies.MAX_CACHE_BYTES);
+        return readLargeText(db, "script_assets", "payload", "script_id", entry.id, ScriptDependencies.MAX_CACHE_BYTES);
+    }
+
+    JSONObject assets(Entry entry) throws JSONException {
+        return decodeAssets(assetPayload(entry));
+    }
+
+    static JSONObject decodeAssets(String payload) throws JSONException {
         if (payload == null) return null;
         JSONObject assets = new JSONObject(payload);
         return assets.optInt("format") == ScriptDependencies.CACHE_FORMAT ? assets : null;

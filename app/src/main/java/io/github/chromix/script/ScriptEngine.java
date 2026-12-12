@@ -1427,16 +1427,33 @@ public final class ScriptEngine {
                 value -> callback.accept(Boolean.TRUE.equals(value)));
     }
 
+    public void prepareStartupScripts() {
+        early.prepareStartup(context);
+    }
+
     JSONObject configuration(ScriptStore.Entry entry, ScriptNetwork.Cancellation cancellation) throws Exception {
+        JSONObject assets;
+        try {
+            assets = store.assets(entry);
+            if (assets == null) {
+                assets = ScriptDependencies.load(entry.script, cancellation);
+                store.cacheAssets(entry, assets);
+            }
+        } catch (Exception failure) {
+            assets = new JSONObject().put("error", "依赖加载失败：" + failure.getMessage());
+        }
+        return staticConfiguration(entry, assets).put("values", store.values(entry.id));
+    }
+
+    static JSONObject staticConfiguration(ScriptStore.Entry entry, JSONObject assets) throws Exception {
         UserScript script = entry.script;
         JSONObject config = new JSONObject().put("id", entry.id).put("source", script.source)
                 .put("runAt", script.runAt).put("topLevelAwait", script.topLevelAwait())
                 .put("grants", new JSONArray(script.values("grant")));
-        try {
-            JSONObject assets = store.assets(entry);
-            if (assets == null) { assets = ScriptDependencies.load(script, cancellation); store.cacheAssets(entry, assets); }
+        if (assets.has("error")) config.put("error", assets.getString("error"));
+        else {
             config.put("requires", assets.getJSONArray("requires")).put("resources", assets.getJSONObject("resources"));
-        } catch (Exception failure) { config.put("error", "依赖加载失败：" + failure.getMessage()); }
+        }
         config.put("uuid", entry.id).put("updatedAt", entry.updatedAt);
         String update = script.values("updateURL").isEmpty() ? entry.sourceUrl : script.values("updateURL").get(0);
         if (!update.isEmpty() && !update.equalsIgnoreCase("none")) {
@@ -1444,8 +1461,7 @@ public final class ScriptEngine {
         }
         int metaStart = Math.max(0, script.source.indexOf("// ==UserScript=="));
         return config.put("info", new JSONObject(script.info()))
-                .put("meta", script.source.substring(metaStart, script.source.indexOf("// ==/UserScript==") + 18))
-                .put("values", store.values(entry.id));
+                .put("meta", script.source.substring(metaStart, script.source.indexOf("// ==/UserScript==") + 18));
     }
 
     boolean attachEarly(Object contents, ScriptEarlyRuntime.Handle handle) {

@@ -121,9 +121,7 @@ public final class ScriptDevTools implements AutoCloseable {
             writes.execute(() -> {
                 if (result.isDone()) return;
                 try {
-                    JSONObject message = new JSONObject().put("id", id).put("method", method).put("params", params);
-                    if (!sessionId.isEmpty()) message.put("sessionId", sessionId);
-                    wire.sendLarge(message.toString());
+                    wire.sendLarge(DevToolsWire.encodeCommand(id, method, params, sessionId));
                 } catch (Exception failure) {
                     closeWithReason(method + " 写入失败（" + failure.getClass().getSimpleName() + "）");
                     return;

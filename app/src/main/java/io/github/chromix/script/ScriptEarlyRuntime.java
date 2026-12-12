@@ -129,6 +129,15 @@ public final class ScriptEarlyRuntime {
         catch (RuntimeException ignored) { /* Keep releasing other targets; the caller always closes the socket. */ }
     }
     private boolean closed;
+    private final ScriptStartupCache startup = new ScriptStartupCache();
+
+    void prepareStartup(android.content.Context context) {
+        main.postDelayed(startup::expire, 4000);
+        preparation.execute(() -> {
+            try { startup.prepare(context, store); }
+            catch (RuntimeException ignored) { startup.expire(); }
+        });
+    }
     private final Runnable ticker = this::tick;
     private final ScriptStore store;
     private final ScriptEngine engine;
@@ -282,6 +291,7 @@ public final class ScriptEarlyRuntime {
 
     void close() {
         closed = true; main.removeCallbacksAndMessages(null);
+        startup.expire();
         for (Connection c : new ArrayList<>(connections)) c.dispose();
         connections.clear(); preparation.shutdownNow(); transport.shutdownNow();
     }
@@ -414,6 +424,50 @@ public final class ScriptEarlyRuntime {
         final long createdAt = android.os.SystemClock.uptimeMillis();
         Connection(Object contents, int tabId) { this.contents = new WeakReference<>(contents); this.tabId = tabId; }
 
+        private void openRoot(int generation) throws Exception {
+            targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
+            prepared.clear(); retiredPrepared.clear();
+            synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
+            synchronized (handles) { handles.clear(); }
+            client = new ScriptDevTools(tabId, message -> {
+                if (!disposed && connectionGeneration == generation) event(message);
+            }, reason -> main.post(() -> {
+                if (!disposed && connectionGeneration == generation) {
+                    failure = "早期脚本连接已断开，请刷新页面";
+                    revision = -1; appliedConfigRevision = -1;
+                }
+            }));
+            Target root = new Target("", ""); targets.put("", root);
+            initialize(root);
+            main.post(() -> {
+                Object owner = contents.get();
+                if (owner != null && !disposed && connectionGeneration == generation) engine.onEarlyConnected(owner);
+            });
+        }
+
+        private static final long[] STARTUP_RETRY_MS = {16, 16, 16, 32};
+
+        private Future<Integer> openDuringStartup(int generation) {
+            return transport.submit(() -> {
+                int current = generation;
+                for (int attempt = 0; ; attempt++) {
+                    synchronized (registrationLock) {
+                        if (disposed || connectionGeneration != current || !needed()) return current;
+                        if (attempt > 0) current = ++connectionGeneration;
+                        try {
+                            openRoot(current);
+                            return current;
+                        } catch (java.io.IOException error) {
+                            // The socket and restored tab can appear at different points during startup.
+                            if (client != null || disposed || attempt == STARTUP_RETRY_MS.length
+                                    || android.os.SystemClock.uptimeMillis() - startedAt >= 4000L) throw error;
+                        }
+                    }
+                    Thread.sleep(STARTUP_RETRY_MS[attempt]);
+                }
+            });
+        }
+
         void refresh() {
             long next = store.configurationRevision(), configRevision = store.scriptConfigurationRevision();
             long valuesRevision = store.valuesRevision();
@@ -454,35 +508,42 @@ public final class ScriptEarlyRuntime {
             }
             busy = true;
             preparation.execute(() -> {
-                String lastFailure = null;
+                Future<Integer> opening = null;
                 try {
                     // Phase 1 (short lock): establish/verify CDP connection and initialize targets.
                     Map<String, Prepared> existingById = new HashMap<>();
+                    int generation;
                     synchronized (registrationLock) {
                         // The switch can change while this task waits for preparation capacity.
                         if (disposed || !needed()) { disconnectIdle(); revision = next; return; }
                         if (client == null || client.isClosed()) {
-                            targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
-                            prepared.clear(); retiredPrepared.clear();
-                            synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
-                            synchronized (handles) { handles.clear(); }
-                            int generation = ++connectionGeneration;
-                            client = new ScriptDevTools(tabId, message -> {
-                                if (!disposed && connectionGeneration == generation) event(message);
-                            }, reason -> main.post(() -> {
-                                if (!disposed && connectionGeneration == generation) {
-                                    failure = "早期脚本连接已断开，请刷新页面";
-                                    revision = -1; appliedConfigRevision = -1;
-                                }
-                            }));
-                            Target root = new Target("", ""); targets.put("", root);
-                            initialize(root);
-                            main.post(() -> {
-                                Object owner = contents.get();
-                                if (owner != null && !disposed) engine.onEarlyConnected(owner);
-                            });
+                            client = null;
+                            long now = android.os.SystemClock.uptimeMillis();
+                            if (connectionGeneration == 0 && (now - startedAt < 4000L || now <= startupDeadline))
+                                opening = openDuringStartup(++connectionGeneration);
+                            else openRoot(++connectionGeneration);
                         }
-                        if (disposed) { client.close(); client = null; return; }
+                        generation = connectionGeneration;
+                        if (disposed) return;
+                        if (opening == null) for (Prepared old : prepared.values()) existingById.put(old.entry.id, old);
+                    }
+
+                    // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
+                    Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
+                    if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
+                        if (entry.enabled && entry.script.limitations.isEmpty() && entry.script.needsPreload())
+                            selected.put(entry.id, entry);
+                    }
+                    List<Prepared> toInstall = new ArrayList<>();
+                    Set<String> failedIds = new HashSet<>();
+                    String lastFailure = prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
+
+                    // Phase 3 (short lock): include targets attached during preparation.
+                    synchronized (registrationLock) {
+                        if (disposed || generation != connectionGeneration || contents.get() == null
+                                || configRevision != store.scriptConfigurationRevision()) return;
+                        if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
                         for (Target target : new ArrayList<>(targets.values())) {
                             try {
                                 if (target.childDiscovery != null && target.childDiscovery.isCompletedExceptionally())
@@ -499,50 +560,6 @@ public final class ScriptEarlyRuntime {
                                 }
                             }
                         }
-                        for (Prepared old : prepared.values()) existingById.put(old.entry.id, old);
-                    }
-
-                    // Phase 2 (lock-free): read store, fetch @require/@resource, compile regexes & bootstrap source.
-                    // Keeping registrationLock free avoids >1s monitor contention with OOPIF Target.attachedToTarget.
-                    Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
-                    if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
-                        if (entry.enabled && entry.script.limitations.isEmpty() && entry.script.needsPreload())
-                            selected.put(entry.id, entry);
-                    }
-                    List<Prepared> toInstall = new ArrayList<>();
-                    Set<String> failedIds = new HashSet<>();
-                    for (ScriptStore.Entry entry : selected.values()) {
-                        if (disposed || configRevision != store.scriptConfigurationRevision()) break;
-                        try {
-                            ScriptExclusions exclusions = store.exclusions(entry.id);
-                            JSONObject policy = new JSONObject()
-                                    .put("excludeMatch", new JSONArray(exclusions.rules))
-                                    .put("disabledSites", new JSONArray(store.disabledSites(entry.id)));
-                            String policyText = policy.toString(), valuesText = store.values(entry.id).toString();
-                            Prepared previous = existingById.get(entry.id);
-                            if (previous != null && previous.entry.sameContent(entry) && previous.entry.updatedAt == entry.updatedAt
-                                    && policyText.equals(previous.policy) && valuesText.equals(previous.values)) continue;
-                            Prepared item = new Prepared(entry);
-                            ScriptNetwork.Cancellation cancellation = new ScriptNetwork.Cancellation(); loading = cancellation;
-                            if (disposed) { cancellation.abort(); break; }
-                            JSONObject config = engine.configuration(entry, cancellation);
-                            if (config.has("error")) throw new IllegalStateException(config.getString("error"));
-                            attachPolicyAndRegex(entry, config, exclusions, policy.getJSONArray("disabledSites"));
-                            item.policy = policyText; item.values = config.getJSONObject("values").toString();
-                            item.source = source(item, config, false, true);
-                            if (entry.script.autoWorld()) item.fallbackSource = source(item, config, true, true);
-                            if (disposed || configRevision != store.scriptConfigurationRevision()) break;
-                            toInstall.add(item);
-                        } catch (Exception error) {
-                            failedIds.add(entry.id);
-                            lastFailure = "早期脚本准备失败：" + error.getMessage();
-                        }
-                    }
-
-                    // Phase 3 (short lock): swap prepared registrations across all live targets (including new OOPIFs).
-                    synchronized (registrationLock) {
-                        if (disposed) return;
-                        if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
                         for (Prepared old : new ArrayList<>(prepared.values())) {
                             if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
                                 purgeRetiredByScriptId(old.entry.id);
@@ -550,6 +567,8 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         Set<Target> flushTargets = new LinkedHashSet<>();
+                        Target root = targets.get("");
+                        boolean batch = opening != null && root != null && root.initialized && prepared.isEmpty();
                         for (Prepared item : toInstall) {
                             if (disposed || configRevision != store.scriptConfigurationRevision()) break;
                             try {
@@ -562,12 +581,18 @@ public final class ScriptEarlyRuntime {
                                 }
                                 prepared.put(item.announce, item);
                                 for (Target target : new ArrayList<>(targets.values())) {
+                                    if (batch && target == root) continue;
                                     if (register(target, item) && target.initialized
                                             && (item.realm.equals("page") || item.entry.script.autoWorld())) {
                                         flushTargets.add(target);
                                     }
                                 }
                             } catch (Exception error) { lastFailure = "早期脚本准备失败：" + CdpErrors.message(error); }
+                        }
+                        if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
+                            addMissing(root, client, toInstall);
+                            if (toInstall.stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
+                                flushTargets.add(root);
                         }
                         // Retry targets left partially registered by a protocol failure.
                         for (Target target : new ArrayList<>(targets.values())) for (Prepared item : prepared.values()) {
@@ -611,6 +636,10 @@ public final class ScriptEarlyRuntime {
                     }
                 } catch (Exception error) {
                     synchronized (registrationLock) {
+                        if (opening != null) {
+                            connectionGeneration++;
+                            opening.cancel(false);
+                        }
                         failure = "早期脚本入口不可用：" + CdpErrors.message(error);
                         revision = -1; appliedConfigRevision = -1;
                         NativeDevToolsBridge.removeRoot(inheritSecret);
@@ -642,6 +671,41 @@ public final class ScriptEarlyRuntime {
                     }
                 }
             });
+        }
+
+        private String prepareScripts(long configRevision, Map<String, Prepared> existingById,
+                Map<String, ScriptStore.Entry> selected, List<Prepared> toInstall, Set<String> failedIds) {
+            String lastFailure = null;
+            for (ScriptStore.Entry entry : selected.values()) {
+                if (disposed || configRevision != store.scriptConfigurationRevision()) break;
+                try {
+                    ScriptExclusions exclusions = store.exclusions(entry.id);
+                    JSONObject policy = new JSONObject()
+                            .put("excludeMatch", new JSONArray(exclusions.rules))
+                            .put("disabledSites", new JSONArray(store.disabledSites(entry.id)));
+                    String policyText = policy.toString(), valuesText = store.values(entry.id).toString();
+                    Prepared previous = existingById.get(entry.id);
+                    if (previous != null && previous.entry.sameContent(entry) && previous.entry.updatedAt == entry.updatedAt
+                            && policyText.equals(previous.policy) && valuesText.equals(previous.values)) continue;
+                    Prepared item = new Prepared(entry);
+                    ScriptNetwork.Cancellation cancellation = new ScriptNetwork.Cancellation(); loading = cancellation;
+                    if (disposed) { cancellation.abort(); break; }
+                    String prefix = startup.take(entry);
+                    JSONObject config = prefix == null ? engine.configuration(entry, cancellation)
+                            : new JSONObject().put("values", store.values(entry.id));
+                    if (config.has("error")) throw new IllegalStateException(config.getString("error"));
+                    attachPolicyAndRegex(entry, config, exclusions, policy.getJSONArray("disabledSites"));
+                    item.policy = policyText; item.values = config.getJSONObject("values").toString();
+                    item.source = source(item, config, prefix, false, true);
+                    if (entry.script.autoWorld()) item.fallbackSource = source(item, config, prefix, true, true);
+                    if (disposed || configRevision != store.scriptConfigurationRevision()) break;
+                    toInstall.add(item);
+                } catch (Exception error) {
+                    failedIds.add(entry.id);
+                    lastFailure = "早期脚本准备失败：" + error.getMessage();
+                }
+            }
+            return lastFailure;
         }
 
         private void purgeRetiredByScriptId(String scriptId) {
@@ -676,7 +740,7 @@ public final class ScriptEarlyRuntime {
             }
         }
 
-        private String source(Prepared item, JSONObject original, boolean fallback, boolean earlyMode) throws Exception {
+        private String source(Prepared item, JSONObject original, String prefix, boolean fallback, boolean earlyMode) throws Exception {
             JSONObject config = original;
             if (fallback) {
                 boolean missedStart = item.entry.script.runAt.equals("document-start");
@@ -699,7 +763,7 @@ public final class ScriptEarlyRuntime {
                     .replace("__ANNOUNCE__", JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
                     .replace("__WAKE_BINDING__", JSONObject.quote(wakeBinding))
                     .replace("__URL_PATTERN__", urlPattern).replace("__RUNTIME__", embedded)
-                    .replace("__SCRIPT_CONFIG__", ScriptSource.asciiJson(JSONObject.quote(config.toString()))));
+                    .replace("__SCRIPT_CONFIG__", ScriptStartupCache.argument(prefix, config)));
         }
 
         private void evictTarget(Target target) {
@@ -810,7 +874,19 @@ public final class ScriptEarlyRuntime {
             // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
             tree(frameTreeFuture.get().getJSONObject("frameTree"), target.session, "");
 
-            // Wave 3: anchor (after frame tree is seeded) + all missing scripts in parallel.
+            addMissing(target, cdp, prepared.values());
+            if (targets.get(target.session) != target) return;
+            if (target.pageFlushRegistration == null) {
+                target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
+                        new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
+            }
+            if (target.session.isEmpty()) syncNativeRoot();
+            target.initialized = true;
+        }
+
+        // The writer preserves order. Keep successful identifiers even if another command fails.
+        private void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items) throws Exception {
+            boolean closeOnTimeout = target.session.isEmpty();
             CompletableFuture<JSONObject> anchorFuture = null;
             List<Prepared> missing = new ArrayList<>();
             List<CompletableFuture<JSONObject>> addFutures = new ArrayList<>();
@@ -822,7 +898,7 @@ public final class ScriptEarlyRuntime {
                         .put("runImmediately", true), 10000, closeOnTimeout);
                 wave3.add(anchorFuture);
             }
-            for (Prepared item : prepared.values()) {
+            for (Prepared item : items) {
                 if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) continue;
                 if (target.registrations.containsKey(item.announce)) continue;
                 JSONObject params = new JSONObject().put("source", item.source).put("runImmediately", false);
@@ -860,12 +936,6 @@ public final class ScriptEarlyRuntime {
                     throw failure;
                 }
             }
-            if (target.pageFlushRegistration == null) {
-                target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
-            }
-            if (target.session.isEmpty()) syncNativeRoot();
-            target.initialized = true;
         }
 
         private boolean register(Target target, Prepared item) throws Exception {
@@ -1019,7 +1089,7 @@ public final class ScriptEarlyRuntime {
                 JSONObject config = new JSONObject(originalConfig.toString());
                 attachPolicyAndRegex(entry, config, exclusions, new JSONArray(store.disabledSites(entry.id)));
                 Prepared item = new Prepared(entry, "content");
-                item.source = source(item, config, false, false);
+                item.source = source(item, config, null, false, false);
                 onDemand.put(item.announce, item);
                 transport.execute(() -> {
                     try {

@@ -106,6 +106,7 @@ public final class ChromixModule extends XposedModule {
         logVersion(app);
         store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
+        userscripts.prepareStartupScripts();
         NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo());
         adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
@@ -242,12 +243,12 @@ public final class ChromixModule extends XposedModule {
         }
         ChromeHostResolver.prepare(application, loader, () -> {
             ChromeNetworkPolicy.installAndSync(loader, store, moduleLog);
-            installUi(loader);
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {
                 adblock.observeActivity(resumed);
                 userscripts.observeActivity(resumed);
             }
+            installUi(loader);
             var pending = new java.util.HashMap<>(pendingDocuments);
             pendingDocuments.clear();
             for (var entry : pending.entrySet()) {
