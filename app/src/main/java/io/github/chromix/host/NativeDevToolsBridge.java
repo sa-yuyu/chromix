@@ -216,6 +216,8 @@ public final class NativeDevToolsBridge {
 
     private static native long nativeHoldDownload();
     public static native boolean finishDownload(long id, boolean allow);
+    public static native boolean beginRestore();
+    public static native boolean restoreHeld(boolean release);
     private static native String nativePrepare();
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);

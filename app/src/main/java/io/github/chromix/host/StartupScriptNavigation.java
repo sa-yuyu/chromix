@@ -231,7 +231,7 @@ public final class StartupScriptNavigation {
         installed = true;
     }
 
-    static Field markedString(Object sample, String marker) throws ReflectiveOperationException {
+    public static Field markedString(Object sample, String marker) throws ReflectiveOperationException {
         Field match = null;
         for (Field field : sample.getClass().getDeclaredFields()) {
             if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) continue;

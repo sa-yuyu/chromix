@@ -12,6 +12,11 @@ import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HostReflection;
+import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.host.StartupScriptNavigation;
+import io.github.libxposed.api.XposedInterface.HookHandle;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptTestServer;
 import io.github.chromix.script.UserScript;
@@ -38,6 +43,9 @@ final class StartupRestoreReload {
     private AdBlockSession preparing, prepared;
     private final Runnable check = this::check;
     private final Runnable timeout = this::finish;
+    private HookHandle restoreHook;
+    private Runnable pendingRestore;
+    private Object restoreOwner;
 
     StartupRestoreReload(ScriptEngine scripts, AdBlockService ads, Predicate<String> hasEarlyScript) {
         this.scripts = scripts;
@@ -51,6 +59,110 @@ final class StartupRestoreReload {
         window = new WeakReference<>(activity);
         active = true;
         main.postDelayed(timeout, remaining);
+        try {
+            ClassLoader loader = activity.createContextForSplit("chrome").getClassLoader();
+            Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
+            Method load = type.getDeclaredMethod("loadIfNeeded", boolean.class);
+            Method getUrl = type.getMethod("getUrl");
+            String marker = "https://example.invalid/";
+            Field spec = StartupScriptNavigation.markedString(
+                    getUrl.getReturnType().getConstructor(String.class).newInstance(marker), marker);
+            restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_load") {
+                private HookInstaller.Call armed;
+                private String address;
+                private boolean early, filter;
+
+                @Override protected void beforeCall(HookInstaller.Call call) throws Throwable {
+                    if (armed != null || !active || contents != null || Looper.myLooper() != Looper.getMainLooper()
+                            || SystemClock.elapsedRealtime() >= deadline) return;
+                    Object tab = call.thisObject;
+                    if ((boolean) HostReflection.callMethod(tab, "isHidden")
+                            || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
+                    address = (String) spec.get(getUrl.invoke(tab));
+                    if (UserScript.webUri(address) == null || ScriptTestServer.reserved(address)) return;
+                    early = hasEarlyScript.test(address);
+                    filter = ads.needsColdReload(address);
+                    if ((early || filter) && NativeDevToolsBridge.beginRestore()) armed = call;
+                    else retireHook();
+                }
+
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (armed != call) return;
+                    boolean held = NativeDevToolsBridge.restoreHeld(call.hasThrowable());
+                    retireHook();
+                    if (!held || call.hasThrowable()) return;
+                    Object tab = call.thisObject;
+                    Object initial;
+                    try { initial = HostReflection.callMethod(tab, "getWebContents"); }
+                    catch (RuntimeException | LinkageError unavailable) { initial = null; }
+                    Object owner = initial;
+                    boolean forceSize = (boolean) call.args[0];
+                    long start = SystemClock.uptimeMillis();
+                    long end = start + Math.min(1800L, deadline - SystemClock.elapsedRealtime());
+                    restoreOwner = owner;
+                    pendingRestore = new Runnable() {
+                        boolean warmed;
+
+                        @Override public void run() {
+                            if (pendingRestore != this) return;
+                            boolean ready = false;
+                            try {
+                                Object wc = HostReflection.callMethod(tab, "getWebContents");
+                                if (wc == null || (owner != null && wc != owner)
+                                        || !address.equals(spec.get(getUrl.invoke(tab)))
+                                        || (boolean) HostReflection.callMethod(tab, "isHidden")) {
+                                    releaseRestore();
+                                    return;
+                                }
+                                if (owner != null && active && SystemClock.uptimeMillis() < end) {
+                                    if (ChromeHostResolver.ready()) {
+                                        if (ChromeHost.destroyed(wc)) { releaseRestore(); return; }
+                                        if (!warmed) {
+                                            if (!NativeDevToolsBridge.restoreHeld(false)) throw new IllegalStateException();
+                                            ChromeHostResolver.call("contents_warm_renderer", wc, "void 0");
+                                            warmed = true;
+                                            if (early) scripts.prepareNavigation(wc, ChromeHost.tabId(tab), end);
+                                            if (filter) ads.observe(wc);
+                                        }
+                                        ready = (!early || scripts.earlyReady(wc)) && (!filter || ads.readySession(wc) != null);
+                                    }
+                                    if (!ready) return;
+                                }
+                            } catch (Exception | LinkageError error) {
+                                HookInstaller.log("STARTUP_RESTORE_FAILED type=" + error.getClass().getSimpleName());
+                            }
+                            releaseRestore();
+                            try {
+                                load.invoke(tab, forceSize);
+                                if (ready) finish();
+                                HookInstaller.log("STARTUP_RESTORE ready=" + ready + " waitMs=" + (SystemClock.uptimeMillis() - start));
+                            } catch (Exception error) { HookInstaller.log("STARTUP_RESTORE_REPLAY_FAILED type=" + error.getClass().getSimpleName()); }
+                        }
+                    };
+                    main.postAtTime(pendingRestore, end);
+                    if (owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
+                }
+            });
+        } catch (Exception | LinkageError error) {
+            HookInstaller.log("STARTUP_RESTORE_UNAVAILABLE type=" + error.getClass().getSimpleName());
+        }
+    }
+
+    void onHostReady() {
+        if (pendingRestore != null) main.post(pendingRestore);
+    }
+
+    private void releaseRestore() {
+        main.removeCallbacks(pendingRestore);
+        pendingRestore = null;
+        restoreOwner = null;
+        NativeDevToolsBridge.restoreHeld(true);
+    }
+
+    private void retireHook() {
+        HookHandle hook = restoreHook;
+        restoreHook = null;
+        if (hook != null) try { hook.unhook(); } catch (Throwable ignored) { }
     }
 
     void pageChanged(Object owner, Object nextPage) {
@@ -93,6 +205,7 @@ final class StartupRestoreReload {
     }
 
     void onReady(Object owner) {
+        if (pendingRestore != null && restoreOwner == owner) main.post(pendingRestore);
         if (active && contents == owner && restored) check();
     }
 
@@ -160,6 +273,7 @@ final class StartupRestoreReload {
     }
 
     private void finish() {
+        retireHook();
         active = false;
         main.removeCallbacks(check);
         main.removeCallbacks(timeout);

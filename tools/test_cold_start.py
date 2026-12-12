@@ -125,6 +125,8 @@ def run_case(phase, helper, report, require_no_reload=False):
                       and (event.get("first") == "true" if early else event.get("count") == "1"))
             if require_no_reload:
                 passed = passed and not sent and row["documentGets"] == 1 and len(pages) == 1
+                if restore:
+                    passed = passed and sum("STARTUP_RESTORE ready=true " in line for line in timing) == 1
             row["passed"] = bool(passed)
             print(phase, "restore" if restore else "external", "PASS" if passed else "FAIL", flush=True)
 

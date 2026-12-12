@@ -242,6 +242,7 @@ public final class ChromixModule extends XposedModule {
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
+            startupReload.onHostReady();
             ChromeNetworkPolicy.installAndSync(loader, store, moduleLog);
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {

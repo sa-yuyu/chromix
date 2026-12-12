@@ -445,7 +445,7 @@ public final class ScriptEarlyRuntime {
             });
         }
 
-        private static final long[] STARTUP_RETRY_MS = {16, 16, 16, 32};
+        private static final long[] STARTUP_RETRY_MS = {40, 40};
 
         private Future<Integer> openDuringStartup(int generation) {
             return transport.submit(() -> {
@@ -818,6 +818,12 @@ public final class ScriptEarlyRuntime {
                     new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
         }
 
+        private CompletableFuture<JSONObject> addAnchor(Target target, ScriptDevTools cdp) throws Exception {
+            return cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", new JSONObject()
+                    .put("worldName", "ChromeUserscripts-document").put("source", anchorSource())
+                    .put("runImmediately", true), 10000, target.session.isEmpty());
+        }
+
         private void initialize(Target target) throws Exception {
             target.failure = null;
             ScriptDevTools cdp = client;
@@ -841,7 +847,7 @@ public final class ScriptEarlyRuntime {
             CompletableFuture<JSONObject> runtimeEnabled = cdp.commandAsync(target.session, "Runtime.enable", new JSONObject(), 10000, closeOnTimeout);
             CompletableFuture.allOf(autoAttach, pageEnabled, runtimeEnabled).get(11, TimeUnit.SECONDS);
 
-            // Wave 2: wake binding, frame tree, stale inherited removals, pagePrim, WebRTC in parallel.
+            // Wave 2: wake binding, frame tree and bootstrap scripts.
             List<CompletableFuture<?>> wave2 = new ArrayList<>();
             if (target.nativelyInherited) {
                 // Force V8 to flush its full v8.0/ session state (including Runtime.enable) into child_cookie
@@ -869,10 +875,22 @@ public final class ScriptEarlyRuntime {
                         new JSONObject().put("source", pagePrimSource()).put("runImmediately", true), 10000, closeOnTimeout);
                 wave2.add(primFuture);
             }
+            // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
+            tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session, "");
+            // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> anchor -> flush.
+            CompletableFuture<JSONObject> anchor = null, flush = null;
+            if (target.session.isEmpty() && prepared.isEmpty() && target.anchorRegistration == null
+                    && target.pageFlushRegistration == null) {
+                anchor = addAnchor(target, cdp);
+                flush = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
+                        new JSONObject().put("source", pageFlushSource()).put("runImmediately", false), 10000, true);
+                wave2.add(anchor);
+                wave2.add(flush);
+            }
             CompletableFuture.allOf(wave2.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
             if (primFuture != null) target.pagePrimRegistration = primFuture.get().getString("identifier");
-            // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
-            tree(frameTreeFuture.get().getJSONObject("frameTree"), target.session, "");
+            if (anchor != null) target.anchorRegistration = anchor.get().getString("identifier");
+            if (flush != null) target.pageFlushRegistration = flush.get().getString("identifier");
 
             addMissing(target, cdp, prepared.values());
             if (targets.get(target.session) != target) return;
@@ -892,10 +910,7 @@ public final class ScriptEarlyRuntime {
             List<CompletableFuture<JSONObject>> addFutures = new ArrayList<>();
             List<CompletableFuture<?>> wave3 = new ArrayList<>();
             if (target.anchorRegistration == null) {
-                anchorFuture = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", new JSONObject()
-                        .put("worldName", "ChromeUserscripts-document")
-                        .put("source", anchorSource())
-                        .put("runImmediately", true), 10000, closeOnTimeout);
+                anchorFuture = addAnchor(target, cdp);
                 wave3.add(anchorFuture);
             }
             for (Prepared item : items) {

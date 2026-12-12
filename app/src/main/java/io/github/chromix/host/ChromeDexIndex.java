@@ -20,7 +20,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 20;
+    public static final int SCHEMA = 21;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -33,7 +33,7 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+    public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
@@ -104,6 +104,11 @@ public final class ChromeDexIndex {
         return index.discover();
     }
     private Result discover() {
+        resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
+                method -> instance(method) && signature(method, "V", STRING)
+                        && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
+                        && references(method).stream().anyMatch(ref -> signature(ref, "V", "I", "J",
+                                "Ljava/lang/Object;", "Ljava/lang/Object;"))));
         resolve("activity_tab", () -> unique(activityMethods(), method -> instance(method) && signature(method, TAB)
                 && references(method).stream().anyMatch(ref -> ref.getReturnType().equals(MODEL))));
         resolve("activity_from_contents", () -> unique(activityMethods(), method -> !instance(method)

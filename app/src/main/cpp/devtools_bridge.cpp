@@ -6,6 +6,7 @@
 
 #include <android/log.h>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <jni.h>
 #include <link.h>
@@ -21,9 +22,9 @@ struct NativeEntries {
     int (*hook)(void*, void*, void**);
     int (*unhook)(void*);
 };
-static decltype(NativeEntries::hook) download_hook;
+static decltype(NativeEntries::hook) native_hook;
 extern "C" JNIEXPORT OnLibraryLoaded native_init(const NativeEntries* entries) {
-    if (entries && entries->version == 2) download_hook = entries->hook;
+    if (entries && entries->version == 2) native_hook = entries->hook;
     return nullptr;
 }
 
@@ -59,7 +60,7 @@ static void intercept(void* self, const void* url, const void* method, State* ca
 static void install(const devtools::Image& image, uintptr_t base, const std::string& build) {
     // Chrome 158.0.8127.107 arm64 only. Verify both the synchronous invocation
     // and the matching BindState release before substituting a stack proxy.
-    if (!download_hook || original || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
+    if (!native_hook || original || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
     const uintptr_t entry = base + 0xa5a600c, drop = base + 0x6373eb0;
     if (!image.contains(entry, 0xec, PF_R | PF_X) || !image.contains(drop, 24, PF_R | PF_X)
             || image.word(entry) != 0xd503233f || image.word(entry + 0x1c) != 0xaa0303f6
@@ -67,12 +68,60 @@ static void install(const devtools::Image& image, uintptr_t base, const std::str
             || image.word(entry + 0xe8) != 0x96f7376f || image.word(drop) != 0xd503233f
             || image.word(drop + 0x10) != 0xf9400013) return;
     release = reinterpret_cast<Release>(drop);
-    int result = download_hook(reinterpret_cast<void*>(entry), reinterpret_cast<void*>(intercept),
+    int result = native_hook(reinterpret_cast<void*>(entry), reinterpret_cast<void*>(intercept),
                                reinterpret_cast<void**>(&original));
     if (result != 0 || !original) __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools",
             "Download confirmation hook unavailable: %d", result);
 }
 }  // namespace chromix::download
+
+namespace chromix::restore {
+using Clock = std::chrono::steady_clock;
+static std::atomic<uintptr_t> entry{};
+static void (*original)(void*);
+static thread_local bool armed;
+static thread_local void* held;
+static thread_local Clock::time_point expires;
+
+// LoadIfNecessary, Chrome 158.0.8127.107 arm64. Unknown builds retain the CDP fallback.
+static void locate(const devtools::Image& image, uintptr_t base, const std::string& build) {
+    if (!native_hook || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
+    const uintptr_t p = base + 0x3708d24;
+    if (image.contains(p, 0xc0, PF_R | PF_X) && image.word(p) == 0xd503233f
+            && image.word(p + 0x18) == 0xaa0003f4 && image.word(p + 0x78) == 0x39420288
+            && image.word(p + 0xb0) == 0x90fe5bc0 && image.word(p + 0xb4) == 0x91268c00) entry = p;
+}
+
+static void load(void* controller) {
+    // The pointer is only an identity token. Chrome owns it and performs the replay via TabImpl.
+    if ((held ? held == controller : armed) && Clock::now() < expires) {
+        held = controller;
+        return;
+    }
+    original(controller);
+}
+}  // namespace chromix::restore
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_beginRestore(JNIEnv*, jclass) {
+    using namespace chromix::restore;
+    const uintptr_t p = entry.load();
+    if (!p || armed || held) return false;
+    if (!original && (native_hook(reinterpret_cast<void*>(p), reinterpret_cast<void*>(load),
+                                  reinterpret_cast<void**>(&original)) != 0 || !original)) return false;
+    expires = Clock::now() + std::chrono::milliseconds(2400);
+    armed = true;
+    return true;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_restoreHeld(JNIEnv*, jclass, jboolean release) {
+    using namespace chromix::restore;
+    armed = false;
+    const bool pending = held && Clock::now() < expires;
+    if (release || !pending) held = nullptr;
+    return pending;
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeHoldDownload(JNIEnv*, jclass) {
@@ -444,6 +493,7 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
     }
 
     chromix::download::install(image, search.base, search.build_id);
+    chromix::restore::locate(image, search.base, search.build_id);
     Located loc{};
     const LocateStatus ls = image.locate(loc);
     if (ls != LocateStatus::Found) {
