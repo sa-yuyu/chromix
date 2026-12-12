@@ -59,7 +59,6 @@ public final class MainActivity extends Activity {
         int bg = getColor(R.color.home_background);
         int panel = getColor(R.color.home_panel);
         int accent = getColor(R.color.home_accent);
-        int textPrimary = NativeUi.color(this, android.R.attr.textColorPrimary);
         int textSecondary = NativeUi.color(this, android.R.attr.textColorSecondary);
 
         ScrollView scroll = new ScrollView(this);
@@ -155,16 +154,7 @@ public final class MainActivity extends Activity {
                 bentoParams(false));
         page.addView(row2, below(10));
 
-        Button copy = nativeUi.outlinedButton(this);
-        copy.setText(R.string.copy_environment);
-        copy.setOnClickListener(v -> copyEnvironment());
-        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        copyLp.topMargin = dp(10);
-        copyLp.gravity = Gravity.END;
-        page.addView(copy, copyLp);
-
-        // 3. M3 Expressive grouped Settings list (Hide launcher icon + About chromix)
+        // 3. Grouped settings
         page.addView(sectionHeader(getString(R.string.settings), accent), sectionParams());
 
         LinearLayout settings = column();
@@ -175,18 +165,15 @@ public final class MainActivity extends Activity {
         hideRow.setGravity(Gravity.CENTER_VERTICAL);
         hideRow.setMinimumHeight(dp(64));
         hideRow.setPadding(dp(18), dp(14), dp(16), dp(14));
-        hideRow.setBackground(NativeUi.groupedItemShape(this, panel, 0, 2));
+        hideRow.setBackground(NativeUi.groupedItemShape(this, panel, 0, 3));
         hideRow.setClipToOutline(true);
         hideRow.setClickable(true);
         hideRow.setFocusable(true);
         NativeUi.selectable(hideRow, 0);
         settings.addView(hideRow, matchWrap());
 
-        LinearLayout hideLabels = column();
-        hideRow.addView(hideLabels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        hideLabels.addView(text(getString(R.string.hide_launcher_icon), 16, false), matchWrap());
-        TextView hideHint = text(getString(R.string.you_can_still_open_chromix_from_lsposed_manager), 13, true);
-        hideLabels.addView(hideHint, below(2));
+        hideRow.addView(text(getString(R.string.hide_launcher_icon), 16, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         hideIconToggle = nativeUi.toggle(this);
         hideIconToggle.setContentDescription(getString(R.string.hide_launcher_icon));
@@ -206,33 +193,36 @@ public final class MainActivity extends Activity {
         hideRow.addView(hideIconToggle, switchParams);
         syncHideIconToggle();
 
-        LinearLayout aboutRow = new LinearLayout(this);
-        aboutRow.setOrientation(LinearLayout.HORIZONTAL);
-        aboutRow.setGravity(Gravity.CENTER_VERTICAL);
-        aboutRow.setMinimumHeight(dp(58));
-        aboutRow.setPadding(dp(18), dp(14), dp(16), dp(14));
-        aboutRow.setBackground(NativeUi.groupedItemShape(this, panel, 1, 2));
-        aboutRow.setClipToOutline(true);
-        aboutRow.setClickable(true);
-        aboutRow.setFocusable(true);
-        NativeUi.selectable(aboutRow, 0);
-        aboutRow.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
-
-        TextView aboutLabel = new TextView(this);
-        aboutLabel.setText(getString(R.string.about_chromix));
-        aboutLabel.setTextSize(16);
-        aboutLabel.setTextColor(textPrimary);
-        aboutRow.addView(aboutLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        View chevron = AboutPage.chevronView(this, textSecondary);
-        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(20), dp(20));
-        chevLp.setMarginStart(dp(10));
-        aboutRow.addView(chevron, chevLp);
-        settings.addView(aboutRow, below(2));
+        ImageView copyIcon = new ImageView(this);
+        android.util.TypedValue copyDrawable = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.actionModeCopyDrawable, copyDrawable, true)) {
+            copyIcon.setImageResource(copyDrawable.resourceId);
+            copyIcon.setColorFilter(textSecondary);
+        }
+        addSettingsAction(settings, panel, R.string.copy_environment, copyIcon, v -> copyEnvironment());
+        addSettingsAction(settings, panel, R.string.about_chromix, AboutPage.chevronView(this, textSecondary),
+                v -> startActivity(new Intent(this, AboutActivity.class)));
 
         applyStatusTone(2);
         setContentView(scroll);
+    }
+
+    private void addSettingsAction(LinearLayout settings, int panel, int label, View icon, View.OnClickListener action) {
+        LinearLayout row = horizontalRow();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(58));
+        row.setPadding(dp(18), dp(14), dp(16), dp(14));
+        row.setBackground(NativeUi.groupedItemShape(this, panel, settings.getChildCount(), 3));
+        row.setClipToOutline(true);
+        row.setFocusable(true);
+        row.setOnClickListener(action);
+        NativeUi.selectable(row, 0);
+        row.addView(text(getString(label), 16, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+        iconParams.setMarginStart(dp(10));
+        row.addView(icon, iconParams);
+        settings.addView(row, below(2));
     }
 
     @Override protected void onResume() {

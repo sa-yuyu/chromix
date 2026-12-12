@@ -118,7 +118,6 @@
     <string name="update_all">一键更新</string>
     <string name="updating">更新中</string>
     <string name="search_scripts">搜索脚本</string>
-    <string name="script_details_action">详情</string>
     <string name="script_list_actions">脚本列表操作</string>
     <string name="script_local">本地脚本</string>
     <string name="script_stop_check">停止检查</string>
@@ -152,7 +151,6 @@
     <string name="target_browser">目标宿主</string>
     <string name="settings">设置</string>
     <string name="hide_launcher_icon">隐藏桌面图标</string>
-    <string name="you_can_still_open_chromix_from_lsposed_manager">隐藏后仍可在 LSPosed 管理器中打开</string>
     <string name="launcher_icon_hidden">已隐藏桌面图标</string>
     <string name="launcher_icon_visible">已显示桌面图标</string>
     <string name="about_chromix">关于 chromix</string>

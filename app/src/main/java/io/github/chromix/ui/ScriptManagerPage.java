@@ -256,7 +256,6 @@ final class ScriptManagerPage {
                 }
                 case 2 -> visible.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
             }
-            if (visible.isEmpty()) ListUi.emptyIcon(view.empty, allEntries.isEmpty() ? "用户脚本" : "搜索");
             if (visible.isEmpty()) view.empty.setText(strings.getString(allEntries.isEmpty()
                     ? R.string.no_scripts : R.string.no_matches));
             rows.entries = visible;
@@ -427,49 +426,24 @@ final class ScriptManagerPage {
             TextView source = ui.secondary(drawer, authors.isEmpty() ? origin : authors + " · " + origin);
             source.setPaddingRelative(0, 0, 0, NativeUi.dp(context, 12));
             LinearLayout btnRow = ui.actions(drawer);
-            Button detail = detailButton(btnRow);
-            detail.setOnClickListener(v -> ui.attempt(context, () -> {
+            int normal = NativeUi.color(context, android.R.attr.textColorSecondary);
+            drawerAction(btnRow, "详情", R.string.details, normal, () -> {
                 Bundle args = ChromeSettingsPages.args("detail"); args.putString("scriptId", e.id);
                 ui.pages.open(activity, args);
-            }));
-            int normal = NativeUi.color(context, android.R.attr.textColorSecondary);
+            });
             int label = installing ? R.string.updating : available ? R.string.update_script : R.string.reinstall_script;
-            Button update = ui.iconAction(btnRow, "下载", strings.getString(label), () -> updater.installUpdate(e, offer));
-            tintAction(update, available ? NativeUi.accent(context) : normal);
+            Button update = drawerAction(btnRow, "下载", label, available ? NativeUi.accent(context) : normal,
+                    () -> updater.installUpdate(e, offer));
             update.setEnabled(!installing && (available || canReinstall(e)));
-            Button edit = ui.iconAction(btnRow, "编辑", strings.getString(R.string.edit_script),
-                    () -> openEditor(activity, e, script.source));
-            tintAction(edit, normal);
-            Button delete = ui.iconAction(btnRow, "删除", strings.getString(R.string.delete_script), () -> confirmDelete(e));
-            tintAction(delete, NativeUi.error(context));
+            drawerAction(btnRow, "编辑", R.string.edit_script, normal, () -> openEditor(activity, e, script.source));
+            drawerAction(btnRow, "删除", R.string.delete_script, NativeUi.error(context), () -> confirmDelete(e));
             return drawer;
         }
 
-        private void tintAction(Button button, int color) {
+        private Button drawerAction(LinearLayout row, String icon, int label, int color, Runnable action) {
+            Button button = ui.iconAction(row, icon, string(activity, label), action);
             button.setForegroundTintList(NativeUi.enabledColors(color));
-        }
-
-        private Button detailButton(LinearLayout row) {
-            Button button = ui.material.tonalButton(context);
-            String label = string(activity, R.string.script_details_action);
-            ChromeUiIcon icon = new ChromeUiIcon(context, "详情");
-            int size = NativeUi.dp(context, UiMetrics.MENU_ICON);
-            icon.setBounds(0, 0, size, size);
-            icon.setTint(button.getCurrentTextColor());
-            android.text.SpannableString text = new android.text.SpannableString("\uFFFC\u00A0\u00A0" + label);
-            text.setSpan(new android.text.style.ImageSpan(icon, android.text.style.ImageSpan.ALIGN_CENTER),
-                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            button.setText(text);
-            button.setContentDescription(string(activity, R.string.details));
-            button.setMinWidth(0);
-            button.setMinimumWidth(0);
-            button.setSingleLine(false);
-            button.setMinHeight(NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT));
-            int inset = NativeUi.dp(context, 8);
-            button.setPaddingRelative(inset, inset, inset, inset);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-            params.setMarginEnd(inset);
-            row.addView(button, params);
+            button.setLayoutParams(new LinearLayout.LayoutParams(0, NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT), 1));
             return button;
         }
 
