@@ -1181,7 +1181,13 @@ public final class ScriptEarlyRuntime {
             // Child attachment events can arrive before this command is acknowledged.
             // Let other sessions register while Chrome finishes discovering descendants.
             var options = new java.util.HashMap<>(IframeAttachPolicy.ENABLE);
-            if (NativeDevToolsBridge.isActive()) options.put("waitForDebuggerOnStart", true);
+            if (NativeDevToolsBridge.isActive()) {
+                // Chrome may pause dedicated workers even when the target filter hides them.
+                // Receive their attachment so attached() can resume them without injecting scripts.
+                options.put("waitForDebuggerOnStart", true);
+                options.put("filter", List.of(Map.of("type", "iframe", "exclude", false),
+                        Map.of("type", "worker", "exclude", false), Map.of("exclude", true)));
+            }
             var discovery = cdp.commandAsync(target.session, "Target.setAutoAttach",
                     new JSONObject(options), 10000, false);
             target.childDiscovery = discovery;

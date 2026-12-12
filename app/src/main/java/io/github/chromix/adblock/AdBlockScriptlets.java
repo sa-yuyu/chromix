@@ -6,6 +6,7 @@ package io.github.chromix.adblock;
 
 import io.github.chromix.script.ScriptSource;
 import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.script.UserScript;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ScriptDevTools;
 import org.json.JSONArray;
@@ -33,7 +34,7 @@ final class AdBlockScriptlets {
     private final Set<String> inspected = new HashSet<>(), inspecting = new HashSet<>();
     private AdBlockEngine previousEngine;
     private JSONObject previousConfig;
-    private String activeHost = "", queuedHost = null;
+    private String activeHost = "", activeUrl = "", queuedUrl;
     private boolean hasRegisteredPrograms;
     private String registeredMain = "", registeredIsolated = "", registeredConfigKey = "";
     private CompletableFuture<Void> operation = CompletableFuture.completedFuture(null);
@@ -83,7 +84,7 @@ final class AdBlockScriptlets {
         if (!adopted) return false;
         previousEngine = selected;
         previousConfig = settings;
-        activeHost = parent.activeHost;
+        activeHost = parent.activeHost; activeUrl = parent.activeUrl;
         hasRegisteredPrograms = parent.hasRegisteredPrograms;
         registeredMain = parent.registeredMain;
         registeredIsolated = parent.registeredIsolated;
@@ -132,7 +133,7 @@ final class AdBlockScriptlets {
     }
 
     CompletableFuture<Void> refresh() {
-        return refreshForHost(activeHost);
+        return refreshForUrl(activeUrl);
     }
 
     static String configSignature(JSONObject settings) {
@@ -151,19 +152,19 @@ final class AdBlockScriptlets {
         return prevConfigKey.equals(nextConfigKey) && currentRegistrations > 0;
     }
 
-    CompletableFuture<Void> refreshForHost(String host) {
-        return refreshForHost(host, null);
+    CompletableFuture<Void> refreshForUrl(String url) {
+        return refreshForUrl(url, null);
     }
 
-    CompletableFuture<Void> refreshForHost(String host, Runnable onMainWritten) {
-        String targetHost = normalizeHost(host);
+    CompletableFuture<Void> refreshForUrl(String url, Runnable onMainWritten) {
+        String targetHost = UserScript.site(url);
         if (stopped) return operation;
         if (matchesHost(targetHost)) return CompletableFuture.completedFuture(null);
         if (busy) {
             if (targetHost.equals(activeHost) && previousEngine == engine.get() && previousConfig == config.get()) {
                 return operation;
             }
-            queuedHost = targetHost;
+            queuedUrl = url;
             if (queuedFuture == null) queuedFuture = new CompletableFuture<>();
             return queuedFuture;
         }
@@ -171,11 +172,11 @@ final class AdBlockScriptlets {
         AdBlockEngine priorEngine = previousEngine;
         JSONObject priorConfig = previousConfig;
         previousEngine = selected; previousConfig = settings;
-        activeHost = targetHost; queuedHost = null;
+        activeHost = targetHost; activeUrl = url; queuedUrl = null;
         busy = true; ready = false; failure = "";
         if (!hasRegisteredPrograms) status = "正在注册 Scriptlet";
         CompletableFuture<JSONObject> programFuture = selected != null && settings != null && settings.optBoolean("enabled")
-                ? selected.scriptletsForHost(targetHost)
+                ? selected.scriptletsForUrl(url)
                 : CompletableFuture.completedFuture(new JSONObject());
         String nextConfigKey = configSignature(settings);
         boolean[] reused = {false};
@@ -264,8 +265,8 @@ final class AdBlockScriptlets {
         }, loop).thenCompose(future -> future).thenRunAsync(() -> {
             busy = false;
             CompletableFuture<Void> pendingQueued = queuedFuture;
-            String nextHost = queuedHost;
-            queuedHost = null;
+            String nextUrl = queuedUrl;
+            queuedUrl = null;
             queuedFuture = null;
             if (stopped) {
                 if (pendingQueued != null) pendingQueued.complete(null);
@@ -278,8 +279,8 @@ final class AdBlockScriptlets {
             if (onRefreshed != null && (!reused[0] || priorEngine != selected || priorConfig != settings)) {
                 onRefreshed.run();
             }
-            if (nextHost != null && (!nextHost.equals(activeHost) || previousEngine != engine.get() || previousConfig != config.get())) {
-                CompletableFuture<Void> followUp = refreshForHost(nextHost);
+            if (nextUrl != null && (!UserScript.site(nextUrl).equals(activeHost) || previousEngine != engine.get() || previousConfig != config.get())) {
+                CompletableFuture<Void> followUp = refreshForUrl(nextUrl);
                 if (pendingQueued != null) followUp.whenComplete((ignored, err) -> pendingQueued.complete(null));
             } else if (pendingQueued != null) {
                 pendingQueued.complete(null);
@@ -289,9 +290,10 @@ final class AdBlockScriptlets {
     }
     private String registeredHost = "";
 
-    CompletableFuture<Void> prepareFrame(String host) {
+    CompletableFuture<Void> prepareFrame(String url) {
+        String host = UserScript.site(url);
         if (stopped || host.isEmpty()) return CompletableFuture.completedFuture(null);
-        if (busy) return operation.thenComposeAsync(v -> prepareFrame(host), loop);
+        if (busy) return operation.thenComposeAsync(v -> prepareFrame(url), loop);
         if (matchesHost(host)) return CompletableFuture.completedFuture(null);
         CompletableFuture<Void> existing = framePrograms.get(host);
         if (existing != null) return existing;
@@ -300,7 +302,7 @@ final class AdBlockScriptlets {
         String generation = key;
         if (selected == null || generation == null || settings == null || !settings.optBoolean("enabled")
                 || framePrograms.size() >= 64) return CompletableFuture.completedFuture(null);
-        CompletableFuture<Void> added = selected.scriptletsForHost(host).thenComposeAsync(programs -> {
+        CompletableFuture<Void> added = selected.scriptletsForUrl(url).thenComposeAsync(programs -> {
             String program = programs.optString("MAIN");
             if (program.isEmpty() || stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
                 return CompletableFuture.completedFuture(null);
@@ -382,7 +384,7 @@ final class AdBlockScriptlets {
     CompletableFuture<Void> close() {
         stopped = true; ready = false; hasRegisteredPrograms = false;
         registeredMain = ""; registeredIsolated = ""; registeredConfigKey = "";
-        queuedHost = null;
+        queuedUrl = null;
         if (queuedFuture != null) { queuedFuture.complete(null); queuedFuture = null; }
         contexts.clear(); inspected.clear(); attempts.clear();
         return operation.handle((value, error) -> null).thenComposeAsync(ignored -> removeRegistrations(), loop);
@@ -390,7 +392,7 @@ final class AdBlockScriptlets {
     void detached() {
         detached = stopped = true; ready = false; hasRegisteredPrograms = false;
         registeredMain = ""; registeredIsolated = ""; registeredConfigKey = "";
-        queuedHost = null;
+        queuedUrl = null;
         if (queuedFuture != null) { queuedFuture.complete(null); queuedFuture = null; }
         registrations.clear(); contexts.clear(); inspected.clear(); inspecting.clear(); attempts.clear();
     }

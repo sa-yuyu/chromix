@@ -10,7 +10,8 @@ mod android;
 /// Build a complete candidate before the browser replaces its active engine.
 pub fn compile(lists: impl IntoIterator<Item = String>) -> Engine {
     let mut filters = FilterSet::new(false);
-    for list in lists {
+    for mut list in lists {
+        normalize_csp(&mut list, Default::default());
         filters.add_filter_list(list, Default::default());
     }
     from_filters(filters)
@@ -28,6 +29,59 @@ impl ResourceStorageBackend for BundledScriptlets {
         });
         CATALOG.get_resource(name)
     }
+}
+
+// The parser requires lowercase option names. Only change actual CSP option tokens,
+// preserving policy values, source positions and non-network rules.
+fn normalize_csp(text: &mut str, options: adblock::lists::ParseOptions) -> bool {
+    use adblock::lists::{parse_filter, ParsedLine};
+    let mut found = false;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+        let (line, tail) = rest.split_at_mut(end);
+        rest = tail;
+        let Some((_, opts)) = line.rsplit_once('$') else {
+            continue;
+        };
+        if line.trim_start().starts_with('!') {
+            continue;
+        }
+        let mut offset = line.len() - opts.len();
+        for option in opts.split(',') {
+            if !option
+                .get(..4)
+                .is_some_and(|s| s.eq_ignore_ascii_case("csp="))
+            {
+                offset += option.len() + 1;
+                continue;
+            }
+            let mut candidate = line.to_owned();
+            candidate[offset..offset + 3].make_ascii_lowercase();
+            if let Ok(ParsedLine::Network(rule)) = parse_filter(&candidate, false, options) {
+                if rule.is_csp() {
+                    found |= !candidate.trim_start().starts_with("@@")
+                        && !rule.is_badfilter()
+                        && rule.modifier_option.is_some();
+                    line[offset..offset + 3].make_ascii_lowercase();
+                }
+            }
+            break;
+        }
+    }
+    found
+}
+
+#[test]
+fn csp_options_are_validated_without_changing_policy_values() {
+    let mut ignored = String::from("! comment $CSP=test\n||a.test/?csp=1\n||a.test^$CSP=test,image\n@@||a.test^$CSP=script-src 'none'\n||a.test^$csp=x,badfilter");
+    assert!(!normalize_csp(&mut ignored, Default::default()));
+    let mut active = String::from(
+        "||a.test^$domain=a.test,CsP=script-src 'nonce-AbC'\n||b.test^$CSP=default-src 'none'",
+    );
+    assert!(normalize_csp(&mut active, Default::default()));
+    assert!(active.contains(",csp=script-src 'nonce-AbC'"));
+    assert!(active.contains("$csp=default-src 'none'"));
 }
 
 fn from_filters(filters: FilterSet) -> Engine {

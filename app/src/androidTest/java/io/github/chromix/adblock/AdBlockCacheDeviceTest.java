@@ -85,6 +85,50 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             assertEquals(updatedA, lists.updateDates().get(a).longValue());
         } finally { context.deleteDatabase(database); }
     }
+    public void testConcurrentFirstDownloadPersistsPrefetchedIncludes() throws Exception {
+        Context context = getContext();
+        String database = "chromix-test-prefetch.db";
+        context.deleteDatabase(database);
+        String base = "https://example.com/lists/";
+        JSONArray subscriptions = new JSONArray();
+        for (String name : new String[]{"main", "other"}) {
+            subscriptions.put(new JSONObject().put("url", base + name).put("title", name).put("enabled", true));
+        }
+        JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true).put("subscriptions", subscriptions);
+        OkHttpClient online = new OkHttpClient.Builder().addInterceptor(chain -> {
+            String name = chain.request().url().encodedPath().substring("/lists/".length());
+            String body = name.equals("main") ? "!#include one\n!#include two" : "||" + name + ".test^";
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("test").body(ResponseBody.create(null, body)).build();
+        }).build();
+        OkHttpClient offline = new OkHttpClient.Builder().addInterceptor(chain -> {
+            throw new AssertionError("Offline restore attempted a download");
+        }).build();
+        try {
+            try (AdBlockLists lists = new AdBlockLists(context, online, database)) {
+                lists.commit(lists.prepare(config, Collections.emptySet(), () -> true, new AdBlockListDirectives()));
+                try (var cursor = lists.getReadableDatabase().rawQuery("SELECT url FROM lists ORDER BY url", null)) {
+                    List<String> urls = new ArrayList<>();
+                    while (cursor.moveToNext()) urls.add(cursor.getString(0));
+                    assertEquals(java.util.Arrays.asList(base + "main", base + "one", base + "other", base + "two"), urls);
+                }
+            }
+            try (AdBlockLists lists = new AdBlockLists(context, offline, database);
+                 AdBlockEngine engine = new AdBlockEngine(context.getApplicationInfo(), new AdBlockListDirectives())) {
+                var batch = lists.prepare(config, Collections.emptySet(), () -> true, new AdBlockListDirectives());
+                assertFalse(batch.contentChanged);
+                engine.prepare(config, batch.lists, null);
+                for (String child : new String[]{"one", "two"}) {
+                    JSONObject request = new JSONObject().put("url", "https://" + child + ".test/image.png")
+                            .put("originURL", "https://example.org/").put("topURL", "https://example.org/").put("type", "image");
+                    JSONObject result = engine.match(request, true).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                    assertEquals("block", result.getString("action"));
+                    assertEquals(base + child, result.getJSONArray("origins").getJSONObject(0).getString("resource"));
+                }
+            }
+        } finally { context.deleteDatabase(database); }
+    }
+
     public void testIncludedGraphRefreshRollbackAndOfflineRestoreWithRealPlanner() throws Exception {
         Context context = getContext();
         String database = "chromix-test-includes.db";

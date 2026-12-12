@@ -59,12 +59,12 @@ final class AdBlockEngine implements AutoCloseable {
             String text = directives.expanded(list, positions);
             sourceMaps.add(positions);
             sourceIds.put(list.getString("id"));
-            hasCsp |= text.contains("csp=");
             worker.addList(text.getBytes(StandardCharsets.UTF_8),
                     list.optBoolean("trusted")).get(60, TimeUnit.SECONDS);
         }
         if (progress != null) progress.accept(lists.length() + 1, lists.length());
         int[] counts = worker.finishBuild().get(90, TimeUnit.SECONDS);
+        hasCsp = counts[2 * lists.length()] != 0;
         JSONObject sources = new JSONObject();
         int total = 0, cosmetic = 0;
         for (int i = 0; i < lists.length(); i++) {
@@ -97,12 +97,16 @@ final class AdBlockEngine implements AutoCloseable {
         JSONObject meta = new JSONObject().put("ids", sourceIds).put("maps", maps)
                 .put("status", status).put("hasCsp", hasCsp);
         java.io.File temp = java.io.File.createTempFile("adblock-", ".tmp", file.getParentFile());
+        CompletableFuture<Void> write = null;
         try {
-            worker.writeSnapshot(temp, key, meta.toString()).get(60, TimeUnit.SECONDS);
+            write = worker.writeSnapshot(temp, key, meta.toString());
+            write.get(60, TimeUnit.SECONDS);
             java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            java.nio.file.Files.deleteIfExists(temp.toPath());
+            // A timed-out JNI call can still be serializing before it opens the file.
+            if (write != null && !write.isDone()) write.whenComplete((ignored, failure) -> temp.delete());
+            else java.nio.file.Files.deleteIfExists(temp.toPath());
         }
     }
 
@@ -129,9 +133,9 @@ final class AdBlockEngine implements AutoCloseable {
 
     boolean hasResponseModifiers() { return hasCsp; }
     void configure(JSONObject config) { settings = config; }
-    CompletableFuture<JSONObject> scriptletsForHost(String host) {
-        if (host.isEmpty()) return CompletableFuture.completedFuture(new JSONObject());
-        return worker.scripts("https://" + host + "/");
+    CompletableFuture<JSONObject> scriptletsForUrl(String url) {
+        if (UserScript.webUri(url) == null) return CompletableFuture.completedFuture(new JSONObject());
+        return worker.scripts(url);
     }
     CompletableFuture<JSONObject> appendRule(String rules, String url, String selector) {
         String host = UserScript.site(url);

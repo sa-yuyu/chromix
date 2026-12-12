@@ -233,7 +233,7 @@ final class StartupRestoreReload {
             AdBlockSession session = ads.readySession(contents);
             if (needAds && session != null && preparing != session) {
                 preparing = session;
-                session.prepareReload(UserScript.site(url)).whenComplete((ok, failure) -> main.post(() -> {
+                session.prepareReload(url).whenComplete((ok, failure) -> main.post(() -> {
                     if (!active || preparing != session) return;
                     if (failure != null || !Boolean.TRUE.equals(ok)) { finish(); return; }
                     prepared = session;

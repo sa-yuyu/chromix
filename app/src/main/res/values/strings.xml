@@ -910,4 +910,5 @@
     <string name="log_actions">Log actions</string>
     <string name="subscription_ratio">%1$d/%2$d enabled</string>
     <string name="script_update_check">Check for script updates</string>
+    <string name="adblock_update_busy">Rules are being prepared. Try updating again when ready.</string>
 </resources>

@@ -677,13 +677,9 @@ public final class AdBlockSelfTest {
     }
 
     void awaitClosed() {
-        boolean interrupted = false;
         try {
-            while (!worker.isTerminated()) {
-                try { worker.awaitTermination(1, TimeUnit.SECONDS); }
-                catch (InterruptedException ignored) { interrupted = true; }
-            }
-        } finally { if (interrupted) Thread.currentThread().interrupt(); }
+            if (!worker.awaitTermination(5, TimeUnit.SECONDS)) android.util.Log.w("Chromix", "Adblock self-test still closing");
+        } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
     }
     void close() { if (closed) return; closed = true; cancel(); worker.shutdown(); observers.clear(); }
 }

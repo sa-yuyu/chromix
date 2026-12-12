@@ -28,7 +28,8 @@ final class AdBlockCosmetics {
     private final Predicate<String> testScope;
     private final String nonce = UUID.randomUUID().toString().replace("-", "");
     private final String world = "ChromeAdblock_" + nonce, binding = "__adblock_" + nonce, key = "__adblockPage_" + nonce;
-    private final Map<Integer, Document> documents = new HashMap<>();
+    private static final int DOCUMENT_LIMIT = 128;
+    private final Map<Integer, Document> documents = new LinkedHashMap<>();
     private final Set<String> creating = new HashSet<>();
     private String source, registration;
     private boolean enabled, stopped, detached, forceSheetVerified;
@@ -108,16 +109,40 @@ final class AdBlockCosmetics {
         if (sites != null) for (int i = 0; i < sites.length(); i++) if (host.equalsIgnoreCase(sites.optString(i))) return false;
         return true;
     }
+    private boolean makeRoom(String frame) {
+        if (documents.size() < DOCUMENT_LIMIT) return true;
+        Document victim = null;
+        Set<String> attached = frames.ids();
+        for (Document doc : documents.values()) {
+            if (doc == picking || doc.saving) continue;
+            if (!doc.active || !attached.contains(doc.frame) || !doc.loader.equals(frames.loader(doc.frame))) {
+                victim = doc;
+                break;
+            }
+            if (victim == null && !doc.frame.equals(frames.root())
+                    && (doc.suspended || frames.documentUrl(doc.frame).isEmpty())) victim = doc;
+        }
+        if (victim == null && frame.equals(frames.root())) {
+            for (Document doc : documents.values()) {
+                if (doc != picking && !doc.saving && !doc.frame.equals(frame)) { victim = doc; break; }
+            }
+        }
+        if (victim == null) return false;
+        documents.remove(victim.context);
+        retire(victim);
+        return true;
+    }
+
     void event(String method, JSONObject params) throws Exception {
         if (stopped) return;
         if (method.equals("Runtime.executionContextCreated")) {
             JSONObject context = params.getJSONObject("context"), aux = context.optJSONObject("auxData");
             if (!world.equals(context.optString("name")) || aux == null || aux.optBoolean("isDefault")
                     || !"isolated".equals(aux.optString("type")) || context.optString("uniqueId").isEmpty()) return;
-            if (documents.size() >= 128) { status = "元素隐藏文档数量已达上限"; return; }
             String frame = aux.optString("frameId");
             Document doc = new Document(context.getInt("id"), context.getString("uniqueId"), frame,
                     frames.documentUrl(frame).isEmpty() ? "" : frames.loader(frame));
+            if (!documents.containsKey(doc.context) && !makeRoom(frame)) { status = "元素隐藏文档数量已达上限"; return; }
             Document old = documents.put(doc.context, doc); if (old != null) retire(old);
         } else if (method.equals("Runtime.executionContextDestroyed")) {
             Document doc = documents.get(params.optInt("executionContextId"));
@@ -190,7 +215,8 @@ final class AdBlockCosmetics {
             if (!supported(frames.documentUrl(frame)) || !supported(frames.topUrl()) || creating.contains(frame)) continue;
             boolean known = false;
             for (Document doc : documents.values()) if (frame.equals(doc.frame) && doc.active) { known = true; break; }
-            if (known || documents.size() + creating.size() >= 128) continue;
+            if (known || documents.size() + creating.size() >= DOCUMENT_LIMIT
+                    && (!creating.isEmpty() || !makeRoom(frame))) continue;
             creating.add(frame);
             command("Page.createIsolatedWorld", object("frameId", frame, "worldName", world))
                     .whenCompleteAsync((result, error) -> {

@@ -69,20 +69,19 @@ final class AdBlockSubscriptionPage {
         ((LinearLayout.LayoutParams) summary.getLayoutParams()).weight = 1;
 
         ui.iconAction(topRow, "+", string(page.activity, R.string.add_subscription), () -> editAdblockSubscription(page, null));
-        updateAll = ui.iconAction(topRow, "更新", string(page.activity, R.string.update_all_enabled_subscriptions), () -> ui.adblock.updateSubscriptions(null));
+        updateAll = ui.iconAction(topRow, "更新", string(page.activity, R.string.update_all_enabled_subscriptions), () -> updateSubscriptions(null));
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
         pull = new ScriptRefreshLayout(scroll, NativeUi.accent(context));
         pull.canRefresh = true;
         pull.onRefresh = () -> {
-            if (ui.adblock.preparing()) { pull.refreshing(false); return; }
             if (enabledCount == 0) {
                 pull.refreshing(false);
                 ui.toast(page.activity, string(page.activity, R.string.enable_at_least_one_subscription_to_update));
                 return;
             }
-            ui.adblock.updateSubscriptions(null);
+            updateSubscriptions(null);
         };
         layout.addView(pull, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -174,10 +173,18 @@ final class AdBlockSubscriptionPage {
         rendered = version;
         boolean preparing = ui.adblock.preparing();
         pull.refreshing(preparing);
-        updateAll.setEnabled(enabledCount > 0 && !preparing);
+        updateAll.setEnabled(enabledCount > 0);
         updateAll.setAlpha(enabledCount > 0 && !preparing ? 1f : 0.45f);
         bindSummary(preparing);
         for (Runnable bind : cardStates) bind.run();
+    }
+
+    private void updateSubscriptions(String url) {
+        if (ui.adblock.updateSubscriptions(url)) return;
+        boolean busy = ui.adblock.preparing();
+        pull.refreshing(busy);
+        ui.toast(page.activity, string(page.activity, busy ? R.string.adblock_update_busy
+                : R.string.enable_at_least_one_subscription_to_update));
     }
 
     private void bindSummary(boolean preparing) {
@@ -301,7 +308,7 @@ final class AdBlockSubscriptionPage {
         LinearLayout action = new LinearLayout(context);
         row.addView(action, new LinearLayout.LayoutParams(-2, -2));
         Button update = ui.iconAction(action, "更新", string(page.activity, R.string.update) + name,
-                () -> ui.adblock.updateSubscriptions(url));
+                () -> updateSubscriptions(url));
         android.widget.ProgressBar progress = new android.widget.ProgressBar(context);
         int inset = NativeUi.dp(context, 13);
         progress.setPadding(inset, inset, inset, inset);
@@ -357,7 +364,7 @@ final class AdBlockSubscriptionPage {
             meta.setTextColor(defaultColor);
             meta.setText(subEnabled ? string(page.activity, R.string.not_downloaded_tap_the_update_button_to_download) : string(page.activity, R.string.not_downloaded));
         }
-        update.setEnabled(!preparing);
+        update.setEnabled(!isUpdating);
         update.setAlpha(preparing ? 0.35f : 1f);
     }
 

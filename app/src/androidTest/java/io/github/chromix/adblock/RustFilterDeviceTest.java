@@ -6,6 +6,28 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class RustFilterDeviceTest extends AndroidTestCase {
+    public void testResponseInterceptionFollowsParsedCsp() throws Exception {
+        var config = AdBlockConfig.defaults().toJson();
+        String[] cases = {"! comment csp=1\n||example.test/path?csp=1", "||example.test^$csp=test,image",
+                "||example.test^$CSP=script-src 'none'", "||example.test^$cSp=script-src 'none'"};
+        for (int i = 0; i < cases.length; i++) {
+            try (var engine = new AdBlockEngine(getContext().getApplicationInfo(), new AdBlockListDirectives())) {
+                engine.prepare(config, new JSONArray().put(new JSONObject().put("id", "user-rules").put("text", cases[i])), null);
+                assertEquals(i >= 2, engine.hasResponseModifiers());
+                JSONArray patterns = AdBlockSession.fetchEnableParams(engine, true).getJSONArray("patterns");
+                assertEquals(i >= 2 ? 2 : 1, patterns.length());
+                assertEquals(1, AdBlockSession.fetchEnableParams(engine, false).getJSONArray("patterns").length());
+                if (i < 2) continue;
+                assertEquals("Response", patterns.getJSONObject(1).getString("requestStage"));
+                assertEquals("Document", patterns.getJSONObject(1).getString("resourceType"));
+                JSONObject request = new JSONObject().put("url", "https://example.test/a").put("type", "main_frame")
+                        .put("originURL", "https://example.test/").put("topURL", "https://example.test/");
+                assertEquals("script-src 'none'", engine.match(request, false).get(2, TimeUnit.SECONDS)
+                        .getJSONObject("responseModifiers").getJSONArray("csp").getString(0));
+            }
+        }
+    }
+
     public void testReplaceQueryAndClose() throws Exception {
         AdBlockNative.verifyInHost(getContext().getApplicationInfo());
     }
@@ -51,7 +73,7 @@ public final class RustFilterDeviceTest extends AndroidTestCase {
             assertEquals(child, origin.getString("resource"));
             assertEquals(2, origin.getInt("line"));
             assertTrue(css(restored, new JSONObject().put("url", "https://example.test/")).contains(".fixed{"));
-            assertTrue(restored.scriptletsForHost("example.test").get().getString("MAIN").contains("probe"));
+            assertTrue(restored.scriptletsForUrl("http://example.test:8080/Case/Page?x=1").get().getString("MAIN").contains("probe"));
         } finally {
             file.delete();
         }

@@ -20,6 +20,7 @@ final class AdBlockCounts implements AutoCloseable {
             ReloadWorkers.named("Adblock-statistics"));
     private long saved, pending;
     private boolean loaded, queued, closing;
+    private int failures;
 
     AdBlockCounts(Store store, Consumer<RuntimeException> failure) {
         this.store = store; this.failure = failure;
@@ -34,15 +35,23 @@ final class AdBlockCounts implements AutoCloseable {
         queued = true;
         writer.schedule(() -> {
             boolean failed = false;
-            try { persist(); }
-            catch (RuntimeException error) { failed = true; failure.accept(error); }
+            try { persist(); failures = 0; }
+            catch (RuntimeException error) {
+                failed = true;
+                if (failures < Integer.MAX_VALUE) failures++;
+                if (failures == 1 || failures % 10 == 0) failure.accept(error);
+            }
             finally {
                 synchronized (this) {
                     queued = false;
-                    if (failed || pending != 0) schedule(failed ? 1000 : 0);
+                    if (failed || pending != 0) schedule(failed ? retryDelayMs(failures) : 0);
                 }
             }
         }, delay, TimeUnit.MILLISECONDS);
+    }
+
+    static long retryDelayMs(int failures) {
+        return failures >= 7 ? 60_000L : 1000L << Math.max(0, failures - 1);
     }
 
     private void persist() {
@@ -54,7 +63,7 @@ final class AdBlockCounts implements AutoCloseable {
         }
     }
 
-    /** Call after request sessions have stopped, on a cleanup thread. Drains before returning. */
+    /** The writer owns the final flush even if the cleanup thread stops waiting. */
     @Override public void close() {
         synchronized (this) {
             if (!closing) {
@@ -62,18 +71,18 @@ final class AdBlockCounts implements AutoCloseable {
                 writer.execute(() -> {
                     try { persist(); }
                     catch (RuntimeException error) { failure.accept(error); }
-                    finally { store.close(); }
+                    finally {
+                        // Android can discard even zero-delay queued tasks on shutdown.
+                        try { store.close(); }
+                        finally { writer.shutdown(); }
+                    }
                 });
-                writer.shutdown();
             }
         }
-        boolean interrupted = false;
         try {
-            for (;;) {
-                try { if (writer.awaitTermination(1, TimeUnit.SECONDS)) return; }
-                catch (InterruptedException ignored) { interrupted = true; }
-            }
-        } finally { if (interrupted) Thread.currentThread().interrupt(); }
+            if (!writer.awaitTermination(5, TimeUnit.SECONDS))
+                android.util.Log.w("Chromix", "Statistics flush still pending after 5s");
+        } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
     }
 
     // The service retains this counter across filter reconnects for the same tab.

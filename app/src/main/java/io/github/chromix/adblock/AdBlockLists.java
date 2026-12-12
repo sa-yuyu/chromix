@@ -35,7 +35,9 @@ public final class AdBlockLists extends SQLiteOpenHelper {
 
 
     private record ListRow(ContentValues values, int bodyBytes) {}
-    private record DownloadOutcome(ListRow row, boolean bodyChanged, boolean checkedOnly) {}
+    private record DownloadOutcome(ListRow row, boolean fromNetwork, boolean bodyChanged, boolean checkedOnly) {
+        static DownloadOutcome cached(ListRow row) { return new DownloadOutcome(row, false, false, false); }
+    }
 
     private static final class SubscriptionHttpError extends java.io.IOException implements HttpStatusCarrier {
         private final int status;
@@ -225,7 +227,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     DownloadOutcome already = downloadedByUrl.get(url);
                     if (already != null) return already;
                     ListRow prev = cached(url);
-                    if (prev != null) return new DownloadOutcome(prev, false, false);
+                    if (prev != null) return DownloadOutcome.cached(prev);
                 }
                 CompletableFuture<DownloadOutcome> created = new CompletableFuture<>();
                 CompletableFuture<DownloadOutcome> existing = activeFetches.putIfAbsent(url, created);
@@ -262,9 +264,9 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 if (out.members.size() >= 64) throw new java.io.IOException("单个订阅的文件数超过 64");
                 DownloadOutcome outcome;
                 if (enabled || reload) {
-                    boolean fetchedNow = reload || (!downloadedByUrl.containsKey(url) && !hasCached(url));
                     outcome = fetch(url, reload, depth);
-                    if (fetchedNow) {
+                    // A child may already have been downloaded by a prefetch or another root.
+                    if (outcome.fromNetwork()) {
                         out.refreshedUrls.add(url);
                         if (outcome.bodyChanged()) out.bodyChanged = true;
                         if (outcome.checkedOnly()) out.checkedOnly.add(url);
@@ -274,7 +276,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     DownloadOutcome already = downloadedByUrl.get(url);
                     ListRow row = already != null ? already.row() : cached(url);
                     if (row == null) return;
-                    outcome = new DownloadOutcome(row, false, false);
+                    outcome = DownloadOutcome.cached(row);
                 }
                 ContentValues row = outcome.row().values();
                 String finalURL = row.getAsString("final_url");
@@ -527,7 +529,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             try (Response response = call.execute()) {
                 if (response.code() == 304 && conditional) {
                     ContentValues row = new ContentValues(previous); row.put("checked", System.currentTimeMillis());
-                    return new DownloadOutcome(new ListRow(row, previousRow.bodyBytes()), false, true);
+                    return new DownloadOutcome(new ListRow(row, previousRow.bodyBytes()), true, false, true);
                 }
                 if (response.code() >= 300 && response.code() <= 399) {
                     String location = response.header("Location");
@@ -579,7 +581,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 ContentValues row = new ContentValues(); row.put("url", address); row.put("final_url", finalUrl);
                 row.put("body", text); row.put("etag", etag); row.put("modified", modified);
                 row.put("checked", System.currentTimeMillis());
-                return new DownloadOutcome(new ListRow(row, bodyBytes), bodyChanged, checkedOnly);
+                return new DownloadOutcome(new ListRow(row, bodyBytes), true, bodyChanged, checkedOnly);
             } catch (Exception failure) {
                 if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 throw failure;

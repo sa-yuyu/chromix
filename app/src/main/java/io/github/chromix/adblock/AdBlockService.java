@@ -33,6 +33,10 @@ public final class AdBlockService {
     public final AdBlockSelfTest selfTest;
     private final AdBlockLists lists;
     private final java.io.File snapshot;
+    interface SnapshotWriter {
+        void save(AdBlockEngine candidate, java.io.File file, String key) throws Exception;
+    }
+    private final SnapshotWriter snapshotWriter;
     private long engineReadyAt;
     private volatile long listPrepareMs;
     private final android.content.pm.ApplicationInfo module;
@@ -98,10 +102,18 @@ public final class AdBlockService {
         List<AdBlockSession> retiring = new ArrayList<>(sessions); sessions.clear();
         Thread statisticsCleanup = ReloadWorkers.thread(() -> {
             try {
-                for (AdBlockSession session : retiring) session.awaitClosed();
-                counts.close();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                for (AdBlockSession session : retiring) {
+                    if (!session.awaitClosed(deadline - System.nanoTime())) {
+                        android.util.Log.w("Chromix", "Adblock sessions still closing");
+                        break;
+                    }
+                }
             } catch (Throwable failure) {
                 android.util.Log.w("Chromix", "Statistics cleanup: " + failure.getClass().getSimpleName());
+            } finally {
+                try { counts.close(); }
+                catch (Throwable failure) { android.util.Log.w("Chromix", "Statistics close: " + failure.getClass().getSimpleName()); }
             }
         }, "Adblock-statistics-cleanup");
         statisticsCleanup.start();
@@ -130,6 +142,11 @@ public final class AdBlockService {
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
     }
     public AdBlockService(Context context, ScriptStore store, ModuleLog log, android.content.pm.ApplicationInfo module) {
+        this(context, store, log, module, AdBlockEngine::saveSnapshot);
+    }
+    AdBlockService(Context context, ScriptStore store, ModuleLog log, android.content.pm.ApplicationInfo module,
+                   SnapshotWriter snapshotWriter) {
+        this.snapshotWriter = snapshotWriter;
         this.log = log;
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
                 log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
@@ -239,7 +256,7 @@ public final class AdBlockService {
 
     private String snapshotKey(String rules, String version) throws Exception {
         String input = module.sourceDir + "\n" + new java.io.File(module.sourceDir).lastModified()
-                + "\n1\n" + version + "\n" + rules;
+                + "\n2\n" + version + "\n" + rules;
         return android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
                 .digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)), android.util.Base64.NO_WRAP);
     }
@@ -276,15 +293,16 @@ public final class AdBlockService {
             status = "广告配置读取失败：" + message(error); changed();
         }
     }
-    public void updateSubscriptions(String url) {
-        if (closed || preparing || config == null) return;
+    public boolean updateSubscriptions(String url) {
+        if (closed || preparing || config == null) return false;
         if (url != null) {
             prepare(config, Collections.singleton(url));
-            return;
+            return true;
         }
         Set<String> enabled = AdBlockLists.enabledSources(config);
-        if (enabled.isEmpty()) return;
+        if (enabled.isEmpty()) return false;
         prepare(config, enabled);
+        return true;
     }
 
     private void updateProgress(long generation, Progress label) {
@@ -399,7 +417,19 @@ public final class AdBlockService {
                 }
                 if (!applyEngine) {
                     prepared.close();
+                } else if (version != null && batch.failures.isEmpty()) {
+                    // Serializing shares the candidate's single worker with live decisions.
+                    if (closed || generation != revision) throw new CancellationException();
+                    try {
+                        snapshotWriter.save(prepared, snapshot, snapshotKey(rulesKey, version));
+                    } catch (java.util.concurrent.TimeoutException | InterruptedException busy) {
+                        // The native write may still be running. Never publish a busy worker.
+                        throw busy;
+                    } catch (Exception error) {
+                        log.failure(ModuleLog.Source.ADBLOCK, "snapshot", "规则快照写入失败", "", error);
+                    }
                 }
+                if (closed || generation != revision) throw new CancellationException();
                 main.post(() -> {
                     preparing = false;
                     progress = null;
@@ -441,14 +471,6 @@ public final class AdBlockService {
                             : "已加载可用规则（" + batch.failures.size() + " 个订阅更新失败），刷新网页后生效";
                     subscriptionsChanged();
                     for (Tab tab : tabs) connectIfReady(tab);
-                    if (version != null && batch.failures.isEmpty()) preparation.execute(() -> {
-                        if (closed || revision != generation || engine != prepared) return;
-                        try {
-                            prepared.saveSnapshot(snapshot, snapshotKey(rulesKey, version));
-                        } catch (Exception error) {
-                            log.failure(ModuleLog.Source.ADBLOCK, "snapshot", "规则快照写入失败", "", error);
-                        }
-                    });
                 });
             } catch (Exception | LinkageError failure) {
                 if (candidate != null) candidate.close();

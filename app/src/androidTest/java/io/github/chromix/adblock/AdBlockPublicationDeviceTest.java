@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.adblock;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.test.AndroidTestCase;
+import io.github.chromix.core.ModuleLog;
+import io.github.chromix.script.ScriptStore;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
+    private static <T> T onMain(Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        new Handler(Looper.getMainLooper()).post(task);
+        return task.get(5, TimeUnit.SECONDS);
+    }
+
+    private static AdBlockEngine active(AdBlockService service) throws Exception {
+        var field = AdBlockService.class.getDeclaredField("engine");
+        field.setAccessible(true);
+        return (AdBlockEngine) field.get(service);
+    }
+
+    private static void awaitReady(AdBlockService service) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + 10000;
+        while (onMain(service::preparing) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(20);
+        assertFalse(onMain(service::preparing));
+        assertNotNull(active(service));
+    }
+
+    public void testSlowSnapshotKeepsPreviousEngineServingRequests() throws Exception {
+        String db = "chromix-publication-test.db";
+        getContext().deleteDatabase(db);
+        CountDownLatch writing = new CountDownLatch(1);
+        AtomicInteger saves = new AtomicInteger();
+        var file = java.io.File.createTempFile("publication", ".bin", getContext().getCacheDir());
+        try (ScriptStore store = new ScriptStore(getContext(), db)) {
+            store.updateAdBlockField("subscriptions", new JSONArray(), null, () -> true);
+            store.updateAdBlockField("customRules", "||old.test^", null, () -> true);
+            store.updateAdBlockField("enabled", true, null, () -> true);
+            AdBlockService service = onMain(() -> new AdBlockService(getContext(), store, new ModuleLog(),
+                    getContext().getApplicationInfo(), (candidate, ignored, key) -> {
+                        if (saves.incrementAndGet() == 2) {
+                            writing.countDown();
+                            Thread.sleep(2000);
+                        }
+                        candidate.saveSnapshot(file, key);
+                    }));
+            try {
+                onMain(() -> { service.reload(true); return null; });
+                awaitReady(service);
+                AdBlockEngine previous = active(service);
+                store.updateAdBlockField("customRules", "||new.test^", null, () -> true);
+                onMain(() -> { service.reload(true); return null; });
+                assertTrue(writing.await(10, TimeUnit.SECONDS));
+                assertFalse(onMain(() -> service.updateSubscriptions("https://example.test/list")));
+                assertSame(previous, active(service));
+                JSONObject request = new JSONObject().put("url", "https://old.test/image.png").put("type", "image")
+                        .put("originURL", "https://example.org/").put("topURL", "https://example.org/");
+                var replies = new java.util.ArrayList<CompletableFuture<JSONObject>>();
+                for (int i = 0; i < 8; i++) replies.add(active(service).match(request, false));
+                CompletableFuture.allOf(replies.toArray(new CompletableFuture<?>[0])).get(1200, TimeUnit.MILLISECONDS);
+                for (var reply : replies) assertEquals("block", reply.get().getString("action"));
+                assertFalse(previous.isUnavailable());
+                awaitReady(service);
+                AdBlockEngine current = active(service);
+                assertNotSame(previous, current);
+                assertFalse(current.isUnavailable());
+                request.put("url", "https://new.test/image.png");
+                assertEquals("block", current.match(request, false).get(1200, TimeUnit.MILLISECONDS).getString("action"));
+                assertEquals(2, saves.get());
+            } finally { onMain(() -> { service.close(); return null; }); }
+        } finally {
+            file.delete();
+            getContext().deleteDatabase(db);
+        }
+    }
+}

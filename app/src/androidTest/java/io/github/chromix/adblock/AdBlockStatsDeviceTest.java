@@ -56,4 +56,61 @@ public final class AdBlockStatsDeviceTest extends AndroidTestCase {
             }
         }
     }
+    public void testDiskErrorsBackOffAndResetOnRecovery() throws Exception {
+        var writes = new java.util.concurrent.atomic.AtomicInteger();
+        var reports = new java.util.concurrent.atomic.AtomicInteger();
+        var saved = new java.util.concurrent.atomic.AtomicLong();
+        var first = new java.util.concurrent.CountDownLatch(1);
+        var second = new java.util.concurrent.CountDownLatch(1);
+        AdBlockCounts.Store store = new AdBlockCounts.Store() {
+            @Override public long add(long delta) {
+                if (delta == 0) return saved.get();
+                int call = writes.incrementAndGet();
+                if (call == 1 || call == 2 || call == 4) throw new IllegalStateException("Disk busy");
+                long value = saved.addAndGet(delta);
+                if (value == 1) first.countDown(); else second.countDown();
+                return value;
+            }
+            @Override public void close() {}
+        };
+        try (var counts = new AdBlockCounts(store, error -> reports.incrementAndGet())) {
+            var tab = counts.new Tab();
+            long start = android.os.SystemClock.elapsedRealtime();
+            tab.completed("blocked");
+            assertTrue(first.await(7, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(android.os.SystemClock.elapsedRealtime() - start >= 2900);
+            assertEquals(1, reports.get());
+            tab.completed("blocked");
+            assertTrue(second.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(2, reports.get());
+        }
+        assertEquals(2L, saved.get());
+    }
+
+    public void testClosingDoesNotWaitForeverForStalledStore() throws Exception {
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        var saved = new java.util.concurrent.atomic.AtomicLong();
+        AdBlockCounts.Store store = new AdBlockCounts.Store() {
+            @Override public long add(long delta) {
+                started.countDown();
+                try { release.await(12, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { throw new IllegalStateException(e); }
+                return saved.addAndGet(delta);
+            }
+            @Override public void close() { closed.countDown(); }
+        };
+        var counts = new AdBlockCounts(store, failure -> fail(failure.toString()));
+        try {
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            counts.new Tab().completed("blocked");
+            long start = android.os.SystemClock.elapsedRealtime();
+            counts.close();
+            assertTrue(android.os.SystemClock.elapsedRealtime() - start < 8000);
+            assertEquals(1L, closed.getCount());
+        } finally { release.countDown(); }
+        assertTrue(closed.await(3, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(1L, saved.get());
+    }
 }

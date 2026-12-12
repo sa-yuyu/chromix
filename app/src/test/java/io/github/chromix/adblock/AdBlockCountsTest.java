@@ -75,6 +75,28 @@ public class AdBlockCountsTest {
         }
         assertEquals(9, database.get()); assertEquals(9, counts.total());
     }
+    @Test public void repeatedFailuresBackOffAndRecoverWithoutDroppingPendingBlocks() throws Exception {
+        AtomicLong database = new AtomicLong();
+        AtomicLong failures = new AtomicLong(), reports = new AtomicLong();
+        CountDownLatch recovered = new CountDownLatch(1);
+        Store store = new Store(database) {
+            @Override public long add(long delta) {
+                if (delta > 0 && failures.incrementAndGet() <= 2) throw new IllegalStateException("Busy");
+                long total = super.add(delta);
+                if (total > 0) recovered.countDown();
+                return total;
+            }
+        };
+        try (var counts = new AdBlockCounts(store, failure -> reports.incrementAndGet())) {
+            long start = System.nanoTime();
+            counts.new Tab().completed("blocked");
+            assertTrue(recovered.await(8, TimeUnit.SECONDS));
+            assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(2900));
+            assertEquals(1, reports.get());
+            assertEquals(1, database.get());
+            assertEquals(60000L, AdBlockCounts.retryDelayMs(40));
+        }
+    }
     @Test public void overlappingInstancesAddTheirOwnDeltasAndNeverOverwriteEachOther() {
         AtomicLong database = new AtomicLong(100);
         try (AdBlockCounts first = new AdBlockCounts(new Store(database), error -> fail(error.toString()));

@@ -90,4 +90,22 @@ public final class AdBlockFrameDeviceTest extends AndroidTestCase {
         assertFalse(details.contains("请在规则来源中查看"));
     }
 
+    public void testFullCosmeticContextsMakeRoomForMainFrame() throws Exception {
+        var styles = new AdBlockCosmetics(null, frames, () -> null, () -> null, Runnable::run, null, null);
+        var world = AdBlockCosmetics.class.getDeclaredField("world");
+        world.setAccessible(true);
+        var docs = AdBlockCosmetics.class.getDeclaredField("documents");
+        docs.setAccessible(true);
+        var contexts = (java.util.Map<?, ?>) docs.get(styles);
+        for (int i = 1; i <= 129; i++) {
+            String frame = i == 129 ? "top" : "orphan" + i;
+            JSONObject aux = new JSONObject().put("frameId", frame).put("type", "isolated");
+            JSONObject context = new JSONObject().put("id", i).put("name", world.get(styles))
+                    .put("uniqueId", "id" + i).put("auxData", aux);
+            styles.event("Runtime.executionContextCreated", new JSONObject().put("context", context));
+        }
+        assertEquals(128, contexts.size());
+        assertTrue(contexts.containsKey(129));
+        assertFalse(contexts.containsKey(1));
+    }
 }

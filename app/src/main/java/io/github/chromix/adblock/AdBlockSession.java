@@ -189,9 +189,9 @@ public final class AdBlockSession implements AutoCloseable {
                         if (adoptedScripts) {
                             regScripts = CompletableFuture.completedFuture(null);
                         } else {
-                            String childHost = UserScript.site(frames.documentUrl(frames.root()));
-                            if (childHost.isEmpty()) childHost = UserScript.site(frames.topUrl());
-                            regScripts = scripts.refreshForHost(childHost);
+                            String childUrl = frames.documentUrl(frames.root());
+                            if (childUrl.isEmpty()) childUrl = frames.topUrl();
+                            regScripts = scripts.refreshForUrl(childUrl);
                         }
                         return CompletableFuture.allOf(fetch, regScripts, installStylesAsync());
                     }, AdBlockSession.this::dispatch);
@@ -278,7 +278,7 @@ public final class AdBlockSession implements AutoCloseable {
         return fetchEnableParams(eng, true);
     }
 
-    private JSONObject fetchEnableParams(AdBlockEngine eng, boolean allowDocumentResponse) {
+    static JSONObject fetchEnableParams(AdBlockEngine eng, boolean allowDocumentResponse) {
         try {
             JSONArray patterns = new JSONArray().put(AdBlockCosmetics.object("urlPattern", "*", "requestStage", "Request"));
             if (allowDocumentResponse && eng != null && eng.hasResponseModifiers()) {
@@ -344,11 +344,11 @@ public final class AdBlockSession implements AutoCloseable {
         }
     }
 
-    public CompletableFuture<Boolean> prepareReload(String host) {
+    public CompletableFuture<Boolean> prepareReload(String url) {
         return CompletableFuture.supplyAsync(() -> rootTarget, loop).thenComposeAsync(root -> {
             if (!ready || closed || root == null) return CompletableFuture.completedFuture(false);
-            return root.scripts.refreshForHost(host).thenApplyAsync(ignored ->
-                    !closed && ready && root == rootTarget && root.scripts.matchesHost(host), loop);
+            return root.scripts.refreshForUrl(url).thenApplyAsync(ignored ->
+                    !closed && ready && root == rootTarget && root.scripts.matchesHost(UserScript.site(url)), loop);
         }, loop);
     }
 
@@ -400,8 +400,7 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<?> cosmeticsReady = root.installStylesAsync();
             CompletableFuture<Void> registered = new CompletableFuture<>();
             dispatch(() -> {
-                String host = UserScript.site(rootFrames.topUrl());
-                root.scripts.refreshForHost(host).whenComplete((value, error) -> registered.complete(null));
+                root.scripts.refreshForUrl(rootFrames.topUrl()).whenComplete((value, error) -> registered.complete(null));
             });
             try { registered.get(10, TimeUnit.SECONDS); }
             catch (TimeoutException ignored) { }
@@ -674,16 +673,17 @@ public final class AdBlockSession implements AutoCloseable {
             FrameTarget root = rootTarget;
             if (isDocument && !"block".equals(action.decision.optString("action"))
                     && root != null && selectedEngine != null) {
-                String reqHost = UserScript.site(item.request.optString("url"));
+                String reqUrl = item.request.optString("url");
+                String reqHost = UserScript.site(reqUrl);
                 FrameTarget local = item.key.session().isEmpty() ? root : children.get(item.key.session());
                 if (!reqHost.isEmpty() && local != null && !local.scripts.matchesHost(reqHost)) {
                     java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                     Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
                     ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);
                     CompletableFuture<Void> registration = mainFrame
-                            ? root.scripts.refreshForHost(reqHost, local == root ? dispatchOnce : null)
-                            : root.scripts.prepareFrame(reqHost);
-                    if (!mainFrame && local != root) registration = CompletableFuture.allOf(registration, local.scripts.prepareFrame(reqHost));
+                            ? root.scripts.refreshForUrl(reqUrl, local == root ? dispatchOnce : null)
+                            : root.scripts.prepareFrame(reqUrl);
+                    if (!mainFrame && local != root) registration = CompletableFuture.allOf(registration, local.scripts.prepareFrame(reqUrl));
                     registration.whenComplete((v, e) -> {
                         guard.cancel(false);
                         dispatchOnce.run();
@@ -819,13 +819,15 @@ public final class AdBlockSession implements AutoCloseable {
     }
     boolean terminated() { return loop.isTerminated(); }
     void awaitClosed() {
-        boolean interrupted = false;
+        if (!awaitClosed(TimeUnit.SECONDS.toNanos(5))) android.util.Log.w("Chromix", "Adblock session still closing");
+    }
+    boolean awaitClosed(long remainingNanos) {
         try {
-            for (;;) {
-                try { if (loop.awaitTermination(1, TimeUnit.SECONDS)) return; }
-                catch (InterruptedException ignored) { interrupted = true; }
-            }
-        } finally { if (interrupted) Thread.currentThread().interrupt(); }
+            return loop.awaitTermination(remainingNanos, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
     @Override public synchronized void close() {
         if (closed) return;

@@ -10,7 +10,7 @@ use std::cell::RefCell;
 // Each Java AdBlockNative owns one dedicated thread for its entire lifetime.
 enum State {
     Empty,
-    Building(FilterSet),
+    Building(FilterSet, bool),
     Ready(Engine),
 }
 
@@ -45,7 +45,7 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_begin(
             if !matches!(state, State::Empty) {
                 return Err("engine already initialized".into());
             }
-            *state = State::Building(FilterSet::new(diagnostic == JNI_TRUE));
+            *state = State::Building(FilterSet::new(diagnostic == JNI_TRUE), false);
             Ok(())
         })
     })
@@ -59,14 +59,15 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_add(
     trusted: jboolean,
 ) {
     run(env, |env| {
-        let text = String::from_utf8(env.convert_byte_array(bytes).map_err(|e| e.to_string())?)
+        let mut text = String::from_utf8(env.convert_byte_array(bytes).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         ENGINE.with_borrow_mut(|state| {
-            let State::Building(lists) = state else {
+            let State::Building(lists, has_csp) = state else {
                 return Err("engine is not building".into());
             };
             let mut options = ParseOptions::default();
             options.permissions = PermissionMask::from_bits(u8::from(trusted == JNI_TRUE));
+            *has_csp |= crate::normalize_csp(&mut text, options);
             lists.add_filter_list(text, options);
             Ok(())
         })
@@ -80,10 +81,10 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_compile(
 ) -> jintArray {
     run(env, |env| {
         ENGINE.with_borrow_mut(|state| {
-            if !matches!(state, State::Building(_)) {
+            if !matches!(state, State::Building(..)) {
                 return Err("engine is not building".into());
             }
-            if let State::Building(lists) = std::mem::replace(state, State::Empty) {
+            if let State::Building(lists, has_csp) = std::mem::replace(state, State::Empty) {
                 let engine = crate::from_filters(lists);
                 let counts = engine
                     .get_debug_info()
@@ -95,6 +96,7 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_compile(
                             s.cosmetic_filter_count as i32,
                         ]
                     })
+                    .chain(std::iter::once(i32::from(has_csp)))
                     .collect::<Vec<_>>();
                 let array = env
                     .new_int_array(counts.len() as jint)
