@@ -17,9 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.io.InputStream;
 import java.lang.ref.WeakReference;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
@@ -54,7 +52,7 @@ public final class ScriptEarlyRuntime {
         String currentUrl() { return context.document.url; }
         boolean sameFrame(Handle other) { return context.document == other.context.document; }
     }
-    private static final class Prepared {
+    static final class Prepared {
         final ScriptStore.Entry entry;
         final String key = "__userscript_" + UUID.randomUUID().toString().replace("-", "");
         final String token = UUID.randomUUID().toString(), announce = UUID.randomUUID().toString();
@@ -395,6 +393,7 @@ public final class ScriptEarlyRuntime {
         final String inheritSecret = UUID.randomUUID().toString().replace("-", "");
         final ScriptFrames frames = new ScriptFrames();
         final Map<String, Target> targets = new ConcurrentHashMap<>();
+        final ScriptRegistrations registrations = new ScriptRegistrations(targets, this::evictTarget, this::anchorSource);
         final Map<ScriptFrames.Context, Set<String>> fallbacks = new ConcurrentHashMap<>();
         final Map<String, Prepared> onDemand = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, false) {
             @Override protected boolean removeEldestEntry(Map.Entry<String, Prepared> eldest) { return size() > 128; }
@@ -591,7 +590,7 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
-                            addMissing(root, client, toInstall);
+                            registrations.addMissing(root, client, toInstall);
                             if (toInstall.stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
                                 flushTargets.add(root);
                         }
@@ -604,7 +603,7 @@ public final class ScriptEarlyRuntime {
                             if (target.pageFlushRegistration == null) flushTargets.add(target);
                             for (Prepared item : pending) {
                                 try {
-                                    if (register(target, item) && item.realm.equals("page")) flushTargets.add(target);
+                                    if (registrations.register(target, item, client) && item.realm.equals("page")) flushTargets.add(target);
                                 } catch (Exception error) {
                                     if (target.session.isEmpty()) lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
                                     else target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
@@ -830,12 +829,6 @@ public final class ScriptEarlyRuntime {
                     new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
         }
 
-        private CompletableFuture<JSONObject> addAnchor(Target target, ScriptDevTools cdp) throws Exception {
-            return cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", new JSONObject()
-                    .put("worldName", "ChromeUserscripts-document").put("source", anchorSource())
-                    .put("runImmediately", true), 10000, target.session.isEmpty());
-        }
-
         private void initialize(Target target) throws Exception {
             target.failure = null;
             ScriptDevTools cdp = client;
@@ -852,7 +845,7 @@ public final class ScriptEarlyRuntime {
             wave2.add(cdp.commandAsync(target.session, "Runtime.addBinding", new JSONObject().put("name", wakeBinding), 5000, false)
                     .handle((v, error) -> null)); // Optional wake hints; polling still works.
             for (String key : new ArrayList<>(target.registrations.keySet())) {
-                if (!prepared.containsKey(key)) removeRegistration(target, key, cdp);
+                if (!prepared.containsKey(key)) registrations.removeRegistration(target, key, cdp);
             }
             CompletableFuture<JSONObject> frameTreeFuture = cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
             wave2.add(frameTreeFuture);
@@ -868,7 +861,7 @@ public final class ScriptEarlyRuntime {
             CompletableFuture<JSONObject> anchor = null, flush = null;
             if (target.session.isEmpty() && prepared.isEmpty() && target.anchorRegistration == null
                     && target.pageFlushRegistration == null) {
-                anchor = addAnchor(target, cdp);
+                anchor = registrations.addAnchor(target, cdp);
                 flush = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
                         new JSONObject().put("source", pageFlushSource()).put("runImmediately", false), 10000, true);
                 wave2.add(anchor);
@@ -879,7 +872,7 @@ public final class ScriptEarlyRuntime {
             if (anchor != null) target.anchorRegistration = anchor.get().getString("identifier");
             if (flush != null) target.pageFlushRegistration = flush.get().getString("identifier");
 
-            addMissing(target, cdp, prepared.values());
+            registrations.addMissing(target, cdp, prepared.values());
             if (targets.get(target.session) != target) return;
             if (target.pageFlushRegistration == null) {
                 target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -890,100 +883,8 @@ public final class ScriptEarlyRuntime {
         }
 
         // The writer preserves order. Keep successful identifiers even if another command fails.
-        private void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items) throws Exception {
-            boolean closeOnTimeout = target.session.isEmpty();
-            CompletableFuture<JSONObject> anchorFuture = null;
-            List<Prepared> missing = new ArrayList<>();
-            List<CompletableFuture<JSONObject>> addFutures = new ArrayList<>();
-            List<CompletableFuture<?>> wave3 = new ArrayList<>();
-            if (target.anchorRegistration == null) {
-                anchorFuture = addAnchor(target, cdp);
-                wave3.add(anchorFuture);
-            }
-            for (Prepared item : items) {
-                if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) continue;
-                if (target.registrations.containsKey(item.announce)) continue;
-                JSONObject params = new JSONObject().put("source", item.source).put("runImmediately", false);
-                if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
-                missing.add(item);
-                CompletableFuture<JSONObject> addFuture = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", params, 10000, closeOnTimeout);
-                addFutures.add(addFuture);
-                wave3.add(addFuture);
-            }
-            if (!wave3.isEmpty()) {
-                try {
-                    CompletableFuture.allOf(wave3.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
-                    if (anchorFuture != null) target.anchorRegistration = anchorFuture.get().getString("identifier");
-                    for (int i = 0; i < missing.size(); i++) {
-                        target.registrations.put(missing.get(i).announce, addFutures.get(i).get().getString("identifier"));
-                    }
-                } catch (Exception failure) {
-                    if (anchorFuture != null && anchorFuture.isDone() && !anchorFuture.isCompletedExceptionally()) {
-                        String id = anchorFuture.getNow(new JSONObject()).optString("identifier");
-                        if (!id.isEmpty()) target.anchorRegistration = id;
-                    }
-                    for (int i = 0; i < missing.size(); i++) {
-                        CompletableFuture<JSONObject> f = addFutures.get(i);
-                        if (f.isDone() && !f.isCompletedExceptionally()) {
-                            String id = f.getNow(new JSONObject()).optString("identifier");
-                            if (!id.isEmpty()) target.registrations.put(missing.get(i).announce, id);
-                        }
-                    }
-                    if (targets.get(target.session) != target) return;
-                    if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(failure)) {
-                        evictTarget(target);
-                        return;
-                    }
-                    if (target.session.isEmpty()) cdp.close("早期脚本初始化失败：" + CdpErrors.message(failure));
-                    throw failure;
-                }
-            }
-        }
-
-        private boolean register(Target target, Prepared item) throws Exception {
-            if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) return false;
-            if (target.registrations.containsKey(item.announce)) return false;
-            JSONObject params = new JSONObject().put("source", item.source).put("runImmediately", false);
-            if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
-            ScriptDevTools cdp = client;
-            if (cdp == null || targets.get(target.session) != target) return false;
-            try {
-                String id = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument", params).getString("identifier");
-                target.registrations.put(item.announce, id);
-                return true;
-            } catch (Exception failure) {
-                if (targets.get(target.session) != target) return false; // Detaching removed this session's registrations.
-                if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(failure)) {
-                    evictTarget(target);
-                    return false;
-                }
-                if (target.session.isEmpty()) cdp.close("早期脚本注册失败：" + CdpErrors.message(failure));
-                throw failure;
-            }
-        }
-
-        private void removeRegistration(Target target, String key, ScriptDevTools cdp) throws Exception {
-            String id = target.registrations.get(key);
-            if (id == null || targets.get(target.session) != target) return;
-            try {
-                cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument", new JSONObject().put("identifier", id));
-            } catch (Exception error) {
-                if (targets.get(target.session) != target) return;
-                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
-                    evictTarget(target);
-                    return;
-                }
-                if (!CdpErrors.isAlreadyRemoved(error) || CdpErrors.isGoneTarget(error)) {
-                    // Never install a replacement alongside a possibly live old registration.
-                    cdp.close();
-                    throw error;
-                }
-            }
-            target.registrations.remove(key);
-        }
-
         private void remove(Prepared item) throws Exception {
-            for (Target target : new ArrayList<>(targets.values())) removeRegistration(target, item.announce, client);
+            for (Target target : new ArrayList<>(targets.values())) registrations.removeRegistration(target, item.announce, client);
             prepared.remove(item.announce);
         }
 

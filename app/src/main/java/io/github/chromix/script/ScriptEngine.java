@@ -31,7 +31,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -43,7 +42,7 @@ public final class ScriptEngine {
         public String url;
         public final String token = UUID.randomUUID().toString();
         public final Map<String, String> sources = new HashMap<>();
-        private final WeakReference<Object> frame, contents, page;
+        final WeakReference<Object> frame, contents, page;
         private ScriptNetwork.Cancellation preparation;
         private final java.util.List<Instance> children = new java.util.ArrayList<>();
         private final java.util.List<String> expectedIds = new java.util.ArrayList<>();
@@ -51,7 +50,8 @@ public final class ScriptEngine {
         private final Map<String, DeferredScript> deferred = new java.util.LinkedHashMap<>();
         private Double timeOrigin;
         private Runnable deferredTimeout;
-        private boolean stopped, suspended, runtimeStarted, timeOriginPending;
+        boolean stopped, suspended;
+        private boolean runtimeStarted, timeOriginPending;
         private volatile int epoch;
         Session(Object contents, Object page, Object frame, String url) {
             this.page = new WeakReference<>(page);
@@ -74,15 +74,13 @@ public final class ScriptEngine {
         String url;
         final boolean bridge;
         final Map<String, String> sources = new HashMap<>();
-        final Map<String, ScriptNetwork.Cancellation> requests = new HashMap<>();
-        final Map<String, ScriptDownloadStream> downloads = new HashMap<>();
-        final Map<String, NetworkResponse> responses = new HashMap<>();
-        final Map<String, JSONObject> valueSnapshots = new HashMap<>();
+        final ScriptTransfers.State transfers = new ScriptTransfers.State();
+        final ScriptValueSync values = new ScriptValueSync();
         final Map<String, Runnable> cookieRequests = new HashMap<>();
         final java.util.List<PendingCookieRead> pendingCookieReads = new java.util.ArrayList<>();
         final java.util.List<JSONObject> replies = new java.util.ArrayList<>();
         final Map<String, OwnedTab> tabs = new HashMap<>();
-        long revision = -1, sequence, batch, navigation, wireSequence;
+        long sequence, batch, navigation, wireSequence;
         boolean stopped, suspended, exchanging, wakePending;
         int epoch, missedCallbacks;
         Runnable scheduledPump;
@@ -104,39 +102,6 @@ public final class ScriptEngine {
         OwnedTab(String script, Object tab) { this.script = script; this.tab = new WeakReference<>(tab); }
     }
 
-    private static final class NetworkResponse {
-        final String script, id, mime;
-        final ScriptNetwork.Cancellation cancel;
-        final ScriptResponseStream stream;
-        long offset;
-        boolean headersQueued;
-        boolean download;
-        JSONObject completion;
-        NetworkResponse(String script, String id, String mime, ScriptNetwork.Cancellation cancel, int timeout, Runnable onReady) {
-            this(script, id, mime, cancel, timeout, false, onReady);
-        }
-        NetworkResponse(String script, String id, String mime, ScriptNetwork.Cancellation cancel, int timeout, boolean immediate, Runnable onReady) {
-            this.script = script; this.id = id; this.mime = mime; this.cancel = cancel;
-            stream = new ScriptResponseStream(cancel, timeout, immediate, onReady);
-        }
-        boolean ready() {
-            return !cancel.cancelled && (headersQueued || stream.failure != null)
-                    && stream.ready(!download || completion != null);
-        }
-    }
-
-    private Runnable streamWaker(Instance session) {
-        AtomicBoolean queued = new AtomicBoolean();
-        return () -> {
-            if (queued.compareAndSet(false, true)) {
-                main.post(() -> {
-                    queued.set(false);
-                    wakePumpNow(session);
-                });
-            }
-        };
-    }
-
     private boolean closed;
     private final ScriptStore store;
     private final ModuleLog log;
@@ -148,22 +113,15 @@ public final class ScriptEngine {
     java.util.function.Consumer<String> clipboardObserver;
     private final ScriptCookies cookies;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Map<Object, Session> documents = new WeakHashMap<>();
-    private final Map<Object, WeakReference<Object>> primaryPages = new WeakHashMap<>();
-    private final Map<Object, String> downloadUserAgents = new WeakHashMap<>();
+    private final ScriptPages pages = new ScriptPages(this);
 
-    public String downloadUserAgent(Object contents) {
-        WeakReference<Object> primary = primaryPages.get(contents);
-        return primary == null ? null : downloadUserAgents.get(primary.get());
-    }
+    public String downloadUserAgent(Object contents) { return pages.downloadUserAgent(contents); }
     private final ScriptTabData tabData = new ScriptTabData();
-    private final Map<Object, Session> sessions = new WeakHashMap<>();
     private final String runtime;
     private final JSONObject platform;
     private final ScriptEarlyRuntime early;
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
-    private final java.util.concurrent.ThreadPoolExecutor network = new java.util.concurrent.ThreadPoolExecutor(
-            3, 3, 0, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), ReloadWorkers.named("Script-network"));
+    private final ScriptTransfers transfers;
 
     public ScriptEngine(Application application, ScriptStore store) throws Exception {
         this(application, store, new ModuleLog());
@@ -174,6 +132,7 @@ public final class ScriptEngine {
         // Application.attach runs before LoadedApk publishes getApplicationContext().
         this.context = application; this.store = store;
         this.cookies = new ScriptCookies();
+        transfers = new ScriptTransfers(this, main, context, log, cookies);
         platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
         String[] abis = android.os.Process.is64Bit() ? android.os.Build.SUPPORTED_64_BIT_ABIS : android.os.Build.SUPPORTED_32_BIT_ABIS;
         if (abis.length > 0) {
@@ -222,22 +181,13 @@ public final class ScriptEngine {
     public void primaryPage(Object contents, Object page) {
         if (closed) return;
         early.observe(contents);
-        primaryPages.put(contents, new WeakReference<>(page));
-        Session previous = sessions.get(contents), restored = documents.get(page);
-        if (!store.allowed("global")) {
-            if (previous != null) stopPage(previous);
-            if (restored != null && restored != previous) stopPage(restored);
-            sessions.remove(contents);
-            return;
-        }
-        if (previous == restored) return;
-        if (previous != null) suspendPage(previous);
-        sessions.remove(contents);
-        if (restored == null || restored.stopped || restored.contents.get() != contents) return;
-        sessions.put(contents, restored);
+        pages.select(contents, page, store.allowed("global"));
+    }
+
+    void resumePage(Session restored) {
         restored.suspended = false; restored.epoch++;
         for (Instance child : restored.children) if (!child.stopped) {
-            child.suspended = false; child.epoch++; child.revision = -1;
+            child.suspended = false; child.epoch++; child.values.invalidate();
             int epoch = child.epoch;
             main.post(() -> pump(child, epoch));
         }
@@ -253,14 +203,14 @@ public final class ScriptEngine {
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
         if (closed || RemoteUrls.webUri(url) == null || ChromeHost.incognito(contents)) return;
         primaryPage(contents, page);
-        if (!downloadUserAgents.containsKey(page) && (store.externalDownloaderEnabled() || store.optedIn(ScriptStore.CONFIRM_DOWNLOAD))) {
+        if (!pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.optedIn(ScriptStore.CONFIRM_DOWNLOAD))) {
             evaluate(frame, "navigator.userAgent", value -> {
                 String ua = DownloadRequest.userAgent(value);
-                if (ua != null) downloadUserAgents.put(page, ua);
+                if (ua != null) pages.userAgent(page, ua);
             });
         }
         if (!store.allowed("global")) return;
-        Session session = documentSession(contents, page, frame, url);
+        Session session = pages.document(contents, page, frame, url);
         if (session.runtimeStarted || session.stopped) return;
         session.runtimeStarted = true;
         for (ScriptStore.Entry entry : store.all()) if (store.runnable(entry, session.initialUrl)) {
@@ -335,20 +285,20 @@ public final class ScriptEngine {
     void onEarlyConnected(Object contents) {
         if (closed || contents == null) return;
         if (startupListener != null) startupListener.accept(contents);
-        Session session = sessions.get(contents);
+        Session session = pages.active(contents);
         if (session == null || session.stopped || session.suspended || session.deferred.isEmpty()) return;
         dispatchDeferredContent(session, session.epoch);
     }
 
     void onEarlyFrameRestored(Object contents) {
         if (closed || contents == null || !store.allowed("global")) return;
-        Session root = sessions.get(contents);
+        Session root = pages.active(contents);
         if (root == null || root.stopped || root.suspended) return;
         for (Instance child : new java.util.ArrayList<>(root.children)) {
             if (!child.stopped && child.suspended && child.earlyHandle.live()) {
                 child.suspended = false;
                 child.epoch++;
-                child.revision = -1;
+                child.values.invalidate();
                 int epoch = child.epoch;
                 main.post(() -> pump(child, epoch));
             }
@@ -426,26 +376,9 @@ public final class ScriptEngine {
                 && task.entry.sameContent(store.find(id))) session.prepErrors.put(id, DeferredScript.UNCONFIRMED);
     }
 
-    private boolean currentPage(Session session) {
-        if (closed || session == null || session.stopped || session.suspended) return false;
-        try {
-            Object contents = session.contents.get(), frame = session.frame.get();
-            WeakReference<Object> primary = primaryPages.get(contents);
-            if (contents == null || frame == null || session.page.get() == null || primary == null
-                    || primary.get() != session.page.get() || sessions.get(contents) != session
-                    || ChromeHost.destroyed(contents)
-                    || ChromeHost.incognito(contents)
-                    || ChromeHost.mainFrame(contents) != frame
-                    || ChromeHost.nativePointer(frame) == 0
-                    || !ChromeHost.active(frame)) return false;
-            String address = ChromeHost.frameUrl(frame);
-            if (!RemoteUrls.sameOrigin(session.initialUrl, address)) return false;
-            session.url = address;
-            return true;
-        } catch (Throwable failure) { return false; }
-    }
+    private boolean currentPage(Session session) { return !closed && pages.current(session); }
 
-    private boolean currentInstance(Instance instance) {
+    boolean currentInstance(Instance instance) {
         if (closed || instance == null || instance.stopped || instance.suspended) return false;
         try {
             Session root = instance.parent;
@@ -461,7 +394,7 @@ public final class ScriptEngine {
     /** NavigationHandle fields discovered from the installed APK native callback contracts. */
     public void navigation(Object contents, Object handle) throws Exception {
         if (!ChromeHost.committedNavigation(handle)) return;
-        Session session = sessions.get(contents);
+        Session session = pages.active(contents);
         if (session == null || ChromeHost.committedPage(handle) != session.page.get()) return;
         // currentPage verifies the Page, frame, lifecycle and origin before accepting the new URL.
         currentPage(session);
@@ -491,7 +424,7 @@ public final class ScriptEngine {
                 .put("oldUrl", previous).put("url", address));
     }
 
-    private void suspendPage(Session session) {
+    void suspendPage(Session session) {
         for (Instance child : session.children) suspendInstance(child);
         if (session.suspended || session.stopped) return;
         session.suspended = true; session.epoch++;
@@ -508,19 +441,14 @@ public final class ScriptEngine {
     private void suspendInstance(Instance instance) {
         if (instance.suspended || instance.stopped) return;
         instance.suspended = true; instance.epoch++;
-        if (instance.exchanging) instance.valueSnapshots.clear();
+        if (instance.exchanging) instance.values.reset();
         clearPump(instance);
         cancelCookies(instance);
         if (notifications != null) notifications.leave(instance, false);
-        for (Map.Entry<String, ScriptNetwork.Cancellation> request : instance.requests.entrySet()) {
-            request.getValue().abort();
-            try { instance.replies.add(new JSONObject().put("id", request.getKey().split(":", 2)[1])
-                    .put("error", "页面已离开，请求已取消")); } catch (Exception ignored) { }
-        }
-        instance.requests.clear(); instance.downloads.clear(); instance.responses.clear();
+        transfers.suspend(instance);
     }
 
-    private void stopPage(Session session) {
+    void stopPage(Session session) {
         for (Instance child : session.children) stopInstance(child);
         session.stopped = true; session.epoch++;
         cancelPreparation(session);
@@ -533,12 +461,11 @@ public final class ScriptEngine {
         cancelCookies(instance);
         instance.pendingCookieReads.clear();
         if (notifications != null) notifications.leave(instance, true);
-        for (ScriptNetwork.Cancellation request : instance.requests.values()) request.abort();
-        instance.requests.clear(); instance.downloads.clear(); instance.responses.clear();
-        instance.replies.clear(); instance.tabs.clear(); instance.valueSnapshots.clear();
+        transfers.stop(instance);
+        instance.replies.clear(); instance.tabs.clear(); instance.values.reset();
     }
 
-    private ScriptStore.Entry authorized(Instance instance, String id) {
+    ScriptStore.Entry authorized(Instance instance, String id) {
         if (!currentInstance(instance)) return null;
         ScriptStore.Entry entry = store.find(id);
         return entry != null && store.runnable(entry, instance.initialUrl)
@@ -631,19 +558,19 @@ public final class ScriptEngine {
         main.postDelayed(instance.scheduledPump, delay);
     }
 
-    private void wakePumpNow(Instance instance) {
+    void wakePumpNow(Instance instance) {
         if (closed || instance == null || instance.stopped || instance.suspended || !instance.bridge) return;
         if (instance.exchanging) instance.wakePending = true;
         else schedulePump(instance, instance.epoch, 0);
     }
 
-    private void enqueueReply(Instance instance, JSONObject reply) {
+    void enqueueReply(Instance instance, JSONObject reply) {
         instance.replies.add(reply);
         wakePumpNow(instance);
     }
 
     private void wakeSessionsForValues(String scriptId, Instance source) {
-        for (Session root : new java.util.ArrayList<>(sessions.values())) {
+        for (Session root : pages.activeSnapshot()) {
             if (root == null || root.stopped || root.suspended) continue;
             for (Instance child : root.children) {
                 if (child != source && !child.stopped && !child.suspended
@@ -655,7 +582,7 @@ public final class ScriptEngine {
     }
 
     void wakeEarly(Object contents, ScriptEarlyRuntime.Handle handle) {
-        Session root = sessions.get(contents);
+        Session root = pages.active(contents);
         if (root == null) return; // Attachment will perform the first drain.
         for (Instance child : root.children) if (child.earlyHandle == handle && currentInstance(child)) {
             if (child.exchanging) child.wakePending = true;
@@ -680,15 +607,7 @@ public final class ScriptEngine {
             if (notifications != null) notifications.prune(id -> {
                 ScriptStore.Entry entry = store.find(id); return entry != null && entry.enabled;
             });
-            instance.requests.entrySet().removeIf(item -> {
-                if (authorized(instance, item.getKey().split(":", 2)[0]) != null) return false;
-                item.getValue().abort();
-                try { instance.replies.add(new JSONObject().put("id", item.getKey().split(":", 2)[1])
-                        .put("error", "脚本已停用、修改或删除")); } catch (Exception ignored) { }
-                return true;
-            });
-            instance.downloads.keySet().removeIf(key -> !instance.requests.containsKey(key));
-            drainResponses(instance);
+            transfers.drain(instance);
             java.util.Iterator<Map.Entry<String, OwnedTab>> tabs = instance.tabs.entrySet().iterator();
             while (tabs.hasNext()) {
                 Map.Entry<String, OwnedTab> tab = tabs.next();
@@ -697,21 +616,14 @@ public final class ScriptEngine {
                     tabs.remove();
                 }
             }
-            JSONObject changes = new JSONObject();
-            Map<String, JSONObject> snapshots = new HashMap<>();
-            long revision = store.valuesRevision();
-            if (instance.revision != revision) {
-                for (String id : instance.sources.keySet()) if (authorized(instance, id) != null) {
-                    JSONObject next = store.values(id); snapshots.put(id, next);
-                    changes.put(id, ScriptValues.difference(instance.valueSnapshots.get(id), next));
-                }
-            }
+            ScriptValueSync.Delta delta = instance.values.pending(store, instance.sources.keySet(),
+                    id -> authorized(instance, id) != null);
             java.util.List<JSONObject> delivered = new java.util.ArrayList<>(instance.replies);
             java.util.List<PendingCookieRead> deliveredCookies = new java.util.ArrayList<>(instance.pendingCookieReads);
             for (PendingCookieRead pending : deliveredCookies) {
                 delivered.add(materializeCookieRead(instance, pending));
             }
-            exchange(instance, epoch, revision, changes, delivered, deliveredCookies, snapshots);
+            exchange(instance, epoch, delta.revision(), delta.changes(), delivered, deliveredCookies, delta.pending());
         } catch (Exception failure) { instanceError(instance, "脚本通信失败"); stopInstance(instance); }
     }
 
@@ -725,7 +637,7 @@ public final class ScriptEngine {
             Map<String, JSONObject> snapshots) throws Exception {
         JSONArray replies = new JSONArray(delivered);
         JSONArray fullValues = new JSONArray();
-        for (String id : snapshots.keySet()) if (!instance.valueSnapshots.containsKey(id)) fullValues.put(id);
+        for (String id : snapshots.keySet()) if (!instance.values.known(id)) fullValues.put(id);
         JSONArray arguments = new JSONArray().put(instance.token).put(replies).put(changes).put(instance.batch).put(true).put(fullValues);
         long policyRevision = store.scriptConfigurationRevision();
         ScriptBridgeWire.exchange(instance.token, Long.toString(++instance.wireSequence), arguments,
@@ -740,8 +652,7 @@ public final class ScriptEngine {
             if (value == null) {
                 // The renderer may already have applied the diff, even if its reply was lost.
                 // A later change back to the old value would disappear from the next diff.
-                instance.valueSnapshots.clear();
-                instance.revision = -1;
+                instance.values.reset();
                 // Hidden/frozen renderers may not answer in five seconds. Retain replies and
                 // the last batch acknowledgement so requests can be replayed on recovery.
                 if (++instance.missedCallbacks >= 3) instance.failure = "等待页面恢复响应";
@@ -753,8 +664,7 @@ public final class ScriptEngine {
                 if (result == null || !instance.token.equals(result.optString("token"))) { stopInstance(instance); return; }
                 instance.replies.removeAll(delivered);
                 instance.pendingCookieReads.removeAll(deliveredCookies);
-                instance.revision = revision;
-                instance.valueSnapshots.putAll(snapshots);
+                instance.values.acknowledge(revision, snapshots);
                 instance.missedCallbacks = 0; instance.failure = null;
                 JSONArray requests = result.getJSONArray("requests");
                 if (requests.length() > 16) throw new IllegalArgumentException("Too many bridge operations");
@@ -767,12 +677,11 @@ public final class ScriptEngine {
                 }
                 instance.batch = batch;
                 boolean hasOutbound = !instance.replies.isEmpty() || !instance.pendingCookieReads.isEmpty();
-                boolean busy = requests.length() > 0 || !instance.requests.isEmpty() || hasOutbound;
-                // Deliver ready replies and buffered transfers immediately instead of sleeping 100 ms.
-                // An empty producer queue or pending file publication must not create a polling loop.
-                boolean buffered = hasOutbound || instance.responses.values().stream().anyMatch(NetworkResponse::ready);
-                long delay = instance.wakePending ? 0 : !instance.bridge ? 5000 : result.optBoolean("hidden") ? 2500
-                        : buffered ? 0 : busy ? 100 : 1000;
+                // Throttle background polling only when there is nothing ready to deliver.
+                boolean buffered = hasOutbound || instance.transfers.ready();
+                boolean busy = requests.length() > 0 || instance.transfers.busy();
+                long delay = instance.wakePending ? 0 : !instance.bridge ? 5000 : buffered ? 0
+                        : result.optBoolean("hidden") ? 2500 : busy ? 100 : 1000;
                 instance.wakePending = false;
                 schedulePump(instance, epoch, delay);
             } catch (Exception failure) { instanceError(instance, "脚本通信中断，请刷新页面"); stopInstance(instance); }
@@ -831,30 +740,15 @@ public final class ScriptEngine {
                 "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|getTab[s]?|saveTab|download|notification|cookie|log)"));
     }
 
-    private int documentCount(Instance instance, java.util.function.ToIntFunction<Instance> count) {
+    static int documentCount(Instance instance, java.util.function.ToIntFunction<Instance> count) {
         int total = 0;
         for (Instance child : instance.parent.children) total += count.applyAsInt(child);
         return total;
     }
 
-    private static boolean grant(UserScript script, String... names) {
+    static boolean grant(UserScript script, String... names) {
         for (String name : names) if (script.values("grant").contains(name)) return true;
         return false;
-    }
-
-    private static byte[] boundedRequestBody(JSONObject data) throws Exception {
-        byte[] body = null;
-        if (data.has("body")) {
-            String rawBody = data.getString("body");
-            if (rawBody.length() > 22 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
-            body = java.util.Base64.getDecoder().decode(rawBody);
-        } else if (data.has("data") && !data.isNull("data")) {
-            String rawText = data.getString("data");
-            if (rawText.length() > 16 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
-            body = rawText.getBytes(StandardCharsets.UTF_8);
-        }
-        if (body != null && body.length > 16 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
-        return body;
     }
 
     private void handle(Instance session, JSONObject request) throws Exception {
@@ -875,236 +769,15 @@ public final class ScriptEngine {
                         || remove.length() > 0 && !grant(entry.script, "GM_deleteValue", "GM.deleteValue", "GM_deleteValues", "GM.deleteValues")) {
                     throw new IllegalArgumentException("未授权的存储操作");
                 }
-                long beforeRevision = store.valuesRevision();
-                JSONObject saved = store.changeValues(scriptId, set, remove), patch = new JSONObject();
-                for (java.util.Iterator<String> keys = set.keys(); keys.hasNext();) {
-                    String name = keys.next(); patch.put(name, saved.opt(name) == null ? JSONObject.NULL : saved.get(name));
-                }
-                for (int i = 0; i < remove.length(); i++) patch.put(remove.getString(i), JSONObject.NULL);
-                reply.put("valuePatch", patch);
-                // The reply covers only this write. Preserve unseen writes from other documents for the next diff.
-                if (session.revision == beforeRevision && store.valuesRevision() == beforeRevision + 1
-                        && session.valueSnapshots.containsKey(scriptId)) {
-                    session.valueSnapshots.put(scriptId, saved);
-                    session.revision = beforeRevision + 1;
-                }
+                session.values.write(store, scriptId, set, remove, reply);
                 wakeSessionsForValues(scriptId, session);
             } else if ("xhr".equals(op)) {
-                if (!grant(entry.script, "GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest")) throw new IllegalArgumentException("未授权的网络请求");
-                if (documentCount(session, s -> s.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
-                Map<String, String> headers = new HashMap<>();
-                JSONObject input = data.getJSONObject("headers");
-                for (java.util.Iterator<String> keys = input.keys(); keys.hasNext();) {
-                    String name = keys.next(); headers.put(name, input.getString(name));
-                }
-                if (data.optBoolean("anonymous")) headers.keySet().removeIf(name -> name.equalsIgnoreCase("Cookie") || name.equalsIgnoreCase("Cookie2"));
-                byte[] body = boundedRequestBody(data);
-                String address = data.getString("url"), method = data.getString("method");
-                String overrideMime = data.optString("overrideMimeType");
-                if (overrideMime.length() > 256 || overrideMime.contains("\r") || overrideMime.contains("\n")) throw new IllegalArgumentException("无效的 MIME 类型");
-                ScriptNetwork.Redirect redirect = ScriptNetwork.redirect(data.optString("redirect", "follow"));
-                boolean streamResponse = "stream".equals(data.optString("responseType"));
-                ScriptNetwork.Authentication authentication = data.has("user") || data.has("password")
-                        ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
-                boolean upload = data.optBoolean("upload");
-                int timeout = requestTimeout(data);
-                ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation(); session.requests.put(scriptId + ":" + id, cancel);
-                NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamResponse, streamWaker(session));
-                session.responses.put(scriptId + ":" + id, transfer);
-                ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, data.optBoolean("anonymous"));
-                long started = android.os.SystemClock.elapsedRealtime();
-                submitNetwork(session, scriptId, id, cancel, timeout, () -> {
-                    ScriptNetwork.Observer observer = new ScriptNetwork.Observer() {
-                        private int sequence;
-                        private void send(String phase, JSONObject result, long loaded, long total) {
-                            try {
-                                JSONObject event = new JSONObject().put("id", id).put("event", "xhrEvent").put("more", true).put("phase", phase)
-                                        .put("sequence", ++sequence).put("result", result).put("loaded", loaded).put("total", total);
-                                main.post(() -> {
-                                    if (!currentInstance(session) || cancel.cancelled || authorized(session, scriptId) == null) return;
-                                    // Keep headers and the upload endpoints; coalesce only intermediate progress.
-                                    boolean intermediate = phase.equals("progress") || phase.equals("upload") && loaded > 0 && loaded < total;
-                                    if (intermediate) session.replies.removeIf(item -> "xhrEvent".equals(item.optString("event"))
-                                            && id.equals(item.optString("id")) && phase.equals(item.optString("phase"))
-                                            && (phase.equals("progress") || item.optLong("loaded") > 0 && item.optLong("loaded") < item.optLong("total")));
-                                    if (phase.equals("headers")) transfer.headersQueued = true;
-                                    enqueueReply(session, event);
-                                });
-                            } catch (Exception ignored) { }
-                        }
-                        @Override public void headers(ScriptNetwork.Response result) {
-                            try { send("headers", xhrResponse(result, overrideMime), 0, -1); } catch (Exception ignored) { }
-                        }
-                        @Override public void progress(ScriptNetwork.Response result, long loaded, long total) {
-                            try { transfer.stream.flush(); } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
-                            // Renderer-visible progress follows acknowledged body chunks.
-                        }
-                        @Override public void upload(long loaded, long total) { if (upload) send("upload", null, loaded, total); }
-                    };
-                    try {
-                        ScriptNetwork.Response result = ScriptNetwork.xhr(address, method, headers, body, timeout,
-                                url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
-                                64L * 1024 * 1024, observer, authentication, cookieAccess, redirect);
-                        transfer.stream.complete(result);
-                        if (log.recording() || result.status >= 400) log.networkResult(
-                                "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,
-                                "请求地址　" + ModuleLog.safeUrl(address) + "\n最终地址　" + ModuleLog.safeUrl(result.url)
-                                        + "\n方法　" + method + "\n接收　" + result.loaded + " bytes\n耗时　"
-                                        + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
-                    } catch (Exception failure) {
-                        if (!cancel.cancelled) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":xhr", "GM 请求失败",
-                                ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + ModuleLog.safeUrl(address), failure);
-                        transfer.stream.fail(failure instanceof java.io.UncheckedIOException io ? io.getCause() : failure);
-                    }
-                });
+                transfers.xhr(session, entry, id, data);
                 return;
             } else if ("downloadChunk".equals(op)) {
-                if (!grant(entry.script, "GM_download", "GM.download")) throw new IllegalArgumentException("未授权的下载操作");
-                ScriptDownloadStream stream = session.downloads.get(scriptId + ":" + data.getString("transfer"));
-                if (stream == null) throw new IllegalStateException("下载已结束或不存在");
-                long offset = data.getLong("offset");
-                if (data.getDouble("offset") != offset) throw new IllegalArgumentException("无效的分块偏移");
-                stream.append(offset, data.getString("base64"), data.getBoolean("last"));
+                transfers.chunk(session, entry, data);
             } else if ("download".equals(op)) {
-                if (!grant(entry.script, "GM_download", "GM.download")) throw new IllegalArgumentException("未授权的下载操作");
-                if (documentCount(session, s -> s.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
-                String name = ScriptDownload.filename(data.getString("name"));
-                boolean saveAs = data.optBoolean("saveAs");
-                Map<String, String> headers = new HashMap<>();
-                JSONObject input = data.optJSONObject("headers");
-                if (input != null) for (java.util.Iterator<String> keys = input.keys(); keys.hasNext();) {
-                    String key = keys.next(); headers.put(key, input.getString(key));
-                }
-                boolean streamed = data.has("streamSize"), blob = data.has("base64") || streamed, anonymous = data.optBoolean("anonymous");
-                if (anonymous) headers.keySet().removeIf(key -> key.equalsIgnoreCase("Cookie") || key.equalsIgnoreCase("Cookie2"));
-                byte[] body = boundedRequestBody(data);
-                ScriptNetwork.Authentication authentication = data.has("user") || data.has("password")
-                        ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
-                String address = data.optString("url"), encoded = data.optString("base64"), method = data.optString("method", "GET");
-                if (encoded.length() > 22 * 1024 * 1024) throw new IllegalArgumentException("下载数据超过 16 MiB 上限");
-                ScriptNetwork.Redirect redirect = ScriptNetwork.redirect(data.optString("redirect", "follow"));
-                int timeout = requestTimeout(data);
-                ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation();
-                long streamSize = streamed ? data.getLong("streamSize") : 0;
-                if (streamed && data.getDouble("streamSize") != streamSize) throw new IllegalArgumentException("无效的下载大小");
-                ScriptDownloadStream stream = streamed ? new ScriptDownloadStream(streamSize, Math.max(0, timeout), cancel) : null;
-                NetworkResponse responseBody = !blob && data.optBoolean("returnBody")
-                        ? new NetworkResponse(scriptId, id, "application/octet-stream", cancel, timeout, streamWaker(session)) : null;
-                if (responseBody != null) {
-                    responseBody.download = true; responseBody.headersQueued = true;
-                    session.responses.put(scriptId + ":" + id, responseBody);
-                }
-                session.requests.put(scriptId + ":" + id, cancel);
-                if (stream != null) session.downloads.put(scriptId + ":" + id, stream);
-                ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, blob || anonymous);
-                submitNetwork(session, scriptId, id, cancel, timeout, () -> {
-                    ScriptDownload download = null;
-                    ScriptNetwork.Progress progress = new ScriptNetwork.Progress() {
-                        private int sequence;
-                        @Override public void update(long loaded, long total) {
-                            if (!data.optBoolean("progress") && !blob) return;
-                            int next = ++sequence;
-                            main.post(() -> {
-                                if (!currentInstance(session) || cancel.cancelled || authorized(session, scriptId) == null) return;
-                                try {
-                                    session.replies.removeIf(item -> "downloadProgress".equals(item.optString("event")) && id.equals(item.optString("id")));
-                                    enqueueReply(session, new JSONObject().put("id", id).put("event", "downloadProgress").put("more", true)
-                                            .put("sequence", next).put("loaded", loaded).put("total", total));
-                                } catch (Exception ignored) { }
-                            });
-                        }
-                    };
-                    try {
-                        cancel.check(); download = new ScriptDownload(context, name);
-                        String mime;
-                        JSONObject outcome = new JSONObject().put("name", name);
-                        try (java.io.OutputStream output = download.open()) {
-                            if (stream != null) {
-                                main.post(() -> {
-                                    if (!currentInstance(session) || cancel.cancelled || authorized(session, scriptId) == null) return;
-                                    try { enqueueReply(session, new JSONObject().put("id", id).put("event", "downloadReady").put("more", true)); }
-                                    catch (Exception ignored) { }
-                                });
-                                long loaded = stream.transferTo(output, progress);
-                                mime = data.optString("mime", "application/octet-stream");
-                                outcome.put("loaded", loaded).put("total", loaded).put("lengthComputable", true);
-                            } else if (blob) {
-                                byte[] bytes = java.util.Base64.getDecoder().decode(encoded);
-                                cancel.check(); output.write(bytes); mime = data.optString("mime", "application/octet-stream");
-                                progress.update(bytes.length, bytes.length);
-                                outcome.put("loaded", bytes.length).put("total", bytes.length).put("lengthComputable", true);
-                            } else {
-                                ScriptNetwork.Response result = ScriptNetwork.transfer(address, method, headers, body,
-                                        timeout, url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel,
-                                        responseBody == null ? output : responseBody.stream.tee(output),
-                                        ScriptDownload.MAX_BYTES, progress, null, authentication, cookieAccess, redirect);
-                                if (result.status < 200 || result.status >= 300) throw new ScriptNetwork.HttpStatusException(result.status);
-                                mime = result.mime;
-                                outcome.put("loaded", result.loaded).put("total", Math.max(0, result.total))
-                                        .put("lengthComputable", result.total >= 0).put("status", result.status).put("finalUrl", result.url)
-                                        .put("statusText", result.statusText).put("responseHeaders", result.headers);
-                                if (responseBody != null) responseBody.stream.complete(result);
-                            }
-                        }
-                        cancel.check();
-                        ScriptDownload completed = download;
-                        String contentType = mime;
-                        main.post(() -> {
-                            boolean handedToPicker = false;
-                            try {
-                                if (cancel.cancelled || session.requests.get(scriptId + ":" + id) != cancel) return;
-                                if (!currentInstance(session)) throw new IllegalStateException("页面已离开，请求已取消");
-                                if (authorized(session, scriptId) == null) throw new IllegalStateException("脚本已停用、修改或删除");
-                                if (saveAs) {
-                                    Object contents = session.contents();
-                                    android.app.Activity activity = ScriptBrowser.activity(contents);
-                                    if (!ChromeHost.foreground(activity, contents)) throw new IllegalStateException("请选择来源标签页后再下载");
-                                    ScriptDownloadPicker.show(this, activity, completed, name, contentType, cancel,
-                                            () -> authorized(session, scriptId) != null, (uri, error, aborted, timedOut) -> {
-                                                // Revoke/leave may already have removed this request and queued its error.
-                                                if (session.requests.get(scriptId + ":" + id) != cancel) return;
-                                                try {
-                                                    if (error != null) {
-                                                        reply.put("error", error).put("aborted", aborted).put("timeout", timedOut);
-                                                        if (aborted) log.diagnostic(ModuleLog.Source.SCRIPT,
-                                                                "GM 下载 · " + ModuleLog.scriptName(entry.script.name), "保存已取消", "阶段　选择位置或写入目标文件");
-                                                        else log.event(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(entry.script.name),
-                                                                timedOut ? "保存超时" : "保存失败", "阶段　选择位置或写入目标文件");
-                                                    } else downloadResult(reply, outcome, entry.script.name, name, uri);
-                                                } catch (Exception failure) {
-                                                    try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
-                                                }
-                                                finishDownload(session, scriptId, id, reply, responseBody);
-                                            });
-                                    handedToPicker = true;
-                                    session.downloads.remove(scriptId + ":" + id);
-                                    enqueueReply(session, new JSONObject().put("id", id).put("event", "downloadSaving").put("more", true));
-                                    return;
-                                }
-                                downloadResult(reply, outcome, entry.script.name, name, completed.publish(contentType));
-                            } catch (Exception failure) {
-                                log.failure(ModuleLog.Source.SCRIPT, scriptId + ":save", "GM 下载保存失败",
-                                        ModuleLog.scriptName(entry.script.name) + "\n阶段　发布文件或打开保存位置选择器", failure);
-                                try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
-                            } finally {
-                                if (!handedToPicker) {
-                                    completed.close();
-                                }
-                            }
-                            finishDownload(session, scriptId, id, reply, responseBody);
-                        });
-                    } catch (Exception failure) {
-                        if (download != null) download.close();
-                        if (!cancel.cancelled) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":download", "GM 下载传输失败",
-                                ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (blob ? "本地数据" : ModuleLog.safeUrl(address)), failure);
-                        try { reply.put("error", String.valueOf(failure.getMessage()))
-                                .put("timeout", failure instanceof java.net.SocketTimeoutException); } catch (Exception ignored) { }
-                        main.post(() -> {
-                            if (session.requests.get(scriptId + ":" + id) != cancel || cancel.cancelled) return;
-                            finishDownload(session, scriptId, id, reply, responseBody);
-                        });
-                    }
-                });
+                transfers.download(session, entry, id, data, reply);
                 return;
             } else if ("notification".equals(op)) {
                 if (!grant(entry.script, "GM_notification", "GM.notification")) throw new IllegalArgumentException("未授权的通知操作");
@@ -1174,19 +847,13 @@ public final class ScriptEngine {
                 }
                 reply.put("event", "tabClosed").put("tab", handle);
             } else if ("abort".equals(op)) {
-                String target = scriptId + ":" + data.getString("id");
-                session.downloads.remove(target);
-                ScriptNetwork.Cancellation cancel = session.requests.remove(target);
-                if (cancel != null) cancel.abort();
+                transfers.abort(session, scriptId, data);
             } else throw new IllegalArgumentException("未知脚本操作");
         } catch (Exception failure) {
             log.failure(ModuleLog.Source.SCRIPT, scriptId + ":" + op, "GM 操作失败",
                     "操作　" + ModuleLog.scriptName(op) + "\n页面　" + ModuleLog.safeUrl(session.url), failure);
             if ("xhr".equals(op) || "download".equals(op)) {
-                String requestKey = scriptId + ":" + id;
-                ScriptNetwork.Cancellation cancel = session.requests.remove(requestKey);
-                if (cancel != null) cancel.abort();
-                session.downloads.remove(requestKey); session.responses.remove(requestKey);
+                transfers.failed(session, scriptId, id);
             }
             reply.put("error", failure.getMessage() == null ? "脚本操作失败" : failure.getMessage());
             if ("values".equals(op) && session.sources.containsKey(scriptId)) reply.put("values", store.values(scriptId));
@@ -1194,111 +861,10 @@ public final class ScriptEngine {
         session.replies.add(reply);
     }
 
-    private ScriptNetwork.CookieAccess networkCookies(Instance session, String scriptId,
-            ScriptNetwork.Cancellation cancel, boolean anonymous) {
-        if (anonymous) return null;
-        int epoch = session.epoch;
-        String cookieSite = !ScriptRequestCookies.sameSite(session.parent.url, session.url) ? "" : session.url;
-        return new ScriptNetworkCookies(cookies, session::contents, cookieSite, address -> {
-            if (session.epoch != epoch) throw new IllegalStateException("来源文档已变化");
-            ScriptStore.Entry entry = authorized(session, scriptId);
-            if (entry == null || !ScriptNetwork.allowed(entry.script, session.url, address))
-                throw new IllegalStateException("脚本或网络目标未授权");
-        }, cancel);
-    }
-
-    private static JSONObject xhrResponse(ScriptNetwork.Response result, String overrideMime) throws Exception {
-        JSONObject response = new JSONObject().put("status", result.status).put("statusText", result.statusText)
-                .put("bodyStream", true)
-                .put("responseHeaders", result.headers).put("finalUrl", result.url)
-                .put("loaded", result.loaded).put("total", Math.max(0, result.total)).put("lengthComputable", result.total >= 0)
-                .put("mime", overrideMime.isEmpty() ? result.mime : overrideMime);
-        return response;
-    }
-
-    private void submitNetwork(Instance session, String script, String id, ScriptNetwork.Cancellation cancel,
-                               int timeout, Runnable transfer) {
-        String key = script + ":" + id;
-        if (timeout > 0) cancel.deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout);
-        Runnable expired = () -> {
-            if (!session.requests.remove(key, cancel)) return;
-            session.downloads.remove(key); session.responses.remove(key);
-            cancel.abort();
-            try { enqueueReply(session, new JSONObject().put("id", id).put("timeout", true).put("error", "请求超时")); }
-            catch (org.json.JSONException ignored) { }
-        };
-        class Queued implements Runnable {
-            final Runnable expire = () -> { if (network.remove(this)) expired.run(); };
-            @Override public void run() {
-                cancel.dequeue = null;
-                if (timeout > 0) main.removeCallbacks(expire);
-                if (cancel.cancelled) return;
-                if (timeout > 0 && System.nanoTime() >= cancel.deadline) main.post(expired);
-                else transfer.run();
-            }
-        }
-        Queued queued = new Queued();
-        cancel.dequeue = () -> { network.remove(queued); main.removeCallbacks(queued.expire); };
-        if (timeout > 0) main.postDelayed(queued.expire, timeout);
-        network.execute(queued);
-    }
-
-    private static int requestTimeout(JSONObject data) throws Exception {
-        double value = data.optDouble("timeout", 0);
-        if (!Double.isFinite(value) || value < 0 || value > Integer.MAX_VALUE || value != (long) value)
-            throw new IllegalArgumentException("无效的请求超时");
-        return value == 0 ? -1 : (int) value;
-    }
-
-    private void drainResponses(Instance session) throws Exception {
-        java.util.Iterator<Map.Entry<String, NetworkResponse>> iterator = session.responses.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<String, NetworkResponse> item = iterator.next(); NetworkResponse work = item.getValue();
-            if (work.cancel.cancelled || !session.requests.containsKey(item.getKey()) || authorized(session, work.script) == null) {
-                work.cancel.abort(); iterator.remove(); continue;
-            }
-            String event = work.download ? "downloadData" : "xhrData";
-            if (session.replies.stream().anyMatch(reply -> work.id.equals(reply.optString("id")) && event.equals(reply.optString("event")))) continue;
-            if (!work.headersQueued && work.stream.failure == null) continue;
-            // Observe completion before polling: completion may enqueue its last chunk.
-            boolean complete = work.stream.done;
-            byte[] chunk = work.stream.poll();
-            if (chunk != null) {
-                session.replies.add(new JSONObject().put("id", work.id).put("event", event).put("more", true).put("offset", work.offset)
-                        .put("base64", java.util.Base64.getEncoder().encodeToString(chunk)));
-                work.offset += chunk.length;
-            } else if (complete && (!work.download || work.completion != null)) {
-                JSONObject reply = work.download ? work.completion.put("streamed", true) : new JSONObject().put("id", work.id);
-                if (work.stream.failure != null) reply.put("error", String.valueOf(work.stream.failure.getMessage()))
-                        .put("timeout", work.stream.failure instanceof java.net.SocketTimeoutException);
-                else if (!work.download) reply.put("result", xhrResponse(work.stream.result, work.mime)).put("streamed", true);
-                session.requests.remove(item.getKey()); iterator.remove(); session.replies.add(reply);
-            }
-        }
-    }
-
     String earlyStatus(Object contents) { return early.status(contents); }
     String earlyDiagnostics(Object contents) { return early.diagnosticSummary(contents); }
     void setDiagnosticListener(Consumer<String> listener) { early.diagnosticListener = listener; }
 
-    private void finishDownload(Instance session, String script, String id, JSONObject reply, NetworkResponse body) {
-        String key = script + ":" + id;
-        session.downloads.remove(key);
-        // Picker cancellation aborts the stream as well. Deliver its terminal result directly,
-        // before the response drainer discards cancelled work.
-        if (reply.has("error")) {
-            session.responses.remove(key); session.requests.remove(key); enqueueReply(session, reply);
-        } else if (body != null) { body.completion = reply; wakePumpNow(session); }
-        else { session.requests.remove(key); enqueueReply(session, reply); }
-    }
-
-    private void downloadResult(JSONObject reply, JSONObject outcome, String script, String name, String uri) throws Exception {
-        reply.put("result", outcome.put("url", uri));
-        log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
-                "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
-        if (downloadObserver != null) try { downloadObserver.accept(name, uri); }
-        catch (RuntimeException ignored) { }
-    }
     public io.github.chromix.core.ScriptDevTools reloadClient(Object contents) { return early.reloadClient(contents); }
 
     public void restoredNavigationStart(Object frame, Consumer<Object> callback) {
@@ -1306,7 +872,7 @@ public final class ScriptEngine {
     }
 
     public boolean missedEarlyScript(Object page, String url) {
-        Session session = documents.get(page);
+        Session session = pages.cached(page);
         if (!store.allowed("global")) return false;
         for (ScriptStore.Entry entry : store.all()) {
             if (entry.script.earlyRuntime() && store.runnable(entry, url)
@@ -1319,11 +885,8 @@ public final class ScriptEngine {
 
     /** Switching to/from the diagnostic engine must invalidate the previous owner's sessions. */
     public void release(Object contents) {
-        for (Session session : new java.util.ArrayList<>(documents.values())) {
-            if (session.contents.get() == contents) stopPage(session);
-        }
-        documents.values().removeIf(session -> session.contents.get() == contents);
-        sessions.remove(contents); primaryPages.remove(contents); early.forget(contents);
+        pages.release(contents);
+        early.forget(contents);
     }
 
     public void prepareNavigation(Object contents, int tabId, long deadline) { early.prepareNavigation(contents, tabId, deadline); }
@@ -1331,20 +894,18 @@ public final class ScriptEngine {
     public void close() {
         if (closed) return;
         closed = true;
-        for (Session session : new java.util.ArrayList<>(documents.values())) stopPage(session);
+        pages.close();
         ScriptDownloadPicker.cancelOwner(this);
-        documents.clear(); sessions.clear(); primaryPages.clear();
         cookies.close();
         if (notifications != null) notifications.close();
-        main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); network.shutdownNow();
+        main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); transfers.shutdown();
         Thread cleanup = ReloadWorkers.thread(() -> {
             try {
-                for (var pool : java.util.List.of(preparation, network)) {
-                    if (!pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                        android.util.Log.w("Chromix", pool == network ? "Network cleanup delayed" : "Script preparation cleanup delayed");
-                        pool.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS);
-                    }
+                if (!preparation.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    android.util.Log.w("Chromix", "Script preparation cleanup delayed");
+                    preparation.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS);
                 }
+                transfers.awaitClosed();
                 early.awaitClosed(); store.close();
             } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             catch (Throwable failure) { android.util.Log.w("Chromix", "Script cleanup: " + failure.getClass().getSimpleName()); }
@@ -1364,7 +925,7 @@ public final class ScriptEngine {
         } catch (Throwable ignored) { /* SettingsActivity and non-tabbed activities have no TabModel. */ }
     }
 
-    public Session session(Object contents) { return sessions.get(contents); }
+    public Session session(Object contents) { return pages.active(contents); }
 
     public void notificationIntent(Intent intent) {
         if (notifications != null) notifications.intent(intent);
@@ -1533,18 +1094,17 @@ public final class ScriptEngine {
 
     boolean attachEarly(Object contents, ScriptEarlyRuntime.Handle handle) {
         if (closed) return false;
-        Session root = sessions.get(contents);
+        Session root = pages.active(contents);
         if (root == null) {
             // A document-start script can request GM APIs before DOMContentLoaded.
             // Bind it to the native Page now; the regular runtime is installed later.
             try {
-                WeakReference<Object> primary = primaryPages.get(contents);
-                Object page = primary == null ? null : primary.get();
+                Object page = pages.primary(contents);
                 Object frame = ChromeHost.mainFrame(contents);
                 if (page == null || frame == null) return false;
                 String url = ChromeHost.frameUrl(frame);
                 if (RemoteUrls.webUri(url) == null) return false;
-                root = documentSession(contents, page, frame, url);
+                root = pages.document(contents, page, frame, url);
             } catch (Throwable ignored) { return false; }
         }
         if (root.timeOrigin == null) { readTimeOrigin(root); return false; }
@@ -1564,13 +1124,13 @@ public final class ScriptEngine {
     }
 
     void pruneFrames(Object contents) {
-        for (Session archived : new java.util.ArrayList<>(documents.values())) {
+        for (Session archived : pages.snapshot()) {
             if (archived.contents.get() != contents) continue;
             for (Instance child : new java.util.ArrayList<>(archived.children)) {
                 if (child.earlyHandle.retired) { stopInstance(child); archived.children.remove(child); }
             }
         }
-        Session root = sessions.get(contents);
+        Session root = pages.active(contents);
         if (root == null) return;
         for (Instance child : new java.util.ArrayList<>(root.children)) if (!child.earlyHandle.live()) {
             if (child.earlyHandle.archived()) {
@@ -1585,16 +1145,7 @@ public final class ScriptEngine {
         }
     }
 
-    private Session documentSession(Object contents, Object page, Object frame, String url) {
-        Session existing = documents.get(page);
-        if (existing != null) return existing;
-        Session session = new Session(contents, page, frame, url);
-        documents.put(page, session); sessions.put(contents, session);
-        readTimeOrigin(session);
-        return session;
-    }
-
-    private void readTimeOrigin(Session session) {
+    void readTimeOrigin(Session session) {
         if (session.timeOriginPending || session.timeOrigin != null || !currentPage(session)) return;
         session.timeOriginPending = true;
         int epoch = session.epoch;

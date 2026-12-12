@@ -43,7 +43,7 @@ final class ScriptStartupCache {
                 File file = new File(dir, UUID.nameUUIDFromBytes(key) + ".bin");
                 String prefix = read(file, key, remaining);
                 if (prefix == null) {
-                    JSONObject assets = deps ? ScriptStore.decodeAssets(payload) : ScriptDependencies.load(entry.script, null);
+                    JSONObject assets = deps ? ScriptAssetCache.decodeAssets(payload) : ScriptDependencies.load(entry.script, null);
                     if (assets == null) continue;
                     prefix = compile(ScriptEngine.staticConfiguration(entry, assets));
                     if (prefix.length() > remaining) continue;
