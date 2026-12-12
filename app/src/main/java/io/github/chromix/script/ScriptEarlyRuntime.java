@@ -1,5 +1,8 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.CdpTargets;
+import io.github.chromix.core.CdpFrame;
+
 import io.github.chromix.core.ScriptSource;
 import io.github.chromix.core.RemoteUrls;
 
@@ -66,7 +69,9 @@ public final class ScriptEarlyRuntime {
             this.entry = entry; this.realm = realm;
         }
     }
-    public static final class Target {
+    public static final class Target implements CdpTargets.Link {
+        @Override public String session() { return session; }
+        @Override public String parent() { return parent; }
         public final String session, parent;
         public final Map<String, String> registrations = new HashMap<>();
         public String pagePrimRegistration;
@@ -888,18 +893,13 @@ public final class ScriptEarlyRuntime {
             prepared.remove(item.announce);
         }
 
-        private void tree(JSONObject tree, String session, String parent) throws Exception {
-            JSONObject frame = tree.getJSONObject("frame");
-            frame(frame, session, parent);
-            JSONArray children = tree.optJSONArray("childFrames");
-            if (children != null) for (int i = 0; i < children.length(); i++) tree(children.getJSONObject(i), session, frame.getString("id"));
+        private void tree(JSONObject tree, String session, String parent) {
+            CdpFrame.walk(tree, parent, frame -> frame(frame, session));
         }
 
-        private void frame(JSONObject frame, String session, String parent) {
-            String parentId = frame.optString("parentId", parent);
-            boolean root = session.isEmpty() && parentId.isEmpty();
-            boolean restored = frames.navigate(session, frame.optString("id"), parentId, frame.optString("loaderId"),
-                    frame.optString("url") + frame.optString("urlFragment"), root);
+        private void frame(CdpFrame frame, String session) {
+            boolean root = session.isEmpty() && frame.parent().isEmpty();
+            boolean restored = frames.navigate(session, frame.id(), frame.parent(), frame.loader(), frame.url(), root);
             flushPendingAnnouncements();
             if (restored) {
                 main.post(() -> {
@@ -1098,15 +1098,16 @@ public final class ScriptEarlyRuntime {
         }
 
         private void attached(JSONObject params, String parent) throws Exception {
-            String session = params.getString("sessionId");
+            CdpTargets.Attachment attachment = CdpTargets.attached(parent, params);
+            if (attachment == null) return;
+            String session = attachment.session();
             ScriptDevTools cdp = client;
             if (cdp == null) return; // An idle teardown already owns and closes the previous socket.
             Target target = new Target(session, parent);
-            JSONObject info = params.optJSONObject("targetInfo");
-            boolean initialize = info != null && "iframe".equals(info.optString("type")) && needed();
+            boolean initialize = attachment.iframe() && needed();
             // The single writer must deliver Page.enable before releasing the first script.
             if (initialize) target.initialPageEnable = cdp.commandAsync(session, "Page.enable", new JSONObject(), 10000, false);
-            target.waitingForDebugger = params.optBoolean("waitingForDebugger");
+            target.waitingForDebugger = attachment.paused();
             if (target.waitingForDebugger) cdp.commandAsync(session, "Runtime.runIfWaitingForDebugger",
                     new JSONObject(), 1500, false).whenComplete((v, error) -> {
                 if (error == null) target.waitingForDebugger = false;
@@ -1141,12 +1142,7 @@ public final class ScriptEarlyRuntime {
         }
 
         private void detached(String session) {
-            Set<String> removed = new HashSet<>(); removed.add(session);
-            boolean changed;
-            do {
-                changed = false;
-                for (Target target : targets.values()) if (removed.contains(target.parent) && removed.add(target.session)) changed = true;
-            } while (changed);
+            Set<String> removed = CdpTargets.subtree(session, targets.values());
             for (String id : removed) { targets.remove(id); frames.clearSession(id); }
             ScriptDevTools cdp = client;
             if (cdp != null) cdp.sessionsDetached(removed);
@@ -1203,14 +1199,14 @@ public final class ScriptEarlyRuntime {
                 JSONObject params = message.optJSONObject("params");
                 if (params == null) return;
                 if (method.equals("Target.attachedToTarget")) { attached(params, session); return; }
-                if (method.equals("Target.detachedFromTarget")) { detached(params.getString("sessionId")); return; }
-                if (method.equals("Inspector.detached") && !session.isEmpty()) { detached(session); return; }
+                String removed = CdpTargets.detached(method, session, params);
+                if (!removed.isEmpty()) { detached(removed); return; }
                 if (method.equals("Page.frameAttached")) {
                     frames.attached(session, params.getString("frameId"), params.getString("parentFrameId"));
                     flushPendingAnnouncements();
                     return;
                 }
-                if (method.equals("Page.frameNavigated")) { frame(params.getJSONObject("frame"), session, ""); prune(); return; }
+                if (method.equals("Page.frameNavigated")) { frame(CdpFrame.read(params.getJSONObject("frame"), ""), session); prune(); return; }
                 if (method.equals("Page.navigatedWithinDocument")) { frames.withinDocument(params.getString("frameId"), params.getString("url")); return; }
                 if (method.equals("Page.frameDetached")) {
                     frames.detached(session, params.getString("frameId"), !"swap".equals(params.optString("reason")));

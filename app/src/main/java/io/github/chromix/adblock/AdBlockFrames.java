@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
-import org.json.JSONArray;
+import io.github.chromix.core.CdpFrame;
 import org.json.JSONObject;
 import java.util.*;
 
@@ -10,7 +10,7 @@ final class AdBlockFrames {
     private final AdBlockFrames parent;
     private final String attachedRoot;
     private final Set<String> remote = new HashSet<>();
-    private final Map<String, JSONObject> frames = new HashMap<>();
+    private final Map<String, CdpFrame> frames = new HashMap<>();
     private final Map<String, JSONObject> network = new LinkedHashMap<>();
     private final Set<String> navigating = new HashSet<>();
     private String root = "", documentId = "";
@@ -21,73 +21,65 @@ final class AdBlockFrames {
     AdBlockFrames(AdBlockFrames parent, String attachedRoot) { this.parent = parent; this.attachedRoot = attachedRoot; }
     String documentId() { return documentId; }
     private void updateDocumentId() {
-        JSONObject frame = frames.get(root);
+        CdpFrame frame = frames.get(root);
         if (frame == null) { documentId = ""; return; }
-        String loader = frame.optString("loaderId");
+        String loader = frame.loader();
         String identity = root + "\n" + (loader.isEmpty() ? connectionId + ":" + documentSequence : loader)
-                + "\n" + address(frame);
+                + "\n" + frame.url();
         try {
             documentId = Base64.getUrlEncoder().withoutPadding().encodeToString(
                     java.security.MessageDigest.getInstance("SHA-256").digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
     void tree(JSONObject tree) {
-        if (tree == null) return;
-        JSONObject frame = tree.optJSONObject("frame"); if (frame == null) return;
-        if (!seededParent && parent != null && attachedRoot.equals(frame.optString("id"))) {
-            seededParent = true;
-            parent.seedRemote(frame);
-        }
-        navigated(frame);
-        JSONArray children = tree.optJSONArray("childFrames");
-        if (children != null) for (int i = 0; i < children.length(); i++) tree(children.optJSONObject(i));
+        CdpFrame.walk(tree, "", this::navigated);
     }
-    private void seedRemote(JSONObject child) {
-        String id = child.optString("id"), parentId = child.optString("parentId");
+
+    private void seedRemote(CdpFrame child) {
+        String id = child.id(), parentId = child.parent();
         // A live child's CDP frame tree supplies the edge missing from a late parent snapshot.
         // Require a known local parent; never infer ancestry from a URL or replace an existing edge.
         if (id.isEmpty() || id.equals(parentId) || documentUrl(parentId).isEmpty()) return;
-        JSONObject known = frames.get(id);
-        if (known != null && !parentId.equals(known.optString("parentId"))) return;
-        if (known == null) try {
-            frames.put(id, new JSONObject().put("id", id).put("parentId", parentId).put("url", ""));
-        } catch (Exception impossible) { throw new IllegalStateException(impossible); }
+        CdpFrame known = frames.get(id);
+        if (known != null && !parentId.equals(known.parent())) return;
+        if (known == null) frames.put(id, new CdpFrame(id, parentId, "", "", ""));
         remote.add(id);
     }
-    private void navigated(JSONObject frame) {
-        String id = frame.optString("id");
+    private void navigated(CdpFrame frame) {
+        String id = frame.id();
         if (!seededParent && parent != null && attachedRoot.equals(id)) {
             seededParent = true;
             parent.seedRemote(frame);
         }
         detach(id); frames.put(id, frame); navigating.remove(id); remote.remove(id);
-        if (parent == null ? !frame.has("parentId") : id.equals(attachedRoot)) {
+        if (parent == null ? frame.parent().isEmpty() : id.equals(attachedRoot)) {
             root = id; documentSequence++; updateDocumentId();
         }
     }
     private void detach(String id) {
-        for (JSONObject frame : new ArrayList<>(frames.values())) if (id.equals(frame.optString("parentId"))) detach(frame.optString("id"));
         frames.remove(id); navigating.remove(id); remote.remove(id);
+        for (CdpFrame frame : new ArrayList<>(frames.values())) if (id.equals(frame.parent())) detach(frame.id());
         if (root.equals(id)) { root = ""; documentId = ""; }
     }
     void event(String method, JSONObject p) throws Exception {
         switch (method) {
-            case "Page.frameNavigated" -> navigated(p.getJSONObject("frame"));
-            case "Page.frameAttached" -> frames.putIfAbsent(p.getString("frameId"), new JSONObject()
-                    .put("id", p.getString("frameId")).put("parentId", p.getString("parentFrameId")).put("url", ""));
+            case "Page.frameNavigated" -> navigated(CdpFrame.read(p.getJSONObject("frame"), ""));
+            case "Page.frameAttached" -> {
+                String id = p.getString("frameId");
+                frames.putIfAbsent(id, new CdpFrame(id, p.getString("parentFrameId"), "", "", ""));
+            }
             case "Page.frameDetached" -> {
                 String id = p.getString("frameId");
                 if ("swap".equals(p.optString("reason"))) {
-                    for (JSONObject frame : new ArrayList<>(frames.values()))
-                        if (id.equals(frame.optString("parentId"))) detach(frame.optString("id"));
+                    for (CdpFrame frame : new ArrayList<>(frames.values()))
+                        if (id.equals(frame.parent())) detach(frame.id());
                     remote.add(id); navigating.remove(id);
                 } else detach(id);
             }
             case "Page.navigatedWithinDocument" -> {
-                JSONObject frame = frames.get(p.optString("frameId"));
+                CdpFrame frame = frames.get(p.optString("frameId"));
                 if (frame != null) {
-                    frame.put("url", p.getString("url"));
-                    frame.remove("urlFragment"); // This event carries the full URL, unlike Page.Frame.
+                    frames.put(frame.id(), frame.withUrl(p.getString("url")));
                     if (root.equals(p.optString("frameId"))) updateDocumentId();
                 }
             }
@@ -97,9 +89,9 @@ final class AdBlockFrames {
                         .put("loaderId", p.optString("loaderId")).put("type", p.optString("type"));
                 network.put(id, context); // Never retain headers, cookies or request bodies.
                 while (network.size() > 1024) network.remove(network.keySet().iterator().next());
-                JSONObject frame = frames.get(p.optString("frameId"));
+                CdpFrame frame = frames.get(p.optString("frameId"));
                 if ("Document".equals(p.optString("type")) && (frame == null
-                        || !p.optString("loaderId").equals(frame.optString("loaderId")))) navigating.add(p.optString("frameId"));
+                        || !p.optString("loaderId").equals(frame.loader()))) navigating.add(p.optString("frameId"));
             }
             case "Network.loadingFinished", "Network.loadingFailed" -> {
                 JSONObject request = network.remove(p.optString("requestId"));
@@ -109,35 +101,31 @@ final class AdBlockFrames {
             }
         }
     }
-    private static String address(JSONObject frame) {
-        String url = frame.optString("url");
-        return url.indexOf('#') < 0 ? url + frame.optString("urlFragment") : url;
-    }
     private String url(String id) {
-        JSONObject frame = frames.get(id);
-        if (remote.contains(id) || frame == null || "null".equals(frame.optString("securityOrigin")) || "://".equals(frame.optString("securityOrigin"))) return "";
-        return address(frame);
+        CdpFrame frame = frames.get(id);
+        if (remote.contains(id) || frame == null || "null".equals(frame.securityOrigin()) || "://".equals(frame.securityOrigin())) return "";
+        return frame.url();
     }
     private boolean stable(String id) {
         Set<String> seen = new HashSet<>();
         while (!id.isEmpty() && seen.add(id)) {
-            JSONObject frame = frames.get(id);
+            CdpFrame frame = frames.get(id);
             if (frame == null || remote.contains(id) || navigating.contains(id)) return false;
             if (parent != null && id.equals(root)) return !parent.attachmentOrigin(root).isEmpty();
-            id = frame.optString("parentId");
+            id = frame.parent();
         }
         return id.isEmpty();
     }
     String root() { return root; }
     Set<String> ids() { Set<String> ids = new HashSet<>(frames.keySet()); ids.removeAll(remote); return ids; }
-    String loader(String id) { JSONObject frame = frames.get(id); return frame == null ? "" : frame.optString("loaderId"); }
+    String loader(String id) { CdpFrame frame = frames.get(id); return frame == null ? "" : frame.loader(); }
     String documentUrl(String id) { return stable(id) ? url(id) : ""; }
     String topUrl() { return parent == null ? documentUrl(root)
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
     private String attachmentOrigin(String id) {
-        JSONObject frame = frames.get(id);
+        CdpFrame frame = frames.get(id);
         if (frame == null) return "";
-        return documentUrl(frame.optString("parentId"));
+        return documentUrl(frame.parent());
     }
     static String subresourceType(String type, String fallback) {
         return switch (type) {
@@ -158,7 +146,8 @@ final class AdBlockFrames {
         JSONObject request = paused.getJSONObject("request");
         String id = paused.optString("frameId"), type = paused.optString("resourceType"), origin = url(id), top = topUrl();
         boolean remoteNavigation = parent != null && id.equals(attachedRoot) && "Document".equals(type);
-        JSONObject frame = frames.get(id), sent = network.get(paused.optString("networkId"));
+        CdpFrame frame = frames.get(id);
+        JSONObject sent = network.get(paused.optString("networkId"));
         String mapped = switch (type) {
             case "Document" -> remoteNavigation ? "sub_frame" : id.equals(root) ? "main_frame" : frame == null ? "unsupported" : "sub_frame";
             default -> subresourceType(type, "unsupported");
@@ -168,17 +157,17 @@ final class AdBlockFrames {
             origin = dest;
             top = dest;
         } else if ("sub_frame".equals(mapped)) {
-            origin = remoteNavigation ? parent.attachmentOrigin(attachedRoot) : url(frame.optString("parentId"));
+            origin = remoteNavigation ? parent.attachmentOrigin(attachedRoot) : url(frame.parent());
         }
         // Network.requestWillBeSent/networkId are optional: a document pause itself
         // is enough to stop attributing subsequent requests to the previous document.
         if ("Document".equals(type)) navigating.add(id);
         // Until a provisional document commits, do not attribute requests to the old site.
-        String originFrame = "sub_frame".equals(mapped) && !remoteNavigation ? frame.optString("parentId") : id;
+        String originFrame = "sub_frame".equals(mapped) && !remoteNavigation ? frame.parent() : id;
         if (!"main_frame".equals(mapped) && (!remoteNavigation && (!stable(root) || !stable(originFrame)) || top.isEmpty())) origin = "";
         if (sent != null && frame != null && !"Document".equals(type)) {
             String loader = sent.optString("loaderId");
-            if (!loader.isEmpty() && !loader.equals(frame.optString("loaderId"))) origin = "";
+            if (!loader.isEmpty() && !loader.equals(frame.loader())) origin = "";
         }
         return new JSONObject().put("url", request.getString("url")).put("method", request.optString("method", "GET"))
                 .put("originURL", origin).put("topURL", top).put("type", mapped);

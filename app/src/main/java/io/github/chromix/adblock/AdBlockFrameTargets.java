@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.CdpTargets;
+
 
 import io.github.chromix.core.CdpErrors;
 import java.util.*;
@@ -42,7 +44,9 @@ final class AdBlockFrameTargets {
     private CompletableFuture<?> rootOperation = CompletableFuture.completedFuture(null);
     volatile int connected, waiting;
     volatile long failures, released;
-    private final class Lease {
+    private final class Lease implements CdpTargets.Link {
+        @Override public String session() { return session; }
+        @Override public String parent() { return parent; }
         final String session, parent;
         final boolean isIframe;
         boolean retiring, counted, ready, detached, waitingForDebugger;
@@ -107,17 +111,18 @@ final class AdBlockFrameTargets {
                 }, loop);
     }
     void detached(String session) {
-        Lease lease = children.get(session);
-        if (lease == null) return;
-        lease.detached = true;
-        forget(lease);
-        // The renderer is already gone; there is no paused execution to resume.
-        registrations.detached(session);
-        if (lease.retirement != null) lease.retirement.complete(null);
-        for (Lease child : new ArrayList<>(children.values())) if (child.parent.equals(session)) detached(child.session);
+        for (String id : CdpTargets.subtree(session, children.values())) {
+            Lease lease = children.get(id);
+            if (lease == null) continue;
+            lease.detached = true;
+            forget(lease);
+            registrations.detached(id);
+            if (lease.retirement != null) lease.retirement.complete(null);
+        }
     }
+
     private void forget(Lease lease) {
-        if (children.remove(lease.session) == null) return;
+        if (!children.remove(lease.session, lease)) return;
         if (lease.counted) {
             if (!lease.ready) waiting--; else connected--;
             lease.counted = false;

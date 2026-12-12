@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.CdpTargets;
+
 import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 
@@ -361,7 +363,7 @@ public final class AdBlockSession implements AutoCloseable {
         try {
             ScriptDevTools client = new ScriptDevTools(tabId, message -> {
                 String method = message.optString("method");
-                if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget")
+                if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget") || method.equals("Inspector.detached")
                         || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
                         || method.equals("Page.navigatedWithinDocument") || method.equals("Network.requestWillBeSent")
                         || method.equals("Network.loadingFinished") || method.equals("Network.loadingFailed") || method.equals("Runtime.bindingCalled") || method.equals("Runtime.executionContextCreated")
@@ -476,20 +478,20 @@ public final class AdBlockSession implements AutoCloseable {
     }
     private void event(JSONObject message) {
         if (closed && !"Target.attachedToTarget".equals(message.optString("method"))
-                && !"Target.detachedFromTarget".equals(message.optString("method"))) return;
+                && !"Target.detachedFromTarget".equals(message.optString("method"))
+                && !"Inspector.detached".equals(message.optString("method"))) return;
         try {
             JSONObject params = message.optJSONObject("params"); if (params == null) return;
             String method = message.optString("method");
             if (method.equals("Target.attachedToTarget")) {
-                JSONObject info = params.optJSONObject("targetInfo");
-                if (frameTargets != null) frameTargets.attached(params.optString("sessionId"),
-                        message.optString("sessionId"), info == null ? "" : info.optString("type"),
-                        info == null ? "" : info.optString("targetId"), info == null ? "" : info.optString("url"),
-                        params.optBoolean("waitingForDebugger"));
+                CdpTargets.Attachment child = CdpTargets.attached(message.optString("sessionId"), params);
+                if (frameTargets != null && child != null) frameTargets.attached(child.session(), child.parent(),
+                        child.type(), child.targetId(), child.url(), child.paused());
                 return;
             }
-            if (method.equals("Target.detachedFromTarget")) {
-                if (frameTargets != null) frameTargets.detached(params.optString("sessionId"));
+            String removed = CdpTargets.detached(method, message.optString("sessionId"), params);
+            if (!removed.isEmpty()) {
+                if (frameTargets != null) frameTargets.detached(removed);
                 return;
             }
             if (method.equals("Runtime.exceptionThrown")) {
