@@ -82,11 +82,10 @@ public final class CdpErrors {
     public static boolean isStaleRequest(Throwable error) {
         if (isGoneTarget(error)) return true;
         Throwable root = unwrap(error);
-        String text = (root instanceof ProtocolException pe ? pe.protocolMessage : message(root)).toLowerCase(Locale.ROOT);
-        return text.contains("interceptionid")
-                || text.contains("not found")
-                || text.contains("already")
-                || text.contains("invalid state")
-                || text.contains("session");
+        if (!(root instanceof ProtocolException pe)) return false;
+        String text = pe.protocolMessage.toLowerCase(Locale.ROOT);
+        return text.contains("invalid interceptionid") || text.contains("invalid requestid")
+                || text.contains("no resource with given identifier found")
+                || text.contains("request is already handled") || text.contains("request already handled");
     }
 }

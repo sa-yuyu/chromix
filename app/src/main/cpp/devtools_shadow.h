@@ -67,63 +67,6 @@ inline void emitReturnConst(uint8_t* dst, bool zero_w0) {
     std::memcpy(dst, code, sizeof(code));
 }
 
-// Emits a 96-byte AAPCS64 pre-call wrapper preserving ALL argument registers x0..x7 AND
-// indirect-result register x8 + x30, calling `void pre_fn(void* x0)`, then tail-branching
-// to `original_target` with every register intact.
-// Safe for virtual methods returning std::string by hidden x8 pointer (e.g. GetTitle).
-inline void emitPreCallWrapper(uint8_t* dst, uintptr_t pre_fn, uintptr_t original_target) {
-    // Layout:
-    //  +0x00: bti c
-    //  +0x04: stp x29, x30, [sp, #-0x60]!
-    //  +0x08: mov x29, sp
-    //  +0x0c: stp x0, x1, [sp, #0x10]
-    //  +0x10: stp x2, x3, [sp, #0x20]
-    //  +0x14: stp x4, x5, [sp, #0x30]
-    //  +0x18: stp x6, x7, [sp, #0x40]
-    //  +0x1c: str x8, [sp, #0x50]
-    //  +0x20: ldr x16, #48          ; literal at +0x50 (pre_fn)
-    //  +0x24: blr x16
-    //  +0x28: ldr x8, [sp, #0x50]
-    //  +0x2c: ldp x6, x7, [sp, #0x40]
-    //  +0x30: ldp x4, x5, [sp, #0x30]
-    //  +0x34: ldp x2, x3, [sp, #0x20]
-    //  +0x38: ldp x0, x1, [sp, #0x10]
-    //  +0x3c: ldp x29, x30, [sp], #0x60
-    //  +0x40: ldr x16, #24          ; literal at +0x58 (original_target)
-    //  +0x44: br  x16
-    //  +0x48: nop
-    //  +0x4c: nop
-    //  +0x50: .quad pre_fn
-    //  +0x58: .quad original_target
-    constexpr uint32_t code[20] = {
-        0xd503245fu,  // +0x00 bti c
-        0xa9ba7bfdu,  // +0x04 stp x29, x30, [sp, #-0x60]!
-        0x910003fdu,  // +0x08 mov x29, sp
-        0xa90107e0u,  // +0x0c stp x0, x1, [sp, #0x10]
-        0xa9020fe2u,  // +0x10 stp x2, x3, [sp, #0x20]
-        0xa90317e4u,  // +0x14 stp x4, x5, [sp, #0x30]
-        0xa9041fe6u,  // +0x18 stp x6, x7, [sp, #0x40]
-        0xf9002be8u,  // +0x1c str x8, [sp, #0x50]
-        0x58000190u,  // +0x20 ldr x16, +0x30 -> +0x50
-        0xd63f0200u,  // +0x24 blr x16
-        0xf9402be8u,  // +0x28 ldr x8, [sp, #0x50]
-        0xa9441fe6u,  // +0x2c ldp x6, x7, [sp, #0x40]
-        0xa94317e4u,  // +0x30 ldp x4, x5, [sp, #0x30]
-        0xa9420fe2u,  // +0x34 ldp x2, x3, [sp, #0x20]
-        0xa94107e0u,  // +0x38 ldp x0, x1, [sp, #0x10]
-        0xa8c67bfdu,  // +0x3c ldp x29, x30, [sp], #0x60
-        0x580000d0u,  // +0x40 ldr x16, +0x18 -> +0x58
-        0xd61f0200u,  // +0x44 br  x16
-        0xd503201fu,  // +0x48 nop
-        0xd503201fu,  // +0x4c nop
-    };
-    std::memcpy(dst, code, sizeof(code));
-    const uint64_t p = pre_fn;
-    const uint64_t o = original_target;
-    std::memcpy(dst + 0x50, &p, sizeof(p));
-    std::memcpy(dst + 0x58, &o, sizeof(o));
-}
-
 struct ShadowBlock {
     void* mapping = MAP_FAILED;
     size_t mapping_size = 0;
@@ -143,7 +86,6 @@ struct ShadowBlock {
 
 struct ShadowCallbacks {
     uintptr_t attach_session_hook = 0;
-    uintptr_t get_title_pre_hook = 0;
     uintptr_t observer_seen = 0;
     uintptr_t observer_attached = 0;
     uintptr_t observer_destroyed = 0;
@@ -260,7 +202,7 @@ inline void* allocateNearRange(const Image& image, const Located& loc, size_t pa
 
 // Allocates two adjacent anonymous pages within +-2 GiB of libchrome.so:
 //   Page 0 (PROT_READ only):     rfh_shadow_vtable + observer_vtable (no RWX, zero apk_data_file writes!)
-//   Page 1 (PROT_READ|PROT_EXEC|BTI): BTI relay stubs & GetTitle pre-call wrapper.
+//   Page 1 (PROT_READ|PROT_EXEC|BTI): BTI relay stubs.
 inline bool buildShadowBlock(const Image& image, const Located& loc, const ShadowCallbacks& cb,
                              size_t page_size, int bti, ShadowBlock& out, ShadowDiag* diag = nullptr) {
     out = ShadowBlock{};
@@ -289,7 +231,6 @@ inline bool buildShadowBlock(const Image& image, const Located& loc, const Shado
     constexpr size_t kOffObsSeen = 0x40;
     constexpr size_t kOffObsAttached = 0x60;
     constexpr size_t kOffObsDestroyed = 0x80;
-    constexpr size_t kOffGetTitleWrap = 0x100;
 
     emitReturnConst(code_page + kOffNoop, false);
     emitReturnConst(code_page + kOffRetFalse, true);
@@ -297,7 +238,6 @@ inline bool buildShadowBlock(const Image& image, const Located& loc, const Shado
     emitTailRelay(code_page + kOffObsSeen, cb.observer_seen);
     emitTailRelay(code_page + kOffObsAttached, cb.observer_attached);
     emitTailRelay(code_page + kOffObsDestroyed, cb.observer_destroyed);
-    emitPreCallWrapper(code_page + kOffGetTitleWrap, cb.get_title_pre_hook, loc.rfh_get_title);
 
     // Build RenderFrameDevToolsAgentHost shadow relative vtable at data_page + 0x100.
     // Preserve negative-offset Clang whole-program virtual constant propagation metadata
@@ -314,11 +254,9 @@ inline bool buildShadowBlock(const Image& image, const Located& loc, const Shado
     }
     auto* rfh_slots = reinterpret_cast<int32_t*>(rfh_vt);
     const uint32_t attach_slot = loc.attach_session_offset / 4u;
-    const uint32_t title_slot = loc.get_title_offset / 4u;
     for (uint32_t s = 0; s < loc.rfh_vtable_slots; ++s) {
         uintptr_t target = image.entry(loc.rfh_vtable, s);
         if (s == attach_slot) target = code_base + kOffAttachSess;
-        else if (s == title_slot) target = code_base + kOffGetTitleWrap;
         if (!relative32(rfh_vt, target, rfh_slots[s])) {
             munmap(mem, total);
             return false;

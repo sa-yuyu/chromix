@@ -26,6 +26,13 @@ static void testCbor() {
     assert(cmd[7] == 0xbf && cmd.back() == 0xff);
 
     auto auto_attach = chromix::cbor::encodeSetAutoAttachIframes(-100001);
+    auto script_attach = chromix::cbor::encodeSetAutoAttach(-100001, false, true);
+    assert(script_attach.size() == auto_attach.size());
+    const std::string_view payload(reinterpret_cast<const char*>(script_attach.data()), script_attach.size());
+    constexpr std::string_view wait_key = "waitForDebuggerOnStart";
+    const auto at = payload.find(wait_key);
+    assert(at != std::string_view::npos && at + wait_key.size() < script_attach.size());
+    assert(script_attach[at + wait_key.size()] == 0xf5 && auto_attach[at + wait_key.size()] == 0xf4);
     assert(auto_attach.size() > 30);
     assert(auto_attach[0] == 0xd8 && auto_attach[1] == 0x18 && auto_attach[2] == 0x5a);
     const uint32_t aa_len = (uint32_t(auto_attach[3]) << 24) | (uint32_t(auto_attach[4]) << 16)
@@ -175,7 +182,7 @@ static void testRealLibrary(const char* path, bool verifiedHooks = false) {
     assert(loc.script_entry_stride == 0x58u);
 
     // Verify shadow vtable construction on host memory.
-    ShadowCallbacks cbs{0x1000, 0x2000, 0x3000, 0x4000, 0x5000};
+    ShadowCallbacks cbs{0x1000, 0x3000, 0x4000, 0x5000};
     ShadowBlock shadow{};
     assert(buildShadowBlock(img, loc, cbs, 4096, 0, shadow));
     const auto* rfh_slots = reinterpret_cast<const int32_t*>(shadow.rfh_shadow_vtable);
@@ -187,7 +194,7 @@ static void testRealLibrary(const char* path, bool verifiedHooks = false) {
     // Hooked slot 37 (AttachSession) must resolve into code_page!
     const uintptr_t code_page = reinterpret_cast<uintptr_t>(shadow.mapping) + 4096;
     assert(addSigned(shadow.rfh_shadow_vtable, rfh_slots[37]) == code_page + 0x20);
-    assert(addSigned(shadow.rfh_shadow_vtable, rfh_slots[17]) == code_page + 0x100);
+    assert(addSigned(shadow.rfh_shadow_vtable, rfh_slots[17]) == loc.rfh_get_title);
     shadow.release();
     munmap(mem, map_size);
     std::printf("PASS testShadowBlock (all 50 relative slots verified)\n");

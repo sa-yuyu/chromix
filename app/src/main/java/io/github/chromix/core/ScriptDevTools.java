@@ -34,6 +34,12 @@ public final class ScriptDevTools implements AutoCloseable {
     private final Consumer<String> disconnected;
     private volatile String closeReason;
 
+    ScriptDevTools(DevToolsWire wire) {
+        this.wire = wire;
+        events = ignored -> {};
+        disconnected = ignored -> {};
+    }
+
     public ScriptDevTools(int tabId, Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
         this.events = events; this.disconnected = disconnected;
         try {
@@ -119,9 +125,20 @@ public final class ScriptDevTools implements AutoCloseable {
         result.whenComplete((value, failure) -> { deadline.cancel(false); pending.remove(id, request); });
         try {
             writes.execute(() -> {
-                if (result.isDone()) return;
+                if (closed || result.isDone()) return;
+                byte[] bytes;
                 try {
-                    wire.sendLarge(DevToolsWire.encodeCommand(id, method, params, sessionId));
+                    bytes = DevToolsWire.encodeCommand(id, method, params, sessionId);
+                } catch (Exception failure) {
+                    if (pending.remove(id, request)) result.completeExceptionally(failure);
+                    return;
+                }
+                try {
+                    // Encoding and waiting for a pong write can both outlive the command.
+                    synchronized (wire) {
+                        if (closed || result.isDone() || pending.get(id) != request) return;
+                        wire.sendLarge(bytes);
+                    }
                 } catch (Exception failure) {
                     closeWithReason(method + " 写入失败（" + failure.getClass().getSimpleName() + "）");
                     return;

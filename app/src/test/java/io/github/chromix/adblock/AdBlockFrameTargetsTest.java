@@ -98,6 +98,30 @@ public final class AdBlockFrameTargetsTest {
             f.await(() -> f.targets.released == 1);
         }
     }
+    @Test public void failedFetchReleasesOnlyAffectedTargetOnce() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.start();
+            for (String id : List.of("bad", "sibling")) {
+                f.attach(id, "", "iframe"); f.prepares.get(id).complete(null);
+            }
+            f.await(() -> f.targets.connected == 2);
+            f.run(() -> { f.targets.retire("bad"); f.targets.retire("bad"); });
+            f.await(() -> f.targets.released == 1);
+            assertEquals(1, f.targets.connected);
+            assertEquals(1, Collections.frequency(f.calls, ":Target.detachFromTarget:bad"));
+            assertFalse(f.calls.contains("sibling:remove"));
+            assertEquals(0, f.aborts.get());
+        }
+    }
+    @Test public void unconfirmedWorkerDetachResetsConnection() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.start(); f.attach("w", "", "worker"); f.prepares.get("w").complete(null);
+            f.responses.put(":Target.detachFromTarget", AdBlockFrameTargets.failed(new TimeoutException()));
+            f.run(() -> f.targets.retire("w"));
+            f.await(() -> f.aborts.get() == 1);
+            assertTrue(f.calls.contains("w:remove"));
+        }
+    }
     @Test public void stalledCleanupAbortsConnectionAndDoesNotLeaveAnAwaiter() throws Exception {
         try (Fixture f = new Fixture()) {
             f.start(); f.cleanups.put("stuck", new CompletableFuture<>()); f.attach("stuck", "", "iframe");

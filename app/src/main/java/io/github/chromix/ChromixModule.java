@@ -242,12 +242,12 @@ public final class ChromixModule extends XposedModule {
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
-            startupReload.onHostReady();
-            ChromeNetworkPolicy.installAndSync(loader, store, moduleLog);
+            resolvedStep("STARTUP_READY", startupReload::onHostReady);
+            resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {
-                adblock.observeActivity(resumed);
-                userscripts.observeActivity(resumed);
+                resolvedStep("ADBLOCK_OBSERVE", () -> adblock.observeActivity(resumed));
+                resolvedStep("SCRIPT_OBSERVE", () -> userscripts.observeActivity(resumed));
             }
             installUi(loader);
             var pending = new java.util.HashMap<>(pendingDocuments);
@@ -256,10 +256,14 @@ public final class ChromixModule extends XposedModule {
                 PendingDocument document = entry.getValue();
                 Object page = document.page().get();
                 if (page != null) try { inject(entry.getKey(), page, document.process(), document.routing()); }
-                catch (Exception failure) { error("RESOLVED_DOCUMENT", failure); }
+                catch (Throwable failure) { error("RESOLVED_DOCUMENT", failure); }
             }
             log("HOST_BINDINGS_READY module=" + BuildConfig.VERSION_NAME);
         });
+    }
+
+    private void resolvedStep(String step, Runnable task) {
+        try { task.run(); } catch (Throwable failure) { error(step, failure); }
     }
 
     private void installUi(ClassLoader loader) {

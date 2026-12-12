@@ -125,6 +125,10 @@ final class AdBlockFrameTargets {
         if (lease.deadline != null) { lease.deadline.cancel(false); lease.deadline = null; }
         lease.retiring = true;
     }
+    void retire(String session) {
+        Lease lease = children.get(session);
+        if (lease != null) retire(lease);
+    }
     private CompletableFuture<Void> retire(Lease lease) {
         if (lease.retirement != null) return lease.retirement;
         if (lease.counted) {
@@ -146,7 +150,7 @@ final class AdBlockFrameTargets {
         ScheduledFuture<?> deadline = loop.schedule(() -> {
             if (!lease.retirement.isDone()) {
                 failures++;
-                if (lease.isIframe) transport.abort();
+                transport.abort();
                 forget(lease);
                 lease.retirement.completeExceptionally(new TimeoutException("iframe cleanup"));
             }
@@ -159,7 +163,7 @@ final class AdBlockFrameTargets {
                         : send(lease.parent, "Target.detachFromTarget", Map.of("sessionId", lease.session)), loop)
                 .whenCompleteAsync((v, error) -> {
                     deadline.cancel(false); forget(lease); released++;
-                    if (error == null || lease.detached || !lease.isIframe || isGoneTargetError(error)) {
+                    if (error == null || lease.detached || isGoneTargetError(error)) {
                         lease.retirement.complete(null);
                     } else if (!lease.retirement.isDone()) {
                         // An externally detached frame already released its pause and registrations.

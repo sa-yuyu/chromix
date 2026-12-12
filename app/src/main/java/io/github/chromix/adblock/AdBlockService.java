@@ -97,8 +97,12 @@ public final class AdBlockService {
         tabs.clear(); observers.clear();
         List<AdBlockSession> retiring = new ArrayList<>(sessions); sessions.clear();
         Thread statisticsCleanup = ReloadWorkers.thread(() -> {
-            for (AdBlockSession session : retiring) session.awaitClosed();
-            counts.close();
+            try {
+                for (AdBlockSession session : retiring) session.awaitClosed();
+                counts.close();
+            } catch (Throwable failure) {
+                android.util.Log.w("Chromix", "Statistics cleanup: " + failure.getClass().getSimpleName());
+            }
         }, "Adblock-statistics-cleanup");
         statisticsCleanup.start();
         connections.shutdownNow();

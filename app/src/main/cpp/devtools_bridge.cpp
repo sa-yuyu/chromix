@@ -33,6 +33,8 @@ namespace chromix::download {
 using CanDownload = void (*)(void*, const void*, const void*, State*);
 static CanDownload original;
 static Release release;
+static std::mutex activation_mutex;
+static uintptr_t prepared_entry, prepared_release;
 static thread_local Decisions decisions;
 static thread_local unsigned depth;
 
@@ -153,25 +155,15 @@ struct RawObserver {
     uintptr_t vptr = 0;
 };
 
-struct PendingBorrow {
-    void* host = nullptr;
-    void* child_session = nullptr;
-    void* child_cookie = nullptr;
-    uint32_t flags = 0;
-    std::string child_session_id;
-    InheritedRecord record;
-};
-
 std::mutex g_state_mutex;
 std::unordered_map<std::string, RootSpec> g_roots;
 std::unordered_map<std::string, InheritedRecord> g_inherited;
 
-// Browser UI thread state (AddObserver/RemoveObserver/AttachSession/GetTitle all run on BrowserThread::UI).
+// Browser UI thread state (observer callbacks and AttachSession).
 Located g_loc{};
 ShadowBlock g_shadow{};
 RawObserver g_observer{};
 std::unordered_set<void*> g_patched_hosts;
-PendingBorrow g_pending{};
 bool g_prepared = false;
 bool g_installed = false;
 uintptr_t g_lib_base = 0;
@@ -253,55 +245,40 @@ void patchHostVptr(void* host) {
     }
 }
 
-void finishPendingBorrow(void* host) {
-    if (!g_pending.child_session || (host && g_pending.host != host)) return;
-    PendingBorrow pending = std::move(g_pending);
-    g_pending = PendingBorrow{};
-
-    // 1. Restore child_cookie->renderer_originating_session_state back to nullptr.
-    if (pending.child_cookie) {
-        void* null_ptr = nullptr;
-        std::memcpy(static_cast<uint8_t*>(pending.child_cookie) + 8, &null_ptr, sizeof(null_ptr));
-    }
-
-    // 2. Synchronously arm Target.setAutoAttach (and optional Fetch.enable for AdBlock)
-    //    on child_session BEFORE CommitNavigation so nested OOPIFs and initial subresource
-    //    requests are captured without waitForDebuggerOnStart=true.
+void armChild(void* session, uint32_t flags, std::string sid, InheritedRecord record) {
     if (g_loc.handle_command) {
         using HandleCommandFn = void (*)(void*, const uint8_t*, size_t);
         auto fn = reinterpret_cast<HandleCommandFn>(g_loc.handle_command);
         const int32_t attach_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
+        // Only script roots wait for Page.enable. Fetch and workers must not pause.
         const auto cbor_attach = chromix::cbor::encodeSetAutoAttach(
-                attach_id, (pending.flags & kFlagAttachWorkers) != 0);
+                attach_id, (flags & kFlagAttachWorkers) != 0, flags == 0);
         if (!cbor_attach.empty()) {
-            fn(pending.child_session, cbor_attach.data(), cbor_attach.size());
-            pending.record.auto_attach_dispatched = true;
+            fn(session, cbor_attach.data(), cbor_attach.size());
+            record.auto_attach_dispatched = true;
             g_nested_armed_count.fetch_add(1, std::memory_order_relaxed);
         }
-        if ((pending.flags & kFlagEnableFetch) != 0) {
+        if ((flags & kFlagEnableFetch) != 0) {
             const int32_t fetch_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
             const auto cbor_fetch = chromix::cbor::encodeFetchEnableAll(fetch_id);
             if (!cbor_fetch.empty()) {
-                fn(pending.child_session, cbor_fetch.data(), cbor_fetch.size());
-                pending.record.fetch_enabled = true;
-                pending.record.registrations.emplace_back("__fetch__", "1");
+                fn(session, cbor_fetch.data(), cbor_fetch.size());
+                record.fetch_enabled = true;
+                record.registrations.emplace_back("__fetch__", "1");
             }
         }
     }
 
-    // 3. Publish inherited registration map BEFORE Target.attachedToTarget reaches Java.
-    if (!pending.child_session_id.empty()) {
+    // Only owned values survive AttachSession. Never retain Chrome session pointers.
+    {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         if (g_inherited.size() > 512) g_inherited.clear();
-        g_inherited[pending.child_session_id] = std::move(pending.record);
+        g_inherited[std::move(sid)] = std::move(record);
     }
     g_children_inherited_count.fetch_add(1, std::memory_order_relaxed);
 }
 
 extern "C" bool attachSessionHook(void* host, void* session) {
-    // Safety: never leave an older pending borrow dangling.
-    if (g_pending.child_session) finishPendingBorrow(nullptr);
-
     using AttachSessionFn = bool (*)(void*, void*);
     auto orig = reinterpret_cast<AttachSessionFn>(g_loc.rfh_attach_session);
     if (!orig(host, session)) return false;
@@ -315,16 +292,12 @@ extern "C" bool attachSessionHook(void* host, void* session) {
     if (!matchOptedInRoot(root_session, spec)) return true;
 
     void* child_cookie = nullptr;
-    void* root_cookie = nullptr;
     std::memcpy(&child_cookie, static_cast<const uint8_t*>(session) + g_loc.session_state_cookie_offset, sizeof(child_cookie));
-    std::memcpy(&root_cookie, static_cast<const uint8_t*>(root_session) + g_loc.session_state_cookie_offset, sizeof(root_cookie));
-    if (!child_cookie || !root_cookie) return true;
+    if (!child_cookie) return true;
 
     void* child_renderer_state = nullptr;
-    void* root_renderer_state = nullptr;
     std::memcpy(&child_renderer_state, static_cast<const uint8_t*>(child_cookie) + 8, sizeof(child_renderer_state));
-    std::memcpy(&root_renderer_state, static_cast<const uint8_t*>(root_cookie) + 8, sizeof(root_renderer_state));
-    if (child_renderer_state != nullptr || root_renderer_state == nullptr) return true;
+    if (child_renderer_state != nullptr) return true;
 
     std::string_view child_sid;
     if (!readLibcxxString(static_cast<const uint8_t*>(session) + g_loc.session_id_offset, child_sid)
@@ -332,7 +305,8 @@ extern "C" bool attachSessionHook(void* host, void* session) {
         return true;
     }
 
-    // 1. Register each subframe preload script into child_session via Chromium's own
+    std::string sid(child_sid);
+    // Register each subframe preload script into child_session via Chromium's own
     //    DevToolsSession::HandleCommand -> PageHandler::AddScriptToEvaluateOnNewDocument.
     //    Because child_session starts empty, PageHandler assigns deterministic IDs "1", "2", ...
     using HandleCommandFn = void (*)(void*, const uint8_t*, size_t);
@@ -348,22 +322,8 @@ extern "C" bool attachSessionHook(void* host, void* session) {
         record.registrations.emplace_back(item.key, std::to_string(next_id++));
     }
 
-    // 2. Temporarily borrow root_session's renderer_originating_session_state (Page.2/=true, v8.0/)
-    //    so DevToolsSession::AttachToAgent (called on the very next line in AttachInternal)
-    //    deep-clones it into AttachDevToolsSession before CommitNavigation.
-    std::memcpy(static_cast<uint8_t*>(child_cookie) + 8, &root_renderer_state, sizeof(root_renderer_state));
-
-    g_pending.host = host;
-    g_pending.child_session = session;
-    g_pending.child_cookie = child_cookie;
-    g_pending.flags = spec.flags;
-    g_pending.child_session_id = std::string(child_sid);
-    g_pending.record = std::move(record);
+    armChild(session, spec.flags, std::move(sid), std::move(record));
     return true;
-}
-
-extern "C" void getTitlePreHook(void* host) {
-    finishPendingBorrow(host);
 }
 
 extern "C" void observerHostSeen(void* /*self*/, void* host) {
@@ -371,12 +331,10 @@ extern "C" void observerHostSeen(void* /*self*/, void* host) {
 }
 
 extern "C" void observerHostAttached(void* /*self*/, void* host) {
-    finishPendingBorrow(host);
     patchHostVptr(host);
 }
 
 extern "C" void observerHostDestroyed(void* /*self*/, void* host) {
-    if (g_pending.host == host) finishPendingBorrow(host);
     g_patched_hosts.erase(host);
 }
 
@@ -456,8 +414,19 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
     } else {
         if (targets.restore) chromix::restore::entry = targets.restore;
         else __android_log_print(ANDROID_LOG_WARN, kTag, "Restore signature not verified");
-        if (targets.download) chromix::download::install(targets.download, targets.release);
+        if (targets.download && targets.release) {
+            std::lock_guard<std::mutex> lock(chromix::download::activation_mutex);
+            chromix::download::prepared_entry = targets.download;
+            chromix::download::prepared_release = targets.release;
+        }
         else __android_log_print(ANDROID_LOG_WARN, kTag, "Download callback/release not verified");
+    }
+    // Observer ABI and ownership must be verified separately from download/restore.
+    if (!stable || search.build_id != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_build_id = search.build_id;
+        g_status = "inheritance_unverified";
+        return env->NewStringUTF(g_status.c_str());
     }
     Located loc{};
     const LocateStatus ls = image.locate(loc);
@@ -473,7 +442,6 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
 
     ShadowCallbacks cbs{};
     cbs.attach_session_hook = reinterpret_cast<uintptr_t>(&attachSessionHook);
-    cbs.get_title_pre_hook = reinterpret_cast<uintptr_t>(&getTitlePreHook);
     cbs.observer_seen = reinterpret_cast<uintptr_t>(&observerHostSeen);
     cbs.observer_attached = reinterpret_cast<uintptr_t>(&observerHostAttached);
     cbs.observer_destroyed = reinterpret_cast<uintptr_t>(&observerHostDestroyed);
@@ -514,13 +482,23 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
 // Must run on BrowserThread::UI (Android main looper).
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv* env, jclass) {
+    {
+        std::lock_guard<std::mutex> lock(chromix::download::activation_mutex);
+        if (chromix::download::prepared_entry) {
+            chromix::download::install(chromix::download::prepared_entry, chromix::download::prepared_release);
+            chromix::download::prepared_entry = 0;
+        }
+    }
     if (g_installed) return env->NewStringUTF("installed");
     bool ready = false;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         ready = g_prepared;
     }
-    if (!ready) return env->NewStringUTF("not_prepared");
+    if (!ready) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        return env->NewStringUTF(g_status.c_str());
+    }
 
     g_installed = true;
     using AddObserverFn = void (*)(void*);
@@ -599,9 +577,13 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeTakeInherited(JNIEnv* env
     if (!arr) return nullptr;
     for (size_t i = 0; i < rec.registrations.size(); ++i) {
         jstring k = env->NewStringUTF(rec.registrations[i].first.c_str());
+        if (!k || env->ExceptionCheck()) return nullptr;
         jstring v = env->NewStringUTF(rec.registrations[i].second.c_str());
+        if (!v || env->ExceptionCheck()) return nullptr;
         env->SetObjectArrayElement(arr, static_cast<jsize>(i * 2), k);
+        if (env->ExceptionCheck()) return nullptr;
         env->SetObjectArrayElement(arr, static_cast<jsize>(i * 2 + 1), v);
+        if (env->ExceptionCheck()) return nullptr;
         env->DeleteLocalRef(k);
         env->DeleteLocalRef(v);
     }

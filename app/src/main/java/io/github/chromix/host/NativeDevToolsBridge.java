@@ -122,7 +122,8 @@ public final class NativeDevToolsBridge {
             try {
                 String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage));
                 state = result;
-                if ("prepared".equals(result)) {
+                // Download activation is independent of the optional observer.
+                if (!"libchrome_not_loaded".equals(result) && !"invalid_elf_image".equals(result)) {
                     new Handler(Looper.getMainLooper()).post(() -> {
                         try {
                             String activated = nativeActivateOnUiThread();
@@ -197,10 +198,11 @@ public final class NativeDevToolsBridge {
         if (!loaded || !active || childSessionId == null || childSessionId.isEmpty()) return null;
         try {
             String[] flat = nativeTakeInherited(childSessionId);
-            if (flat == null) return null;
+            if (flat == null || (flat.length & 1) != 0) return null;
             Map<String, String> map = new LinkedHashMap<>();
             for (int i = 0; i + 1 < flat.length; i += 2) {
-                if (flat[i] != null && flat[i + 1] != null) map.put(flat[i], flat[i + 1]);
+                if (flat[i] == null || flat[i + 1] == null) return null;
+                map.put(flat[i], flat[i + 1]);
             }
             return map;
         } catch (Throwable ignored) {

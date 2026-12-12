@@ -167,10 +167,6 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         CompletableFuture<?> prepareChild() {
-            if (nativelyInherited) {
-                // Force Blink to flush Page.2/=true into child_cookie for future RenderDocument navigations.
-                step("Page.disable", new JSONObject());
-            }
             preparing = step("Page.enable", new JSONObject())
                     .thenComposeAsync(v -> {
                         if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
@@ -445,6 +441,7 @@ public final class AdBlockSession implements AutoCloseable {
                         return child.closeTarget(cdp).whenCompleteAsync((v, e) -> children.remove(session, child), AdBlockSession.this::dispatch);
                     }
                     public void detached(String session) {
+                        client.sessionsDetached(Set.of(session));
                         WorkerChild worker = workers.remove(session);
                         if (worker != null) { worker.detached(); return; }
                         FrameTarget child = children.remove(session);
@@ -512,13 +509,13 @@ public final class AdBlockSession implements AutoCloseable {
                 if (method.equals("Fetch.requestPaused")) {
                     boolean hasRespCode = params.has("responseStatusCode");
                     if (params.has("responseErrorReason") && !hasRespCode) {
-                        cdp.commandAsync(session, "Fetch.failRequest",
+                        release(session, "Fetch.failRequest",
                                 new JSONObject().put("requestId", params.optString("requestId"))
                                         .put("errorReason", params.optString("responseErrorReason", "Failed")),
                                 1500, false);
                     } else {
                         String cmd = hasRespCode ? "Fetch.continueResponse" : "Fetch.continueRequest";
-                        cdp.commandAsync(session, cmd, AdBlockCosmetics.object("requestId", params.optString("requestId")), 1500, false);
+                        release(session, cmd, AdBlockCosmetics.object("requestId", params.optString("requestId")), 1500, false);
                     }
                 }
                 return;
@@ -542,30 +539,21 @@ public final class AdBlockSession implements AutoCloseable {
             if (params.has("responseStatusCode") || params.has("responseErrorReason")) {
                 JSONObject saved = networkId.isEmpty() ? null : responseModifiers.remove(session + ":" + networkId);
                 if (params.has("responseErrorReason") && !params.has("responseStatusCode")) {
-                    cdp.commandAsync(session, "Fetch.failRequest",
+                    release(session, "Fetch.failRequest",
                             new JSONObject().put("requestId", id)
                                     .put("errorReason", params.optString("responseErrorReason", "Failed")),
                             1500, false);
-                } else if (saved != null) {
-                    try {
-                        int statusCode = params.optInt("responseStatusCode", 200);
-                        String statusText = params.optString("responseStatusText", "");
-                        AdBlockRequestAction mod = AdBlockRequestAction.responseModify(
-                                id, statusCode, statusText, params.optJSONArray("responseHeaders"),
-                                saved.optJSONObject("mods"), saved.optJSONObject("decision"));
-                        cdp.commandAsync(session, mod.method, mod.params, 3000, false)
-                                .whenComplete((resp, err) -> {
-                                    if (err != null && !closed && !cdp.isClosed()) {
-                                        cdp.commandAsync(session, "Fetch.continueResponse",
-                                                AdBlockCosmetics.object("requestId", id), 3000, false);
-                                    }
-                                });
-                    } catch (Exception ignored) {
-                        cdp.commandAsync(session, "Fetch.continueResponse",
-                                AdBlockCosmetics.object("requestId", id), 3000, false);
-                    }
                 } else {
-                    cdp.commandAsync(session, "Fetch.continueResponse", AdBlockCosmetics.object("requestId", id), 3000, false);
+                    AdBlockRequestAction mod = null;
+                    if (saved != null) {
+                        try {
+                            mod = AdBlockRequestAction.responseModify(id, params.optInt("responseStatusCode", 200),
+                                    params.optString("responseStatusText", ""), params.optJSONArray("responseHeaders"),
+                                    saved.optJSONObject("mods"), saved.optJSONObject("decision"));
+                        } catch (Exception ignored) { /* Nothing was sent; continue unmodified. */ }
+                    }
+                    if (mod == null) release(session, "Fetch.continueResponse", AdBlockCosmetics.object("requestId", id), 3000, false);
+                    else release(session, mod.method, mod.params, 3000, true);
                 }
                 return;
             }
@@ -574,7 +562,7 @@ public final class AdBlockSession implements AutoCloseable {
             String rawUrl = rawRequest == null ? "" : rawRequest.optString("url");
             if (!(rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
                     || rawUrl.startsWith("ws://") || rawUrl.startsWith("wss://"))) {
-                cdp.commandAsync(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+                release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
                 return;
             }
             RequestKey key = new RequestKey(session, id);
@@ -582,7 +570,7 @@ public final class AdBlockSession implements AutoCloseable {
             // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
             if (pending.size() >= 64) {
                 failOpenRequests++;
-                cdp.commandAsync(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+                release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
                 return;
             }
             JSONObject details;
@@ -663,23 +651,25 @@ public final class AdBlockSession implements AutoCloseable {
                 responseModifiers.put(item.key.session() + ":" + item.networkId,
                         new JSONObject().put("mods", respMods).put("decision", action.decision));
             }
-            Runnable sendAction = () -> cdp.commandAsync(item.key.session(), action.method, action.params, 3000, false)
-                    .whenComplete((response, error) -> dispatch(() -> {
-                        if (pending.remove(item.key) != item) return;
-                        String outcome = error == null ? action.outcome : "failed";
-                        if (error == null) confirmedRequests++;
-                        counts.completed(outcome);
-                        AdBlockLogDetails.complete(log, item.logId, action.decision, outcome);
-                        if ("blocked".equals(outcome)) {
-                            pageLog.blocked(item.document, item.request.optString("url"), item.request.optString("type"),
-                                    AdBlockLogDetails.primaryRule(action.decision),
-                                    AdBlockLogDetails.primarySource(action.decision),
-                                    AdBlockLogDetails.blockedDetails(action.decision));
-                        }
-                        if (!closed && error != null && (cdp.isClosed() || (!isStaleRequestError(error) && item.key.session().isEmpty()))) {
-                            fail(action.method + " 未获确认：" + AdBlockService.message(error));
-                        }
-                    }));
+            Runnable sendAction = () -> {
+                // Scriptlet registration can outlive the paused request.
+                if (closed || pending.get(item.key) != item) return;
+                cdp.commandAsync(item.key.session(), action.method, action.params, 3000, false)
+                        .whenComplete((response, error) -> dispatch(() -> {
+                    if (!pending.remove(item.key, item)) return;
+                    String outcome = error == null ? action.outcome : "failed";
+                    if (error == null) confirmedRequests++;
+                    counts.completed(outcome);
+                    AdBlockLogDetails.complete(log, item.logId, action.decision, outcome);
+                    if ("blocked".equals(outcome)) {
+                        pageLog.blocked(item.document, item.request.optString("url"), item.request.optString("type"),
+                                AdBlockLogDetails.primaryRule(action.decision),
+                                AdBlockLogDetails.primarySource(action.decision),
+                                AdBlockLogDetails.blockedDetails(action.decision));
+                    }
+                    if (error != null) releaseFailed(item.key.session(), action.method, error);
+                }));
+            };
             AdBlockEngine selectedEngine = engine.get();
             FrameTarget root = rootTarget;
             if (isDocument && !"block".equals(action.decision.optString("action"))
@@ -726,8 +716,23 @@ public final class AdBlockSession implements AutoCloseable {
         return cachedDisabledSites.contains(host.toLowerCase(Locale.ROOT));
     }
 
-    private static boolean isStaleRequestError(Throwable error) {
-        return CdpErrors.isStaleRequest(error);
+    private void release(String session, String method, JSONObject params, int timeoutMs, boolean modified) {
+        cdp.commandAsync(session, method, params, timeoutMs, false).whenComplete((response, error) -> {
+            if (error == null) return;
+            dispatch(() -> {
+                if (closed || CdpErrors.isStaleRequest(error)) return;
+                // A timeout is not a rejection: Chrome may already have continued this response.
+                if (modified && CdpErrors.unwrap(error) instanceof CdpErrors.ProtocolException pe && pe.code == -32602
+                        && !cdp.isClosed() && (session.isEmpty() || children.containsKey(session) || workers.containsKey(session))) {
+                    release(session, method, AdBlockCosmetics.object("requestId", params.optString("requestId")), timeoutMs, false);
+                } else releaseFailed(session, method, error);
+            });
+        });
+    }
+    private void releaseFailed(String session, String method, Throwable error) {
+        if (closed || CdpErrors.isStaleRequest(error)) return;
+        if (!session.isEmpty() && frameTargets != null && !cdp.isClosed()) frameTargets.retire(session);
+        else fail(method + " 未获确认：" + AdBlockService.message(error));
     }
     private void syncPage() {
         if (!closed) pageLog.navigate(rootFrames.documentId(), rootFrames.topUrl());

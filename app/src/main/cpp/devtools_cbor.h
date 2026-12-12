@@ -110,7 +110,7 @@ inline std::vector<uint8_t> encodeAddScriptOnNewDocument(int32_t call_id,
     return out;
 }
 
-inline std::vector<uint8_t> encodeSetAutoAttach(int32_t call_id, bool include_workers) {
+inline std::vector<uint8_t> encodeSetAutoAttach(int32_t call_id, bool include_workers, bool wait = false) {
     std::vector<uint8_t> out;
     out.reserve(256);
     Envelope root(out, 0xbfu);
@@ -124,7 +124,7 @@ inline std::vector<uint8_t> encodeSetAutoAttach(int32_t call_id, bool include_wo
         encodeString8("autoAttach", out);
         encodeBool(true, out);
         encodeString8("waitForDebuggerOnStart", out);
-        encodeBool(false, out);
+        encodeBool(wait, out);
         encodeString8("flatten", out);
         encodeBool(true, out);
         encodeString8("filter", out);
