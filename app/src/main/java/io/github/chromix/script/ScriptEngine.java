@@ -940,9 +940,9 @@ public final class ScriptEngine {
                         @Override public void upload(long loaded, long total) { if (upload) send("upload", null, loaded, total); }
                     };
                     try {
-                        ScriptNetwork.Response result = ScriptNetwork.transfer(address, method, headers, body, timeout,
+                        ScriptNetwork.Response result = ScriptNetwork.xhr(address, method, headers, body, timeout,
                                 url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
-                                64L * 1024 * 1024, null, observer, authentication, cookieAccess, redirect);
+                                64L * 1024 * 1024, observer, authentication, cookieAccess, redirect);
                         transfer.stream.complete(result);
                         if (log.recording() || result.status >= 400) log.networkResult(
                                 "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,

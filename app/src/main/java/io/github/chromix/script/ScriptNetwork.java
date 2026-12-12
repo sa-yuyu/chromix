@@ -5,19 +5,27 @@ package io.github.chromix.script;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.core.SafeNetworkDns;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.InterruptedIOException;
 import okhttp3.Call;
 import okhttp3.Challenge;
+import okhttp3.Connection;
+import okhttp3.ConnectionPool;
 import okhttp3.Credentials;
+import okhttp3.EventListener;
+import okhttp3.Protocol;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okio.BufferedSink;
 import java.net.URI;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.Charset;
 import java.nio.ByteBuffer;
@@ -186,7 +194,7 @@ public final class ScriptNetwork {
                 }
             };
             Response result = transferWithClient(client, address, method, headers, body, timeout, allowed, cancel,
-                    output, maxBytes, null, snapshot, authentication, cookies, redirect);
+                    output, maxBytes, null, snapshot, authentication, cookies, redirect, false);
             result.bytes = output.toByteArray(); return result;
         }
     }
@@ -213,13 +221,37 @@ public final class ScriptNetwork {
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
             Redirect redirect) throws IOException {
-        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, redirect);
+        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, redirect, false);
+    }
+
+    static Response xhr(String address, String method, Map<String, String> headers, byte[] body,
+            int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
+            long maxBytes, Observer observer, Authentication authentication, CookieAccess cookies,
+            Redirect redirect) throws IOException {
+        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
+                maxBytes, null, observer, authentication, cookies, redirect, true);
+    }
+
+    private static final class ConnectionAttempt extends EventListener {
+        private boolean connecting, pooledHttp1, headersReceived;
+
+        @Override public void connectStart(Call call, InetSocketAddress address, Proxy proxy) { connecting = true; }
+        @Override public void connectionAcquired(Call call, Connection connection) {
+            pooledHttp1 = !connecting && connection.protocol() == Protocol.HTTP_1_1;
+        }
+        @Override public void responseHeadersEnd(Call call, okhttp3.Response response) { headersReceived = true; }
+
+        boolean stale(IOException failure) {
+            return pooledHttp1 && !headersReceived && !(failure instanceof InterruptedIOException)
+                    && (failure instanceof SocketException || failure instanceof EOFException
+                        || failure.getCause() instanceof EOFException);
+        }
     }
 
     private static Response transferWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
-            Redirect redirect) throws IOException {
+            Redirect redirect, boolean retryStale) throws IOException {
         if (redirect == null) redirect = Redirect.FOLLOW;
         String target = ScriptRemote.url(address);
         String upperMethod = method.toUpperCase(Locale.ROOT);
@@ -236,6 +268,8 @@ public final class ScriptNetwork {
                             .contains(header.getKey().toLowerCase(Locale.ROOT)))
                 throw new IllegalArgumentException("无效或受限制的请求头");
         }
+        retryStale &= method.equals("GET") || method.equals("HEAD");
+        boolean freshConnection = false;
         int redirects = 0, attempts = 0;
         boolean authenticated = false;
         while (true) {
@@ -274,13 +308,32 @@ public final class ScriptNetwork {
                     };
                 }
             }
-            Call call = client.newBuilder().callTimeout(remaining, TimeUnit.MILLISECONDS)
+            OkHttpClient.Builder builder = client.newBuilder().callTimeout(remaining, TimeUnit.MILLISECONDS)
                     .connectTimeout(remaining, TimeUnit.MILLISECONDS).readTimeout(remaining, TimeUnit.MILLISECONDS)
-                    .writeTimeout(remaining, TimeUnit.MILLISECONDS).build().newCall(request.method(method, payload).build());
+                    .writeTimeout(remaining, TimeUnit.MILLISECONDS);
+            ConnectionAttempt attempt = retryStale ? new ConnectionAttempt() : null;
+            if (attempt != null) builder.eventListener(attempt);
+            if (freshConnection) {
+                // Bypass only this request's pool; other tabs may have healthy connections.
+                builder.connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS));
+                freshConnection = false;
+            }
+            Call call = builder.build().newCall(request.method(method, payload).build());
             cancel.connection = call; attempts++;
             try {
                 cancel.check();
-                try (okhttp3.Response response = call.execute()) {
+                okhttp3.Response received;
+                try {
+                    received = call.execute();
+                } catch (IOException failure) {
+                    if (attempt == null || !attempt.stale(failure) || call.isCanceled()) throw failure;
+                    cancel.check();
+                    remaining(deadline);
+                    retryStale = false;
+                    freshConnection = true;
+                    continue;
+                }
+                try (okhttp3.Response response = received) {
                     int status = response.code();
                     if (cookies != null) cookies.save(target, response.headers("Set-Cookie"), deadline);
                     cancel.check(); remaining(deadline);
