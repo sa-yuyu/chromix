@@ -24,7 +24,7 @@ import java.lang.ref.WeakReference;
 import java.util.function.Predicate;
 import org.json.JSONObject;
 
-/** One opportunity to repair the launcher's first restored main document. All state is UI-thread owned. */
+/** Gate visible tab restores. Only the launcher's first document is eligible for a fallback reload. */
 final class StartupRestoreReload {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long deadline = Process.getStartElapsedRealtime() + 4000;
@@ -45,7 +45,8 @@ final class StartupRestoreReload {
     private final Runnable timeout = this::finish;
     private HookHandle restoreHook;
     private Runnable pendingRestore;
-    private Object restoreOwner;
+    private Runnable forgetProxy;
+    private Object restoreOwner, restoreTab;
 
     StartupRestoreReload(ScriptEngine scripts, AdBlockService ads, Predicate<String> hasEarlyScript) {
         this.scripts = scripts;
@@ -60,7 +61,15 @@ final class StartupRestoreReload {
         active = true;
         main.postDelayed(timeout, remaining);
         try {
-            ClassLoader loader = activity.createContextForSplit("chrome").getClassLoader();
+            install(activity.createContextForSplit("chrome").getClassLoader());
+        } catch (Exception | LinkageError error) {
+            HookInstaller.log("STARTUP_RESTORE_UNAVAILABLE type=" + error.getClass().getSimpleName());
+        }
+    }
+
+    synchronized void install(ClassLoader loader) {
+        if (restoreHook != null) return;
+        try {
             Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
             Method load = type.getDeclaredMethod("loadIfNeeded", boolean.class);
             Method getUrl = type.getMethod("getUrl");
@@ -70,26 +79,41 @@ final class StartupRestoreReload {
             restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_load") {
                 private HookInstaller.Call armed;
                 private String address;
-                private boolean early, filter;
+                private boolean needsEarly, needsFilter, wasFrozen;
+                private Object replayingTab;
 
                 @Override protected void beforeCall(HookInstaller.Call call) throws Throwable {
-                    if (armed != null || !active || contents != null || Looper.myLooper() != Looper.getMainLooper()
-                            || SystemClock.elapsedRealtime() >= deadline) return;
                     Object tab = call.thisObject;
-                    if ((boolean) HostReflection.callMethod(tab, "isHidden")
-                            || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
-                    address = (String) spec.get(getUrl.invoke(tab));
-                    if (RemoteUrls.webUri(address) == null || SelfTestUrls.reserved(address)) return;
-                    early = hasEarlyScript.test(address);
-                    filter = ads.needsColdReload(address);
-                    if ((early || filter) && NativeDevToolsBridge.beginRestore()) armed = call;
-                    else retireHook();
+                    if (Looper.myLooper() != Looper.getMainLooper() || tab == replayingTab || armed != null
+                            || (boolean) HostReflection.callMethod(tab, "isHidden")) return;
+                    // Native restore has one slot on the UI thread. A hidden tab can retry on selection.
+                    if (pendingRestore != null) {
+                        if (tab == restoreTab || !(boolean) HostReflection.callMethod(restoreTab, "isHidden")) return;
+                        releaseRestore();
+                    }
+                    if ((boolean) HostReflection.callMethod(tab, "isIncognito")) return;
+                    String target = (String) spec.get(getUrl.invoke(tab));
+                    if (RemoteUrls.webUri(target) == null || SelfTestUrls.reserved(target)) return;
+                    needsEarly = hasEarlyScript.test(target);
+                    needsFilter = ads.needsColdReload(target);
+                    if (!needsEarly && !needsFilter) return;
+                    Object wc = HostReflection.callMethod(tab, "getWebContents");
+                    if (wc != null && (!needsEarly || scripts.earlyReady(wc))
+                            && (!needsFilter || ads.readySession(wc) != null)) return;
+                    if (NativeDevToolsBridge.beginRestore()) {
+                        wasFrozen = wc == null;
+                        address = target;
+                        armed = call;
+                    }
                 }
 
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (armed != call) return;
+                    armed = null;
+                    String expectedUrl = address;
+                    boolean early = needsEarly, filter = needsFilter;
+                    address = null;
                     boolean held = NativeDevToolsBridge.restoreHeld(call.hasThrowable());
-                    retireHook();
                     if (!held || call.hasThrowable()) return;
                     Object tab = call.thisObject;
                     Object initial;
@@ -98,7 +122,12 @@ final class StartupRestoreReload {
                     Object owner = initial;
                     boolean forceSize = (boolean) call.args[0];
                     long start = SystemClock.uptimeMillis();
-                    long end = start + Math.min(1800L, deadline - SystemClock.elapsedRealtime());
+                    boolean launch = active && contents == null && SystemClock.elapsedRealtime() < deadline;
+                    if (!launch && wasFrozen && owner != null) {
+                        forgetProxy = ScriptDevTools.markThawedTab(ChromeHost.tabId(tab));
+                    }
+                    long end = start + 1800L;
+                    restoreTab = tab;
                     restoreOwner = owner;
                     pendingRestore = new Runnable() {
                         boolean warmed;
@@ -109,14 +138,18 @@ final class StartupRestoreReload {
                             try {
                                 Object wc = HostReflection.callMethod(tab, "getWebContents");
                                 if (wc == null || (owner != null && wc != owner)
-                                        || !address.equals(spec.get(getUrl.invoke(tab)))
+                                        || !expectedUrl.equals(spec.get(getUrl.invoke(tab)))
                                         || (boolean) HostReflection.callMethod(tab, "isHidden")) {
                                     releaseRestore();
                                     return;
                                 }
-                                if (owner != null && active && SystemClock.uptimeMillis() < end) {
+                                if (ChromeHostResolver.ready() && ChromeHost.destroyed(wc)) { releaseRestore(); return; }
+                                if (!launch && warmed) {
+                                    Activity host = ChromeHost.activity(wc);
+                                    if (host == null || ChromeHost.activeTab(host) != tab) { releaseRestore(); return; }
+                                }
+                                if (owner != null && SystemClock.uptimeMillis() < end) {
                                     if (ChromeHostResolver.ready()) {
-                                        if (ChromeHost.destroyed(wc)) { releaseRestore(); return; }
                                         if (!warmed) {
                                             if (!NativeDevToolsBridge.restoreHeld(false)) throw new IllegalStateException();
                                             ChromeHostResolver.call("contents_warm_renderer", wc, "void 0");
@@ -131,16 +164,21 @@ final class StartupRestoreReload {
                             } catch (Exception | LinkageError error) {
                                 HookInstaller.log("STARTUP_RESTORE_FAILED type=" + error.getClass().getSimpleName());
                             }
+                            if (pendingRestore != this) return;
                             releaseRestore();
+                            Object previous = replayingTab;
+                            replayingTab = tab;
                             try {
                                 load.invoke(tab, forceSize);
-                                if (ready) finish();
-                                HookInstaller.log("STARTUP_RESTORE ready=" + ready + " waitMs=" + (SystemClock.uptimeMillis() - start));
+                                if (ready && launch) finish();
+                                HookInstaller.log((launch ? "STARTUP_RESTORE" : "TAB_RESTORE") + " ready=" + ready
+                                        + " waitMs=" + (SystemClock.uptimeMillis() - start));
                             } catch (Exception error) { HookInstaller.log("STARTUP_RESTORE_REPLAY_FAILED type=" + error.getClass().getSimpleName()); }
+                            finally { replayingTab = previous; }
                         }
                     };
                     main.postAtTime(pendingRestore, end);
-                    if (!active || owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
+                    if (owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
                 }
             });
         } catch (Exception | LinkageError error) {
@@ -153,16 +191,15 @@ final class StartupRestoreReload {
     }
 
     private void releaseRestore() {
+        if (forgetProxy != null) {
+            forgetProxy.run();
+            forgetProxy = null;
+        }
         main.removeCallbacks(pendingRestore);
         pendingRestore = null;
         restoreOwner = null;
+        restoreTab = null;
         NativeDevToolsBridge.restoreHeld(true);
-    }
-
-    private void retireHook() {
-        HookHandle hook = restoreHook;
-        restoreHook = null;
-        if (hook != null) try { hook.unhook(); } catch (Throwable ignored) { }
     }
 
     void pageChanged(Object owner, Object nextPage) {
@@ -273,9 +310,7 @@ final class StartupRestoreReload {
     }
 
     private void finish() {
-        retireHook();
         active = false;
-        if (pendingRestore != null) main.post(pendingRestore);
         main.removeCallbacks(check);
         main.removeCallbacks(timeout);
         contents = null;

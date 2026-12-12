@@ -175,6 +175,7 @@ public final class ChromixModule extends XposedModule {
         List<HookHandle> added = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
         if (startupNavigation != null) try {
+            startupReload.install(loader);
             startupNavigation.install(loader);
         } catch (Exception | LinkageError unavailable) {
             error("STARTUP_NAVIGATION", unavailable);

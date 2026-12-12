@@ -16,6 +16,17 @@ import java.util.function.Consumer;
 
 /** One persistent, process-authenticated CDP page connection. Never opens a TCP port. */
 public final class ScriptDevTools implements AutoCloseable {
+    private static volatile boolean listedTabs;
+    private static final Map<Integer, Object> staleProxies = new ConcurrentHashMap<>();
+
+    /** Called only for a newly thawed tab. An earlier /json/list may have cached its empty proxy. */
+    public static Runnable markThawedTab(int tabId) {
+        if (!listedTabs || tabId < 0) return null;
+        Object token = new Object();
+        staleProxies.put(tabId, token);
+        return () -> staleProxies.remove(tabId, token);
+    }
+
     private LocalSocket socket;
     private DevToolsWire wire;
     private volatile boolean closed;
@@ -24,9 +35,7 @@ public final class ScriptDevTools implements AutoCloseable {
         Thread thread = new Thread(task, "Userscript-CDP-timeout"); thread.setDaemon(true); return thread;
     });
 
-    private final ExecutorService writes = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = ReloadWorkers.thread(task, "Chrome-CDP-write"); thread.setDaemon(true); return thread;
-    });
+    private final ExecutorService writes = ReloadWorkers.connectionWriter();
     private final AtomicInteger sequence = new AtomicInteger();
     private record Pending(String session, CompletableFuture<JSONObject> result) {}
     private final Map<Integer, Pending> pending = new ConcurrentHashMap<>();
@@ -45,6 +54,7 @@ public final class ScriptDevTools implements AutoCloseable {
         try {
             wire = connect();
             JSONArray targets = new JSONArray(wire.targets());
+            listedTabs = true;
             boolean found = false;
             for (int i = 0; i < targets.length(); i++) {
                 JSONObject target = targets.getJSONObject(i);
@@ -52,10 +62,35 @@ public final class ScriptDevTools implements AutoCloseable {
             }
             closeSocket();
             if (!found) throw new IOException("当前标签页的脚本预注册入口不可用");
-            wire = connect(); wire.upgrade("/devtools/page/" + tabId);
+            String path = "/devtools/page/" + tabId;
+            rebindIfThawed(tabId, path);
+            wire = connect(); wire.upgrade(path);
             socket.setSoTimeout(0);
             Thread reader = ReloadWorkers.thread(this::read, "Userscript-CDP-" + tabId); reader.setDaemon(true); reader.start();
         } catch (Exception failure) { close(); throw failure; }
+    }
+
+    private void rebindIfThawed(int tabId, String path) throws IOException {
+        Object token = staleProxies.get(tabId);
+        if (token == null) return;
+        // Both clients must wait for the last temporary client to detach. Chromium's
+        // TabProxyDelegate can then materialize the agent for the restored WebContents.
+        synchronized (token) {
+            if (staleProxies.get(tabId) != token) return;
+            try {
+                DevToolsWire temporary = connect();
+                socket.setSoTimeout(300);
+                temporary.upgrade(path);
+                socket.shutdownOutput();
+                socket.setSoTimeout(80);
+                socket.getInputStream().read();
+            } catch (IOException ignored) {
+                // A reset or timeout must not prevent the regular connection attempt.
+            } finally {
+                closeSocket();
+                staleProxies.remove(tabId, token);
+            }
+        }
     }
 
     private DevToolsWire connect() throws IOException {

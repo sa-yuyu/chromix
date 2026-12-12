@@ -916,13 +916,9 @@ public final class ScriptEngine {
     public void observeActivity(android.app.Activity activity) {
         if (closed || activity == null || activity.isFinishing() || activity.isDestroyed() || !ChromeHostResolver.ready()) return;
         try {
-            Object model = ChromeHost.model(activity);
-            int count = (Integer) HostReflection.callMethod(model, "getCount");
-            for (int i = 0; i < count; i++) {
-                Object tab = HostReflection.callMethod(model, "getTabAt", i);
-                if (!ScriptBrowser.closed(tab)) early.observe(HostReflection.callMethod(tab, "getWebContents"));
-            }
-        } catch (Throwable ignored) { /* SettingsActivity and non-tabbed activities have no TabModel. */ }
+            Object tab = ChromeHost.activeTab(activity);
+            if (tab != null && !ScriptBrowser.closed(tab)) early.observe(HostReflection.callMethod(tab, "getWebContents"));
+        } catch (Throwable ignored) { /* Non-tabbed activities have no active tab. */ }
     }
 
     public Session session(Object contents) { return pages.active(contents); }

@@ -207,13 +207,10 @@ public final class AdBlockService {
     }
 
     public void observeActivity(Activity activity) {
+        if (closed || activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
-            Object model = ChromeHost.model(activity);
-            int count = (Integer) HostReflection.callMethod(model, "getCount");
-            for (int i = 0; i < count; i++) {
-                Object tab = HostReflection.callMethod(model, "getTabAt", i);
-                if (!ScriptBrowser.closed(tab)) observe(HostReflection.callMethod(tab, "getWebContents"));
-            }
+            Object tab = ChromeHost.activeTab(activity);
+            if (tab != null && !ScriptBrowser.closed(tab)) observe(HostReflection.callMethod(tab, "getWebContents"));
         } catch (Throwable ignored) { /* Settings and other non-tab activities have no model. */ }
     }
     public void observeStatus(Runnable action) { observers.add(new WeakReference<>(action)); }
