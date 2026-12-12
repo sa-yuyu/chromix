@@ -44,7 +44,32 @@ SCRIPT = r'''// ==UserScript==
       rows.push({mode,i,warm:warm.status,result,ms:Math.round(performance.now()-start)});
     }
   }
-  document.documentElement.dataset.report = JSON.stringify(rows);
+  // Hold all three workers until the queued requests have settled in the page.
+  const get = (path, timeout = 8000) => GM.xmlHttpRequest({url: location.href + path, anonymous:true, timeout});
+  const holders = [0,1,2].map(i => get(`/hold/${i}/test`).then(r=>r.status,()=>0));
+  await new Promise(resolve => {
+    const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+    observer.observe(document.documentElement, {attributes:true, attributeFilter:['data-held']});
+    document.documentElement.dataset.wait = '1';
+  });
+  const queued = [];
+  const probe = async (mode, i) => {
+    const callbacks = [];
+    const start = performance.now();
+    const options = {url:location.href+`/queued/${i}/test`, anonymous:true,
+      timeout:mode==='abort'?4000:350,
+      ontimeout:()=>callbacks.push('timeout'), onabort:()=>callbacks.push('abort'),
+      onload:()=>callbacks.push('load'), onerror:()=>callbacks.push('error')};
+    const task = mode==='download' ? GM.download({...options,name:'queue-probe.bin'}) : GM.xmlHttpRequest(options);
+    if (mode==='abort') setTimeout(()=>task.abort(), 120);
+    const result = await task.then(()=>'success', ()=>'rejected');
+    queued.push({mode,callbacks,result,ms:Math.round(performance.now()-start)});
+  };
+  await Promise.all(['xhr','download','abort'].map(probe));
+  document.documentElement.dataset.release = '1';
+  const statuses = await Promise.all(holders);
+  const after = await get('/after/0/test');
+  document.documentElement.dataset.report = JSON.stringify({rows,queued,statuses,after:after.status});
 })();'''
 
 
@@ -53,6 +78,10 @@ def main():
     connections = itertools.count()
     events = queue.Queue()
     seen = []
+    release = threading.Event()
+    held = threading.Event()
+    workers = set()
+    lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -73,11 +102,26 @@ def main():
                 self.end_headers()
                 self.wfile.write(b'''<body>GM connection test<script>
                   const root=document.documentElement;
+                  new MutationObserver(async ()=>{
+                    const r = await fetch('/held',{method:'POST'});
+                    if (r.ok) root.dataset.held = '1';
+                  }).observe(root,{attributes:true,attributeFilter:['data-wait']});
+                  new MutationObserver(()=>fetch('/release',{method:'POST'}))
+                    .observe(root,{attributes:true,attributeFilter:['data-release']});
                   new MutationObserver(()=>fetch('/report',{method:'POST',body:root.dataset.report}))
                     .observe(root,{attributes:true,attributeFilter:['data-report']});
                 </script>''')
                 return
             body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            if self.path == '/held' and self.command == 'POST':
+                self.send_response(204 if held.wait(3) else 503)
+                self.end_headers()
+                return
+            if self.path == '/release' and self.command == 'POST':
+                release.set()
+                self.send_response(204)
+                self.end_headers()
+                return
             if self.path == '/report':
                 self.send_response(204)
                 self.end_headers()
@@ -89,6 +133,15 @@ def main():
             mode, i, phase = self.path.split('/')[-3:]
             seen.append([mode, int(i), phase, self.command, self.cid])
             self.close_connection = True
+            if mode == 'hold':
+                with lock:
+                    workers.add(i)
+                    if len(workers) == 3:
+                        held.set()
+                if not release.wait(6):
+                    return
+            if mode == 'queued':
+                return
             if phase == 'warm':
                 self.protocol_version = 'HTTP/1.0' if mode == 'implicit10' else 'HTTP/1.1'
                 self.close_connection = mode in ('implicit10', 'implicit11', 'fresh', 'close', 'HEAD')
@@ -129,11 +182,20 @@ def main():
         cleanup.callback(stop)
         fixture('install', SCRIPT.replace('__URL__', url).replace('__ID__', key).replace('__CASES__', json.dumps(CASES)))
         adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url, '-p', CHROME)
-        rows = events.get(timeout=45)
+        result = events.get(timeout=45)
+        rows = result['rows']
 
     report = ROOT / 'build/reports/gm-connection-retry.json'
     report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(dict(client=rows, server=seen), indent=2) + '\n')
+    report.write_text(json.dumps(dict(client=rows, server=seen, queued=result['queued'],
+                                      held=sorted(workers), statuses=result['statuses'], after=result['after']), indent=2) + '\n')
+    print('queued', result['queued'], 'holders', result['statuses'], 'after', result['after'])
+    assert workers == {'0', '1', '2'} and release.is_set()
+    assert result['statuses'] == [200]*3 and result['after'] == 200
+    assert not any(s[0] == 'queued' for s in seen), seen
+    assert sorted(q['mode'] for q in result['queued']) == ['abort','download','xhr']
+    for q in result['queued']:
+        assert q['result'] == 'rejected' and q['callbacks'] == ['abort' if q['mode']=='abort' else 'timeout'], q
     assert len(rows) == len(CASES) * 5
     for mode in CASES:
         samples = [r for r in rows if r['mode'] == mode]
