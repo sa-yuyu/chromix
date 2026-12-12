@@ -71,24 +71,28 @@ final class ScriptDownload implements AutoCloseable {
         try (InputStream input = resolver.openInputStream(uri)) {
             if (input == null) throw new IOException("无法读取临时下载");
             cancel.check();
+            byte[] buffer = new byte[128 * 1024];
+            int first = input.read(buffer);
+            cancel.check();
             try (OutputStream output = resolver.openOutputStream(target, "wt")) {
                 if (output == null) throw new IOException("无法写入保存位置");
-                copy(input, output, cancel);
+                copy(input, output, cancel, buffer, first);
+            } catch (IOException | RuntimeException failure) {
+                // ACTION_CREATE_DOCUMENT does not establish ownership, even for an empty URI.
+                throw new IOException(java.util.Locale.getDefault().getLanguage().equals("zh")
+                        ? "保存失败，目标文件可能不完整" : "Save failed; the destination file may be incomplete", failure);
             }
         }
     }
 
-    private long copy(InputStream input, OutputStream output, ScriptNetwork.Cancellation cancel) throws IOException {
-        byte[] buffer = new byte[128 * 1024]; long written = 0;
-        for (;;) {
-            cancel.check();
-            int size = input.read(buffer);
-            if (size < 0) break;
+    private void copy(InputStream input, OutputStream output, ScriptNetwork.Cancellation cancel, byte[] buffer, int first) throws IOException {
+        long written = 0;
+        for (int size = first; size >= 0; size = input.read(buffer)) {
             if (written > Long.MAX_VALUE - size) throw new IOException("下载长度溢出");
             cancel.check(); output.write(buffer, 0, size); written += size; copyProgressNanos = System.nanoTime();
+            cancel.check();
         }
         cancel.check(); output.flush(); cancel.check();
-        return written;
     }
 
     @Override public void close() {

@@ -73,6 +73,8 @@ public final class ScriptNetwork {
     }
     static final class Cancellation {
         volatile boolean cancelled;
+        long deadline = Long.MAX_VALUE;
+        volatile Runnable dequeue;
         volatile Call connection;
         private volatile Runnable abortHook;
         void onAbort(Runnable hook) {
@@ -81,6 +83,7 @@ public final class ScriptNetwork {
         }
         void abort() {
             cancelled = true;
+            Runnable queued = dequeue; if (queued != null) queued.run();
             Call active = connection; if (active != null) active.cancel();
             Runnable hook = abortHook; if (hook != null) hook.run();
         }
@@ -259,7 +262,8 @@ public final class ScriptNetwork {
             throw new IllegalArgumentException("不支持的请求方法：" + method);
         if (List.of("DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT").contains(upperMethod)) method = upperMethod;
         int duration = timeout == 0 ? 30000 : timeout;
-        long deadline = timeout < 0 ? Long.MAX_VALUE : System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(duration);
+        long deadline = Math.min(cancel.deadline, timeout < 0 ? Long.MAX_VALUE : System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(duration));
+        remaining(deadline);
         Map<String, String> requestHeaders = new LinkedHashMap<>(headers);
         for (Map.Entry<String, String> header : requestHeaders.entrySet()) {
             if (!header.getKey().matches("[!#$%&'*+.^_|~0-9A-Za-z-]+")

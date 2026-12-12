@@ -161,7 +161,8 @@ public final class ScriptEngine {
     private final JSONObject platform;
     private final ScriptEarlyRuntime early;
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
-    private final java.util.concurrent.ExecutorService network = java.util.concurrent.Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-network"));
+    private final java.util.concurrent.ThreadPoolExecutor network = new java.util.concurrent.ThreadPoolExecutor(
+            3, 3, 0, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), ReloadWorkers.named("Script-network"));
 
     public ScriptEngine(Application application, ScriptStore store) throws Exception {
         this(application, store, new ModuleLog());
@@ -911,7 +912,7 @@ public final class ScriptEngine {
                 session.responses.put(scriptId + ":" + id, transfer);
                 ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, data.optBoolean("anonymous"));
                 long started = android.os.SystemClock.elapsedRealtime();
-                network.submit(() -> {
+                submitNetwork(session, scriptId, id, cancel, timeout, () -> {
                     ScriptNetwork.Observer observer = new ScriptNetwork.Observer() {
                         private int sequence;
                         private void send(String phase, JSONObject result, long loaded, long total) {
@@ -995,7 +996,7 @@ public final class ScriptEngine {
                 session.requests.put(scriptId + ":" + id, cancel);
                 if (stream != null) session.downloads.put(scriptId + ":" + id, stream);
                 ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, blob || anonymous);
-                network.submit(() -> {
+                submitNetwork(session, scriptId, id, cancel, timeout, () -> {
                     ScriptDownload download = null;
                     ScriptNetwork.Progress progress = new ScriptNetwork.Progress() {
                         private int sequence;
@@ -1050,7 +1051,8 @@ public final class ScriptEngine {
                         main.post(() -> {
                             boolean handedToPicker = false;
                             try {
-                                if (cancel.cancelled || !currentInstance(session)) return;
+                                if (cancel.cancelled || session.requests.get(scriptId + ":" + id) != cancel) return;
+                                if (!currentInstance(session)) throw new IllegalStateException("页面已离开，请求已取消");
                                 if (authorized(session, scriptId) == null) throw new IllegalStateException("脚本已停用、修改或删除");
                                 if (saveAs) {
                                     Object contents = session.contents();
@@ -1060,7 +1062,6 @@ public final class ScriptEngine {
                                             () -> authorized(session, scriptId) != null, (uri, error, aborted, timedOut) -> {
                                                 // Revoke/leave may already have removed this request and queued its error.
                                                 if (session.requests.get(scriptId + ":" + id) != cancel) return;
-                                                if (!currentInstance(session)) return;
                                                 try {
                                                     if (error != null) {
                                                         reply.put("error", error).put("aborted", aborted).put("timeout", timedOut);
@@ -1098,9 +1099,8 @@ public final class ScriptEngine {
                         try { reply.put("error", String.valueOf(failure.getMessage()))
                                 .put("timeout", failure instanceof java.net.SocketTimeoutException); } catch (Exception ignored) { }
                         main.post(() -> {
-                            session.requests.remove(scriptId + ":" + id); session.downloads.remove(scriptId + ":" + id);
-                            session.responses.remove(scriptId + ":" + id);
-                            if (currentInstance(session) && !cancel.cancelled) enqueueReply(session, reply);
+                            if (session.requests.get(scriptId + ":" + id) != cancel || cancel.cancelled) return;
+                            finishDownload(session, scriptId, id, reply, responseBody);
                         });
                     }
                 });
@@ -1215,6 +1215,33 @@ public final class ScriptEngine {
         return response;
     }
 
+    private void submitNetwork(Instance session, String script, String id, ScriptNetwork.Cancellation cancel,
+                               int timeout, Runnable transfer) {
+        String key = script + ":" + id;
+        if (timeout > 0) cancel.deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout);
+        Runnable expired = () -> {
+            if (!session.requests.remove(key, cancel)) return;
+            session.downloads.remove(key); session.responses.remove(key);
+            cancel.abort();
+            try { enqueueReply(session, new JSONObject().put("id", id).put("timeout", true).put("error", "请求超时")); }
+            catch (org.json.JSONException ignored) { }
+        };
+        class Queued implements Runnable {
+            final Runnable expire = () -> { if (network.remove(this)) expired.run(); };
+            @Override public void run() {
+                cancel.dequeue = null;
+                if (timeout > 0) main.removeCallbacks(expire);
+                if (cancel.cancelled) return;
+                if (timeout > 0 && System.nanoTime() >= cancel.deadline) main.post(expired);
+                else transfer.run();
+            }
+        }
+        Queued queued = new Queued();
+        cancel.dequeue = () -> { network.remove(queued); main.removeCallbacks(queued.expire); };
+        if (timeout > 0) main.postDelayed(queued.expire, timeout);
+        network.execute(queued);
+    }
+
     private static int requestTimeout(JSONObject data) throws Exception {
         double value = data.optDouble("timeout", 0);
         if (!Double.isFinite(value) || value < 0 || value > Integer.MAX_VALUE || value != (long) value)
@@ -1311,10 +1338,15 @@ public final class ScriptEngine {
         main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); network.shutdownNow();
         Thread cleanup = ReloadWorkers.thread(() -> {
             try {
-                while (!preparation.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS)) { }
-                while (!network.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS)) { }
+                for (var pool : java.util.List.of(preparation, network)) {
+                    if (!pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        android.util.Log.w("Chromix", pool == network ? "Network cleanup delayed" : "Script preparation cleanup delayed");
+                        pool.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS);
+                    }
+                }
                 early.awaitClosed(); store.close();
             } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            catch (Throwable failure) { android.util.Log.w("Chromix", "Script cleanup: " + failure.getClass().getSimpleName()); }
         }, "userscript-engine-cleanup");
         cleanup.setDaemon(true); cleanup.start();
     }
@@ -1531,6 +1563,12 @@ public final class ScriptEngine {
     }
 
     void pruneFrames(Object contents) {
+        for (Session archived : new java.util.ArrayList<>(documents.values())) {
+            if (archived.contents.get() != contents) continue;
+            for (Instance child : new java.util.ArrayList<>(archived.children)) {
+                if (child.earlyHandle.retired) { stopInstance(child); archived.children.remove(child); }
+            }
+        }
         Session root = sessions.get(contents);
         if (root == null) return;
         for (Instance child : new java.util.ArrayList<>(root.children)) if (!child.earlyHandle.live()) {

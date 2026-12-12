@@ -301,6 +301,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 throw new IllegalArgumentException("脚本存储总大小超过 8 MiB 上限");
             }
             JSONObject next = toJsonObject(nextMap);
+            if (base.entries.equals(nextMap)) return next;
             writeValues(db, id, next);
             db.setTransactionSuccessful();
             committed = true;
@@ -651,6 +652,10 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     /** Reject stale previews; preserve the latest enable flag and per-site policy on updates. */
     public synchronized String installOnline(Entry expected, String source, String origin) {
+        return installOnline(expected, source, origin, null);
+    }
+
+    synchronized String installOnline(Entry expected, String source, String origin, String assets) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         SavedScript saved = null;
         try {
@@ -665,16 +670,19 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             }
             saved = writeScriptInTx(db, current == null ? null : current.id, source,
                     current == null || current.enabled, origin, true);
+            if (assets != null) {
+                ContentValues row = new ContentValues();
+                row.put("script_id", saved.id); row.put("source", saved.script.source); row.put("payload", assets);
+                db.insertOrThrow("script_assets", null, row);
+            }
             db.setTransactionSuccessful();
-            return saved.id;
         } finally {
             db.endTransaction();
-            if (saved != null) {
-                parsed.put(saved.id, saved.script);
-                invalidateEntries();
-                scriptRevision.incrementAndGet();
-            }
         }
+        parsed.put(saved.id, saved.script);
+        invalidateEntries();
+        scriptRevision.incrementAndGet();
+        return saved.id;
     }
 
     public synchronized void enable(String id, boolean enabled) {

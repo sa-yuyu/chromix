@@ -31,6 +31,7 @@ public final class ScriptEarlyRuntime {
         final String objectId, key, token, announce, url, realm;
         final ScriptFrames.Context context;
         boolean attached;
+        volatile boolean retired;
         boolean wakeQueued;
         volatile String failure;
         final double timeOrigin;
@@ -41,8 +42,8 @@ public final class ScriptEarlyRuntime {
             this.url = url; this.context = context; this.timeOrigin = timeOrigin;
             realm = fallback ? "content" : prepared.realm;
         }
-        boolean live() { return client != null && client == connection.client && !client.isClosed() && connection.frames.live(context); }
-        boolean archived() { return client != null && client == connection.client && !client.isClosed() && connection.frames.archived(context); }
+        boolean live() { return !retired && client != null && client == connection.client && !client.isClosed() && connection.frames.live(context); }
+        boolean archived() { return !retired && client != null && client == connection.client && !client.isClosed() && connection.frames.archived(context); }
         boolean belongs(double rootTimeOrigin) {
             return live() && context.document.timeOrigin != null && context.document.timeOrigin == timeOrigin
                     && connection.frames.belongs(context, rootTimeOrigin);
@@ -72,6 +73,7 @@ public final class ScriptEarlyRuntime {
         public volatile String pageFlushRegistration;
         public volatile boolean initialized, waitingForDebugger, nativelyInherited;
         public volatile CompletableFuture<JSONObject> childDiscovery;
+        CompletableFuture<JSONObject> initialPageEnable;
         public String anchorRegistration;
         public volatile String failure;
         public Target(String session, String parent) { this.session = session; this.parent = parent; }
@@ -858,24 +860,14 @@ public final class ScriptEarlyRuntime {
             ScriptDevTools cdp = client;
             boolean closeOnTimeout = target.session.isEmpty();
             if (target.session.isEmpty() && target.childDiscovery == null) discoverChildren(target, cdp);
-            if (target.nativelyInherited) {
-                // Borrowed root renderer_originating_session_state enabled Page on the initial document,
-                // so child_cookie lacks a browser-owned Page.2/ entry until Blink observes a state transition.
-                // Pipeline Page.disable -> Page.enable (does not clear scripts_to_evaluate_on_new_document)
-                // so subsequent RenderDocument subframe navigations restore Page.enabled=true.
-                cdp.commandAsync(target.session, "Page.disable", new JSONObject(), 5000, false);
-            }
-            CompletableFuture<JSONObject> pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
+            CompletableFuture<JSONObject> pageEnabled = target.initialPageEnable;
+            target.initialPageEnable = null;
+            if (pageEnabled == null) pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
             CompletableFuture<JSONObject> runtimeEnabled = cdp.commandAsync(target.session, "Runtime.enable", new JSONObject(), 10000, closeOnTimeout);
             CompletableFuture.allOf(pageEnabled, runtimeEnabled).get(11, TimeUnit.SECONDS);
 
             // Wave 2: wake binding, frame tree and bootstrap scripts.
             List<CompletableFuture<?>> wave2 = new ArrayList<>();
-            if (target.nativelyInherited) {
-                // Force V8 to flush its full v8.0/ session state (including Runtime.enable) into child_cookie
-                // without calling Runtime.disable (which would invalidate already-announced RemoteObjects).
-                cdp.commandAsync(target.session, "Runtime.removeBinding", new JSONObject().put("name", wakeBinding), 5000, false);
-            }
             wave2.add(cdp.commandAsync(target.session, "Runtime.addBinding", new JSONObject().put("name", wakeBinding), 5000, false)
                     .handle((v, error) -> null)); // Optional wake hints; polling still works.
             for (String key : new ArrayList<>(target.registrations.keySet())) {
@@ -1051,8 +1043,21 @@ public final class ScriptEarlyRuntime {
             }
             Handle handle = new Handle(this, item, objectId, url, context, timeOrigin, fallback);
             synchronized (handles) {
-                if (handles.size() >= 256) return;
                 for (Handle old : handles) if (old.sameFrame(handle) && old.entry.id.equals(handle.entry.id)) return;
+                if (handles.size() >= 256) {
+                    Handle victim = null;
+                    for (Handle old : handles) {
+                        if (old.archived()) { victim = old; break; }
+                        if (victim == null && handle.mainFrame() && !old.mainFrame()) victim = old;
+                    }
+                    if (victim == null) {
+                        android.util.Log.w("Chromix", "Script handle limit reached");
+                        return;
+                    }
+                    victim.retired = true;
+                    handles.remove(victim);
+                    main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
+                }
                 handles.add(handle);
             }
             main.post(() -> {
@@ -1093,7 +1098,15 @@ public final class ScriptEarlyRuntime {
 
         private void prune() {
             synchronized (pendingAnnouncements) { pendingAnnouncements.removeIf(p -> !frames.tracked(p.context)); }
-            synchronized (handles) { handles.removeIf(handle -> !handle.live() && !handle.archived()); }
+            synchronized (handles) {
+                int archived = 0;
+                for (int i = handles.size() - 1; i >= 0; i--) {
+                    Handle handle = handles.get(i);
+                    if (handle.live() || (handle.archived() && ++archived <= 128)) continue;
+                    handle.retired = true;
+                    handles.remove(i);
+                }
+            }
             fallbacks.keySet().removeIf(context -> !frames.live(context) && !frames.archived(context));
             ScriptFrames.Document mainDoc = frames.mainDocument();
             onDemandSent.keySet().removeIf(doc -> doc != mainDoc);
@@ -1168,8 +1181,10 @@ public final class ScriptEarlyRuntime {
         private void discoverChildren(Target target, ScriptDevTools cdp) {
             // Child attachment events can arrive before this command is acknowledged.
             // Let other sessions register while Chrome finishes discovering descendants.
+            var options = new java.util.HashMap<>(IframeAttachPolicy.ENABLE);
+            if (NativeDevToolsBridge.isActive()) options.put("waitForDebuggerOnStart", true);
             var discovery = cdp.commandAsync(target.session, "Target.setAutoAttach",
-                    new JSONObject(IframeAttachPolicy.ENABLE), 10000, false);
+                    new JSONObject(options), 10000, false);
             target.childDiscovery = discovery;
             discovery.whenComplete((response, error) -> main.post(() -> {
                 if (disposed || client != cdp || targets.get(target.session) != target
@@ -1199,16 +1214,19 @@ public final class ScriptEarlyRuntime {
             ScriptDevTools cdp = client;
             if (cdp == null) return; // An idle teardown already owns and closes the previous socket.
             Target target = new Target(session, parent);
+            JSONObject info = params.optJSONObject("targetInfo");
+            boolean initialize = info != null && "iframe".equals(info.optString("type")) && needed();
+            // The single writer must deliver Page.enable before releasing the first script.
+            if (initialize) target.initialPageEnable = cdp.commandAsync(session, "Page.enable", new JSONObject(), 10000, false);
             target.waitingForDebugger = params.optBoolean("waitingForDebugger");
             if (target.waitingForDebugger) cdp.commandAsync(session, "Runtime.runIfWaitingForDebugger",
                     new JSONObject(), 1500, false).whenComplete((v, error) -> {
                 if (error == null) target.waitingForDebugger = false;
-                else if (!CdpErrors.isAlreadyRemoved(error) && targets.get(session) == target) {
+                else if (!CdpErrors.isGoneTarget(error)) {
                     cdp.close("iframe 恢复失败：" + CdpErrors.message(error));
                 }
             });
-            JSONObject targetInfo = params.getJSONObject("targetInfo");
-            if (!needed() || !"iframe".equals(targetInfo.optString("type"))) return;
+            if (!initialize) return;
             applyInherited(target, NativeDevToolsBridge.takeInherited(session));
             targets.put(session, target);
             discoverChildren(target, cdp);
@@ -1264,6 +1282,16 @@ public final class ScriptEarlyRuntime {
                             .put("frameId", context.document.id).put("worldName", "ChromeUserscripts-auto-" + item.entry.id))
                             .getInt("executionContextId");
                     ScriptFrames.Context isolated = frames.context(context.session, id);
+                    // Runtime.executionContextCreated is delivered independently of the command reply.
+                    for (int retry = 0; isolated == null && retry < 10; retry++) {
+                        if (disposed || cdp != client || !frames.live(context)) return;
+                        Thread.sleep(10);
+                        isolated = frames.context(context.session, id);
+                    }
+                    if (isolated == null && frames.live(context)) {
+                        context.document.fallbackFailure = "auto 隔离环境建立失败，请刷新页面";
+                        return;
+                    }
                     if (!frames.live(context) || isolated == null || isolated.document != context.document) return;
                     // Check the original document before evaluating any source. Context IDs may be reused.
                     String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.fallbackSource + "}";

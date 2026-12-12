@@ -15,6 +15,25 @@ public final class ScriptOnlineDeviceTest extends AndroidTestCase {
     @Override public void tearDown() throws Exception {
         store.close(); getContext().deleteDatabase("chrome_userscripts.db"); super.tearDown();
     }
+    public void testFailedAssetCommitRestoresSourceAndCache() throws Exception {
+        String first = SOURCE.replace("// @match", "// @require data:text/javascript,old\n// @match");
+        String second = first.replace("@version 1", "@version 2").replace(",old", ",next");
+        String id = store.installOnline(null, first, URL);
+        ScriptStore.Entry expected = store.find(id);
+        store.cacheAssets(expected, ScriptDependencies.load(expected.script, new ScriptNetwork.Cancellation()));
+        var assets = ScriptDependencies.load(UserScript.parse(second), new ScriptNetwork.Cancellation());
+        store.getWritableDatabase().execSQL("CREATE TEMP TRIGGER fail_asset BEFORE INSERT ON script_assets "
+                + "BEGIN SELECT RAISE(ABORT, 'asset write failed'); END");
+        try { store.installOnline(expected, second, URL, assets.toString()); fail("Partial commit"); }
+        catch (android.database.sqlite.SQLiteException expectedFailure) { }
+        assertEquals("1", store.find(id).script.version);
+        store.close(); store = new ScriptStore(getContext());
+        assertEquals("old", store.assets(store.find(id)).getJSONArray("requires").getString(0));
+        store.installOnline(store.find(id), second, URL, assets.toString());
+        store.close(); store = new ScriptStore(getContext());
+        assertEquals("2", store.find(id).script.version);
+        assertEquals("next", store.assets(store.find(id)).getJSONArray("requires").getString(0));
+    }
     public void testOnlineUpdateKeepsLatestEnableFlagsAndOriginThroughBackup() throws Exception {
         String id = store.installOnline(null, SOURCE, URL);
         ScriptStore.Entry expected = store.find(id);

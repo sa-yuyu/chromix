@@ -245,14 +245,15 @@ public final class ScriptUpdateController {
                 String address = offer == null ? ScriptRemote.replacementUrl(expected.script, expected.sourceUrl) : offer.downloadUrl;
                 UserScript parsed = offer == null ? remote.downloadReplacement(expected.script, address)
                         : remote.downloadUpdate(expected.script, offer);
+                String origin = expected.sourceUrl.isEmpty() ? address : expected.sourceUrl;
+                try {
+                    var assets = ScriptDependencies.load(parsed, new ScriptNetwork.Cancellation());
+                    store.installOnline(expected, parsed.source, origin, assets.toString());
+                } catch (Exception failure) {
+                    post.accept(() -> updateFailed(expected, "脚本更新安装失败", failure));
+                    return;
+                }
                 post.accept(() -> {
-                    String origin = expected.sourceUrl.isEmpty() ? address : expected.sourceUrl;
-                    try {
-                        store.installOnline(expected, parsed.source, origin);
-                    } catch (Exception failure) {
-                        updateFailed(expected, "脚本更新安装失败", failure);
-                        return;
-                    }
                     String ver = parsed.version.isEmpty() ? "未声明" : parsed.version;
                     installs.put(expected.id, new InstallState(store.find(expected.id), false,
                             offer == null ? "已覆盖安装 " + ver : "已更新至 " + ver + "，刷新网页后生效"));

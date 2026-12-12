@@ -28,9 +28,9 @@
       const next = new Map(Object.entries(values)), encoded = Object.create(null), originals = Object.create(null);
       for (const [name, value] of S.iterate(Object.entries(set))) {
         const raw = encode(value); originals[name] = value;
-        if (raw !== values[name] || dirty.has(name)) { encoded[name] = raw; next.set(name, raw); }
+        encoded[name] = raw; next.set(name, raw);
       }
-      remove = S.filter(Array.from(remove, String), name => own(values, name) || dirty.has(name));
+      remove = Array.from(remove, String);
       for (const name of S.iterate(remove)) next.delete(name);
       const names = S.array([...S.iterate(new Set(S.array([...S.iterate(Object.keys(encoded)), ...S.iterate(remove)])))]);
       if (!names.length) return modern ? Promise.resolve() : undefined;
