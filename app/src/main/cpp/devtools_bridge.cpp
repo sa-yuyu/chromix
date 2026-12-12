@@ -3,6 +3,7 @@
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
 #include "download_decision.h"
+#include "verified_chrome.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -57,16 +58,8 @@ static void intercept(void* self, const void* url, const void* method, State* ca
     --depth;
 }
 
-static void install(const devtools::Image& image, uintptr_t base, const std::string& build) {
-    // Chrome 158.0.8127.107 arm64 only. Verify both the synchronous invocation
-    // and the matching BindState release before substituting a stack proxy.
-    if (!native_hook || original || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
-    const uintptr_t entry = base + 0xa5a600c, drop = base + 0x6373eb0;
-    if (!image.contains(entry, 0xec, PF_R | PF_X) || !image.contains(drop, 24, PF_R | PF_X)
-            || image.word(entry) != 0xd503233f || image.word(entry + 0x1c) != 0xaa0303f6
-            || image.word(entry + 0xdc) != 0xf9400408 || image.word(entry + 0xe0) != 0xd63f0100
-            || image.word(entry + 0xe8) != 0x96f7376f || image.word(drop) != 0xd503233f
-            || image.word(drop + 0x10) != 0xf9400013) return;
+static void install(uintptr_t entry, uintptr_t drop) {
+    if (original) return;
     release = reinterpret_cast<Release>(drop);
     int result = native_hook(reinterpret_cast<void*>(entry), reinterpret_cast<void*>(intercept),
                                reinterpret_cast<void**>(&original));
@@ -82,15 +75,6 @@ static void (*original)(void*);
 static thread_local bool armed;
 static thread_local void* held;
 static thread_local Clock::time_point expires;
-
-// LoadIfNecessary, Chrome 158.0.8127.107 arm64. Unknown builds retain the CDP fallback.
-static void locate(const devtools::Image& image, uintptr_t base, const std::string& build) {
-    if (!native_hook || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
-    const uintptr_t p = base + 0x3708d24;
-    if (image.contains(p, 0xc0, PF_R | PF_X) && image.word(p) == 0xd503233f
-            && image.word(p + 0x18) == 0xaa0003f4 && image.word(p + 0x78) == 0x39420288
-            && image.word(p + 0xb0) == 0x90fe5bc0 && image.word(p + 0xb4) == 0x91268c00) entry = p;
-}
 
 static void load(void* controller) {
     // The pointer is only an identity token. Chrome owns it and performs the replay via TabImpl.
@@ -108,7 +92,10 @@ Java_io_github_chromix_host_NativeDevToolsBridge_beginRestore(JNIEnv*, jclass) {
     const uintptr_t p = entry.load();
     if (!p || armed || held) return false;
     if (!original && (native_hook(reinterpret_cast<void*>(p), reinterpret_cast<void*>(load),
-                                  reinterpret_cast<void**>(&original)) != 0 || !original)) return false;
+                                  reinterpret_cast<void**>(&original)) != 0 || !original)) {
+        __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools", "Restore hook unavailable");
+        return false;
+    }
     expires = Clock::now() + std::chrono::milliseconds(2400);
     armed = true;
     return true;
@@ -401,37 +388,6 @@ struct PhdrSearch {
     bool found = false;
 };
 
-std::string extractBuildId(uintptr_t base, const Elf64_Phdr* phdr, size_t phnum) {
-    for (size_t i = 0; i < phnum; ++i) {
-        if (phdr[i].p_type != PT_NOTE) continue;
-        const auto* p = reinterpret_cast<const uint8_t*>(base + phdr[i].p_vaddr);
-        const auto* end = p + phdr[i].p_memsz;
-        while (p + 12 <= end) {
-            uint32_t namesz = 0, descsz = 0, type = 0;
-            std::memcpy(&namesz, p, 4);
-            std::memcpy(&descsz, p + 4, 4);
-            std::memcpy(&type, p + 8, 4);
-            const size_t name_off = 12;
-            const size_t desc_off = name_off + ((namesz + 3u) & ~3u);
-            const size_t next_off = desc_off + ((descsz + 3u) & ~3u);
-            if (p + next_off > end) break;
-            if (type == NT_GNU_BUILD_ID && namesz == 4 && std::memcmp(p + name_off, "GNU\0", 4) == 0 && descsz <= 64) {
-                static constexpr char hex[] = "0123456789abcdef";
-                std::string out;
-                out.reserve(descsz * 2);
-                for (uint32_t j = 0; j < descsz; ++j) {
-                    const uint8_t b = p[desc_off + j];
-                    out.push_back(hex[b >> 4]);
-                    out.push_back(hex[b & 0xf]);
-                }
-                return out;
-            }
-            p += next_off;
-        }
-    }
-    return {};
-}
-
 int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     auto* search = static_cast<PhdrSearch*>(data);
     if (!info || !info->dlpi_name || !info->dlpi_phdr || !info->dlpi_phnum) return 0;
@@ -471,7 +427,7 @@ std::string jbyteArrayToStd(JNIEnv* env, jbyteArray arr) {
 
 // Background-safe: locates libchrome.so targets and allocates anonymous shadow pages.
 extern "C" JNIEXPORT jstring JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jclass) {
+Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jclass, jboolean stable) {
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         if (g_prepared) return env->NewStringUTF("prepared");
@@ -492,8 +448,17 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
         return env->NewStringUTF(g_status.c_str());
     }
 
-    chromix::download::install(image, search.base, search.build_id);
-    chromix::restore::locate(image, search.base, search.build_id);
+    const auto targets = chromix::verified::resolve(image, search.base, search.build_id,
+                                                    stable, native_hook != nullptr);
+    if (targets.skipped) {
+        __android_log_print(ANDROID_LOG_INFO, kTag, "restore/download skipped: %s build=%s",
+                            targets.skipped, search.build_id.c_str());
+    } else {
+        if (targets.restore) chromix::restore::entry = targets.restore;
+        else __android_log_print(ANDROID_LOG_WARN, kTag, "Restore signature not verified");
+        if (targets.download) chromix::download::install(targets.download, targets.release);
+        else __android_log_print(ANDROID_LOG_WARN, kTag, "Download callback/release not verified");
+    }
     Located loc{};
     const LocateStatus ls = image.locate(loc);
     if (ls != LocateStatus::Found) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.host;
 
-
+import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.annotation.SuppressLint;
@@ -112,7 +112,7 @@ public final class NativeDevToolsBridge {
         return null;
     }
 
-    public static void prepareAndActivate(ApplicationInfo moduleInfo) {
+    public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage) {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
             if (!loaded || active || preparing) return;
@@ -120,7 +120,7 @@ public final class NativeDevToolsBridge {
         }
         Thread worker = ReloadWorkers.thread(() -> {
             try {
-                String result = nativePrepare();
+                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage));
                 state = result;
                 if ("prepared".equals(result)) {
                     new Handler(Looper.getMainLooper()).post(() -> {
@@ -218,7 +218,7 @@ public final class NativeDevToolsBridge {
     public static native boolean finishDownload(long id, boolean allow);
     public static native boolean beginRestore();
     public static native boolean restoreHeld(boolean release);
-    private static native String nativePrepare();
+    private static native String nativePrepare(boolean stable);
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);

@@ -3,6 +3,7 @@
 #include "../../main/cpp/devtools_locator.h"
 #include "../../main/cpp/devtools_shadow.h"
 #include "../../main/cpp/download_decision.h"
+#include "../../main/cpp/verified_chrome.h"
 
 #include <cassert>
 #include <cstdio>
@@ -50,7 +51,37 @@ static void testCbor() {
                 cmd.size(), auto_attach.size(), auto_attach_workers.size(), fetch_enable.size());
 }
 
-static void testRealLibrary(const char* path) {
+static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
+    using chromix::verified::resolve;
+    auto check = [&] { return resolve(image, base, id, true, true); };
+    const auto ok = check();
+    assert(!ok.skipped && ok.restore && ok.download && ok.release);
+    auto rejected = [](const auto& result) {
+        assert(result.skipped && !result.restore && !result.download && !result.release);
+    };
+    rejected(resolve(image, base, id, false, true));
+    rejected(resolve(image, base, id, true, false));
+    rejected(resolve(image, base, "unknown", true, true));
+
+    // Only mutate the private in-memory copy, never the input ELF.
+    auto corrupt = [&](uintptr_t address) {
+        auto* byte = reinterpret_cast<uint8_t*>(address);
+        *byte ^= 1;
+        const auto result = check();
+        *byte ^= 1;
+        return result;
+    };
+    rejected(corrupt(base + offsetof(Elf64_Ehdr, e_machine)));
+    const auto noRestore = corrupt(ok.restore + 0xb4);
+    assert(!noRestore.restore && noRestore.download == ok.download && noRestore.release == ok.release);
+    for (const auto address : {ok.download + 0xe8, ok.release + 0x10}) {
+        const auto noDownload = corrupt(address);
+        assert(noDownload.restore == ok.restore && !noDownload.download && !noDownload.release);
+    }
+    std::puts("PASS verified Chrome hooks: build, channel, ABI, framework and independent fallback");
+}
+
+static void testRealLibrary(const char* path, bool verifiedHooks = false) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     assert(file.is_open());
     const size_t file_size = static_cast<size_t>(file.tellg());
@@ -80,6 +111,15 @@ static void testRealLibrary(const char* path) {
     const uintptr_t base = reinterpret_cast<uintptr_t>(mem);
     Image img;
     assert(img.init(base, phdrs.data(), phdrs.size()));
+    const auto id = extractBuildId(base, phdrs.data(), phdrs.size());
+    assert(!id.empty());
+    if (verifiedHooks) {
+        testVerifiedHooks(img, base, id);
+        munmap(mem, map_size);
+        return;
+    }
+    const auto unknown = chromix::verified::resolve(img, base, id, true, true);
+    assert(unknown.skipped && std::string_view(unknown.skipped) == "unverified_build");
 
     Located loc{};
     const LocateStatus st = img.locate(loc);
@@ -185,6 +225,9 @@ static void testDownloadDecisions() {
 int main() {
     testDownloadDecisions();
     testCbor();
+    if (const char* stable = std::getenv("CHROME_VERIFIED_LIBRARY"); stable && stable[0]) {
+        testRealLibrary(stable, true);
+    }
     const char* lib = std::getenv("CHROME_DEVTOOLS_LIBRARY");
     if (lib && lib[0]) {
         testRealLibrary(lib);

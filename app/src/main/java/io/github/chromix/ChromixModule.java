@@ -107,7 +107,7 @@ public final class ChromixModule extends XposedModule {
         store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         userscripts.prepareStartupScripts();
-        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo());
+        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo(), app.getPackageName());
         adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
@@ -163,7 +163,7 @@ public final class ChromixModule extends XposedModule {
 
     private synchronized void install(Class<?> type) {
         if (!hookAttempted.compareAndSet(false, true)) return;
-        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo());
+        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo(), application.getPackageName());
         List<HookHandle> added = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
         if (startupNavigation != null) try {

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <elf.h>
 #include <limits>
+#include <string>
 #include <string_view>
 
 namespace chromix::devtools {
@@ -90,6 +91,37 @@ inline const char* statusName(LocateStatus status) {
         case LocateStatus::BuildTargetInfoMissing: return "build_target_info_missing";
     }
     return "unknown";
+}
+
+inline std::string extractBuildId(uintptr_t base, const Elf64_Phdr* phdr, size_t phnum) {
+    for (size_t i = 0; i < phnum; ++i) {
+        if (phdr[i].p_type != PT_NOTE) continue;
+        const auto* p = reinterpret_cast<const uint8_t*>(base + phdr[i].p_vaddr);
+        const auto* end = p + phdr[i].p_memsz;
+        while (p + 12 <= end) {
+            uint32_t namesz = 0, descsz = 0, type = 0;
+            std::memcpy(&namesz, p, 4);
+            std::memcpy(&descsz, p + 4, 4);
+            std::memcpy(&type, p + 8, 4);
+            const size_t name_off = 12;
+            const size_t desc_off = name_off + ((namesz + 3u) & ~3u);
+            const size_t next_off = desc_off + ((descsz + 3u) & ~3u);
+            if (p + next_off > end) break;
+            if (type == NT_GNU_BUILD_ID && namesz == 4 && std::memcmp(p + name_off, "GNU\0", 4) == 0 && descsz <= 64) {
+                static constexpr char hex[] = "0123456789abcdef";
+                std::string out;
+                out.reserve(descsz * 2);
+                for (uint32_t j = 0; j < descsz; ++j) {
+                    const uint8_t b = p[desc_off + j];
+                    out.push_back(hex[b >> 4]);
+                    out.push_back(hex[b & 0xf]);
+                }
+                return out;
+            }
+            p += next_off;
+        }
+    }
+    return {};
 }
 
 // Allocation-free view of mapped arm64 ELF segments + .eh_frame_hdr.
