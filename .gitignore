@@ -10,4 +10,5 @@ __pycache__/
 artifacts/
 extras/
 node_modules/
+patch/
 AGENTS.md
