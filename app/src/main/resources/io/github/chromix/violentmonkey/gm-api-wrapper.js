@@ -29,6 +29,13 @@
             list: (opts, cb) => S.call(invoke, ctx, 'CookieList', true, opts, cb),
             set: (opts, cb) => S.call(invoke, ctx, 'CookieSet', false, opts, cb),
           });
+        } else if (ctx.async) {
+          // Snapshot and enqueue now. Preserve the original task, including abort().
+          const invoke = fn;
+          fn = (...args) => {
+            try { return S.apply(invoke, ctx, args); }
+            catch (error) { return new S.Promise((_, reject) => reject(error)); }
+          };
         } else fn = S.bind(fn, ctx);
       } else if (!(fn = GM_API[name]) && (fn = name === 'window.close' && host.close
           || name === 'window.focus' && host.focus)) name = S.slice(name, 7);

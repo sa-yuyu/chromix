@@ -118,11 +118,14 @@
   }
   const own = S.own;
   const describeError = error => S.slice(String(error && error.message || error), 0, 240);
+  // Leave room for escaped logs, errors, drop counters and the batch envelope.
+  const requestLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
   function request(script, op, data, done) {
     if (pending.size >= 64 || queue.length >= 64) throw new Error('Too many pending GM operations');
     const id = String(++sequence);
-    const message = { __proto__: null, id, script: script.id, op, data };
-    queue.push(message);
+    const message = JSON.stringify({ __proto__: null, id, script: script.id, op, data });
+    if (message.length > requestLimit) throw new Error('GM request exceeds bridge size limit');
+    queue.push({ __proto__: null, id, message });
     pending.set(id, { __proto__: null, script: script.id, done });
     wakeNative();
     return id;
@@ -207,9 +210,9 @@
       if (outgoing) return { __proto__: null, token, hidden: Boolean(document.hidden), ...outgoing };
       const requests = S.array([]); let size = 0;
       while (queue.length && requests.length < 16) {
-        const length = JSON.stringify(queue[0]).length;
+        const length = queue[0].message.length;
         if (requests.length && size + length > 384 * 1024) break;
-        size += length; requests.push(queue.shift());
+        size += length; requests.push(safeJsonParse(queue.shift().message));
       }
       const errors = S.array([]);
       for (const [key, report] of S.iterate(failures)) {
@@ -312,10 +315,10 @@
     });
     S.publicObject(info); S.publicObject(info.platform);
     freeze(info);
-    const tables = makeApi({ __proto__: null, id: script.id, storage, xhr, download, notification, requestInitError: android.requestInitError,
+    const tables = makeApi({ __proto__: null, id: script.id, storage, xhr, download, notification,
+      requestInitError: (options, error, modern) => android.requestInitError(backend, options, error, modern),
       cookieBridge: cookieBridge(backend),
-      tabData: (op, value, callback, modern) => modern
-        ? Promise.resolve().then(() => tabData(op, value, null, true)) : tabData(op, value, callback, false),
+      tabData: (op, value, callback, modern) => tabData(op, value, modern ? null : callback, modern),
       appendElement: page.appendElement, resources: page.resources(script), menus: page.menus(record.menus, imageAddress),
       clipboard, openInTab,
       log: (...args) => { console.log(...S.iterate(args)); reportLog(script.id, S.array(args)); },

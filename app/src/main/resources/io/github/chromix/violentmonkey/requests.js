@@ -12,37 +12,27 @@
     while (i < type.length && (c = type[i]) !== ',' && c !== ';' && c > ' ') i++;
     return S.toLowerCase(S.slice(type, 0, i));
   }
-  function parseRaw(req, msg, propName, target) {
-    const { responseType } = req;
-    if (responseType === 'stream') {
-      const res = propName === 'response' ? (req.stream || null) : null;
-      S.put(target, propName, res);
-      return res;
+  function parseRaw(body, name) {
+    if (!body) return null;
+    const { type, mime, host } = body;
+    if (name === 'responseXML' && type !== 'document') {
+      if (type || !S.includes(PARSEABLE_TYPES, mime)) return null;
+      if (!S.own(body, name)) {
+        try { body.responseXML = host.parseHTML(body.raw, mime); }
+        catch (_) { body.responseXML = null; }
+      }
+      return body.responseXML;
     }
-    let res, ct;
-    if (S.own(req, 'raw')) {
-      res = req.raw;
-      if (!req.xhrType) {
-        let text = '';
-        for (const chunk of S.iterate(res)) text += chunk;
-        res = text; req.raw = S.array([res]); req.responseText = res;
-      } else res = req.host.decodeBinary(res, req.xhrType, getContentType(msg));
-      if (responseType === 'document' && (ct = 'text/html')
-          || !responseType && propName === 'responseXML' && S.includes(PARSEABLE_TYPES, ct = getContentType(msg) || 'text/html')
-          || responseType === 'json') {
-        try { res = ct ? req.host.parseHTML(res, ct) : JSON.parse(res); }
-        catch (_) { res = null; }
-      }
-      if (responseType === 'document') {
-        const other = propName === 'response' ? 'responseXML' : 'response';
-        S.put(target, other, res); req[other] = res;
-      }
-      if (responseType) delete req.raw;
-      req[propName] = res;
-    } else res = req[propName];
-    if (res === undefined) res = null;
-    S.put(target, propName, res);
-    return res;
+    if (!S.own(body, 'response')) {
+      if (type === 'arraybuffer' || type === 'blob') {
+        body.response = host.decodeBinary(body.raw, type, mime);
+        delete body.raw;
+      } else if (type === 'json' || type === 'document') {
+        try { body.response = type === 'json' ? JSON.parse(body.raw) : host.parseHTML(body.raw, 'text/html'); }
+        catch (_) { body.response = null; }
+      } else body.response = body.raw;
+    }
+    return body.response;
   }
   function HttpRequested(req, msg) {
     const callback = req.cb[msg.upload ? 1 : 0][msg.type];
@@ -50,22 +40,22 @@
     // may only carry headers/status and must retain the preceding response body.
     const data = msg.data;
     if (S.own(data, 'response') && data.response != null) {
-      if (req.responseType === 'stream') req.stream = data.response;
-      else if (req.xhrType) req.raw = data.response;
-      else {
-        const raw = req.raw ||= S.array([]);
-        if (typeof data.response === 'string') raw.push(data.response);
-        else for (const chunk of S.iterate(data.response)) raw.push(chunk);
-      }
+      req.body = { __proto__: null, raw: data.response, type: req.responseType,
+        mime: getContentType(msg), host: req.host };
     }
     if (data.responseHeaders != null) req.responseHeaders = data.responseHeaders;
     if (!callback) return;
-    if (req.xhrType) S.put(data, 'responseText', null);
-    else S.put(data, 'responseText', req.raw?.[0] || req.responseText || '');
+    // Each getter retains this cumulative snapshot, not the mutable request.
+    const body = req.body;
+    S.put(data, 'responseText', req.xhrType ? null : body?.raw ?? '');
     S.put(data, 'context', req.context);
     S.put(data, 'responseHeaders', req.responseHeaders || '');
     for (const name of S.iterate(S.array(['response', 'responseXML']))) Object.defineProperty(data, name,
-      { __proto__: null, enumerable: true, configurable: true, get: () => parseRaw(req, msg, name, data) });
+      { __proto__: null, enumerable: true, configurable: true, get: () => {
+        const value = parseRaw(body, name);
+        S.put(data, name, value);
+        return value;
+      } });
     S.call(callback, undefined, S.publicObject(data));
   }
   function onRequestInitError(options, error) {
@@ -104,13 +94,12 @@
     return { __proto__: null, cb, result };
   }
   function createRequest(options, modern, responseType, host) {
-    const { cb, result } = createCallbacks(options, modern);
+    const { cb, result } = createCallbacks(options, modern, host.callbackError);
     const req = { __proto__: null, cb, context: options.context, responseType,
       xhrType: responseType === 'blob' || responseType === 'arraybuffer' || responseType === 'stream' ? responseType : '', host };
     return { __proto__: null, result,
       receive: msg => HttpRequested(req, msg),
-      resetResponse() { delete req.raw; delete req.stream; delete req.response; delete req.responseXML; delete req.responseText; },
-      clearResponse() { delete req.raw; req.stream = null; req.response = req.responseXML = null; req.responseText = ''; },
+      clearResponse() { req.body = null; },
     };
   }
 

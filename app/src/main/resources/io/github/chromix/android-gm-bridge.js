@@ -15,17 +15,14 @@
     const core = createValues(initial || { __proto__: null }, decode, backend.callbackError);
     const { values } = core;
     const dirty = new Map();
-    const syncPartial = next => {
-      const update = Object.create(null);
-      for (const [name, value] of S.iterate(Object.entries(next))) if (!dirty.has(name)) update[name] = value;
-      core.applyPartialUpdate(update);
-    };
+    // A listener for an earlier key can write a later key in the same patch.
+    const syncPartial = next => core.applyPartialUpdate(next, true, undefined, key => dirty.has(key));
     const sync = next => {
       const update = Object.create(null);
       for (const name of S.iterate(new Set(S.array([...S.iterate(Object.keys(values)), ...S.iterate(Object.keys(next))])))) {
-        if (!dirty.has(name)) update[name] = own(next, name) ? next[name] : null;
+        update[name] = own(next, name) ? next[name] : null;
       }
-      core.applyPartialUpdate(update);
+      syncPartial(update);
     };
     const change = (set, remove, modern) => {
       const next = new Map(Object.entries(values)), encoded = Object.create(null), originals = Object.create(null);
@@ -39,7 +36,7 @@
       if (!names.length) return modern ? Promise.resolve() : undefined;
       let resolve, reject;
       const promise = modern ? new Promise((yes, no) => { resolve = yes; reject = no; }) : null;
-      backend.request('values', { __proto__: null, set: encoded, remove }, reply => {
+      const done = reply => {
         for (const name of S.iterate(names)) {
           const count = dirty.get(name) - 1;
           if (count) dirty.set(name, count); else dirty.delete(name);
@@ -48,13 +45,16 @@
         if (reply.valuePatch) syncPartial(reply.valuePatch);
         if (reply.error) { if (reject) reject(new Error(reply.error)); else backend.fail(reply.error); }
         else if (resolve) resolve();
-      });
-      const update = Object.create(null);
+      };
+      backend.request('values', { __proto__: null, set: encoded, remove }, done);
+      const update = Object.create(null), counts = Object.create(null);
       for (const name of S.iterate(names)) {
-        dirty.set(name, (dirty.get(name) || 0) + 1);
+        counts[name] = (dirty.get(name) || 0) + 1;
+        dirty.set(name, counts[name]);
         update[name] = next.has(name) ? next.get(name) : null;
       }
-      core.applyPartialUpdate(update, false, originals);
+      // A nested write increments the count before this batch reaches that key.
+      core.applyPartialUpdate(update, false, originals, key => dirty.get(key) !== counts[key]);
       return promise || undefined;
     };
     return { __proto__: null, values, sync, syncPartial, change,
@@ -71,7 +71,16 @@
     if (copy.upload && typeof copy.upload === 'object') copy.upload = Object.assign(Object.create(null), copy.upload);
     return copy;
   };
-  const requestInitError = requests.onRequestInitError;
+  const requestInitError = (backend, options, error, modern) => {
+    if (!modern) return requests.onRequestInitError(options, error);
+    const result = new Promise((_, reject) => reject(error));
+    result.abort = () => {};
+    try {
+      const callback = options?.onerror;
+      if (typeof callback === 'function') Promise.resolve(S.call(callback, undefined, error)).catch(backend.callbackError);
+    } catch (callbackError) { backend.callbackError(callbackError); }
+    return result;
+  };
   const prepareRequest = details => {
     if (details.synchronous) throw new Error('Only asynchronous requests are supported');
     if (!('url' in details)) throw new TypeError('Request URL required');
@@ -212,10 +221,11 @@
   const xhr = (backend, details, modern) => {
     let prepared;
     try { details = requestOptions(details); prepared = prepareRequest(details); }
-    catch (error) { return requestInitError(details, error); }
+    catch (error) { return requestInitError(backend, details, error, modern); }
     const { data, preparation, type } = prepared;
     const callbacks = requests.createRequest(details, modern, type, {
       __proto__: null,
+      callbackError: backend.callbackError,
       decodeBinary(raw, kind, mime) {
         if (typeof raw !== 'string') {
           if (kind === 'blob') return new Blob(raw, { __proto__: null, type: mime });
@@ -263,7 +273,7 @@
         if (!available || raw == null) {
           callbacks.clearResponse(); availableBefore = false; lastRaw = undefined;
         } else if (!availableBefore || raw !== lastRaw || mime !== lastMime) {
-          callbacks.resetResponse(); result.response = raw;
+          result.response = raw;
           lastRaw = raw; lastMime = mime; availableBefore = true;
         }
       }

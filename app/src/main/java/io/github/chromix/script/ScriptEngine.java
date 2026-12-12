@@ -189,6 +189,7 @@ public final class ScriptEngine {
             platform.put("browserVersion", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
         runtime = runtimeResource("userscripts.js")
+                .replace("__GM_WIRE_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_TRANSFER_CHARS))
                 .replace("__SAFE_GLOBALS__", runtimeResource("sandbox-safe.js"))
                 .replace("__GLOBAL_WRAPPER__", runtimeResource("sandbox-global.js"))
                 .replace("__GM_VALUES__", runtimeResource("violentmonkey/gm-values.js"))
@@ -505,6 +506,7 @@ public final class ScriptEngine {
     private void suspendInstance(Instance instance) {
         if (instance.suspended || instance.stopped) return;
         instance.suspended = true; instance.epoch++;
+        if (instance.exchanging) instance.valueSnapshots.clear();
         clearPump(instance);
         cancelCookies(instance);
         if (notifications != null) notifications.leave(instance, false);
@@ -734,6 +736,10 @@ public final class ScriptEngine {
             instance.exchanging = false;
             if (!currentInstance(instance)) { suspendInstance(instance); return; }
             if (value == null) {
+                // The renderer may already have applied the diff, even if its reply was lost.
+                // A later change back to the old value would disappear from the next diff.
+                instance.valueSnapshots.clear();
+                instance.revision = -1;
                 // Hidden/frozen renderers may not answer in five seconds. Retain replies and
                 // the last batch acknowledgement so requests can be replayed on recovery.
                 if (++instance.missedCallbacks >= 3) instance.failure = "等待页面恢复响应";

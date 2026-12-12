@@ -41,7 +41,7 @@
     let prepared;
     try {
       prepared = prepareDownload(details);
-    } catch (error) { return requestInitError(details, error); }
+    } catch (error) { return requestInitError(backend, details, error, modern); }
     const { data, preparation } = prepared;
     data.returnBody = !prepared.local && (modern || typeof details.onload === 'function' || typeof details.onloadend === 'function');
     let id, chunkId, localBlob, controller, timer, ready = false, offset = 0;

@@ -15,12 +15,13 @@
       // Upstream snapshots callbacks before invoking them. Registration/removal in
       // a callback takes effect on the next change, not halfway through this one.
       for (const fn of S.iterate(Object.values(hooks))) {
-        try { S.call(fn, undefined, key, oldVal, newVal, remote); }
+        try { S.Promise.resolve(S.call(fn, undefined, key, oldVal, newVal, remote)).catch(reportError); }
         catch (error) { reportError(error); }
       }
     }
-    function applyPartialUpdate(update, remote = true, originals) {
+    function applyPartialUpdate(update, remote = true, originals, skip) {
       for (const key of S.iterate(Object.keys(update))) {
+        if (skip?.(key)) continue;
         const raw = update[key] === null ? undefined : update[key];
         const oldRaw = values[key];
         if (raw !== undefined) values[key] = raw;

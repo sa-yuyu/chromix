@@ -36,7 +36,7 @@
           name = options.name;
           if (name != null && typeof name !== 'string') throw new Error('Parameter "name" must be a string.');
           Object.assign(options, { __proto__: null, responseType: 'blob', overrideMimeType: 'application/octet-stream' });
-        } catch (error) { return host.requestInitError(options, error); }
+        } catch (error) { return host.requestInitError(options, error, this.async); }
         return host.download(options, this.async);
       },
       // Android extensions: upstream has no persistent per-tab data backend here.
@@ -70,7 +70,7 @@
         }
       },
       GM_notification: host.notification,
-      GM_xmlhttpRequest: GM4_ALIAS.xmlHttpRequest = function (options) { return host.xhr(options, this.async); },
+      GM_xmlhttpRequest: GM4_ALIAS.xmlhttpRequest = GM4_ALIAS.xmlHttpRequest = function (options) { return host.xhr(options, this.async); },
     };
     // Kept for scripts installed before the port, and also accepted by VM's alias lookup.
     GM_API_CTX.GM_getResourceUrl = GM_API_CTX.GM_getResourceURL;
