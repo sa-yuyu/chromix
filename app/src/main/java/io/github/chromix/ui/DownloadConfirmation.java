@@ -98,7 +98,7 @@ final class DownloadConfirmation {
             return true;
         });
         try {
-            NativeUi.presentDialog(activity, dialog, root, NativeUi.DIALOG_COMPACT);
+            if (!NativeUi.presentDialog(activity, dialog, root, NativeUi.DIALOG_COMPACT)) return false;
             if (Build.VERSION.SDK_INT >= 33) {
                 dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                         android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, () -> {

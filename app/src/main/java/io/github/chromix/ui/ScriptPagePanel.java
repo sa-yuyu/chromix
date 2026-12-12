@@ -58,7 +58,7 @@ final class ScriptPagePanel {
         };
         NativeScriptUi.PanelSession session = buildContent(ui, engine, activity, context, sheet.content, host);
         dialog.setOnDismissListener(ignored -> session.cleanup().run());
-        sheet.show(dialog);
+        if (!sheet.show(activity, dialog)) { session.cleanup().run(); return; }
         session.start().run();
     }
 

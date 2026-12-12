@@ -71,10 +71,10 @@ final class AdBlockPickerWindow extends LinearLayout {
     private int dp(int value) { return NativeUi.dp(getContext(), value); }
 
     @android.annotation.SuppressLint("RtlHardcoded") // x/y are physical screen coordinates, including in RTL.
-    void show() {
+    boolean show() {
         dialog.setContentView(this); dialog.setCanceledOnTouchOutside(false);
         Window window = dialog.getWindow();
-        if (window == null) return;
+        if (window == null) return false;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setGravity(Gravity.TOP | Gravity.LEFT);
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -82,10 +82,11 @@ final class AdBlockPickerWindow extends LinearLayout {
         window.setWindowAnimations(0);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        dialog.show();
+        if (!NativeUi.showDialog(activity, dialog)) return false;
         owner.getViewTreeObserver().addOnGlobalLayoutListener(ownerObserver);
         getViewTreeObserver().addOnGlobalLayoutListener(observer);
         position();
+        return true;
     }
 
     void present(boolean expanded, boolean dockTop, boolean newSelection) {

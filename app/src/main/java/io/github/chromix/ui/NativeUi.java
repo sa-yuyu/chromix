@@ -341,7 +341,18 @@ public final class NativeUi {
     }
 
     /** Presents a Dialog with unified M3 window sizing (280dp..maxWidthDp), transparent chrome, and dim scrim. */
-    public static void presentDialog(android.app.Activity activity, android.app.Dialog dialog, View content, int maxWidthDp) {
+    static boolean showDialog(android.app.Activity activity, android.app.Dialog dialog) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        try {
+            dialog.show();
+            return dialog.isShowing();
+        } catch (android.view.WindowManager.BadTokenException | android.view.WindowManager.InvalidDisplayException unavailable) {
+            return false;
+        }
+    }
+
+    public static boolean presentDialog(android.app.Activity activity, android.app.Dialog dialog, View content, int maxWidthDp) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
         Context ctx = content.getContext();
         dialog.setContentView(content);
         android.view.Window window = dialog.getWindow();
@@ -366,7 +377,7 @@ public final class NativeUi {
             View contentRoot = window.findViewById(android.R.id.content);
             if (contentRoot != null) contentRoot.setBackground(null);
         }
-        dialog.show();
+        if (!showDialog(activity, dialog)) return false;
         if (window != null) {
             int screenW = activity.getWindow().getDecorView().getWidth();
             if (screenW <= 0) screenW = activity.getResources().getDisplayMetrics().widthPixels;
@@ -374,6 +385,7 @@ public final class NativeUi {
             width = Math.max(Math.min(screenW - dp(ctx, 32), dp(ctx, 280)), width);
             window.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        return true;
     }
 
     /** Action row that stays horizontal when buttons fit, and stacks full-width with the affirmative action first when cramped. */

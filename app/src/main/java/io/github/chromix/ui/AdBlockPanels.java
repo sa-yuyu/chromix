@@ -51,7 +51,7 @@ final class AdBlockPanels {
         };
         NativeScriptUi.PanelSession session = buildPanelContent(ui, activity, ctx, sheet.content, host);
         dialog.setOnDismissListener(ignored -> session.cleanup().run());
-        sheet.show(dialog);
+        if (!sheet.show(activity, dialog)) { session.cleanup().run(); return; }
         session.start().run();
     }
 
@@ -349,7 +349,8 @@ final class AdBlockPanels {
         dialog.setOnDismissListener(ignored -> {
             ui.main.removeCallbacks(watch); floating.dispose(); session.cancelPicker();
         });
-        floating.show(); controls.action("start"); watch.run();
+        if (!floating.show()) { floating.dispose(); session.cancelPicker(); return; }
+        controls.action("start"); watch.run();
     }
 
     static String pickerMessage(Activity activity, String message) {

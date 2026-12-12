@@ -67,7 +67,7 @@ final class ScriptPanelLayout extends LinearLayout {
         super.onMeasure(width, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
     }
 
-    void show(Dialog dialog) {
+    boolean show(android.app.Activity activity, Dialog dialog) {
         dialog.setContentView(this);
         dialog.setCanceledOnTouchOutside(true);
         Window window = dialog.getWindow();
@@ -85,7 +85,7 @@ final class ScriptPanelLayout extends LinearLayout {
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setDimAmount(.6f);
         }
-        dialog.show();
+        if (!NativeUi.showDialog(activity, dialog)) return false;
         if (window != null) {
             window.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels, dp(640)), -2);
         }
@@ -127,5 +127,6 @@ final class ScriptPanelLayout extends LinearLayout {
                 }
             }
         });
+        return true;
     }
 }
