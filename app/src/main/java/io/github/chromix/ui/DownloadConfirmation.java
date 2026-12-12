@@ -1,5 +1,7 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.host.NativeDevToolsBridge;
+
 import static io.github.chromix.ui.ModuleStrings.string;
 
 import android.app.Activity;
@@ -47,6 +49,9 @@ final class DownloadConfirmation {
     private boolean choosing;
     private boolean submitting;
     private int revision;
+    private long pendingDownload;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable timeout = () -> closePending(false);
 
     DownloadConfirmation(NativeScriptUi ui, Activity activity, String address, String target,
             BooleanSupplier sourceCurrent, Predicate<String> deliver) {
@@ -60,6 +65,7 @@ final class DownloadConfirmation {
         dialog = ui.dialog(activity, label(R.string.confirm_download_title), true);
         root = NativeUi.dialogContainer(dialog.getContext());
         root.setPaddingRelative(dp(22), dp(22), dp(22), dp(18));
+        root.setClipToPadding(false);
         currentOption = targetOption(target);
         scroll = NativeUi.boundedScroll(root.getContext(), .62f);
         content = new LinearLayout(root.getContext());
@@ -74,6 +80,15 @@ final class DownloadConfirmation {
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         actions.setPaddingRelative(0, dp(20), 0, 0);
         root.addView(actions);
+    }
+
+    private void closePending(boolean allow) {
+        main.removeCallbacks(timeout);
+        long id = pendingDownload;
+        pendingDownload = 0;
+        if (id == 0) return;
+        NativeDevToolsBridge.finishDownload(id, allow);
+        if (dialog.isShowing()) dialog.dismiss();
     }
 
     boolean show() {
@@ -91,7 +106,11 @@ final class DownloadConfirmation {
                             if (choosing) confirmation(); else dialog.cancel();
                         });
             }
-            return dialog.isShowing();
+            if (!dialog.isShowing()) return false;
+            dialog.setOnDismissListener(ignored -> closePending(false));
+            pendingDownload = NativeDevToolsBridge.holdDownload();
+            if (pendingDownload != 0) main.postDelayed(timeout, 60_000L);
+            return true;
         } catch (RuntimeException failure) {
             dialog.dismiss();
             throw failure;
@@ -105,6 +124,9 @@ final class DownloadConfirmation {
         choosing = chooser;
         revision++;
         header.removeAllViews();
+        LinearLayout.LayoutParams headerSize = (LinearLayout.LayoutParams) header.getLayoutParams();
+        headerSize.setMarginStart(chooser ? -dp(12) : 0);
+        header.setLayoutParams(headerSize);
         content.removeAllViews();
         actions.removeAllViews();
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -124,10 +146,7 @@ final class DownloadConfirmation {
             back.setContentDescription(label(R.string.back));
             NativeUi.selectable(back, 24);
             back.setOnClickListener(v -> confirmation());
-            LinearLayout.LayoutParams backSize = new LinearLayout.LayoutParams(dp(48), dp(48));
-            backSize.setMarginStart(-dp(12));
-            header.setClipChildren(false);
-            header.addView(back, backSize);
+            header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         header.addView(heading);
         if (chooser) action(R.string.back, this::confirmation);
@@ -209,6 +228,7 @@ final class DownloadConfirmation {
         URI uri = URI.create(address);
         String filename = DownloadRequest.previewFilename(uri);
         String host = uri.getHost();
+        if (host == null) host = uri.getAuthority();
         boolean unknown = filename.isEmpty() || filename.equalsIgnoreCase(host);
         LinearLayout file = copy(card("文件", null, 40, unknown, true));
         TextView name = text(file, unknown ? label(R.string.download_filename_unknown) : filename, 15, unknown);
@@ -297,6 +317,10 @@ final class DownloadConfirmation {
         }
         submitting = true;
         try {
+            if (pendingDownload != 0 && activity.getPackageName().equals(selected)) {
+                closePending(true);
+                return;
+            }
             if (deliver.test(selected)) {
                 dialog.dismiss();
                 return;
@@ -325,7 +349,9 @@ final class DownloadConfirmation {
         list.setOrientation(LinearLayout.VERTICAL);
         content.addView(list);
         List<String> builtins = new ArrayList<>();
-        if (io.github.chromix.host.ChromeHostResolver.has("download_in_chrome")) builtins.add(activity.getPackageName());
+        if (pendingDownload != 0 || io.github.chromix.host.ChromeHostResolver.has("download_in_chrome")) {
+            builtins.add(activity.getPackageName());
+        }
         builtins.add("");
         for (String pkg : builtins) addChoice(list, pkg, targetOption(pkg), builtins.indexOf(pkg), builtins.size(), true);
         LinearLayout loading = new LinearLayout(ctx);

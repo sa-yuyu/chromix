@@ -2,6 +2,7 @@
 #include "devtools_cbor.h"
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
+#include "download_decision.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -13,6 +14,76 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+using OnLibraryLoaded = void (*)(const char*, void*);
+struct NativeEntries {
+    uint32_t version;
+    int (*hook)(void*, void*, void**);
+    int (*unhook)(void*);
+};
+static decltype(NativeEntries::hook) download_hook;
+extern "C" JNIEXPORT OnLibraryLoaded native_init(const NativeEntries* entries) {
+    if (entries && entries->version == 2) download_hook = entries->hook;
+    return nullptr;
+}
+
+namespace chromix::download {
+using CanDownload = void (*)(void*, const void*, const void*, State*);
+static CanDownload original;
+static Release release;
+static thread_local Decisions decisions;
+static thread_local unsigned depth;
+
+// Chrome consumes one reference synchronously. Keep a second reference until
+// the delegate returns. The real OnceCallback never crosses JNI.
+static void decide(State*, bool allowed) {
+    decisions.decide(allowed, release);
+}
+
+static void intercept(void* self, const void* url, const void* method, State* callback) {
+    ++depth;
+    if (!callback || depth != 1) {
+        // A nested Java delegate must not claim its caller's callback.
+        original(self, url, method, callback);
+        --depth;
+        return;
+    }
+    State proxy{2, decide, [](State*) {}};
+    decisions.begin(callback);
+    original(self, url, method, &proxy);
+    // An early return without Run must still consume Chrome's reference.
+    decisions.decide(false, release);
+    --depth;
+}
+
+static void install(const devtools::Image& image, uintptr_t base, const std::string& build) {
+    // Chrome 158.0.8127.107 arm64 only. Verify both the synchronous invocation
+    // and the matching BindState release before substituting a stack proxy.
+    if (!download_hook || original || build != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") return;
+    const uintptr_t entry = base + 0xa5a600c, drop = base + 0x6373eb0;
+    if (!image.contains(entry, 0xec, PF_R | PF_X) || !image.contains(drop, 24, PF_R | PF_X)
+            || image.word(entry) != 0xd503233f || image.word(entry + 0x1c) != 0xaa0303f6
+            || image.word(entry + 0xdc) != 0xf9400408 || image.word(entry + 0xe0) != 0xd63f0100
+            || image.word(entry + 0xe8) != 0x96f7376f || image.word(drop) != 0xd503233f
+            || image.word(drop + 0x10) != 0xf9400013) return;
+    release = reinterpret_cast<Release>(drop);
+    int result = download_hook(reinterpret_cast<void*>(entry), reinterpret_cast<void*>(intercept),
+                               reinterpret_cast<void**>(&original));
+    if (result != 0 || !original) __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools",
+            "Download confirmation hook unavailable: %d", result);
+}
+}  // namespace chromix::download
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeHoldDownload(JNIEnv*, jclass) {
+    return chromix::download::depth == 1 ? chromix::download::decisions.hold() : 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_finishDownload(JNIEnv*, jclass, jlong id, jboolean allow) {
+    using namespace chromix::download;
+    return decisions.finish(id, allow, release);
+}
 
 namespace {
 
@@ -372,6 +443,7 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
         return env->NewStringUTF(g_status.c_str());
     }
 
+    chromix::download::install(image, search.base, search.build_id);
     Located loc{};
     const LocateStatus ls = image.locate(loc);
     if (ls != LocateStatus::Found) {

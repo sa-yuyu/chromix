@@ -208,6 +208,14 @@ public final class NativeDevToolsBridge {
         }
     }
 
+    public static long holdDownload() {
+        if (!loaded || Looper.myLooper() != Looper.getMainLooper()) return 0;
+        try { return nativeHoldDownload(); }
+        catch (UnsatisfiedLinkError unavailable) { return 0; }
+    }
+
+    private static native long nativeHoldDownload();
+    public static native boolean finishDownload(long id, boolean allow);
     private static native String nativePrepare();
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);

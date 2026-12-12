@@ -2,6 +2,7 @@
 #include "../../main/cpp/devtools_cbor.h"
 #include "../../main/cpp/devtools_locator.h"
 #include "../../main/cpp/devtools_shadow.h"
+#include "../../main/cpp/download_decision.h"
 
 #include <cassert>
 #include <cstdio>
@@ -152,7 +153,37 @@ static void testRealLibrary(const char* path) {
     std::printf("PASS testShadowBlock (all 50 relative slots verified)\n");
 }
 
+static void testDownloadDecisions() {
+    using namespace chromix::download;
+    struct TestState : State { int result = -1; };
+    auto invoke = [](State* state, bool allow) {
+        auto* test = static_cast<TestState*>(state);
+        assert(test->result == -1);
+        test->result = allow;
+    };
+    auto release = [](State** state) { assert((*state)->refs.fetch_sub(1) == 1); };
+    Decisions queue;
+    TestState first{{1, invoke, nullptr}}, second{{1, invoke, nullptr}}, plain{{1, invoke, nullptr}};
+    assert(!queue.hold());
+    queue.begin(&first);
+    auto a = queue.hold();
+    assert(a && !queue.hold());
+    queue.decide(false, release);
+    queue.begin(&plain);
+    queue.decide(true, release);
+    assert(plain.result == 1 && plain.refs == 0 && first.result == -1);
+    queue.begin(&second);
+    auto b = queue.hold();
+    queue.decide(false, release);
+    assert(b != a && queue.finish(b, true, release));
+    assert(!queue.finish(b, false, release) && first.result == -1);
+    assert(queue.finish(a, false, release));
+    assert(first.result == 0 && second.result == 1 && !first.refs && !second.refs);
+    std::puts("PASS testDownloadDecisions");
+}
+
 int main() {
+    testDownloadDecisions();
     testCbor();
     const char* lib = std::getenv("CHROME_DEVTOOLS_LIBRARY");
     if (lib && lib[0]) {
