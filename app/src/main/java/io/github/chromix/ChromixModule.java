@@ -114,17 +114,21 @@ public final class ChromixModule extends XposedModule {
             @Override public boolean isWebUrl(String url) { return RemoteUrls.webUri(url) != null; }
             @Override public boolean hasEarlyScript(String url) { return ChromixModule.this.hasEarlyScript(url); }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
+            @Override public boolean needsFilter(String url) { return adblock.needsColdReload(url); }
+            @Override public boolean filterReady(Object contents) { return adblock.readySession(contents) != null; }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
-            @Override public void prepareNavigation(Object contents, int tabId, long deadline) {
+            @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean filter) {
                 userscripts.prepareNavigation(contents, tabId, deadline);
+                if (filter) adblock.observe(contents);
             }
         });
-        userscripts.setStartupListener(contents -> {
+        java.util.function.Consumer<Object> channelReady = contents -> {
             startupNavigation.onReady(contents);
             startupReload.onReady(contents);
-        });
+        };
+        userscripts.setStartupListener(channelReady);
         NativeDevToolsBridge.setPreparedListener(startupNavigation::onBridgePrepared);
-        adblock.setSessionReadyListener(startupReload::onReady);
+        adblock.setSessionReadyListener(channelReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store);

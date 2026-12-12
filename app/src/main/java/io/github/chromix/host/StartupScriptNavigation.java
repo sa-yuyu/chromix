@@ -19,14 +19,16 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 
-/** Prepare early scripts before the first navigation of each new tab. */
+/** Prepare early scripts and their companion filter before a new tab's first navigation. */
 public final class StartupScriptNavigation {
     public interface Delegate {
         boolean isWebUrl(String url);
         boolean hasEarlyScript(String url);
         boolean earlyReady(Object contents);
+        boolean needsFilter(String url);
+        boolean filterReady(Object contents);
         void launcherStart(Activity activity);
-        void prepareNavigation(Object contents, int tabId, long deadline);
+        void prepareNavigation(Object contents, int tabId, long deadline, boolean filter);
     }
 
     private final Delegate delegate;
@@ -141,12 +143,13 @@ public final class StartupScriptNavigation {
                 String address = (String) url.get(arguments);
                 if (!delegate.isWebUrl(address) || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
                 Object contents = HostReflection.callMethod(tab, "getWebContents");
-                if (contents == null || ChromeHost.incognito(contents) || delegate.earlyReady(contents)
-                        || !delegate.hasEarlyScript(address)) return;
+                if (contents == null || ChromeHost.incognito(contents) || !delegate.hasEarlyScript(address)) return;
+                boolean filter = delegate.needsFilter(address);
+                if (delegate.earlyReady(contents) && (!filter || delegate.filterReady(contents))) return;
 
                 // Start the empty document's renderer without committing a history entry.
                 Object warmup = newLoad.newInstance("javascript:void(0)", 0);
-                PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl);
+                PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl, filter);
                 pending.put(tab, task);
                 main.post(task);
                 call.args[0] = warmup;
@@ -169,10 +172,13 @@ public final class StartupScriptNavigation {
         final Object tab, contents, arguments;
         final Method loadUrl, getUrl;
         final Field visibleUrl;
+        final boolean filter;
         final long start = SystemClock.uptimeMillis();
         boolean preparing;
 
-        PendingLoad(Object tab, Object contents, Object arguments, Method loadUrl, Method getUrl, Field visibleUrl) {
+        PendingLoad(Object tab, Object contents, Object arguments, Method loadUrl, Method getUrl, Field visibleUrl,
+                    boolean filter) {
+            this.filter = filter;
             this.tab = tab;
             this.contents = contents;
             this.arguments = arguments;
@@ -198,9 +204,11 @@ public final class StartupScriptNavigation {
                 if (!preparing && SystemClock.uptimeMillis() < start + WAIT_MS) {
                     preparing = true;
                     main.postAtTime(this, start + WAIT_MS);
-                    delegate.prepareNavigation(contents, ChromeHost.tabId(tab), start + WAIT_MS);
+                    delegate.prepareNavigation(contents, ChromeHost.tabId(tab), start + WAIT_MS, filter);
                 }
-                ready = delegate.earlyReady(contents) && !NativeDevToolsBridge.isPreparing();
+                // Enabling a second auto-attacher during iframe creation can detach the script session.
+                ready = delegate.earlyReady(contents) && (!filter || delegate.filterReady(contents))
+                        && !NativeDevToolsBridge.isPreparing();
                 if (!ready && SystemClock.uptimeMillis() < start + WAIT_MS) return;
             } catch (Exception | LinkageError failure) {
                 HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
