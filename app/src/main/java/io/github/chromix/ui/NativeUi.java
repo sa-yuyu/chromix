@@ -159,7 +159,7 @@ public final class NativeUi {
     }
 
     /** M3 Outlined button: crisp 40dp visual pill (48dp touch target) with 1dp outlineVariant stroke. */
-    Button outlinedButton(Context context) {
+    public Button outlinedButton(Context context) {
         Context themed = settingsContext(context);
         return pillButton(themed, Color.TRANSPARENT, outlineVariant(themed), accent(themed), false);
     }
@@ -341,18 +341,86 @@ public final class NativeUi {
     public static void presentDialog(android.app.Activity activity, android.app.Dialog dialog, View content, int maxWidthDp) {
         Context ctx = content.getContext();
         dialog.setContentView(content);
-        dialog.show();
         android.view.Window window = dialog.getWindow();
         if (window != null) {
             window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                     | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.setElevation(0f);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setDimAmount(0.40f);
+            window.setGravity(Gravity.CENTER);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                window.setBackgroundBlurRadius(0);
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            }
+            View decor = window.getDecorView();
+            decor.setBackground(null);
+            decor.setElevation(0f);
+            decor.setPadding(0, 0, 0, 0);
+            View contentRoot = window.findViewById(android.R.id.content);
+            if (contentRoot != null) contentRoot.setBackground(null);
+        }
+        dialog.show();
+        if (window != null) {
             int screenW = activity.getResources().getDisplayMetrics().widthPixels;
             int width = Math.min(screenW - dp(ctx, 48), dp(ctx, maxWidthDp));
             width = Math.max(Math.min(screenW - dp(ctx, 32), dp(ctx, 280)), width);
             window.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-            window.setGravity(Gravity.CENTER);
+        }
+    }
+
+    /** Action row that stays horizontal when buttons fit, and stacks full-width with the affirmative action first when cramped. */
+    static android.widget.LinearLayout dialogActions(Context context, boolean expandPrimary) {
+        return new DialogActions(context, expandPrimary);
+    }
+
+    private static final class DialogActions extends android.widget.LinearLayout {
+        private final int gap;
+        private final boolean expandPrimary;
+
+        DialogActions(Context context, boolean expandPrimary) {
+            super(context);
+            this.expandPrimary = expandPrimary;
+            this.gap = dp(context, 10);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            GradientDrawable spacer = new GradientDrawable();
+            spacer.setColor(Color.TRANSPARENT);
+            spacer.setSize(gap, gap);
+            setDividerDrawable(spacer);
+            setShowDividers(SHOW_DIVIDER_MIDDLE);
+        }
+
+        @Override protected void onMeasure(int width, int height) {
+            int count = getChildCount();
+            if (count >= 2) {
+                int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                int totalWidth = getPaddingLeft() + getPaddingRight() + gap * (count - 1);
+                for (int i = 0; i < count; i++) {
+                    View child = getChildAt(i);
+                    child.measure(natural, natural);
+                    totalWidth += child.getMeasuredWidth();
+                }
+                boolean stack = MeasureSpec.getMode(width) != MeasureSpec.UNSPECIFIED
+                        && totalWidth > MeasureSpec.getSize(width);
+                int direction = stack ? VERTICAL : HORIZONTAL;
+                if (getOrientation() != direction) {
+                    setOrientation(direction);
+                    for (int i = count - 2; i >= 0; i--) {
+                        bringChildToFront(getChildAt(i));
+                    }
+                }
+                for (int i = 0; i < count; i++) {
+                    LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
+                    boolean primary = expandPrimary && count == 2 && i == (stack ? 0 : 1);
+                    lp.width = stack ? LayoutParams.MATCH_PARENT : (primary ? 0 : LayoutParams.WRAP_CONTENT);
+                    lp.weight = primary && !stack ? 1f : 0f;
+                }
+            } else if (getOrientation() != HORIZONTAL) {
+                setOrientation(HORIZONTAL);
+            }
+            super.onMeasure(width, height);
         }
     }
 

@@ -287,7 +287,7 @@ public final class NativeScriptUi {
         if (negative != null) lp.setMarginStart(dp(context, 8));
         actions.addView(accept, lp);
 
-        NativeUi.presentDialog(activity, dialog, layout, 400);
+        NativeUi.presentDialog(activity, dialog, layout, 380);
         return dialog;
     }
 
@@ -615,11 +615,13 @@ public final class NativeScriptUi {
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
 
+        ScrollView scroll = NativeUi.boundedScroll(ctx, .62f);
         LinearLayout list = new LinearLayout(ctx);
         list.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(-1, -2);
-        listLp.topMargin = dp(ctx, 14);
-        layout.addView(list, listLp);
+        scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
+        scrollLp.topMargin = dp(ctx, 14);
+        layout.addView(scroll, scrollLp);
 
         int itemText = NativeUi.color(ctx, android.R.attr.textColorPrimary);
         int itemSurface = NativeUi.groupSurface(ctx);
@@ -640,7 +642,7 @@ public final class NativeScriptUi {
                 attempt(activity, () -> onPick.accept(index));
             });
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) itemLp.topMargin = dp(ctx, 2);
+            if (i > 0) itemLp.topMargin = dp(ctx, 3);
             list.addView(item, itemLp);
         }
 
@@ -651,7 +653,7 @@ public final class NativeScriptUi {
         cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        NativeUi.presentDialog(activity, dialog, layout, 400);
+        NativeUi.presentDialog(activity, dialog, layout, 420);
     }
 
     boolean openDownloaderDownloads(Activity activity) { return downloaders.openDownloaderDownloads(activity); }

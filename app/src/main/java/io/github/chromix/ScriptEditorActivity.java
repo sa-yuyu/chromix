@@ -651,7 +651,7 @@ public final class ScriptEditorActivity extends Activity {
         disLp.setMarginStart(dp(8));
         actions.addView(discard, disLp);
 
-        NativeUi.presentDialog(this, dialog, layout, 400);
+        NativeUi.presentDialog(this, dialog, layout, 380);
     }
 
     @SuppressWarnings("deprecation")

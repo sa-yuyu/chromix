@@ -165,6 +165,11 @@ final class NativePreferences {
 
     static LinearLayout pickerContent(Context ctx, String title, String dialogSubtitle,
             List<DropDown.Option> options, int selected, String footerLabel, Runnable close, Consumer<Integer> choose) {
+        return pickerContent(ctx, title, dialogSubtitle, options, selected, "下载", footerLabel, close, choose);
+    }
+
+    static LinearLayout pickerContent(Context ctx, String title, String dialogSubtitle,
+            List<DropDown.Option> options, int selected, String fallbackIcon, String footerLabel, Runnable close, Consumer<Integer> choose) {
         NativeUi material = new NativeUi();
         LinearLayout box = NativeUi.dialogContainer(ctx);
         box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
@@ -184,7 +189,7 @@ final class NativePreferences {
             DropDown.Option option = options.get(idx);
             boolean isSelected = idx == selected;
 
-            LinearLayout item = pickerRow(ctx, option, "下载", isSelected, i, total);
+            LinearLayout item = pickerRow(ctx, option, fallbackIcon, isSelected, i, total);
 
             item.setOnClickListener(v -> choose.accept(idx));
             LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(-1, -2);
@@ -231,7 +236,7 @@ final class NativePreferences {
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             iconLp.setMarginEnd(NativeUi.dp(ctx, 14));
             item.addView(iconView, iconLp);
-        } else {
+        } else if (fallbackIcon != null && !fallbackIcon.isEmpty()) {
             android.widget.FrameLayout badge = new android.widget.FrameLayout(ctx);
             badge.setBackground(NativeUi.shape(ctx,
                     isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));

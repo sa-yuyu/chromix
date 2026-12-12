@@ -29,6 +29,7 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -279,54 +280,28 @@ final class ModuleLogPage extends LinearLayout {
 
     private void showSourcePicker() {
         Dialog dialog = page.dialog(string(page.activity, R.string.filter_by_source));
-        Context ctx = dialog.getContext();
-        LinearLayout box = new LinearLayout(ctx);
-        box.setOrientation(VERTICAL);
-        box.setPadding(0, dp(22), 0, dp(16));
-        box.setBackground(NativeUi.dialogBackground(ctx));
-        box.setElevation(dp(6));
-
-        TextView title = NativeUi.dialogTitle(ctx, string(page.activity, R.string.filter_by_source), false);
-        title.setPaddingRelative(dp(24), 0, dp(24), dp(12));
-        box.addView(title, new LayoutParams(-1, -2));
-
         ModuleLog.Source[] all = ModuleLog.Source.values();
-        for (int i = 0; i <= all.length; i++) {
-            final ModuleLog.Source choice = i == 0 ? null : all[i - 1];
-            boolean selected = choice == sourceFilter;
-            TextView opt = label(15, true);
-            opt.setText((selected ? "✓  " : "     ") + (choice == null ? string(page.activity, R.string.all_sources) : sourceLabel(choice)));
-            if (selected) {
-                opt.setTextColor(NativeUi.accent(ctx));
-                opt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            }
-            opt.setGravity(Gravity.CENTER_VERTICAL);
-            opt.setMinHeight(dp(52));
-            opt.setPaddingRelative(dp(24), dp(10), dp(24), dp(10));
-            NativeUi.selectable(opt, 0);
-            opt.setOnClickListener(v -> {
-                dialog.dismiss();
-                if (sourceFilter != choice) {
-                    sourceFilter = choice;
-                    pageLimit = PAGE_SIZE;
-                    expanded = 0;
-                    refresh(true);
-                    scrollToTop();
-                }
-            });
-            box.addView(opt, new LayoutParams(-1, -2));
+        List<NativePreferences.DropDown.Option> options = new ArrayList<>(all.length + 1);
+        options.add(new NativePreferences.DropDown.Option(string(page.activity, R.string.all_sources), "", null));
+        int selectedIndex = 0;
+        for (int i = 0; i < all.length; i++) {
+            if (all[i] == sourceFilter) selectedIndex = i + 1;
+            options.add(new NativePreferences.DropDown.Option(sourceLabel(all[i]), "", null));
         }
-
-        LinearLayout footer = new LinearLayout(ctx);
-        footer.setGravity(Gravity.END);
-        footer.setPaddingRelative(dp(20), dp(12), dp(20), 0);
-        Button cancel = material.tonalButton(ctx);
-        cancel.setText(string(page.activity, R.string.cancel));
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        footer.addView(cancel, new LayoutParams(-2, -2));
-        box.addView(footer, new LayoutParams(-1, -2));
-
-        NativeUi.presentDialog(activity, dialog, box, 360);
+        LinearLayout box = NativePreferences.pickerContent(dialog.getContext(),
+                string(page.activity, R.string.filter_by_source), "", options, selectedIndex, null,
+                string(page.activity, R.string.cancel), dialog::dismiss, idx -> {
+                    dialog.dismiss();
+                    ModuleLog.Source choice = idx == 0 ? null : all[idx - 1];
+                    if (sourceFilter != choice) {
+                        sourceFilter = choice;
+                        pageLimit = PAGE_SIZE;
+                        expanded = 0;
+                        refresh(true);
+                        scrollToTop();
+                    }
+                });
+        NativeUi.presentDialog(activity, dialog, box, 380);
     }
 
     private void refresh(boolean force) {
@@ -460,18 +435,14 @@ final class ModuleLogPage extends LinearLayout {
         msgLp.topMargin = dp(12);
         box.addView(msg, msgLp);
 
-        LinearLayout btns = new LinearLayout(ctx);
-        btns.setOrientation(HORIZONTAL);
-        btns.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout btns = NativeUi.dialogActions(ctx, false);
         LayoutParams btnsLp = new LayoutParams(-1, -2);
         btnsLp.topMargin = dp(22);
 
         Button cancel = material.tonalButton(ctx);
         cancel.setText(string(page.activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
-        LayoutParams cp = new LayoutParams(-2, -2);
-        cp.setMarginEnd(dp(8));
-        btns.addView(cancel, cp);
+        btns.addView(cancel, new LayoutParams(-2, -2));
         if (log.hasRequests()) {
             Button clearReq = material.outlinedButton(ctx);
             clearReq.setText(string(page.activity, R.string.clear_requests));
@@ -479,9 +450,7 @@ final class ModuleLogPage extends LinearLayout {
                 dialog.dismiss(); log.clearRequests(); expanded = 0; refresh(true);
                 NativeUi.snackbar(this, string(page.activity, R.string.network_requests_cleared), null, null);
             });
-            LayoutParams rp = new LayoutParams(-2, -2);
-            rp.setMarginEnd(dp(8));
-            btns.addView(clearReq, rp);
+            btns.addView(clearReq, new LayoutParams(-2, -2));
         }
         Button ok = material.dangerButton(ctx);
         ok.setText(string(page.activity, R.string.clear_all));

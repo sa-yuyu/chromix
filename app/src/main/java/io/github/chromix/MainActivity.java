@@ -155,10 +155,14 @@ public final class MainActivity extends Activity {
                 bentoParams(false));
         page.addView(row2, below(10));
 
-        Button copy = nativeUi.button(this, false);
+        Button copy = nativeUi.outlinedButton(this);
         copy.setText(R.string.copy_environment);
         copy.setOnClickListener(v -> copyEnvironment());
-        page.addView(copy, below(10));
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        copyLp.topMargin = dp(10);
+        copyLp.gravity = Gravity.END;
+        page.addView(copy, copyLp);
 
         // 3. M3 Expressive grouped Settings list (Hide launcher icon + About chromix)
         page.addView(sectionHeader(getString(R.string.settings), accent), sectionParams());

@@ -257,7 +257,7 @@ final class BackupPage {
 
         TextView securityBanner = label(ctx, "", 12, false, NativeUi.warning(ctx));
         securityBanner.setLineSpacing(0f, 1.3f);
-        securityBanner.setBackground(NativeUi.shape(ctx, NativeUi.warningContainer(ctx), 12));
+        securityBanner.setBackground(NativeUi.shape(ctx, NativeUi.warningContainer(ctx), 14));
         securityBanner.setPaddingRelative(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
 
         Button confirmBtn = material.compactPrimaryButton(ctx);
@@ -322,7 +322,7 @@ final class BackupPage {
         syncMode.run();
         syncSelection.run();
 
-        NativeUi.presentDialog(activity, dialog, box, 440);
+        NativeUi.presentDialog(activity, dialog, box, 420);
     }
 
     private static String formatManifestMeta(Activity activity, ScriptStore.BackupPreview preview) {

@@ -64,7 +64,7 @@ final class DownloadConfirmation {
         this.sourceCurrent = sourceCurrent;
         dialog = ui.dialog(activity, label(R.string.confirm_download_title), true);
         root = NativeUi.dialogContainer(dialog.getContext());
-        root.setPaddingRelative(dp(22), dp(22), dp(22), dp(18));
+        root.setClipChildren(false);
         root.setClipToPadding(false);
         currentOption = targetOption(target);
         scroll = NativeUi.boundedScroll(root.getContext(), .62f);
@@ -76,8 +76,7 @@ final class DownloadConfirmation {
         header.setPaddingRelative(0, 0, 0, dp(16));
         root.addView(header);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        actions = new DialogActions(root.getContext());
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actions = NativeUi.dialogActions(root.getContext(), true);
         actions.setPaddingRelative(0, dp(20), 0, 0);
         root.addView(actions);
     }
@@ -99,7 +98,7 @@ final class DownloadConfirmation {
             return true;
         });
         try {
-            NativeUi.presentDialog(activity, dialog, root, 344);
+            NativeUi.presentDialog(activity, dialog, root, 380);
             if (Build.VERSION.SDK_INT >= 33) {
                 dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                         android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, () -> {
@@ -135,7 +134,6 @@ final class DownloadConfirmation {
         dialog.setTitle(title);
         root.setAccessibilityPaneTitle(title);
         TextView heading = NativeUi.dialogTitle(header.getContext(), title, false);
-        heading.setTextSize(19);
         if (chooser) {
             ImageView back = new ImageView(header.getContext());
             ChromeUiIcon arrow = new ChromeUiIcon(header.getContext(), "返回");
@@ -228,7 +226,8 @@ final class DownloadConfirmation {
         URI uri = URI.create(address);
         String filename = DownloadRequest.previewFilename(uri);
         String host = uri.getHost();
-        if (host == null) host = uri.getAuthority();
+        if (host == null || host.isEmpty()) host = uri.getAuthority();
+        if (host == null) host = "";
         boolean unknown = filename.isEmpty() || filename.equalsIgnoreCase(host);
         LinearLayout file = copy(card("文件", null, 40, unknown, true));
         TextView name = text(file, unknown ? label(R.string.download_filename_unknown) : filename, 15, unknown);
@@ -271,42 +270,6 @@ final class DownloadConfirmation {
         action(R.string.cancel, dialog::cancel);
         action(R.string.download, this::submit);
         if (dialog.isShowing() && !row.isInTouchMode()) row.requestFocus();
-    }
-
-    /** Keep the affirmative action trailing on one line, or first when stacked. */
-    private static final class DialogActions extends LinearLayout {
-        private final int gap;
-        DialogActions(Context context) {
-            super(context);
-            gap = NativeUi.dp(context, 10);
-            android.graphics.drawable.GradientDrawable spacer = new android.graphics.drawable.GradientDrawable();
-            spacer.setColor(android.graphics.Color.TRANSPARENT);
-            spacer.setSize(gap, gap);
-            setDividerDrawable(spacer);
-            setShowDividers(SHOW_DIVIDER_MIDDLE);
-        }
-        @Override protected void onMeasure(int width, int height) {
-            if (getChildCount() == 2) {
-                View first = getChildAt(0), last = getChildAt(1);
-                int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-                first.measure(natural, natural);
-                last.measure(natural, natural);
-                boolean stack = MeasureSpec.getMode(width) != MeasureSpec.UNSPECIFIED
-                        && first.getMeasuredWidth() + last.getMeasuredWidth() + gap > MeasureSpec.getSize(width);
-                int direction = stack ? VERTICAL : HORIZONTAL;
-                if (getOrientation() != direction) {
-                    setOrientation(direction);
-                    bringChildToFront(first);
-                }
-                for (int i = 0; i < 2; i++) {
-                    LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
-                    boolean primary = i == (stack ? 0 : 1);
-                    lp.width = stack ? LayoutParams.MATCH_PARENT : (primary ? 0 : LayoutParams.WRAP_CONTENT);
-                    lp.weight = primary && !stack ? 1f : 0f;
-                }
-            }
-            super.onMeasure(width, height);
-        }
     }
 
     private void submit() {

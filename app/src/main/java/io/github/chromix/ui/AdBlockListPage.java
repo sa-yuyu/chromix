@@ -322,7 +322,7 @@ final class AdBlockListPage {
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
         saveLp.setMarginStart(NativeUi.dp(ctx, 8));
         buttons.addView(saveBtn, saveLp);
-        NativeUi.presentDialog(activity, dialog, box, 440);
+        NativeUi.presentDialog(activity, dialog, box, 420);
     }
 
     private String normalizeHosts(String value, int index) {

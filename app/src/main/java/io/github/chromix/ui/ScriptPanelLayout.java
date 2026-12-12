@@ -73,6 +73,11 @@ final class ScriptPanelLayout extends LinearLayout {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setElevation(0f);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                window.setBackgroundBlurRadius(0);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            }
             window.setGravity(Gravity.BOTTOM);
             window.setWindowAnimations(android.R.style.Animation_InputMethod);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN

@@ -563,6 +563,6 @@ final class AdBlockSubscriptionPage {
             buttons.addView(save, saveLp);
         }
 
-        NativeUi.presentDialog(activity, dialog, layout, 440);
+        NativeUi.presentDialog(activity, dialog, layout, 420);
     }
 }

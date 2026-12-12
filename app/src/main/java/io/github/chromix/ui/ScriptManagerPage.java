@@ -443,7 +443,7 @@ final class ScriptManagerPage {
         footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
 
         NativeUi.focusPageOnAttach(layout);
-        NativeUi.presentDialog(activity, dialog, layout, 400);
+        NativeUi.presentDialog(activity, dialog, layout, 420);
     }
 
     private void scriptOption(LinearLayout parent, int index, int total,
@@ -787,7 +787,7 @@ final class ScriptManagerPage {
         actions.addView(confirm, okLp);
 
         NativeUi.focusPageOnAttach(layout);
-        NativeUi.presentDialog(activity, dialog, layout, 440);
+        NativeUi.presentDialog(activity, dialog, layout, 420);
         return dialog;
     }
 
