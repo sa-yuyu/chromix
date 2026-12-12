@@ -140,7 +140,7 @@ final class StartupRestoreReload {
                         }
                     };
                     main.postAtTime(pendingRestore, end);
-                    if (owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
+                    if (!active || owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
                 }
             });
         } catch (Exception | LinkageError error) {
@@ -275,6 +275,7 @@ final class StartupRestoreReload {
     private void finish() {
         retireHook();
         active = false;
+        if (pendingRestore != null) main.post(pendingRestore);
         main.removeCallbacks(check);
         main.removeCallbacks(timeout);
         contents = null;
