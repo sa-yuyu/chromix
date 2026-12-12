@@ -69,7 +69,7 @@ public final class ScriptEarlyRuntime {
         public final String session, parent;
         public final Map<String, String> registrations = new HashMap<>();
         public String pagePrimRegistration;
-        public String pageFlushRegistration;
+        public volatile String pageFlushRegistration;
         public volatile boolean initialized, waitingForDebugger, nativelyInherited;
         public volatile CompletableFuture<JSONObject> childDiscovery;
         public String anchorRegistration;
@@ -78,7 +78,12 @@ public final class ScriptEarlyRuntime {
 
         boolean ready() {
             CompletableFuture<JSONObject> discovery = childDiscovery;
-            return initialized && discovery != null && discovery.isDone() && !discovery.isCompletedExceptionally();
+            return initialized && failure == null && pageFlushRegistration != null
+                    && discovery != null && discovery.isDone() && !discovery.isCompletedExceptionally();
+        }
+
+        boolean needsRepair() {
+            return failure != null || discoveryFailed() || (initialized && pageFlushRegistration == null);
         }
 
         boolean discoveryFailed() {
@@ -309,8 +314,9 @@ public final class ScriptEarlyRuntime {
 
     String status(Object contents) {
         Connection c = connection(contents);
-        return c == null ? "早期脚本入口尚未连接，请刷新页面" : c.failure != null ? c.failure
-                : c.busy ? "早期脚本和依赖正在准备，完成后请刷新页面" : "早期脚本已预注册，请刷新页面";
+        if (c == null) return "早期脚本入口尚未连接，请刷新页面";
+        String error = c.diagnosticFailure();
+        return error != null ? error : c.busy ? "早期脚本和依赖正在准备，完成后请刷新页面" : "早期脚本已预注册，请刷新页面";
     }
 
     String diagnosticSummary(Object contents) {
@@ -319,8 +325,9 @@ public final class ScriptEarlyRuntime {
         if (c == null) return "桥接=" + bridge + "；连接=未建立";
         int handleCount;
         synchronized (c.handles) { handleCount = c.handles.size(); }
+        String error = c.diagnosticFailure();
         return "桥接=" + bridge + "；目标=" + c.targets.size() + "；句柄=" + handleCount
-                + (c.failure == null ? "" : "；错误=" + c.failure);
+                + (error == null ? "" : "；错误=" + error);
     }
 
     public static String formatJsException(String session, JSONObject details) {
@@ -430,6 +437,13 @@ public final class ScriptEarlyRuntime {
         final long createdAt = android.os.SystemClock.uptimeMillis();
         Connection(Object contents, int tabId) { this.contents = new WeakReference<>(contents); this.tabId = tabId; }
 
+        private String diagnosticFailure() {
+            if (failure != null) return failure;
+            for (Target target : targets.values()) if (target.failure != null) return target.failure;
+            ScriptFrames.Document document = frames.mainDocument();
+            return document == null ? null : document.fallbackFailure;
+        }
+
         private void openRoot(int generation) throws Exception {
             targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
             prepared.clear(); retiredPrepared.clear();
@@ -503,7 +517,7 @@ public final class ScriptEarlyRuntime {
                 return;
             }
             boolean connected = client != null && !client.isClosed();
-            if (connected && revision == next && targets.values().stream().noneMatch(Target::discoveryFailed)) {
+            if (connected && revision == next && targets.values().stream().noneMatch(Target::needsRepair)) {
                 valuesDirtySince = 0;
                 return;
             }
@@ -557,7 +571,7 @@ public final class ScriptEarlyRuntime {
                             try {
                                 if (target.discoveryFailed()) discoverChildren(target, client);
                                 if (!target.initialized) initialize(target);
-                                if (target.session.isEmpty() && target.failure != null) lastFailure = target.failure;
+                                if (target.initialized) target.failure = null;
                             } catch (Exception error) {
                                 if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
                                     evictTarget(target);
@@ -588,13 +602,6 @@ public final class ScriptEarlyRuntime {
                                     }
                                 }
                                 prepared.put(item.announce, item);
-                                for (Target target : new ArrayList<>(targets.values())) {
-                                    if (batch && target == root) continue;
-                                    if (register(target, item) && target.initialized
-                                            && (item.realm.equals("page") || item.entry.script.autoWorld())) {
-                                        flushTargets.add(target);
-                                    }
-                                }
                             } catch (Exception error) {
                                 if (client == null || client.isClosed()) throw error;
                                 lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);
@@ -605,22 +612,26 @@ public final class ScriptEarlyRuntime {
                             if (toInstall.stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
                                 flushTargets.add(root);
                         }
-                        // Retry targets left partially registered by a protocol failure.
-                        for (Target target : new ArrayList<>(targets.values())) for (Prepared item : prepared.values()) {
-                            try {
-                                if (register(target, item) && target.initialized
-                                        && (item.realm.equals("page") || item.entry.script.autoWorld())) {
-                                    flushTargets.add(target);
+                        // Keep installation order for new scripts, then repair any missing registrations.
+                        Set<Prepared> pending = new LinkedHashSet<>(toInstall);
+                        pending.retainAll(new HashSet<>(prepared.values()));
+                        pending.addAll(prepared.values());
+                        for (Target target : new ArrayList<>(targets.values())) {
+                            if (!target.initialized) continue;
+                            if (target.pageFlushRegistration == null) flushTargets.add(target);
+                            for (Prepared item : pending) {
+                                try {
+                                    if (register(target, item) && item.realm.equals("page")) flushTargets.add(target);
+                                } catch (Exception error) {
+                                    if (target.session.isEmpty()) lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
+                                    else target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
                                 }
-                            } catch (Exception error) {
-                                if (target.session.isEmpty()) lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
-                                else target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
                             }
                         }
                         for (Target target : flushTargets) {
                             try { refreshPageFlush(target); }
                             catch (Exception error) {
-                                if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
+                                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
                                     evictTarget(target);
                                 } else if (target.session.isEmpty()) {
                                     lastFailure = "页面阶段初始化失败：" + CdpErrors.message(error);
@@ -823,7 +834,13 @@ public final class ScriptEarlyRuntime {
                 try {
                     cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument",
                             new JSONObject().put("identifier", target.pageFlushRegistration));
-                } catch (Exception ignored) { }
+                } catch (Exception error) {
+                    if (targets.get(target.session) != target) return;
+                    if (CdpErrors.isGoneTarget(error) || !CdpErrors.isAlreadyRemoved(error)) {
+                        if (target.session.isEmpty() || !CdpErrors.isGoneTarget(error)) cdp.close();
+                        throw error;
+                    }
+                }
                 target.pageFlushRegistration = null;
             }
             target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -1257,7 +1274,7 @@ public final class ScriptEarlyRuntime {
                     cdp.command(context.session, "Runtime.evaluate", evaluation);
                 } catch (Exception error) {
                     if (context.session.isEmpty() && frames.live(context) && !CdpErrors.isAlreadyRemoved(error)) {
-                        failure = "auto 隔离环境建立失败，请刷新页面";
+                        context.document.fallbackFailure = "auto 隔离环境建立失败，请刷新页面";
                     }
                 }
             });

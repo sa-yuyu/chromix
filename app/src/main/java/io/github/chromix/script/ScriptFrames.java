@@ -20,6 +20,7 @@ final class ScriptFrames {
         Document parentDocument;
         volatile String url;
         volatile Double timeOrigin;
+        volatile String fallbackFailure;
 
         Document(String id, String parent, String loader, String url, Document parentDocument,
                 boolean root, String session, boolean attached) {

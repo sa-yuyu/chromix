@@ -10,9 +10,35 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptEarlyCleanupTest {
+    @Test public void missingFlushBlocksReadyEvenWhenScriptsAreRegistered() {
+        var target = new ScriptEarlyRuntime.Target("", "");
+        target.childDiscovery = CompletableFuture.completedFuture(new JSONObject());
+        target.initialized = true;
+        target.registrations.put("script", "registered");
+        assertFalse(target.ready());
+        assertTrue(target.needsRepair());
+        target.pageFlushRegistration = "replacement";
+        assertFalse(target.needsRepair());
+        assertTrue(target.ready());
+    }
+
+    @Test public void childRegistrationFailureNeedsRepairWithoutRediscovery() {
+        var target = new ScriptEarlyRuntime.Target("child", "");
+        target.childDiscovery = CompletableFuture.completedFuture(new JSONObject());
+        target.initialized = true;
+        target.pageFlushRegistration = "flush";
+        target.failure = "registration";
+        assertTrue(target.needsRepair());
+        assertFalse(target.discoveryFailed());
+        assertFalse(target.ready());
+        target.failure = null;
+        assertTrue(target.ready());
+    }
+
     @Test public void failedDiscoveryCanRecoverOnTheSameInitializedTarget() {
         for (String session : List.of("", "child")) {
             var target = new ScriptEarlyRuntime.Target(session, "");
+            target.pageFlushRegistration = "flush";
             target.initialized = true;
             target.childDiscovery = new CompletableFuture<>();
             target.childDiscovery.completeExceptionally(new java.io.IOException("temporary"));
@@ -28,6 +54,7 @@ public final class ScriptEarlyCleanupTest {
 
     @Test public void discoveryBeforeInitializationStillWaitsForRegistration() {
         var target = new ScriptEarlyRuntime.Target("iframe", "");
+        target.pageFlushRegistration = "flush";
         target.childDiscovery = CompletableFuture.completedFuture(new JSONObject());
         assertFalse(target.ready());
         target.initialized = true;
