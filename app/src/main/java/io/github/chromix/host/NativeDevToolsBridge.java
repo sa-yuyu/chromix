@@ -30,6 +30,7 @@ public final class NativeDevToolsBridge {
     private static volatile boolean loaded;
     private static volatile boolean active;
     private static volatile boolean preparing;
+    private static volatile Runnable preparedListener;
     private static volatile boolean degraded;
     private static volatile String state = "未初始化";
     private static volatile ModuleLog moduleLog;
@@ -55,6 +56,14 @@ public final class NativeDevToolsBridge {
     public static boolean isActive() { return active; }
 
     public static boolean isPreparing() { return preparing; }
+
+    public static void setPreparedListener(Runnable listener) { preparedListener = listener; }
+
+    private static void finishPreparation() {
+        preparing = false;
+        Runnable listener = preparedListener;
+        if (listener != null) new Handler(Looper.getMainLooper()).post(listener);
+    }
 
     public static State bridgeState() {
         if (active) return State.ACTIVE;
@@ -142,7 +151,7 @@ public final class NativeDevToolsBridge {
                             logNative(ModuleLog.Level.ERROR, "原生 DevTools 桥接激活失败", "异常",
                                     ModuleLog.failureDetails(error));
                         } finally {
-                            preparing = false;
+                            finishPreparation();
                         }
                     });
                     return;
@@ -159,7 +168,7 @@ public final class NativeDevToolsBridge {
                 logNative(ModuleLog.Level.ERROR, "原生 DevTools 桥接定位失败", "异常",
                         ModuleLog.failureDetails(error));
             }
-            preparing = false;
+            finishPreparation();
         }, "Chromix-native-devtools");
         worker.setDaemon(true);
         worker.start();

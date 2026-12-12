@@ -445,7 +445,7 @@ public final class HookStatusPage {
 
     public static String bucket(HookStatus.Entry entry) {
         return switch (entry.id) {
-            case "attach", "loader", "startup_view", "startup_tab_load" -> "init";
+            case "attach", "loader", "startup_view" -> "init";
             default -> switch (entry.group) {
                 case "网页", "网页菜单", "网站控件", "脚本安装" -> "core";
                 default -> "settings";

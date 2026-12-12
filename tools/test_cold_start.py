@@ -131,14 +131,7 @@ def run_case(phase, helper, report, require_no_reload=False):
             print(phase, "restore" if restore else "external", "PASS" if passed else "FAIL", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--require-no-reload", action="store_true",
-                        help="Require one document GET, one page report and no startup reload")
-    args = parser.parse_args()
-    if args.rounds < 1:
-        parser.error("--rounds must be positive")
+def install_fixture():
     adb("install", "-r", str(TEST_APK))
     apk = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test").removeprefix("package:")
     uid = adb("shell", "su", "-c", shlex.quote("stat -c %u " + DB))
@@ -149,6 +142,18 @@ def main():
         command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", DB, op, key])
         adb("shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command), source=source)
 
+    return helper
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--require-no-reload", action="store_true",
+                        help="Require one document GET, one page report and no startup reload")
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    helper = install_fixture()
     output = ROOT / "build/reports/cold-start" / (uuid.uuid4().hex + ".json")
     output.parent.mkdir(parents=True, exist_ok=True)
     results = []

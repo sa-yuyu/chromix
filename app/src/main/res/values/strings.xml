@@ -847,7 +847,7 @@
     <string name="hook_document_navigation">Main-frame navigation complete</string>
     <string name="hook_ui_intent">Notification intent delivery</string>
     <string name="hook_startup_view">Cold launch from an external link</string>
-    <string name="hook_startup_tab_load">Preload scripts before first navigation</string>
+    <string name="hook_startup_tab_load">Preload scripts for new tabs</string>
     <string name="hook_menu_build">Build userscript menu</string>
     <string name="hook_menu_click">Userscript menu selection</string>
     <string name="hook_page_info">Site controls shortcut</string>

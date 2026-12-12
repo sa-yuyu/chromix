@@ -119,7 +119,11 @@ public final class ChromixModule extends XposedModule {
                 userscripts.prepareNavigation(contents, tabId, deadline);
             }
         });
-        userscripts.setStartupListener(startupReload::onReady);
+        userscripts.setStartupListener(contents -> {
+            startupNavigation.onReady(contents);
+            startupReload.onReady(contents);
+        });
+        NativeDevToolsBridge.setPreparedListener(startupNavigation::onBridgePrepared);
         adblock.setSessionReadyListener(startupReload::onReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }

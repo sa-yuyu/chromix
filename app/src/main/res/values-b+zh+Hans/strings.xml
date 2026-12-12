@@ -846,7 +846,7 @@
     <string name="hook_document_navigation">主框架导航完成</string>
     <string name="hook_ui_intent">通知 Intent 交付</string>
     <string name="hook_startup_view">外部链接冷启动</string>
-    <string name="hook_startup_tab_load">首次导航脚本预注册</string>
+    <string name="hook_startup_tab_load">新标签页首次导航脚本预注册</string>
     <string name="hook_menu_build">用户脚本菜单构建</string>
     <string name="hook_menu_click">用户脚本菜单点击</string>
     <string name="hook_page_info">网站控件快捷入口</string>

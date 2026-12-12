@@ -16,8 +16,10 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 
-/** Prepare early scripts before the first external navigation. */
+/** Prepare early scripts before the first navigation of each new tab. */
 public final class StartupScriptNavigation {
     public interface Delegate {
         boolean isWebUrl(String url);
@@ -29,15 +31,14 @@ public final class StartupScriptNavigation {
 
     private final Delegate delegate;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private volatile String externalUrl;
+    private static final long WAIT_MS = 1800;
+    // Main thread only. A second navigation supersedes just its own tab's wait.
+    private final IdentityHashMap<Object, PendingLoad> pending = new IdentityHashMap<>();
+    private PendingLoad replaying;
     private final long expires = SystemClock.uptimeMillis() + 5000;
-    private volatile Object pendingTab;
-    private volatile boolean started;
-    private boolean installed;
     private HookHandle viewHook;
     private HookHandle loadHook;
     private Runnable unregisterLaunchCallback;
-    private ClassLoader observerLoader;
 
     public StartupScriptNavigation(Delegate delegate) {
         this.delegate = delegate;
@@ -56,28 +57,8 @@ public final class StartupScriptNavigation {
         HookStatus.removed("startup_view");
     }
 
-    private synchronized void retireLoadHook() {
-        HookHandle handle = loadHook;
-        if (handle == null) return;
-        loadHook = null;
-        try { handle.unhook(); } catch (Throwable ignored) { }
-        HookStatus.removed("startup_tab_load");
-    }
-
-    private synchronized void retireAll() {
-        retireViewHook();
-        retireLoadHook();
-    }
-
     public void watchLaunch(Application app) {
-        main.postAtTime(() -> {
-            synchronized (this) {
-                externalUrl = null;
-                retireViewHook();
-                if (pendingTab == null) retireLoadHook();
-                if (!installed) HookStatus.removed("startup_tab_load");
-            }
-        }, expires);
+        main.postAtTime(this::retireViewHook, expires);
         if (Build.VERSION.SDK_INT >= 29) {
             Application.ActivityLifecycleCallbacks listener = new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityPreCreated(Activity activity, Bundle state) { onLaunch(activity); }
@@ -102,7 +83,7 @@ public final class StartupScriptNavigation {
     }
 
     private synchronized void onLaunch(Activity activity) {
-        if (started || SystemClock.uptimeMillis() >= expires) return;
+        if (SystemClock.uptimeMillis() >= expires) return;
         Intent intent = activity.getIntent();
         if (intent == null) return;
         if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
@@ -115,8 +96,7 @@ public final class StartupScriptNavigation {
         if (!delegate.isWebUrl(address)) return;
         try {
             if (!delegate.hasEarlyScript(address)) return;
-            externalUrl = address;
-            install(observerLoader != null ? observerLoader : activity.createContextForSplit("chrome").getClassLoader());
+            if (loadHook == null) install(activity.createContextForSplit("chrome").getClassLoader());
         } catch (Exception | LinkageError failure) {
             // If the split isn't ready yet, install() retries with the observer's loader.
             HookInstaller.log("STARTUP_NAVIGATION " + failure.getClass().getSimpleName());
@@ -126,14 +106,7 @@ public final class StartupScriptNavigation {
     }
 
     public synchronized void install(ClassLoader loader) throws Exception {
-        if (installed) return;
-        if ((started || SystemClock.uptimeMillis() >= expires) && pendingTab == null) {
-            installed = true;
-            HookStatus.removed("startup_tab_load");
-            return;
-        }
-        observerLoader = loader;
-        if (externalUrl == null) return;
+        if (loadHook != null) return;
         Class<?> tab = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
         String marker = "https://example.invalid/";
         Method getUrl = tab.getMethod("getUrl");
@@ -160,75 +133,93 @@ public final class StartupScriptNavigation {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 Object tab = call.thisObject;
-                if (pendingTab == tab) {
-                    pendingTab = null; // A newer load supersedes the pending navigation.
-                    retireAll();
-                }
-                if (started || externalUrl == null || SystemClock.uptimeMillis() > expires) {
-                    if (pendingTab == null) retireAll();
-                    return;
-                }
-                String address = (String) url.get(call.args[0]);
-                if (!externalUrl.equals(address)) return;
-                started = true;
-                externalUrl = null;
-                retireViewHook();
-                if ((boolean) HostReflection.callMethod(tab, "isIncognito")
-                        || !delegate.hasEarlyScript(address)) {
-                    retireLoadHook();
-                    return;
-                }
-                if (!"".equals(visibleUrl.get(getUrl.invoke(tab)))) {
-                    retireLoadHook();
-                    return;
-                }
-                Object contents = HostReflection.callMethod(tab, "getWebContents");
-                if (contents == null || ChromeHost.incognito(contents) || delegate.earlyReady(contents)) {
-                    retireLoadHook();
-                    return;
-                }
                 Object arguments = call.args[0];
-                int tabId = ChromeHost.tabId(tab);
-                // Start the initial empty document's renderer without committing a history entry.
+                if (replaying != null && replaying.tab == tab && replaying.arguments == arguments) return;
+                PendingLoad old = pending.remove(tab);
+                if (old != null) main.removeCallbacks(old);
+                if (!"".equals(visibleUrl.get(getUrl.invoke(tab)))) return;
+                String address = (String) url.get(arguments);
+                if (!delegate.isWebUrl(address) || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
+                Object contents = HostReflection.callMethod(tab, "getWebContents");
+                if (contents == null || ChromeHost.incognito(contents) || delegate.earlyReady(contents)
+                        || !delegate.hasEarlyScript(address)) return;
+
+                // Start the empty document's renderer without committing a history entry.
                 Object warmup = newLoad.newInstance("javascript:void(0)", 0);
-                long deadline = SystemClock.uptimeMillis() + 1800;
-                pendingTab = tab;
-                main.post(new Runnable() {
-                    @Override public void run() {
-                        if (pendingTab != tab) return;
-                        boolean ready = false;
-                        try {
-                            if (ScriptBrowser.closed(tab) || HostReflection.callMethod(tab, "getWebContents") != contents) {
-                                pendingTab = null;
-                                retireAll();
-                                return;
-                            }
-                            String visible = (String) visibleUrl.get(getUrl.invoke(tab));
-                            if (!visible.isEmpty() && !visible.equals("about:blank")) {
-                                pendingTab = null;
-                                retireAll();
-                                return;
-                            }
-                            delegate.prepareNavigation(contents, tabId, deadline);
-                            ready = delegate.earlyReady(contents) && !NativeDevToolsBridge.isPreparing();
-                            if (!ready && SystemClock.uptimeMillis() < deadline) {
-                                main.postDelayed(this, 20);
-                                return;
-                            }
-                        } catch (ReflectiveOperationException | RuntimeException failure) {
-                            HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
-                        }
-                        pendingTab = null;
-                        retireAll();
-                        HookInstaller.log("STARTUP_NAVIGATION ready=" + ready);
-                        try { loadUrl.invoke(tab, arguments); }
-                        catch (ReflectiveOperationException failure) { HookInstaller.log("STARTUP_LOAD " + failure.getClass().getSimpleName()); }
-                    }
-                });
+                PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl);
+                pending.put(tab, task);
+                main.post(task);
                 call.args[0] = warmup;
             }
         });
-        installed = true;
+    }
+
+    public void onReady(Object contents) {
+        if (pending.isEmpty()) return;
+        for (PendingLoad task : new ArrayList<>(pending.values())) {
+            if (task.contents == contents) task.run();
+        }
+    }
+
+    public void onBridgePrepared() {
+        for (PendingLoad task : new ArrayList<>(pending.values())) task.run();
+    }
+
+    private final class PendingLoad implements Runnable {
+        final Object tab, contents, arguments;
+        final Method loadUrl, getUrl;
+        final Field visibleUrl;
+        final long start = SystemClock.uptimeMillis();
+        boolean preparing;
+
+        PendingLoad(Object tab, Object contents, Object arguments, Method loadUrl, Method getUrl, Field visibleUrl) {
+            this.tab = tab;
+            this.contents = contents;
+            this.arguments = arguments;
+            this.loadUrl = loadUrl;
+            this.getUrl = getUrl;
+            this.visibleUrl = visibleUrl;
+        }
+
+        @Override public void run() {
+            if (pending.get(tab) != this) return;
+            boolean ready = false;
+            try {
+                if (ScriptBrowser.closed(tab) || HostReflection.callMethod(tab, "getWebContents") != contents
+                        || ChromeHost.destroyed(contents)) {
+                    cancel();
+                    return;
+                }
+                String visible = (String) visibleUrl.get(getUrl.invoke(tab));
+                if (!"".equals(visible) && !"about:blank".equals(visible)) {
+                    cancel();
+                    return;
+                }
+                if (!preparing && SystemClock.uptimeMillis() < start + WAIT_MS) {
+                    preparing = true;
+                    main.postAtTime(this, start + WAIT_MS);
+                    delegate.prepareNavigation(contents, ChromeHost.tabId(tab), start + WAIT_MS);
+                }
+                ready = delegate.earlyReady(contents) && !NativeDevToolsBridge.isPreparing();
+                if (!ready && SystemClock.uptimeMillis() < start + WAIT_MS) return;
+            } catch (Exception | LinkageError failure) {
+                HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
+            }
+            if (pending.get(tab) != this) return;
+            cancel();
+            HookInstaller.log("STARTUP_NAVIGATION ready=" + ready + " waitMs=" + (SystemClock.uptimeMillis() - start));
+            PendingLoad previous = replaying;
+            replaying = this;
+            try { loadUrl.invoke(tab, arguments); }
+            catch (ReflectiveOperationException | RuntimeException failure) {
+                HookInstaller.log("STARTUP_LOAD " + failure.getClass().getSimpleName());
+            } finally { replaying = previous; }
+        }
+
+        private void cancel() {
+            if (pending.get(tab) == this) pending.remove(tab);
+            main.removeCallbacks(this);
+        }
     }
 
     public static Field markedString(Object sample, String marker) throws ReflectiveOperationException {

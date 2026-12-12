@@ -469,7 +469,7 @@ public final class ScriptEarlyRuntime {
 
         private static final long[] STARTUP_RETRY_MS = {40, 40};
 
-        private Future<Integer> openDuringStartup(int generation) {
+        private Future<Integer> openFirstTarget(int generation) {
             return transport.submit(() -> {
                 int current = generation;
                 for (int attempt = 0; ; attempt++) {
@@ -543,9 +543,8 @@ public final class ScriptEarlyRuntime {
                         if (disposed || !needed()) { disconnectIdle(); revision = next; return; }
                         if (client == null || client.isClosed()) {
                             client = null;
-                            long now = android.os.SystemClock.uptimeMillis();
-                            if (connectionGeneration == 0 && (now - startedAt < 4000L || now <= startupDeadline))
-                                opening = openDuringStartup(++connectionGeneration);
+                            // A newly observed tab can race prepareNavigation, even in a warm process.
+                            if (connectionGeneration == 0) opening = openFirstTarget(++connectionGeneration);
                             else openRoot(++connectionGeneration);
                         }
                         generation = connectionGeneration;

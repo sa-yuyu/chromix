@@ -75,7 +75,7 @@ public final class HookStatus {
         define("document_dom", "网页", "主文档加载完成", io.github.chromix.R.string.hook_document_dom); define("document_page", "网页", "主页面切换与恢复", io.github.chromix.R.string.hook_document_page);
         define("document_navigation", "网页", "主框架导航完成", io.github.chromix.R.string.hook_document_navigation);
         define("ui_intent", "系统回调", "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
-        define("startup_view", "网页", "外部链接冷启动", io.github.chromix.R.string.hook_startup_view); define("startup_tab_load", "网页", "首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
+        define("startup_view", "网页", "外部链接冷启动", io.github.chromix.R.string.hook_startup_view); define("startup_tab_load", "网页", "新标签页首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
         define("menu_build", "网页菜单", "用户脚本菜单构建", io.github.chromix.R.string.hook_menu_build); define("menu_click", "网页菜单", "用户脚本菜单点击", io.github.chromix.R.string.hook_menu_click);
         define("page_info", "网站控件", "网站控件快捷入口", io.github.chromix.R.string.hook_page_info);
         define("omnibox_basic", "地址栏历史搜索", "普通候选模型", io.github.chromix.R.string.hook_omnibox_basic);
