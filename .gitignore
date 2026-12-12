@@ -11,4 +11,5 @@ artifacts/
 extras/
 node_modules/
 patch/
+docs/
 AGENTS.md
