@@ -155,7 +155,7 @@ public final class ScriptEarlyRuntime {
         long scriptRev = store.scriptConfigurationRevision();
         if (cachedDemand == null || cachedDemand.scriptRevision != scriptRev) {
             boolean scripts = store.allowed("global") && store.all().stream().anyMatch(
-                    e -> e.enabled && e.script.limitations.isEmpty() && e.script.needsPreload());
+                    e -> e.enabled && e.script.limitations.isEmpty());
             cachedDemand = new Demand(scriptRev, scripts);
         }
         return cachedDemand;
@@ -278,10 +278,11 @@ public final class ScriptEarlyRuntime {
         }
     }
 
-    boolean injectContentNow(Object contents, ScriptStore.Entry entry, JSONObject config, double timeOrigin) {
-        if (closed) return false;
-        Connection c = connection(contents);
-        return c != null && c.injectContentNow(entry, config, timeOrigin);
+    void injectContentNow(Object contents, DeferredScript task, double timeOrigin, String url,
+                          java.util.function.BooleanSupplier current, Consumer<DeferredScript.Result> done) {
+        Connection c = closed ? null : connection(contents);
+        if (c == null) done.accept(DeferredScript.Result.NOT_SENT);
+        else c.injectContentNow(task, timeOrigin, url, current, done);
     }
 
     void forget(Object contents) {
@@ -531,7 +532,7 @@ public final class ScriptEarlyRuntime {
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
                     Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
                     if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
-                        if (entry.enabled && entry.script.limitations.isEmpty() && entry.script.needsPreload())
+                        if (entry.enabled && entry.script.limitations.isEmpty())
                             selected.put(entry.id, entry);
                     }
                     List<Prepared> toInstall = new ArrayList<>();
@@ -1093,49 +1094,60 @@ public final class ScriptEarlyRuntime {
             config.put("regexPrograms", new JSONObject(patterns));
         }
 
-        boolean injectContentNow(ScriptStore.Entry entry, JSONObject originalConfig, double timeOrigin) {
+        void injectContentNow(DeferredScript task, double timeOrigin, String url,
+                              java.util.function.BooleanSupplier current, Consumer<DeferredScript.Result> done) {
+            ScriptStore.Entry entry = task.entry;
             ScriptDevTools cdp = client;
             ScriptFrames.Document doc = frames.mainDocument();
-            if (disposed || cdp == null || cdp.isClosed() || doc == null) return false;
-            if (!frames.assignTopTimeOrigin(timeOrigin)) return false;
-            if (!onDemandSent.computeIfAbsent(doc, ignored -> ConcurrentHashMap.newKeySet()).add(entry.id)) return true;
+            if (disposed || cdp == null || cdp.isClosed() || doc == null || !frames.assignTopTimeOrigin(timeOrigin)) {
+                done.accept(DeferredScript.Result.NOT_SENT);
+                return;
+            }
+            Set<String> sent = onDemandSent.computeIfAbsent(doc, ignored -> ConcurrentHashMap.newKeySet());
+            if (!sent.add(entry.id)) {
+                done.accept(DeferredScript.Result.SUCCESS);
+                return;
+            }
+            Prepared item = new Prepared(entry, "content");
             try {
                 ScriptExclusions exclusions = store.exclusions(entry.id);
-                JSONObject config = new JSONObject(originalConfig.toString());
+                JSONObject config = new JSONObject(task.config.toString());
                 attachPolicyAndRegex(entry, config, exclusions, new JSONArray(store.disabledSites(entry.id)));
-                Prepared item = new Prepared(entry, "content");
                 item.source = source(item, config, null, false, false);
-                onDemand.put(item.announce, item);
                 transport.execute(() -> {
+                    DeferredScript.Result result = DeferredScript.Result.NOT_SENT;
                     try {
-                        if (disposed || cdp != client || frames.mainDocument() != doc) return;
+                        if (!current.getAsBoolean() || disposed || cdp != client || frames.mainDocument() != doc) return;
                         int id = cdp.command("", "Page.createIsolatedWorld", new JSONObject()
                                 .put("frameId", doc.id)
                                 .put("worldName", "ChromeUserscripts-" + item.entry.id))
                                 .getInt("executionContextId");
                         ScriptFrames.Context isolated = frames.context("", id);
-                        if (disposed || cdp != client || isolated == null || isolated.document != doc) {
-                            onDemand.remove(item.announce);
-                            Set<String> sent = onDemandSent.get(doc);
-                            if (sent != null) sent.remove(entry.id);
-                            return;
-                        }
-                        String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.source + "}";
+                        if (disposed || cdp != client || isolated == null || isolated.document != doc
+                                || frames.mainDocument() != doc) return;
+                        String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.source + "\n;true}else{false}";
                         JSONObject evaluation = new JSONObject().put("expression", expression);
                         if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                         else evaluation.put("contextId", id);
-                        cdp.command("", "Runtime.evaluate", evaluation);
-                    } catch (Exception error) {
-                        onDemand.remove(item.announce);
-                        Set<String> sent = onDemandSent.get(doc);
-                        if (sent != null) sent.remove(entry.id);
+                        ScriptStore.Entry latest = store.find(entry.id);
+                        if (!entry.sameContent(latest) || !store.runnable(latest, url) || !current.getAsBoolean()) return;
+                        onDemand.put(item.announce, item);
+                        // Once evaluation starts, even a lost reply may have run the script.
+                        result = DeferredScript.Result.FAILED;
+                        JSONObject reply = cdp.command("", "Runtime.evaluate", evaluation);
+                        if (!reply.has("exceptionDetails") && reply.getJSONObject("result").optBoolean("value")) {
+                            result = DeferredScript.Result.SUCCESS;
+                        }
+                    } catch (Exception ignored) {
+                        // The send boundary above determines whether a retry is safe.
+                    } finally {
+                        if (result == DeferredScript.Result.NOT_SENT) sent.remove(entry.id);
+                        done.accept(result);
                     }
                 });
-                return true;
             } catch (Exception error) {
-                Set<String> sent = onDemandSent.get(doc);
-                if (sent != null) sent.remove(entry.id);
-                return false;
+                sent.remove(entry.id);
+                done.accept(DeferredScript.Result.FAILED);
             }
         }
 

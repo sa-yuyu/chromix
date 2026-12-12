@@ -60,21 +60,20 @@ public class UserScriptTest {
         assertEquals(1, s.limitations.size());
         assertTrue(parse("// @match *://*/*\n// @grant GM_registerMenuCommand").limitations.isEmpty());
     }
-    @Test public void preloadsOnlyForReachableDocuments() {
+    @Test public void noframesDoesNotChangeEarlyRuntimeEligibility() {
         String match = "// @match *://*/*\n";
         for (String phase : new String[]{"document-start", "document-body", "document-end", "document-idle"}) {
             String rules = match + "// @run-at " + phase;
             UserScript allFrames = parse(rules);
             assertTrue(phase, allFrames.runsInSubframes());
-            assertTrue(phase, allFrames.needsPreload());
 
             UserScript topOnly = parse(rules + "\n// @noframes");
             assertFalse(phase, topOnly.runsInSubframes());
-            assertTrue(phase, topOnly.needsPreload());
+            assertEquals(phase, allFrames.earlyRuntime(), topOnly.earlyRuntime());
         }
         for (String realm : new String[]{"page", "auto"}) {
             UserScript topOnly = parse(match + "// @noframes\n// @inject-into " + realm);
-            assertTrue(realm, topOnly.needsPreload());
+            assertTrue(realm, topOnly.earlyRuntime());
             assertFalse(realm, topOnly.runsInSubframes());
         }
     }

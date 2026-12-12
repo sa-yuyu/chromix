@@ -645,6 +645,7 @@
     <string name="reading_script_status">正在读取脚本状态…</string>
     <string name="reload_the_page_to_inject_this_script">尚未注入，请刷新页面</string>
     <string name="injection_failed">注入失败</string>
+    <string name="script_injection_unconfirmed">无法确认脚本是否已注入，请刷新页面。</string>
     <string name="reload_required">待刷新</string>
     <string name="loaded">已加载</string>
     <string name="script_error">脚本异常：</string>

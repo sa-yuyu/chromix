@@ -145,7 +145,7 @@ final class ScriptPagePanel {
                 if (activeEditor != null) return;
                 List<ScriptStore.Entry> entries = new ArrayList<>();
                 StringBuilder fingerprint = new StringBuilder().append(snapshot).append(ui.store.allowed("global"))
-                        .append(ui.store.allowed("site:" + site)).append(session == null ? "" : session.failure);
+                        .append(ui.store.allowed("site:" + site));
                 for (ScriptStore.Entry entry : ui.store.all()) {
                     boolean started = session != null && session.sources.containsKey(entry.id);
                     if (!entry.script.matches(url) && !started) continue;
@@ -169,9 +169,12 @@ final class ScriptPagePanel {
                         JSONObject candidate = states.optJSONObject(i);
                         if (candidate != null && e.id.equals(candidate.optString("id"))) state = candidate;
                     }
-                    String status = session != null && session.failure != null ? session.failure : string(activity, R.string.reload_the_page_to_inject_this_script);
-                    String brief = session != null && session.failure != null ? string(activity, R.string.injection_failed) : string(activity, R.string.reload_required);
-                    if (state != null) {
+                    String status = string(activity, R.string.reload_the_page_to_inject_this_script);
+                    String brief = string(activity, R.string.reload_required);
+                    if (state != null && "unconfirmed".equals(state.optString("status"))) {
+                        status = string(activity, R.string.script_injection_unconfirmed);
+                        brief = string(activity, R.string.injection_failed);
+                    } else if (state != null) {
                         String phase = state.optString("status");
                         if ("injected".equals(phase)) running++;
                         status = "injected".equals(phase) ? string(activity, R.string.loaded) : "error".equals(phase)

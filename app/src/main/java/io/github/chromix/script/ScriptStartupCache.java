@@ -33,7 +33,7 @@ final class ScriptStartupCache {
         int remaining = LIMIT;
         for (ScriptStore.Entry entry : store.all()) {
             if (expired || store.scriptConfigurationRevision() != revision) return;
-            if (!entry.enabled || !entry.script.limitations.isEmpty() || !entry.script.needsPreload()) continue;
+            if (!entry.enabled || !entry.script.limitations.isEmpty()) continue;
             try {
                 boolean deps = !entry.script.values("require").isEmpty() || !entry.script.values("resource").isEmpty();
                 String payload = deps ? store.assetPayload(entry) : "";

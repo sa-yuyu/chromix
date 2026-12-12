@@ -43,16 +43,15 @@ public final class ScriptEngine {
         public final String token = UUID.randomUUID().toString();
         public final Map<String, String> sources = new HashMap<>();
         private final WeakReference<Object> frame, contents, page;
-        private final ScriptNetwork.Cancellation preparation = new ScriptNetwork.Cancellation();
+        private ScriptNetwork.Cancellation preparation;
         private final java.util.List<Instance> children = new java.util.ArrayList<>();
         private final java.util.List<String> expectedIds = new java.util.ArrayList<>();
         private final Map<String, String> prepErrors = new HashMap<>();
-        private final Map<String, JSONObject> deferredContentConfigs = new java.util.LinkedHashMap<>();
+        private final Map<String, DeferredScript> deferred = new java.util.LinkedHashMap<>();
         private Double timeOrigin;
         private Runnable deferredTimeout;
-        private boolean stopped, suspended, dispatched, runtimeStarted, timeOriginPending;
-        private int epoch;
-        public String failure;
+        private boolean stopped, suspended, runtimeStarted, timeOriginPending;
+        private volatile int epoch;
         Session(Object contents, Object page, Object frame, String url) {
             this.page = new WeakReference<>(page);
             this.contents = new WeakReference<>(contents); this.frame = new WeakReference<>(frame);
@@ -239,8 +238,11 @@ public final class ScriptEngine {
             int epoch = child.epoch;
             main.post(() -> pump(child, epoch));
         }
-        if (restored.dispatched) {
-            restored.failure = null;
+        if (restored.runtimeStarted) {
+            if (!restored.deferred.isEmpty()) {
+                prepareDeferred(restored);
+                dispatchDeferredContent(restored, restored.epoch);
+            }
             Log.i(ChromixPolicy.LOG_TAG, "US_PAGE_RESUMED");
         }
     }
@@ -258,52 +260,58 @@ public final class ScriptEngine {
         Session session = documentSession(contents, page, frame, url);
         if (session.runtimeStarted || session.stopped) return;
         session.runtimeStarted = true;
-        session.dispatched = true;
-        java.util.List<ScriptStore.Entry> lateContent = new java.util.ArrayList<>();
         for (ScriptStore.Entry entry : store.all()) if (store.runnable(entry, session.initialUrl)) {
             session.sources.put(entry.id, entry.script.source);
             session.expectedIds.add(entry.id);
             if (!entry.script.earlyRuntime() && !hasMainFrameChild(session, entry.id)) {
-                lateContent.add(entry);
+                session.deferred.put(entry.id, new DeferredScript(entry));
             }
         }
         if (session.expectedIds.isEmpty()) return;
         early.attach(contents);
-        if (lateContent.isEmpty()) return;
-        final int epoch = session.epoch;
+        prepareDeferred(session);
+    }
+
+    private void prepareDeferred(Session session) {
+        if (session.deferred.isEmpty() || session.preparation != null) return;
+        var pending = new java.util.ArrayList<DeferredScript>();
+        for (DeferredScript task : session.deferred.values()) {
+            if (task.config == null && !hasMainFrameChild(session, task.entry.id)) pending.add(task);
+        }
+        if (pending.isEmpty()) return;
+        var cancellation = new ScriptNetwork.Cancellation();
+        session.preparation = cancellation;
         preparation.submit(() -> {
-            java.util.List<ScriptStore.Entry> preparedEntries = new java.util.ArrayList<>();
-            java.util.List<JSONObject> preparedConfigs = new java.util.ArrayList<>();
-            java.util.List<String> failedIds = new java.util.ArrayList<>();
-            java.util.List<String> failedErrors = new java.util.ArrayList<>();
-            for (ScriptStore.Entry entry : lateContent) {
-                if (session.preparation.cancelled) return;
+            Map<String, JSONObject> configs = new HashMap<>();
+            Map<String, String> errors = new HashMap<>();
+            for (DeferredScript task : pending) {
+                if (cancellation.cancelled) return;
+                ScriptStore.Entry entry = task.entry;
+                if (!entry.sameContent(store.find(entry.id))) continue;
                 try {
-                    JSONObject config = configuration(entry, session.preparation);
-                    if (config.has("error")) {
-                        failedIds.add(entry.id);
-                        failedErrors.add(config.getString("error"));
-                    } else {
-                        preparedEntries.add(entry);
-                        preparedConfigs.add(config);
-                    }
+                    JSONObject config = configuration(entry, cancellation);
+                    if (config.has("error")) errors.put(entry.id, config.getString("error"));
+                    else configs.put(entry.id, config);
                 } catch (Exception failure) {
-                    failedIds.add(entry.id);
-                    failedErrors.add("准备失败 · " + failure.getClass().getSimpleName());
+                    errors.put(entry.id, "准备失败 · " + failure.getClass().getSimpleName());
                 }
             }
             main.post(() -> {
-                if (!store.allowed("global") || !currentPage(session) || epoch != session.epoch) { stopPage(session); return; }
-                for (int i = 0; i < failedIds.size(); i++) {
-                    session.prepErrors.put(failedIds.get(i), failedErrors.get(i));
-                }
-                for (int i = 0; i < preparedEntries.size(); i++) {
-                    ScriptStore.Entry entry = preparedEntries.get(i);
-                    if (!hasMainFrameChild(session, entry.id)) {
-                        session.deferredContentConfigs.put(entry.id, preparedConfigs.get(i));
+                // A BFCache restore may already own a new preparation for this same Session.
+                if (session.preparation != cancellation) return;
+                session.preparation = null;
+                for (DeferredScript task : pending) {
+                    String id = task.entry.id;
+                    if (session.deferred.get(id) != task) continue;
+                    task.config = configs.get(id);
+                    if (task.config == null) {
+                        session.deferred.remove(id);
+                        if (errors.containsKey(id) && task.entry.sameContent(store.find(id))) {
+                            session.prepErrors.put(id, errors.get(id));
+                        }
                     }
                 }
-                dispatchDeferredContent(session, epoch);
+                dispatchDeferredContent(session, session.epoch);
             });
         });
     }
@@ -325,7 +333,7 @@ public final class ScriptEngine {
         if (closed || contents == null) return;
         if (startupListener != null) startupListener.accept(contents);
         Session session = sessions.get(contents);
-        if (session == null || session.stopped || session.suspended || session.deferredContentConfigs.isEmpty()) return;
+        if (session == null || session.stopped || session.suspended || session.deferred.isEmpty()) return;
         dispatchDeferredContent(session, session.epoch);
     }
 
@@ -354,31 +362,27 @@ public final class ScriptEngine {
     /** Inject non-early content scripts into their own isolated world when CDP wasn't pre-registered yet. */
     private void dispatchDeferredContent(Session session, int epoch) {
         if (closed || session.epoch != epoch || session.stopped || session.suspended
-                || session.deferredContentConfigs.isEmpty() || !store.allowed("global") || !currentPage(session)) return;
+                || session.deferred.isEmpty() || session.preparation != null
+                || !store.allowed("global") || !currentPage(session)) return;
         Object contents = session.contents.get();
         if (contents == null) return;
         early.attach(contents);
-        java.util.Iterator<Map.Entry<String, JSONObject>> it = session.deferredContentConfigs.entrySet().iterator();
+        boolean ready = session.timeOrigin != null && !early.busy(contents);
+        var it = session.deferred.values().iterator();
         while (it.hasNext()) {
-            String id = it.next().getKey();
-            if (hasMainFrameChild(session, id)) it.remove();
-        }
-        if (session.deferredContentConfigs.isEmpty()) {
-            clearDeferredTimeout(session);
-            return;
-        }
-        if (session.timeOrigin != null && !early.busy(contents)) {
-            it = session.deferredContentConfigs.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<String, JSONObject> item = it.next();
-                ScriptStore.Entry entry = store.find(item.getKey());
-                if (entry == null || !store.runnable(entry, session.initialUrl)
-                        || early.injectContentNow(contents, entry, item.getValue(), session.timeOrigin)) {
-                    it.remove();
-                }
+            DeferredScript task = it.next();
+            ScriptStore.Entry current = store.find(task.entry.id);
+            if (hasMainFrameChild(session, task.entry.id) || !task.entry.sameContent(current)
+                    || !store.runnable(current, session.initialUrl)) {
+                task.cancelled = true;
+                it.remove();
+            } else if (ready && task.config != null && task.begin()) {
+                early.injectContentNow(contents, task, session.timeOrigin, session.initialUrl,
+                        () -> session.epoch == epoch && !task.cancelled,
+                        result -> main.post(() -> injectionFinished(session, task, result)));
             }
         }
-        if (session.deferredContentConfigs.isEmpty()) {
+        if (session.deferred.isEmpty()) {
             clearDeferredTimeout(session);
             return;
         }
@@ -389,16 +393,34 @@ public final class ScriptEngine {
             Runnable guard = () -> {
                 session.deferredTimeout = null;
                 if (closed || session.epoch != epoch || session.stopped || session.suspended
-                        || session.deferredContentConfigs.isEmpty()) return;
-                String fallbackMsg = early.status(contents);
-                for (String id : session.deferredContentConfigs.keySet()) {
-                    session.prepErrors.put(id, fallbackMsg);
+                        || session.deferred.isEmpty()) return;
+                for (DeferredScript task : session.deferred.values()) {
+                    task.cancelled = true;
+                    if (!hasMainFrameChild(session, task.entry.id)) {
+                        session.prepErrors.put(task.entry.id, DeferredScript.UNCONFIRMED);
+                    }
                 }
-                session.deferredContentConfigs.clear();
+                session.deferred.clear();
             };
             session.deferredTimeout = guard;
             main.postDelayed(guard, 8000L);
         }
+    }
+
+    private void injectionFinished(Session session, DeferredScript task, DeferredScript.Result result) {
+        String id = task.entry.id;
+        if (closed || session.stopped || session.deferred.get(id) != task) return;
+        if (task.retry(result)) {
+            if (!session.suspended) {
+                int epoch = session.epoch;
+                main.postDelayed(() -> dispatchDeferredContent(session, epoch), 150L);
+            }
+            return;
+        }
+        session.deferred.remove(id);
+        if (session.deferred.isEmpty()) clearDeferredTimeout(session);
+        if (result != DeferredScript.Result.SUCCESS && !hasMainFrameChild(session, id)
+                && task.entry.sameContent(store.find(id))) session.prepErrors.put(id, DeferredScript.UNCONFIRMED);
     }
 
     private boolean currentPage(Session session) {
@@ -469,9 +491,15 @@ public final class ScriptEngine {
     private void suspendPage(Session session) {
         for (Instance child : session.children) suspendInstance(child);
         if (session.suspended || session.stopped) return;
-        session.suspended = true; session.epoch++; session.preparation.abort();
+        session.suspended = true; session.epoch++;
+        cancelPreparation(session);
+    }
+
+    private void cancelPreparation(Session session) {
+        if (session.preparation != null) session.preparation.abort();
+        session.preparation = null;
+        session.timeOriginPending = false;
         clearDeferredTimeout(session);
-        if (!session.dispatched && session.runtimeStarted) { session.stopped = true; session.failure = "准备期间页面已离开，请刷新页面"; }
     }
 
     private void suspendInstance(Instance instance) {
@@ -490,9 +518,9 @@ public final class ScriptEngine {
 
     private void stopPage(Session session) {
         for (Instance child : session.children) stopInstance(child);
-        session.stopped = true; session.epoch++; session.preparation.abort();
-        clearDeferredTimeout(session);
-        session.deferredContentConfigs.clear();
+        session.stopped = true; session.epoch++;
+        cancelPreparation(session);
+        session.deferred.clear();
     }
 
     private void stopInstance(Instance instance) {
@@ -1304,7 +1332,7 @@ public final class ScriptEngine {
     }
 
     public void snapshot(Session session, Consumer<JSONObject> callback) {
-        if (session == null || !currentPage(session) || !session.dispatched) { callback.accept(null); return; }
+        if (session == null || !currentPage(session) || !session.runtimeStarted) { callback.accept(null); return; }
         try {
             JSONArray scripts = new JSONArray();
             String earlyStatus = early.status(session.contents.get());
@@ -1312,7 +1340,7 @@ public final class ScriptEngine {
                 String prepError = session.prepErrors.get(id);
                 boolean hasChild = hasMainFrameChild(session, id);
                 scripts.put(new JSONObject().put("id", id)
-                        .put("status", prepError != null ? "error" : "pending")
+                        .put("status", DeferredScript.UNCONFIRMED.equals(prepError) ? "unconfirmed" : prepError != null ? "error" : "pending")
                         .put("error", prepError != null ? prepError : (hasChild ? "" : earlyStatus))
                         .put("instances", 0)
                         .put("runnable", false)
@@ -1526,13 +1554,14 @@ public final class ScriptEngine {
         session.timeOriginPending = true;
         int epoch = session.epoch;
         evaluate(session.frame.get(), "performance.timeOrigin", value -> {
+            if (closed || session.epoch != epoch) return;
             session.timeOriginPending = false;
-            if (closed || session.epoch != epoch || !currentPage(session)) return;
+            if (!currentPage(session)) return;
             if (value instanceof Number) {
                 session.timeOrigin = ((Number) value).doubleValue();
                 early.attach(session.contents.get());
-                if (!session.deferredContentConfigs.isEmpty()) dispatchDeferredContent(session, epoch);
-            } else if (!session.deferredContentConfigs.isEmpty() && session.deferredTimeout != null) {
+                if (!session.deferred.isEmpty()) dispatchDeferredContent(session, epoch);
+            } else if (!session.deferred.isEmpty() && session.deferredTimeout != null) {
                 main.postDelayed(() -> readTimeOrigin(session), 150L);
             }
         });

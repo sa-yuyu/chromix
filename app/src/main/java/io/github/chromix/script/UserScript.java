@@ -111,11 +111,6 @@ public final class UserScript {
         return !metadata.containsKey("noframes");
     }
 
-    boolean needsPreload() {
-        // Every active script runs inside its own dedicated isolated world (or page realm).
-        return true;
-    }
-
     public static UserScript parse(String source) {
         Map<String, List<String>> metadata = metadata(source);
         return new UserScript(source.replaceFirst("^\\uFEFF", ""), metadata);

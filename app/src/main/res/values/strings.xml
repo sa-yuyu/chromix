@@ -646,6 +646,7 @@
     <string name="reading_script_status">Reading script status…</string>
     <string name="reload_the_page_to_inject_this_script">Reload the page to inject this script.</string>
     <string name="injection_failed">Injection failed</string>
+    <string name="script_injection_unconfirmed">Script injection could not be confirmed. Reload the page.</string>
     <string name="reload_required">Reload required</string>
     <string name="loaded">Loaded</string>
     <string name="script_error">"Script error: "</string>
