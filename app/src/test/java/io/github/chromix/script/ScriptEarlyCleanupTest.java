@@ -10,6 +10,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptEarlyCleanupTest {
+    @Test public void failedDiscoveryCanRecoverOnTheSameInitializedTarget() {
+        for (String session : List.of("", "child")) {
+            var target = new ScriptEarlyRuntime.Target(session, "");
+            target.initialized = true;
+            target.childDiscovery = new CompletableFuture<>();
+            target.childDiscovery.completeExceptionally(new java.io.IOException("temporary"));
+            assertTrue(target.discoveryFailed());
+            assertFalse(target.ready());
+            target.childDiscovery = new CompletableFuture<>();
+            assertFalse(target.discoveryFailed());
+            assertFalse(target.ready());
+            target.childDiscovery.complete(new JSONObject());
+            assertTrue(target.ready());
+        }
+    }
+
+    @Test public void discoveryBeforeInitializationStillWaitsForRegistration() {
+        var target = new ScriptEarlyRuntime.Target("iframe", "");
+        target.childDiscovery = CompletableFuture.completedFuture(new JSONObject());
+        assertFalse(target.ready());
+        target.initialized = true;
+        assertTrue(target.ready());
+    }
+
     private record Call(String session, String method, Map<String, Object> arguments) { }
 
     @Test public void releasesRegistrationsAndResumesChildrenBeforeDetaching() {

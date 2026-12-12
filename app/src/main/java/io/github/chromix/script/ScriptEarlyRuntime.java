@@ -78,7 +78,12 @@ public final class ScriptEarlyRuntime {
 
         boolean ready() {
             CompletableFuture<JSONObject> discovery = childDiscovery;
-            return initialized && (discovery == null || discovery.isDone() && !discovery.isCompletedExceptionally());
+            return initialized && discovery != null && discovery.isDone() && !discovery.isCompletedExceptionally();
+        }
+
+        boolean discoveryFailed() {
+            CompletableFuture<JSONObject> discovery = childDiscovery;
+            return discovery != null && discovery.isCompletedExceptionally();
         }
     }
 
@@ -498,7 +503,10 @@ public final class ScriptEarlyRuntime {
                 return;
             }
             boolean connected = client != null && !client.isClosed();
-            if (connected && revision == next) { valuesDirtySince = 0; return; }
+            if (connected && revision == next && targets.values().stream().noneMatch(Target::discoveryFailed)) {
+                valuesDirtySince = 0;
+                return;
+            }
             long nowMs = System.currentTimeMillis();
             if (nowMs < retryAfter) return;
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
@@ -547,8 +555,7 @@ public final class ScriptEarlyRuntime {
                         if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
                         for (Target target : new ArrayList<>(targets.values())) {
                             try {
-                                if (target.childDiscovery != null && target.childDiscovery.isCompletedExceptionally())
-                                    discoverChildren(target, client);
+                                if (target.discoveryFailed()) discoverChildren(target, client);
                                 if (!target.initialized) initialize(target);
                                 if (target.session.isEmpty() && target.failure != null) lastFailure = target.failure;
                             } catch (Exception error) {
@@ -588,7 +595,10 @@ public final class ScriptEarlyRuntime {
                                         flushTargets.add(target);
                                     }
                                 }
-                            } catch (Exception error) { lastFailure = "早期脚本准备失败：" + CdpErrors.message(error); }
+                            } catch (Exception error) {
+                                if (client == null || client.isClosed()) throw error;
+                                lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);
+                            }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
                             addMissing(root, client, toInstall);
@@ -768,9 +778,10 @@ public final class ScriptEarlyRuntime {
         }
 
         private void evictTarget(Target target) {
-            if (target == null || target.session.isEmpty()) return;
-            targets.remove(target.session, target);
+            if (target == null || target.session.isEmpty() || !targets.remove(target.session, target)) return;
             frames.clearSession(target.session);
+            ScriptDevTools cdp = client;
+            main.post(() -> notifyIfReady(cdp));
         }
 
         private String pagePrimSource() {
@@ -829,14 +840,7 @@ public final class ScriptEarlyRuntime {
             target.failure = null;
             ScriptDevTools cdp = client;
             boolean closeOnTimeout = target.session.isEmpty();
-            CompletableFuture<Void> autoAttach = CompletableFuture.completedFuture(null);
-            if (target.session.isEmpty()) {
-                autoAttach = cdp.commandAsync("", "Target.setAutoAttach", new JSONObject(IframeAttachPolicy.ENABLE), 10000, false)
-                        .handle((v, error) -> {
-                            if (error != null) target.failure = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
-                            return null;
-                        });
-            }
+            if (target.session.isEmpty() && target.childDiscovery == null) discoverChildren(target, cdp);
             if (target.nativelyInherited) {
                 // Borrowed root renderer_originating_session_state enabled Page on the initial document,
                 // so child_cookie lacks a browser-owned Page.2/ entry until Blink observes a state transition.
@@ -846,7 +850,7 @@ public final class ScriptEarlyRuntime {
             }
             CompletableFuture<JSONObject> pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
             CompletableFuture<JSONObject> runtimeEnabled = cdp.commandAsync(target.session, "Runtime.enable", new JSONObject(), 10000, closeOnTimeout);
-            CompletableFuture.allOf(autoAttach, pageEnabled, runtimeEnabled).get(11, TimeUnit.SECONDS);
+            CompletableFuture.allOf(pageEnabled, runtimeEnabled).get(11, TimeUnit.SECONDS);
 
             // Wave 2: wake binding, frame tree and bootstrap scripts.
             List<CompletableFuture<?>> wave2 = new ArrayList<>();
@@ -857,16 +861,8 @@ public final class ScriptEarlyRuntime {
             }
             wave2.add(cdp.commandAsync(target.session, "Runtime.addBinding", new JSONObject().put("name", wakeBinding), 5000, false)
                     .handle((v, error) -> null)); // Optional wake hints; polling still works.
-            for (Map.Entry<String, String> existing : new ArrayList<>(target.registrations.entrySet())) {
-                if (!prepared.containsKey(existing.getKey())) {
-                    String key = existing.getKey();
-                    wave2.add(cdp.commandAsync(target.session, "Page.removeScriptToEvaluateOnNewDocument",
-                                    new JSONObject().put("identifier", existing.getValue()), 5000, false)
-                            .handle((v, error) -> {
-                                target.registrations.remove(key);
-                                return null;
-                            }));
-                }
+            for (String key : new ArrayList<>(target.registrations.keySet())) {
+                if (!prepared.containsKey(key)) removeRegistration(target, key, cdp);
             }
             CompletableFuture<JSONObject> frameTreeFuture = cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
             wave2.add(frameTreeFuture);
@@ -976,27 +972,29 @@ public final class ScriptEarlyRuntime {
             }
         }
 
-        private void remove(Prepared item) throws Exception {
-            Exception rootFailure = null;
-            for (Target target : new ArrayList<>(targets.values())) {
-                String id = target.registrations.get(item.announce);
-                if (id == null) continue;
-                try {
-                    client.command(target.session, "Page.removeScriptToEvaluateOnNewDocument", new JSONObject().put("identifier", id));
-                    target.registrations.remove(item.announce);
-                } catch (Exception error) {
-                    if (CdpErrors.isAlreadyRemoved(error)) {
-                        target.registrations.remove(item.announce);
-                        evictTarget(target);
-                    } else if (target.session.isEmpty()) {
-                        rootFailure = error;
-                    } else {
-                        target.failure = "iframe 清理失败：" + CdpErrors.message(error);
-                    }
+        private void removeRegistration(Target target, String key, ScriptDevTools cdp) throws Exception {
+            String id = target.registrations.get(key);
+            if (id == null || targets.get(target.session) != target) return;
+            try {
+                cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument", new JSONObject().put("identifier", id));
+            } catch (Exception error) {
+                if (targets.get(target.session) != target) return;
+                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
+                    evictTarget(target);
+                    return;
+                }
+                if (!CdpErrors.isAlreadyRemoved(error) || CdpErrors.isGoneTarget(error)) {
+                    // Never install a replacement alongside a possibly live old registration.
+                    cdp.close();
+                    throw error;
                 }
             }
+            target.registrations.remove(key);
+        }
+
+        private void remove(Prepared item) throws Exception {
+            for (Target target : new ArrayList<>(targets.values())) removeRegistration(target, item.announce, client);
             prepared.remove(item.announce);
-            if (rootFailure != null) throw rootFailure;
         }
 
         private void tree(JSONObject tree, String session, String parent) throws Exception {
@@ -1031,7 +1029,7 @@ public final class ScriptEarlyRuntime {
             if (!store.runnable(item.entry, url) || !UserScript.sameOrigin(url, context.document.url)
                     || !item.entry.script.runsInSubframes() && context.document != context.document.top) return;
             if (objectId.isEmpty()) {
-                if (!fallback) fallback(item, context, timeOrigin);
+                if (!fallback) fallback(item, context, timeOrigin, url);
                 return;
             }
             Handle handle = new Handle(this, item, objectId, url, context, timeOrigin, fallback);
@@ -1129,8 +1127,7 @@ public final class ScriptEarlyRuntime {
                         JSONObject evaluation = new JSONObject().put("expression", expression);
                         if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                         else evaluation.put("contextId", id);
-                        ScriptStore.Entry latest = store.find(entry.id);
-                        if (!entry.sameContent(latest) || !store.runnable(latest, url) || !current.getAsBoolean()) return;
+                        if (!stillRunnable(entry, url) || !current.getAsBoolean()) return;
                         onDemand.put(item.announce, item);
                         // Once evaluation starts, even a lost reply may have run the script.
                         result = DeferredScript.Result.FAILED;
@@ -1161,22 +1158,23 @@ public final class ScriptEarlyRuntime {
                 if (disposed || client != cdp || targets.get(target.session) != target
                         || target.childDiscovery != discovery) return;
                 if (error == null) {
-                    Object owner = contents.get();
-                    if (owner != null && ready(owner)) engine.onEarlyConnected(owner);
+                    notifyIfReady(cdp);
                     return;
                 }
-                if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
+                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
                     evictTarget(target);
                     return;
                 }
-                String msg = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
-                target.failure = msg;
-                if (target.session.isEmpty()) {
-                    failure = msg;
-                    retryAfter = System.currentTimeMillis() + reconnectBackoffMs(false, false, ++disconnectStreak);
-                    revision = -1;
-                }
+                // Discovery is retried independently of Page/Runtime initialization.
+                if (target.session.isEmpty()) failure = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
+                retryAfter = System.currentTimeMillis() + reconnectBackoffMs(false, false, ++disconnectStreak);
+                revision = -1;
             }));
+        }
+
+        private void notifyIfReady(ScriptDevTools cdp) {
+            Object owner = contents.get();
+            if (!disposed && client == cdp && owner != null && ready(owner)) engine.onEarlyConnected(owner);
         }
 
         private void attached(JSONObject params, String parent) throws Exception {
@@ -1204,6 +1202,7 @@ public final class ScriptEarlyRuntime {
                         if (disposed || client != cdp || targets.get(session) != target || !needed()) return;
                         if (!target.initialized) initialize(target);
                     }
+                    main.post(() -> notifyIfReady(cdp));
                 } catch (Exception error) {
                     if (client == cdp && targets.get(session) == target) {
                         if (CdpErrors.isAlreadyRemoved(error)) {
@@ -1229,15 +1228,21 @@ public final class ScriptEarlyRuntime {
             ScriptDevTools cdp = client;
             if (cdp != null) cdp.sessionsDetached(removed);
             prune();
+            main.post(() -> notifyIfReady(cdp));
         }
 
-        private void fallback(Prepared item, ScriptFrames.Context context, double timeOrigin) {
+        private boolean stillRunnable(ScriptStore.Entry entry, String url) {
+            ScriptStore.Entry latest = store.find(entry.id);
+            return entry.sameContent(latest) && store.runnable(latest, url);
+        }
+
+        private void fallback(Prepared item, ScriptFrames.Context context, double timeOrigin, String url) {
             if (!item.entry.script.autoWorld() || !frames.live(context)) return;
             if (!fallbacks.computeIfAbsent(context, ignored -> ConcurrentHashMap.newKeySet()).add(item.announce)) return;
             ScriptDevTools cdp = client;
             transport.execute(() -> {
                 try {
-                    if (cdp != client || !frames.live(context)) return;
+                    if (disposed || cdp == null || cdp != client || !frames.live(context) || !stillRunnable(item.entry, url)) return;
                     int id = cdp.command(context.session, "Page.createIsolatedWorld", new JSONObject()
                             .put("frameId", context.document.id).put("worldName", "ChromeUserscripts-auto-" + item.entry.id))
                             .getInt("executionContextId");
@@ -1248,6 +1253,7 @@ public final class ScriptEarlyRuntime {
                     JSONObject evaluation = new JSONObject().put("expression", expression);
                     if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                     else evaluation.put("contextId", id);
+                    if (!stillRunnable(item.entry, url) || disposed || cdp != client || !frames.live(context) || !frames.live(isolated)) return;
                     cdp.command(context.session, "Runtime.evaluate", evaluation);
                 } catch (Exception error) {
                     if (context.session.isEmpty() && frames.live(context) && !CdpErrors.isAlreadyRemoved(error)) {
