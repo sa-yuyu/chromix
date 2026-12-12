@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Locale;
@@ -21,7 +22,7 @@ final class ScriptImageSource {
             return TYPES.contains(type) ? value : "";
         }
         try {
-            URI uri = UserScript.webUri(value);
+            URI uri = RemoteUrls.webUri(value);
             if (uri == null) return "";
             String result = uri.toASCIIString();
             int fragment = result.indexOf('#');

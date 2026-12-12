@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 
 
-import io.github.chromix.script.ScriptTestServer;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ScriptDevTools;
 import org.json.JSONArray;
@@ -95,7 +95,7 @@ final class AdBlockCosmetics {
         int hash = url.indexOf('#'); return hash < 0 ? url : url.substring(0, hash);
     }
     private boolean supported(String url) {
-        return UserScript.webUri(url) != null && (testScope == null ? !ScriptTestServer.reserved(url) : testScope.test(url));
+        return RemoteUrls.webUri(url) != null && (testScope == null ? !SelfTestUrls.reserved(url) : testScope.test(url));
     }
     private boolean current(Document doc) {
         return enabled && !stopped && doc.active && documents.get(doc.context) == doc
@@ -105,7 +105,7 @@ final class AdBlockCosmetics {
     private boolean allowed(Document doc) {
         JSONObject settings = config.get();
         if (!current(doc) || settings == null || !settings.optBoolean("enabled")) return false;
-        JSONArray sites = settings.optJSONArray("disabledSites"); String host = UserScript.site(frames.topUrl());
+        JSONArray sites = settings.optJSONArray("disabledSites"); String host = RemoteUrls.site(frames.topUrl());
         if (sites != null) for (int i = 0; i < sites.length(); i++) if (host.equalsIgnoreCase(sites.optString(i))) return false;
         return true;
     }

@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.ScriptSource;
 import android.content.Context;
 import io.github.chromix.BuildConfig;
 import org.json.JSONObject;

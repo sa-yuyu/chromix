@@ -1,5 +1,6 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.core.RemoteUrls;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
 
@@ -11,7 +12,6 @@ import io.github.chromix.script.ScriptDomains;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptExclusions;
 import io.github.chromix.script.ScriptStore;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HostReflection;
 import android.app.Activity;
@@ -76,7 +76,7 @@ final class ScriptPagePanel {
         }
         Object contents = HostReflection.callMethod(tab, "getWebContents");
         String url = ChromeHost.urlSpec(HostReflection.callMethod(tab, "getUrl"));
-        String site = UserScript.site(url);
+        String site = RemoteUrls.site(url);
         boolean privateTab = (Boolean) HostReflection.callMethod(tab, "isIncognito");
         Runnable[] request = new Runnable[1];
         Runnable changed = () -> {
@@ -481,7 +481,7 @@ final class ScriptPagePanel {
         if (url != null) {
             try { input.setText(ScriptExclusions.defaultRule(url)); }
             catch (IllegalArgumentException invalid) { field.setError(string(context, R.string.enter_the_specific_path_to_exclude_this_url)); }
-            String host = UserScript.site(url), domain = ScriptDomains.registrable(host);
+            String host = RemoteUrls.site(url), domain = ScriptDomains.registrable(host);
             List<String> hosts = new ArrayList<>(); hosts.add(host);
             if (!domain.isEmpty()) hosts.add("*." + domain);
             for (String target : hosts) {

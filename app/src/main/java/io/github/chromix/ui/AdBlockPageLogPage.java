@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.core.DiagnosticMessages;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
@@ -8,7 +9,6 @@ import io.github.chromix.R;
 
 
 
-import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockPageLog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -227,7 +227,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
             });
             allowHostBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.allow_domain), () -> {
                 if (bound == null || allowRule == null) return;
-                String host = UserScript.site(bound.address());
+                String host = RemoteUrls.site(bound.address());
                 if (host.isEmpty()) return;
                 allowRule.accept("@@||" + host + "^");
             });
@@ -246,7 +246,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
             actionsRow.setVisibility(open ? VISIBLE : GONE);
             if (open) {
                 copyRuleBtn.setVisibility(entry.details().trim().isEmpty() ? GONE : VISIBLE);
-                String host = UserScript.site(entry.address());
+                String host = RemoteUrls.site(entry.address());
                 allowHostBtn.setVisibility(allowRule != null && !host.isEmpty() ? VISIBLE : GONE);
             }
         }

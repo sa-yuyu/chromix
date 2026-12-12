@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.RemoteUrls;
 
-import io.github.chromix.script.UserScript;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.net.URI;
@@ -57,7 +57,7 @@ public final class AdBlockRequestAction {
     public static AdBlockRequestAction strictBlock(String id, String blockedUrl, String bypassUrl, JSONObject proposed) throws Exception {
         JSONObject decision = new JSONObject(proposed.toString());
         String rule = escapeHtml(decision.optString("rule", ""));
-        String host = escapeHtml(UserScript.site(blockedUrl));
+        String host = escapeHtml(RemoteUrls.site(blockedUrl));
         String safeUrl = escapeHtml(blockedUrl);
         String safeBypass = escapeHtml(bypassUrl);
         String html = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"

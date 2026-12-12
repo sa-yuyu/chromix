@@ -1,4 +1,4 @@
-package io.github.chromix.script;
+package io.github.chromix.core;
 
 /** Encode JSON embedded in JavaScript, before that JavaScript is sent as a CDP source string. */
 public final class ScriptSource {

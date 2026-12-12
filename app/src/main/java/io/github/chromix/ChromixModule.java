@@ -1,12 +1,12 @@
 package io.github.chromix;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.NativeScriptUi;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptStore;
-import io.github.chromix.script.ScriptTestServer;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
@@ -111,7 +111,7 @@ public final class ChromixModule extends XposedModule {
         adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
-            @Override public boolean isWebUrl(String url) { return UserScript.webUri(url) != null; }
+            @Override public boolean isWebUrl(String url) { return RemoteUrls.webUri(url) != null; }
             @Override public boolean hasEarlyScript(String url) { return ChromixModule.this.hasEarlyScript(url); }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
@@ -293,7 +293,7 @@ public final class ChromixModule extends XposedModule {
         Object frame = ChromeHost.mainFrame(contents);
         if (frame == null || ChromeHost.nativePointer(frame) == 0 || !ChromeHost.matchesFrame(frame, processId, routingId)) return;
         String url = ChromeHost.frameUrl(frame);
-        if (UserScript.webUri(url) == null) return;
+        if (RemoteUrls.webUri(url) == null) return;
         // User-installed scripts share the verified main-frame execution path.
         try {
             ScriptEngine engine = engine(contents);
@@ -315,7 +315,7 @@ public final class ChromixModule extends XposedModule {
         if (adblock != null) adblock.observe(contents);
         Object frame = ChromeHost.mainFrame(contents);
         String url = frame == null ? null : ChromeHost.frameUrl(frame);
-        ScriptEngine selected = ScriptTestServer.reserved(url) ? selfTest.engine(contents, url) : userscripts;
+        ScriptEngine selected = SelfTestUrls.reserved(url) ? selfTest.engine(contents, url) : userscripts;
         ScriptEngine previous = engines.get(contents);
         if (previous != selected) {
             if (previous != null) previous.release(contents);

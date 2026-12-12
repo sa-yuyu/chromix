@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 
 
 
-import io.github.chromix.script.ScriptEarlyRuntime;
-import io.github.chromix.script.ScriptTestServer;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
@@ -348,7 +347,7 @@ public final class AdBlockSession implements AutoCloseable {
         return CompletableFuture.supplyAsync(() -> rootTarget, loop).thenComposeAsync(root -> {
             if (!ready || closed || root == null) return CompletableFuture.completedFuture(false);
             return root.scripts.refreshForUrl(url).thenApplyAsync(ignored ->
-                    !closed && ready && root == rootTarget && root.scripts.matchesHost(UserScript.site(url)), loop);
+                    !closed && ready && root == rootTarget && root.scripts.matchesHost(RemoteUrls.site(url)), loop);
         }, loop);
     }
 
@@ -463,7 +462,7 @@ public final class AdBlockSession implements AutoCloseable {
                 if (!closed) ready = true;
             }
         } catch (Exception error) {
-            startupServiceUnavailable = error instanceof io.github.chromix.core.CdpErrors.ServiceUnavailableException;
+            startupServiceUnavailable = CdpErrors.isServiceUnavailable(error);
             fail("请求入口不可用：" + AdBlockService.message(error));
         }
     }
@@ -497,7 +496,7 @@ public final class AdBlockSession implements AutoCloseable {
                 java.util.function.Consumer<String> diag = diagnosticListener;
                 if (diag != null) {
                     JSONObject details = params.optJSONObject("exceptionDetails");
-                    if (details != null) diag.accept(ScriptEarlyRuntime.formatJsException(message.optString("sessionId"), details));
+                    if (details != null) diag.accept(CdpErrors.formatJsException(message.optString("sessionId"), details));
                 }
                 return;
             }
@@ -600,10 +599,10 @@ public final class AdBlockSession implements AutoCloseable {
             JSONObject config = configuration.get();
             if (config == null || !config.optBoolean("enabled")) { decide(item, allow("disabled")); return; }
             String top = details.optString("topURL");
-            if (testScope == null ? ScriptTestServer.reserved(top) : !testScope.test(top)) {
+            if (testScope == null ? SelfTestUrls.reserved(top) : !testScope.test(top)) {
                 decide(item, allow("module-selftest")); return;
             }
-            String host = UserScript.site(details.optString("topURL"));
+            String host = RemoteUrls.site(details.optString("topURL"));
             if (isSiteDisabled(config, host)) { decide(item, allow("site-exception")); return; }
             if ("main_frame".equals(details.optString("type"))) {
                 String reqUrl = details.optString("url");
@@ -640,7 +639,7 @@ public final class AdBlockSession implements AutoCloseable {
         try {
             AdBlockRequestAction action = mainFrame && "block".equals(decision.optString("action"))
                     ? AdBlockRequestAction.strictBlock(item.id, item.request.optString("url"),
-                            appendBypassParam(item.request.optString("url"), UserScript.site(item.request.optString("url"))), decision)
+                            appendBypassParam(item.request.optString("url"), RemoteUrls.site(item.request.optString("url"))), decision)
                     : AdBlockRequestAction.create(item.id, item.request, decision, item.origin);
             item.decision = action.decision;
             JSONObject respMods = decision.optJSONObject("responseModifiers");
@@ -674,7 +673,7 @@ public final class AdBlockSession implements AutoCloseable {
             if (isDocument && !"block".equals(action.decision.optString("action"))
                     && root != null && selectedEngine != null) {
                 String reqUrl = item.request.optString("url");
-                String reqHost = UserScript.site(reqUrl);
+                String reqHost = RemoteUrls.site(reqUrl);
                 FrameTarget local = item.key.session().isEmpty() ? root : children.get(item.key.session());
                 if (!reqHost.isEmpty() && local != null && !local.scripts.matchesHost(reqHost)) {
                     java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();

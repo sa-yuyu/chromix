@@ -1,4 +1,4 @@
-package io.github.chromix.script;
+package io.github.chromix.core;
 
 import android.test.AndroidTestCase;
 import org.json.JSONArray;

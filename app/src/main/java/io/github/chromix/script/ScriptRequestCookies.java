@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ final class ScriptRequestCookies {
     }
 
     static boolean sameSite(String first, String second) {
-        URI a = UserScript.webUri(first), b = UserScript.webUri(second);
+        URI a = RemoteUrls.webUri(first), b = RemoteUrls.webUri(second);
         if (a == null || b == null || !a.getScheme().equalsIgnoreCase(b.getScheme())) return false;
         String hostA = a.getHost().toLowerCase(Locale.ROOT), hostB = b.getHost().toLowerCase(Locale.ROOT);
         if (hostA.equals(hostB)) return true;
@@ -48,7 +49,7 @@ final class ScriptRequestCookies {
     }
 
     static String header(List<Stored> source, String address, String page, long now) {
-        URI target = UserScript.webUri(address);
+        URI target = RemoteUrls.webUri(address);
         if (target == null) throw new IllegalArgumentException("无效的 Cookie 请求地址");
         String host = target.getHost().toLowerCase(Locale.ROOT);
         String path = target.getRawPath(); if (path == null || path.isEmpty()) path = "/";

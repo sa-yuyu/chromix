@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -41,7 +42,7 @@ public final class ScriptExclusions {
     }
 
     public boolean matches(String url) {
-        URI uri = UserScript.webUri(url);
+        URI uri = RemoteUrls.webUri(url);
         if (uri == null) return false;
         try {
             for (Rule rule : compiled) if (rule.matches(uri)) return true;
@@ -50,7 +51,7 @@ public final class ScriptExclusions {
     }
 
     public static String defaultRule(String url) {
-        URI uri = UserScript.webUri(url);
+        URI uri = RemoteUrls.webUri(url);
         if (uri == null) throw new IllegalArgumentException("此页面不支持排除规则");
         String path = uri.getRawPath();
         return normalize(uri.getScheme() + "://" + uri.getRawAuthority()
@@ -94,7 +95,7 @@ public final class ScriptExclusions {
             if (plain.equals("*") && !subdomains) host = "*";
             else {
                 if (!plain.startsWith("[")) plain = ScriptDomains.ascii(plain);
-                URI test = UserScript.webUri("https://" + plain + "/");
+                URI test = RemoteUrls.webUri("https://" + plain + "/");
                 if (test == null || !plain.equalsIgnoreCase(test.getHost()) || test.getPort() != -1
                         || subdomains && ScriptDomains.ip(plain)) throw new IllegalArgumentException("无效的域名或通配方式");
                 host = plain.toLowerCase(Locale.ROOT);

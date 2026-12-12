@@ -1,5 +1,7 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.ScriptSource;
+import io.github.chromix.core.RemoteUrls;
 
 
 
@@ -330,26 +332,6 @@ public final class ScriptEarlyRuntime {
         String error = c.diagnosticFailure();
         return "桥接=" + bridge + "；目标=" + c.targets.size() + "；句柄=" + handleCount
                 + (error == null ? "" : "；错误=" + error);
-    }
-
-    public static String formatJsException(String session, JSONObject details) {
-        String text = details.optString("text", "Uncaught");
-        JSONObject ex = details.optJSONObject("exception");
-        String desc = ex == null ? "" : ex.optString("description");
-        if (!desc.isEmpty()) {
-            int nl = desc.indexOf('\n');
-            if (nl > 0) desc = desc.substring(0, nl);
-            if (desc.length() > 160) desc = desc.substring(0, 160) + "…";
-            text = desc;
-        }
-        String url = details.optString("url");
-        if (!url.isEmpty()) {
-            int slash = url.lastIndexOf('/');
-            if (slash >= 0 && slash + 1 < url.length()) url = url.substring(slash + 1);
-            if (url.length() > 40) url = url.substring(0, 40);
-            text += " @" + url + ":" + (details.optInt("lineNumber") + 1);
-        }
-        return (session != null && !session.isEmpty() ? "[iframe] " : "") + text;
     }
 
     void evaluate(Handle handle, String method, JSONArray arguments, boolean stringify, Consumer<Object> callback) {
@@ -1034,7 +1016,7 @@ public final class ScriptEarlyRuntime {
         private void completeAnnouncement(Prepared item, String objectId, String url,
                 ScriptFrames.Context context, double timeOrigin, boolean fallback) {
             if (!frames.live(context)) return;
-            if (!store.runnable(item.entry, url) || !UserScript.sameOrigin(url, context.document.url)
+            if (!store.runnable(item.entry, url) || !RemoteUrls.sameOrigin(url, context.document.url)
                     || !item.entry.script.runsInSubframes() && context.document != context.document.top) return;
             if (objectId.isEmpty()) {
                 if (!fallback) fallback(item, context, timeOrigin, url);
@@ -1350,7 +1332,7 @@ public final class ScriptEarlyRuntime {
                     Consumer<String> diag = diagnosticListener;
                     if (diag != null) {
                         JSONObject details = params.optJSONObject("exceptionDetails");
-                        if (details != null) diag.accept(formatJsException(session, details));
+                        if (details != null) diag.accept(CdpErrors.formatJsException(session, details));
                     }
                     return;
                 }

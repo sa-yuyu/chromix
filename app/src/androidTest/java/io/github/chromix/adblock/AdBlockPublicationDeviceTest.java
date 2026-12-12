@@ -16,6 +16,34 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
+    public void testStaleAndCancelledConfigEditsPreserveCommittedRevision() throws Exception {
+        String db = "adblock-edit-" + System.nanoTime() + ".db";
+        try {
+            String committed;
+            try (ScriptStore store = new ScriptStore(getContext(), db)) {
+                AdBlockConfigStore config = store;
+                String original = config.adBlockConfig().toJson().toString();
+                long revision = config.adBlockRevision();
+                config.updateAdBlockField("customRules", "||new.test^", original, () -> true);
+                committed = config.adBlockConfig().toJson().toString();
+                assertFalse(original.equals(committed));
+                try {
+                    config.updateAdBlockField("customRules", "", original, () -> true);
+                    fail("Stale edit accepted");
+                } catch (IllegalStateException expected) { }
+                try {
+                    config.updateAdBlockField("customRules", "", committed, () -> false);
+                    fail("Cancelled edit accepted");
+                } catch (java.util.concurrent.CancellationException expected) { }
+                assertEquals(revision + 1, config.adBlockRevision());
+                assertEquals(committed, config.adBlockConfig().toJson().toString());
+            }
+            try (ScriptStore reopened = new ScriptStore(getContext(), db)) {
+                assertEquals(committed, reopened.adBlockConfig().toJson().toString());
+            }
+        } finally { getContext().deleteDatabase(db); }
+    }
+
     private static <T> T onMain(Callable<T> action) throws Exception {
         FutureTask<T> task = new FutureTask<>(action);
         new Handler(Looper.getMainLooper()).post(task);

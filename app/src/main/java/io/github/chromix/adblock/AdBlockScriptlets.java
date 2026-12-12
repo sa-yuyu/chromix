@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.RemoteUrls;
 
 
 
-import io.github.chromix.script.ScriptSource;
+import io.github.chromix.core.ScriptSource;
 import io.github.chromix.host.NativeDevToolsBridge;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ScriptDevTools;
 import org.json.JSONArray;
@@ -157,7 +157,7 @@ final class AdBlockScriptlets {
     }
 
     CompletableFuture<Void> refreshForUrl(String url, Runnable onMainWritten) {
-        String targetHost = UserScript.site(url);
+        String targetHost = RemoteUrls.site(url);
         if (stopped) return operation;
         if (matchesHost(targetHost)) return CompletableFuture.completedFuture(null);
         if (busy) {
@@ -279,7 +279,7 @@ final class AdBlockScriptlets {
             if (onRefreshed != null && (!reused[0] || priorEngine != selected || priorConfig != settings)) {
                 onRefreshed.run();
             }
-            if (nextUrl != null && (!UserScript.site(nextUrl).equals(activeHost) || previousEngine != engine.get() || previousConfig != config.get())) {
+            if (nextUrl != null && (!RemoteUrls.site(nextUrl).equals(activeHost) || previousEngine != engine.get() || previousConfig != config.get())) {
                 CompletableFuture<Void> followUp = refreshForUrl(nextUrl);
                 if (pendingQueued != null) followUp.whenComplete((ignored, err) -> pendingQueued.complete(null));
             } else if (pendingQueued != null) {
@@ -291,7 +291,7 @@ final class AdBlockScriptlets {
     private String registeredHost = "";
 
     CompletableFuture<Void> prepareFrame(String url) {
-        String host = UserScript.site(url);
+        String host = RemoteUrls.site(url);
         if (stopped || host.isEmpty()) return CompletableFuture.completedFuture(null);
         if (busy) return operation.thenComposeAsync(v -> prepareFrame(url), loop);
         if (matchesHost(host)) return CompletableFuture.completedFuture(null);

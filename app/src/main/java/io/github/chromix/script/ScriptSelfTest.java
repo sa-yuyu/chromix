@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.SelfTestUrls;
 
 
 
@@ -449,7 +450,7 @@ public final class ScriptSelfTest {
                     preparedEngine.tabObserver = run.browser::opened;
                     preparedEngine.notificationObserver = run.browser::published;
                     preparedEngine.clipboardObserver = run.browser::clipboardWritten;
-                    String token = preparedServer.path.substring(ScriptTestServer.PREFIX.length(), preparedServer.path.length() - 1);
+                    String token = preparedServer.path.substring(SelfTestUrls.PREFIX.length(), preparedServer.path.length() - 1);
                     run.downloads = new ScriptDownloadDiagnostics(application, "chrome-userscripts-selftest-" + token, run.savePicker, run.heavy);
                     preparedEngine.downloadObserver = run.downloads::record;
                     result("matching", fNativeErr == null, fNativeErr == null ? "正则、片段、排除优先及规则编辑；使用独立测试数据。" : fNativeErr, nativeMs);

@@ -1,5 +1,6 @@
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.RemoteUrls;
 import android.content.pm.ApplicationInfo;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
@@ -7,7 +8,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.io.InputStream;
 import java.util.concurrent.ConcurrentHashMap;
-import io.github.chromix.script.UserScript;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -111,7 +111,7 @@ final class AdBlockEngine implements AutoCloseable {
     }
 
     CompletableFuture<JSONObject> match(JSONObject details, boolean explain) {
-        String host = UserScript.site(details.optString("topURL"));
+        String host = RemoteUrls.site(details.optString("topURL"));
         JSONArray sites = settings.optJSONArray("disabledSites");
         for (int i = 0; sites != null && i < sites.length(); i++)
             if (sites.optString(i).equalsIgnoreCase(host)) return CompletableFuture.completedFuture(AdBlockSession.allow("site-exception"));
@@ -134,11 +134,11 @@ final class AdBlockEngine implements AutoCloseable {
     boolean hasResponseModifiers() { return hasCsp; }
     void configure(JSONObject config) { settings = config; }
     CompletableFuture<JSONObject> scriptletsForUrl(String url) {
-        if (UserScript.webUri(url) == null) return CompletableFuture.completedFuture(new JSONObject());
+        if (RemoteUrls.webUri(url) == null) return CompletableFuture.completedFuture(new JSONObject());
         return worker.scripts(url);
     }
     CompletableFuture<JSONObject> appendRule(String rules, String url, String selector) {
-        String host = UserScript.site(url);
+        String host = RemoteUrls.site(url);
         if (host.isEmpty() || selector == null || selector.trim().isEmpty() || selector.length() > 4096
                 || selector.indexOf('\n') >= 0 || selector.indexOf('\r') >= 0 || selector.indexOf(0) >= 0)
             throw new IllegalArgumentException("元素选择器无效");

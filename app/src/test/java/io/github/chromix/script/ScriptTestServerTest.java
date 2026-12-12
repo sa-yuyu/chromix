@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.SelfTestUrls;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -26,8 +27,8 @@ public final class ScriptTestServerTest {
             assertTrue(server.owns(server.root + "suite?phase=2#fragment"));
             assertFalse(server.owns(server.root.replace("127.0.0.1", "localhost") + "suite"));
             assertFalse(server.owns(server.root.replace("http://", "http://user@") + "suite"));
-            assertFalse(server.owns(server.origin + ScriptTestServer.PREFIX + "other/suite"));
-            assertFalse(ScriptTestServer.reserved("https://example.test" + server.path));
+            assertFalse(server.owns(server.origin + SelfTestUrls.PREFIX + "other/suite"));
+            assertFalse(SelfTestUrls.reserved("https://example.test" + server.path));
             assertTrue(get(server, "/wrong-token/json").startsWith("HTTP/1.1 404"));
             assertTrue(get(server, server.path + "../secret").startsWith("HTTP/1.1 404"));
             assertTrue(get(server, server.path + "report").startsWith("HTTP/1.1 404"));

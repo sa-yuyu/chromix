@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 
 
 
@@ -250,7 +251,7 @@ public final class ScriptEngine {
     }
 
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
-        if (closed || UserScript.webUri(url) == null || ChromeHost.incognito(contents)) return;
+        if (closed || RemoteUrls.webUri(url) == null || ChromeHost.incognito(contents)) return;
         primaryPage(contents, page);
         if (!downloadUserAgents.containsKey(page) && (store.externalDownloaderEnabled() || store.optedIn(ScriptStore.CONFIRM_DOWNLOAD))) {
             evaluate(frame, "navigator.userAgent", value -> {
@@ -438,7 +439,7 @@ public final class ScriptEngine {
                     || ChromeHost.nativePointer(frame) == 0
                     || !ChromeHost.active(frame)) return false;
             String address = ChromeHost.frameUrl(frame);
-            if (!UserScript.sameOrigin(session.initialUrl, address)) return false;
+            if (!RemoteUrls.sameOrigin(session.initialUrl, address)) return false;
             session.url = address;
             return true;
         } catch (Throwable failure) { return false; }
@@ -451,7 +452,7 @@ public final class ScriptEngine {
             if (root == null || !currentPage(root) || root.timeOrigin == null
                     || !instance.earlyHandle.belongs(root.timeOrigin)) return false;
             String address = instance.earlyHandle.currentUrl();
-            if (!UserScript.sameOrigin(instance.initialUrl, address)) return false;
+            if (!RemoteUrls.sameOrigin(instance.initialUrl, address)) return false;
             updateUrl(instance, address);
             return true;
         } catch (Throwable failure) { return false; }
@@ -1414,7 +1415,7 @@ public final class ScriptEngine {
                             JSONObject menu = menus.getJSONObject(i);
                             menu.put("frame", child.menuRoute);
                             if (!child.earlyHandle.mainFrame()) {
-                                String host = UserScript.site(child.url);
+                                String host = RemoteUrls.site(child.url);
                                 menu.put("title", menu.optString("title") + " · " + host).put("hint", child.url);
                             }
                         }
@@ -1542,7 +1543,7 @@ public final class ScriptEngine {
                 Object frame = ChromeHost.mainFrame(contents);
                 if (page == null || frame == null) return false;
                 String url = ChromeHost.frameUrl(frame);
-                if (UserScript.webUri(url) == null) return false;
+                if (RemoteUrls.webUri(url) == null) return false;
                 root = documentSession(contents, page, frame, url);
             } catch (Throwable ignored) { return false; }
         }

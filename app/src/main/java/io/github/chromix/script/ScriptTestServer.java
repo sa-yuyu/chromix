@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.SelfTestUrls;
 
 
 import io.github.chromix.adblock.AdBlockTestFixture;
@@ -13,7 +14,6 @@ import org.json.JSONObject;
 
 /** Ephemeral fixture server. It accepts no commands, file names or test results from HTTP. */
 public final class ScriptTestServer implements AutoCloseable {
-    public static final String PREFIX = "/__chrome_userscripts_selftest/";
     private final ServerSocket listener;
     private final AdBlockTestFixture adblock;
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
@@ -30,24 +30,15 @@ public final class ScriptTestServer implements AutoCloseable {
     public ScriptTestServer(AdBlockTestFixture adblock) throws IOException {
         this.adblock = adblock;
         listener = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
-        path = PREFIX + UUID.randomUUID() + "/";
+        path = SelfTestUrls.PREFIX + UUID.randomUUID() + "/";
         origin = "http://127.0.0.1:" + listener.getLocalPort(); root = origin + path;
         if (adblock != null) adblock.root = root;
         Thread thread = ReloadWorkers.thread(this::accept, "userscript-test-listen");
         thread.setDaemon(true); thread.start();
     }
 
-    public static boolean reserved(String address) {
-        if (address == null) return false;
-        try {
-            URI uri = URI.create(address);
-            return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
-                    && uri.getRawUserInfo() == null && uri.getRawPath().startsWith(PREFIX);
-        } catch (IllegalArgumentException ignored) { return false; }
-    }
-
     public boolean owns(String address) {
-        if (!reserved(address)) return false;
+        if (!SelfTestUrls.reserved(address)) return false;
         URI uri = URI.create(address);
         return uri.getRawAuthority().equals("127.0.0.1:" + listener.getLocalPort())
                 && uri.getRawPath().startsWith(path);

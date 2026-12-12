@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.CdpErrors;
 
 import io.github.chromix.adblock.AdBlockPageLog;
 import io.github.chromix.adblock.AdBlockSelfTest;
@@ -56,9 +57,9 @@ public final class SelfTestFrameworkTest {
                 .put("url", "http://127.0.0.1:8080/path/early-bootstrap.js")
                 .put("lineNumber", 24)
                 .put("exception", new JSONObject().put("description", "TypeError: call is not a function\n    at line 25"));
-        String main = ScriptEarlyRuntime.formatJsException("", details);
+        String main = CdpErrors.formatJsException("", details);
         assertEquals("TypeError: call is not a function @early-bootstrap.js:25", main);
-        String child = ScriptEarlyRuntime.formatJsException("sid-1", details);
+        String child = CdpErrors.formatJsException("sid-1", details);
         assertEquals("[iframe] TypeError: call is not a function @early-bootstrap.js:25", child);
     }
 

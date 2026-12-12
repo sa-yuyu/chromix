@@ -86,11 +86,12 @@ public final class AdBlockScriptletsTest {
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "m()", "", sigA, 0));
     }
     @Test public void reconnectBackoffStepsUpAndPreservesStartupFastPath() {
-        assertEquals(500L, AdBlockService.reconnectDelayMs(1, 5_000L, "请求入口不可用：Chrome 本地脚本预注册服务不可用"));
-        assertEquals(300L, AdBlockService.reconnectDelayMs(1, 20_000L, "请求入口不可用：Chrome 本地脚本预注册服务不可用"));
-        assertEquals(300L, AdBlockService.reconnectDelayMs(1, 20_000L, "调试连接已关闭"));
-        assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 20_000L, "调试连接已关闭"));
-        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 20_000L, "调试连接已关闭"));
-        assertEquals(5000L, AdBlockService.reconnectDelayMs(8, 20_000L, "调试连接已关闭"));
+        assertEquals(500L, AdBlockService.reconnectDelayMs(1, 5_000L, true));
+        assertEquals(500L, AdBlockService.reconnectDelayMs(3, 14_999L, true));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 15_000L, true));
+        assertEquals(300L, AdBlockService.reconnectDelayMs(1, 5_000L, false));
+        assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 5_000L, false));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 5_000L, false));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(8, 20_000L, false));
     }
 }

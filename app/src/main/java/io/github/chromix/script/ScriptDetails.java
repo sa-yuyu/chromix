@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,7 +55,7 @@ public final class ScriptDetails {
             inferred = sourceHome(candidate);
             if (!inferred.isEmpty()) return inferred;
         }
-        java.net.URI namespace = UserScript.webUri(script.namespace);
+        java.net.URI namespace = RemoteUrls.webUri(script.namespace);
         if (namespace != null && !namespace.getHost().equalsIgnoreCase("tampermonkey.net")
                 && !namespace.getHost().equalsIgnoreCase("www.tampermonkey.net")) return script.namespace;
         return "";
@@ -63,7 +64,7 @@ public final class ScriptDetails {
     private static String declaredHome(UserScript script) {
         for (String key : new String[]{"homepageURL", "homepage", "website", "source"}) {
             for (String value : script.values(key)) {
-                if (UserScript.webUri(value) != null) return value;
+                if (RemoteUrls.webUri(value) != null) return value;
             }
         }
         return "";
@@ -71,7 +72,7 @@ public final class ScriptDetails {
 
     /** Same well-known installation hosts used by Violentmonkey; no speculative URL guessing. */
     private static String sourceHome(String value) {
-        java.net.URI uri = UserScript.webUri(value);
+        java.net.URI uri = RemoteUrls.webUri(value);
         if (uri == null) return "";
         String host = uri.getHost().toLowerCase(Locale.ROOT), path = uri.getRawPath();
         if (path == null) return "";
@@ -92,7 +93,7 @@ public final class ScriptDetails {
     }
 
     public static String support(UserScript script, String sourceUrl) {
-        for (String value : script.values("supportURL")) if (UserScript.webUri(value) != null) return value;
+        for (String value : script.values("supportURL")) if (RemoteUrls.webUri(value) != null) return value;
         String home = homepage(script, sourceUrl), base = sourceHome(home);
         if (base.isEmpty()) return "";
         return base + (base.startsWith("https://greasyfork.org/") || base.startsWith("https://sleazyfork.org/") ? "/feedback" : "/issues");
@@ -102,9 +103,9 @@ public final class ScriptDetails {
         for (String key : new String[]{"icon", "iconURL", "defaulticon"}) for (String value : script.values(key)) {
             if (value.startsWith("data:image/") && value.length() <= 350_000) return value;
             String resolved = value;
-            try { if (UserScript.webUri(sourceUrl) != null) resolved = java.net.URI.create(sourceUrl).resolve(value).toString(); }
+            try { if (RemoteUrls.webUri(sourceUrl) != null) resolved = java.net.URI.create(sourceUrl).resolve(value).toString(); }
             catch (IllegalArgumentException ignored) { continue; }
-            if (UserScript.webUri(resolved) != null) return resolved;
+            if (RemoteUrls.webUri(resolved) != null) return resolved;
         }
         return "";
     }

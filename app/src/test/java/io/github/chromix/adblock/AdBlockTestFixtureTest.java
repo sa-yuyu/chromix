@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.SelfTestUrls;
 
 import io.github.chromix.script.ScriptTestServer;
 import java.io.*;
@@ -54,7 +55,7 @@ public final class AdBlockTestFixtureTest {
     @Test public void readinessAndResultsCannotBeChangedViaHttp() throws Exception {
         AdBlockTestFixture fixture = new AdBlockTestFixture("// unique driver");
         try (ScriptTestServer server = new ScriptTestServer(fixture)) {
-            assertTrue(ScriptTestServer.reserved(server.root + "page"));
+            assertTrue(SelfTestUrls.reserved(server.root + "page"));
             assertTrue(request(server, "state", "GET", "").endsWith("{\"ready\":false}"));
             assertTrue(request(server, "report?passed=true", "GET", "").startsWith("HTTP/1.1 404"));
             assertTrue(request(server, "state", "POST", "").startsWith("HTTP/1.1 405"));

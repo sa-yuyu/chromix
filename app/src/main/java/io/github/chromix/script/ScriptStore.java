@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 
 
 
@@ -7,6 +8,7 @@ package io.github.chromix.script;
 
 import io.github.chromix.BuildConfig;
 import io.github.chromix.adblock.AdBlockConfig;
+import io.github.chromix.adblock.AdBlockConfigStore;
 import io.github.chromix.adblock.AdBlockPresets;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.core.BackupArchive;
@@ -31,7 +33,7 @@ import java.io.IOException;
 import java.util.UUID;
 
 /** Stored only in Chrome's private data. Backups are explicit and imports are transactional. */
-public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetworkPolicy.PolicySource {
+public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetworkPolicy.PolicySource, AdBlockConfigStore {
     public static final int MAX_SCRIPTS = 100;
     public static final int MAX_BACKUP_BYTES = BackupArchive.MAX_BACKUP_BYTES;
     private volatile long valuesRevision;
@@ -47,6 +49,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     private volatile java.util.Map<String, Entry> cachedById;
     long configurationRevision() { return scriptRevision.get() + valuesRevision; }
     long scriptConfigurationRevision() { return scriptRevision.get(); }
+    @Override
     public long adBlockRevision() { return adBlockRevision.get(); }
     private void invalidateEntries() { cachedEntries = null; cachedById = null; }
 
@@ -220,14 +223,14 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 "key LIKE ? AND enabled = 0", new String[]{prefix + "%"}, null, null, "key")) {
             while (c.moveToNext()) {
                 String site = c.getString(0).substring(prefix.length());
-                if (!site.isEmpty() && site.equals(UserScript.site("https://" + site + "/"))) sites.add(site);
+                if (!site.isEmpty() && site.equals(RemoteUrls.site("https://" + site + "/"))) sites.add(site);
             }
         }
         return sites;
     }
 
     public boolean excluded(String id, String url) {
-        String site = UserScript.site(url);
+        String site = RemoteUrls.site(url);
         return !allowed("script:" + id + ":" + site) || exclusions(id).matches(url);
     }
 
@@ -474,6 +477,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return new DataOverview(entries.size(), bytes, subs, rules, sites);
     }
 
+    @Override
     public synchronized AdBlockConfig adBlockConfig() throws JSONException {
         AdBlockConfig cached = cachedAdBlockConfig;
         if (cached != null) return cached;
@@ -508,6 +512,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     /** Compare and update under the same SQLite transaction as backup restoration. */
+    @Override
     public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         AdBlockConfig next = null;
@@ -758,7 +763,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     public boolean runnable(Entry entry, String url) {
-        String site = UserScript.site(url);
+        String site = RemoteUrls.site(url);
         return !site.isEmpty() && entry.enabled && entry.script.limitations.isEmpty()
                 && entry.script.matches(url) && allowed("global") && allowed("site:" + site)
                 && !excluded(entry.id, url);

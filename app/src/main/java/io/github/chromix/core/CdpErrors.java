@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import org.json.JSONObject;
 
 /** Typed CDP transport/protocol exceptions and unified error classification shared across subsystems. */
 public final class CdpErrors {
@@ -49,6 +50,30 @@ public final class CdpErrors {
             if (!text.isEmpty()) return text;
         }
         return failure.getClass().getSimpleName();
+    }
+
+    public static boolean isServiceUnavailable(Throwable error) {
+        return unwrap(error) instanceof ServiceUnavailableException;
+    }
+
+    public static String formatJsException(String session, JSONObject details) {
+        String text = details.optString("text", "Uncaught");
+        JSONObject ex = details.optJSONObject("exception");
+        String desc = ex == null ? "" : ex.optString("description");
+        if (!desc.isEmpty()) {
+            int nl = desc.indexOf('\n');
+            if (nl > 0) desc = desc.substring(0, nl);
+            if (desc.length() > 160) desc = desc.substring(0, 160) + "…";
+            text = desc;
+        }
+        String url = details.optString("url");
+        if (!url.isEmpty()) {
+            int slash = url.lastIndexOf('/');
+            if (slash >= 0 && slash + 1 < url.length()) url = url.substring(slash + 1);
+            if (url.length() > 40) url = url.substring(0, 40);
+            text += " @" + url + ":" + (details.optInt("lineNumber") + 1);
+        }
+        return (session != null && !session.isEmpty() ? "[iframe] " : "") + text;
     }
 
     public static boolean isGoneTarget(Throwable error) {

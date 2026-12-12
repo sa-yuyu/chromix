@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.RemoteUrls;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
 
@@ -10,7 +11,6 @@ import io.github.chromix.R;
 
 
 import io.github.chromix.script.ScriptStore;
-import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
@@ -129,7 +129,7 @@ public final class ChromePageInfoHooks {
             try { url = ChromeHost.urlSpec(HostReflection.callMethod(contents, "getLastCommittedUrl")); }
             catch (Throwable ignored) { }
         }
-        String site = UserScript.site(url);
+        String site = RemoteUrls.site(url);
 
         RowSummary scriptRow = computeScriptSummary(ModuleStrings.forHost(activity)::getString, ui.store, url, site, privateTab);
         RowSummary adblockRow = computeAdblockSummary(ModuleStrings.forHost(activity), ui.adblock, contents, url, site, privateTab);

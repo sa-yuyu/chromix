@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.RemoteUrls;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
 
@@ -9,7 +10,6 @@ import io.github.chromix.R;
 
 
 
-import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockPickerPresentation;
 import io.github.chromix.adblock.AdBlockSession;
 import io.github.chromix.host.ChromeHost;
@@ -69,7 +69,7 @@ final class AdBlockPanels {
         }
         Object contents = HostReflection.callMethod(tab, "getWebContents");
         String url = ChromeHost.urlSpec(HostReflection.callMethod(tab, "getUrl"));
-        String site = UserScript.site(url);
+        String site = RemoteUrls.site(url);
         boolean privateTab = (Boolean) HostReflection.callMethod(tab, "isIncognito");
         boolean supported = !privateTab && !site.isEmpty();
 

@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -156,10 +157,10 @@ public class UserScriptTest {
         assertThrows(IllegalArgumentException.class, () -> parse("// @match *://*/*\n// " + "中".repeat(UserScript.MAX_BYTES / 3)));
     }
     @Test public void sameDocumentRequiresExactOrigin() {
-        assertTrue(UserScript.sameOrigin("https://EXAMPLE.com/a", "https://example.com:443/b?q=1#x"));
-        assertTrue(UserScript.sameOrigin("http://localhost:8767/a", "http://localhost:8767/b"));
+        assertTrue(RemoteUrls.sameOrigin("https://EXAMPLE.com/a", "https://example.com:443/b?q=1#x"));
+        assertTrue(RemoteUrls.sameOrigin("http://localhost:8767/a", "http://localhost:8767/b"));
         for (String url : new String[]{"http://example.com/a", "https://example.com:444/a", "https://evil.example.com/", "https://user@example.com/", "about:blank"}) {
-            assertFalse(url, UserScript.sameOrigin("https://example.com/a", url));
+            assertFalse(url, RemoteUrls.sameOrigin("https://example.com/a", url));
         }
     }
     @Test public void exposesMetadataAliasesAndResourceDeclarations() {

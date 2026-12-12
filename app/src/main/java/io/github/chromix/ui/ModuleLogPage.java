@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.core.DiagnosticMessages;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
@@ -8,7 +9,6 @@ import io.github.chromix.R;
 
 
 
-import io.github.chromix.script.UserScript;
 import io.github.chromix.core.ModuleLog;
 import android.app.Activity;
 import android.app.Dialog;
@@ -546,7 +546,7 @@ final class ModuleLogPage extends LinearLayout {
             });
             allowBtn = ListUi.smallAction(material, actionsRow, string(page.activity, R.string.allow_domain), () -> {
                 if (bound == null || allowRuleAction == null) return;
-                String h = UserScript.site(bound.targetUrl());
+                String h = RemoteUrls.site(bound.targetUrl());
                 if (!h.isEmpty()) allowRuleAction.accept("@@||" + h + "^");
             });
             body.addView(actionsRow, new LayoutParams(-1, -2));
@@ -604,7 +604,7 @@ final class ModuleLogPage extends LinearLayout {
             if (open) {
                 boolean hasUrl = !entry.targetUrl().isEmpty();
                 copyUrlBtn.setVisibility(hasUrl ? VISIBLE : GONE);
-                String h = hasUrl ? UserScript.site(entry.targetUrl()) : "";
+                String h = hasUrl ? RemoteUrls.site(entry.targetUrl()) : "";
                 allowBtn.setVisibility(allowRuleAction != null && entry.source() == ModuleLog.Source.ADBLOCK && !h.isEmpty()
                         ? VISIBLE : GONE);
             }

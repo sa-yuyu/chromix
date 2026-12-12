@@ -1,5 +1,7 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 
 
 import io.github.chromix.BuildConfig;
@@ -111,7 +113,7 @@ public final class ScriptNetwork {
     }
 
     static boolean allowed(UserScript script, String page, String address) {
-        URI target = UserScript.webUri(address), origin = UserScript.webUri(page);
+        URI target = RemoteUrls.webUri(address), origin = RemoteUrls.webUri(page);
         if (target == null || origin == null) return false;
         String host = target.getHost().toLowerCase(Locale.ROOT);
         boolean privateOrLoopback = SafeNetworkDns.isPrivateOrLoopbackHost(host);
@@ -175,7 +177,7 @@ public final class ScriptNetwork {
 
     static Response fetchPublic(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes) throws IOException {
-        OkHttpClient client = ScriptTestServer.reserved(address) ? HTTP : HTTP_PUBLIC;
+        OkHttpClient client = SelfTestUrls.reserved(address) ? HTTP : HTTP_PUBLIC;
         return fetchWithClient(client, address, method, headers, body, timeout, allowed, cancel, maxBytes, null, null, null, Redirect.FOLLOW);
     }
 
@@ -360,7 +362,7 @@ public final class ScriptNetwork {
                             String next = ScriptRemote.url(URI.create(target).resolve(location).toString());
                             if (URI.create(target).getScheme().equalsIgnoreCase("https")
                                     && !URI.create(next).getScheme().equalsIgnoreCase("https")) throw new IOException("拒绝 HTTPS 降级");
-                            if (!UserScript.sameOrigin(target, next)) {
+                            if (!RemoteUrls.sameOrigin(target, next)) {
                                 requestHeaders.keySet().removeIf(key -> key.equalsIgnoreCase("Authorization")
                                         || key.equalsIgnoreCase("Proxy-Authorization")
                                         || key.equalsIgnoreCase("Cookie") || key.equalsIgnoreCase("Cookie2"));

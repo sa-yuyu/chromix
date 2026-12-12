@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Map;
@@ -36,7 +37,7 @@ final class ScriptCookieQuery {
             try { address = URI.create(currentUrl).resolve(address).toString(); }
             catch (RuntimeException failure) { throw new IllegalArgumentException("无效的 Cookie URL"); }
         }
-        url = UserScript.webUri(address);
+        url = RemoteUrls.webUri(address);
         if (url == null || !scope.test(address)) {
             throw new IllegalArgumentException("Cookie 目标必须符合脚本的匹配和排除规则");
         }
@@ -60,7 +61,7 @@ final class ScriptCookieQuery {
 
     static String normalizeDomain(String value) {
         String host = value.startsWith(".") ? value.substring(1) : value;
-        URI uri = UserScript.webUri("https://" + host + "/");
+        URI uri = RemoteUrls.webUri("https://" + host + "/");
         if (host.isEmpty() || uri == null || !host.equalsIgnoreCase(uri.getHost())
                 || uri.getPort() != -1 || host.endsWith(".")) throw new IllegalArgumentException("无效的 Cookie domain");
         return host.toLowerCase(Locale.ROOT);

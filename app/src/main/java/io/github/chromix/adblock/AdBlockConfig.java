@@ -1,8 +1,8 @@
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.RemoteUrls;
 
 import io.github.chromix.core.DownloadRequest;
-import io.github.chromix.script.UserScript;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -46,7 +46,7 @@ public final class AdBlockConfig {
             boolean builtIn = AdBlockPresets.isBuiltIn(subscription);
             if (fromBackup && builtIn) continue;
             String url = requireString(subscription, "url");
-            URI uri = UserScript.webUri(url);
+            URI uri = RemoteUrls.webUri(url);
             if (url.length() > 4096 || uri == null || !urls.add(url)) {
                 throw new IllegalArgumentException("广告订阅网址无效或重复");
             }
@@ -96,7 +96,7 @@ public final class AdBlockConfig {
             Object value = sites.get(i);
             if (!(value instanceof String)) throw new IllegalArgumentException("广告拦截站点例外无效");
             String site = (String) value;
-            String host = UserScript.site("https://" + site + "/");
+            String host = RemoteUrls.site("https://" + site + "/");
             if (site.isEmpty() || site.length() > 255 || !site.equalsIgnoreCase(host) || !hosts.add(host)) {
                 throw new IllegalArgumentException("广告拦截站点例外必须是不重复的主机名");
             }

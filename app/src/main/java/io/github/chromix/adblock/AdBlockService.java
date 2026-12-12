@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 
 
 
-import io.github.chromix.script.ScriptStore;
-import io.github.chromix.script.UserScript;
-import io.github.chromix.script.ScriptTestServer;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
@@ -27,7 +26,7 @@ import java.util.concurrent.*;
 
 /** Main-thread lifecycle; compilation/downloads never occupy a request reader or UI thread. */
 public final class AdBlockService {
-    private final ScriptStore store;
+    private final AdBlockConfigStore store;
     private long appliedRevision;
     private String prepareError = "";
     public final AdBlockSelfTest selfTest;
@@ -141,10 +140,10 @@ public final class AdBlockService {
         String lastFailure;
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
     }
-    public AdBlockService(Context context, ScriptStore store, ModuleLog log, android.content.pm.ApplicationInfo module) {
+    public AdBlockService(Context context, AdBlockConfigStore store, ModuleLog log, android.content.pm.ApplicationInfo module) {
         this(context, store, log, module, AdBlockEngine::saveSnapshot);
     }
-    AdBlockService(Context context, ScriptStore store, ModuleLog log, android.content.pm.ApplicationInfo module,
+    AdBlockService(Context context, AdBlockConfigStore store, ModuleLog log, android.content.pm.ApplicationInfo module,
                    SnapshotWriter snapshotWriter) {
         this.snapshotWriter = snapshotWriter;
         this.log = log;
@@ -179,7 +178,7 @@ public final class AdBlockService {
         try {
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
             Object frame = ChromeHost.mainFrame(contents);
-            if (frame != null && ScriptTestServer.reserved(ChromeHost.frameUrl(frame))) return;
+            if (frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) return;
             for (Tab tab : tabs) if (tab.contents.get() == contents) { connectIfReady(tab); return; }
             Tab tab = new Tab(contents, ChromeHost.tabId(ScriptBrowser.findTab(contents)));
             tabs.add(tab);
@@ -190,7 +189,7 @@ public final class AdBlockService {
         try {
             JSONObject settings = config == null ? config() : config;
             return !closed && settings.optBoolean("enabled") && (engine == null || ruleCount() > 0)
-                    && !ScriptTestServer.reserved(url) && siteEnabled(UserScript.site(url));
+                    && !SelfTestUrls.reserved(url) && siteEnabled(RemoteUrls.site(url));
         } catch (Exception unavailable) { return false; }
     }
 
@@ -507,8 +506,8 @@ public final class AdBlockService {
     static String message(Throwable failure) {
         return CdpErrors.message(failure);
     }
-    static long reconnectDelayMs(int disconnectStreak, long elapsedSinceStartMs, String reason) {
-        if (elapsedSinceStartMs < 15_000L && reason != null && reason.contains("Chrome 本地脚本预注册服务不可用")) {
+    static long reconnectDelayMs(int disconnectStreak, long elapsedSinceStartMs, boolean startupServiceUnavailable) {
+        if (elapsedSinceStartMs < 15_000L && startupServiceUnavailable) {
             return 500L;
         }
         if (disconnectStreak <= 1) return 300L;
@@ -528,7 +527,7 @@ public final class AdBlockService {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
             Object frame = ChromeHost.mainFrame(contents);
-            if (frame != null && ScriptTestServer.reserved(ChromeHost.frameUrl(frame))) return;
+            if (frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
             sessions.add(session);
             tab.session = session;
@@ -592,7 +591,7 @@ public final class AdBlockService {
                 Object contents = tab.contents.get();
                 if (contents == null || ChromeHost.destroyed(contents)) { stop(tab); tab.pageLog.navigate("", ""); tabs.remove(tab); continue; }
                 Object frame = ChromeHost.mainFrame(contents);
-                if (!enabled || ChromeHost.incognito(contents) || frame != null && ScriptTestServer.reserved(ChromeHost.frameUrl(frame))) {
+                if (!enabled || ChromeHost.incognito(contents) || frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) {
                     stop(tab); continue;
                 }
                 if (tab.session != null && tab.session.closed) {
@@ -602,10 +601,11 @@ public final class AdBlockService {
                                 "标签页 " + tab.id + "：" + reason);
                     }
                     tab.lastFailure = reason;
+                    boolean startupServiceUnavailable = tab.session.startupServiceUnavailable;
                     tab.session = null;
                     tab.disconnectStreak++;
                     long now = android.os.SystemClock.elapsedRealtime();
-                    long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt, reason);
+                    long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt, startupServiceUnavailable);
                     tab.retryAfter = now + delay;
                     if (delay < 1000L) {
                         main.postDelayed(() -> {

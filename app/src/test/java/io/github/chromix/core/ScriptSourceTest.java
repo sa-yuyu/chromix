@@ -1,4 +1,4 @@
-package io.github.chromix.script;
+package io.github.chromix.core;
 
 import org.junit.Test;
 import java.io.InputStream;

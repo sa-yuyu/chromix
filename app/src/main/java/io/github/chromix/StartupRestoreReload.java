@@ -1,5 +1,7 @@
 package io.github.chromix;
 
+import io.github.chromix.core.SelfTestUrls;
+import io.github.chromix.core.RemoteUrls;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,8 +20,6 @@ import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import io.github.chromix.script.ScriptEngine;
-import io.github.chromix.script.ScriptTestServer;
-import io.github.chromix.script.UserScript;
 import java.lang.ref.WeakReference;
 import java.util.function.Predicate;
 import org.json.JSONObject;
@@ -79,7 +79,7 @@ final class StartupRestoreReload {
                     if ((boolean) HostReflection.callMethod(tab, "isHidden")
                             || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
                     address = (String) spec.get(getUrl.invoke(tab));
-                    if (UserScript.webUri(address) == null || ScriptTestServer.reserved(address)) return;
+                    if (RemoteUrls.webUri(address) == null || SelfTestUrls.reserved(address)) return;
                     early = hasEarlyScript.test(address);
                     filter = ads.needsColdReload(address);
                     if ((early || filter) && NativeDevToolsBridge.beginRestore()) armed = call;
@@ -175,7 +175,7 @@ final class StartupRestoreReload {
     }
 
     void document(Object owner, Object identity, Object frame, String address) throws Exception {
-        if (!active || contents != null || ScriptTestServer.reserved(address) || ChromeHost.incognito(owner)) return;
+        if (!active || contents != null || SelfTestUrls.reserved(address) || ChromeHost.incognito(owner)) return;
         Activity activity = ChromeHost.activity(owner);
         Activity launcher = window.get();
         if (launcher == null || activity == null || launcher.getTaskId() != activity.getTaskId()) return;

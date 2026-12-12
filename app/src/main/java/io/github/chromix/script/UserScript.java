@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.core.RemoteUrls;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -196,20 +197,13 @@ public final class UserScript {
         return result;
     }
 
-    static boolean sameOrigin(String first, String second) {
-        URI a = webUri(first), b = webUri(second);
-        if (a == null || b == null) return false;
-        int aPort = a.getPort() == -1 ? (a.getScheme().equalsIgnoreCase("https") ? 443 : 80) : a.getPort();
-        int bPort = b.getPort() == -1 ? (b.getScheme().equalsIgnoreCase("https") ? 443 : 80) : b.getPort();
-        return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost()) && aPort == bPort;
-    }
     private String one(String key, String fallback) {
         List<String> list = values(key);
         return list.isEmpty() ? fallback : list.get(0);
     }
 
     public boolean matches(String url) {
-        URI uri = webUri(url);
+        URI uri = RemoteUrls.webUri(url);
         if (uri == null || !validPatterns) return false;
         try {
             boolean included = values("match").stream().anyMatch(rule -> matchRule(rule, uri))
@@ -217,21 +211,6 @@ public final class UserScript {
             return included && values("exclude-match").stream().noneMatch(rule -> matchRule(rule, uri))
                     && excludes.stream().noneMatch(rule -> rule.matches(url));
         } catch (StackOverflowError excessive) { return false; }
-    }
-
-    public static URI webUri(String url) {
-        try {
-            URI uri = URI.create(url);
-            String scheme = uri.getScheme();
-            if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                    || uri.getHost() == null || uri.getRawUserInfo() != null) return null;
-            return uri;
-        } catch (IllegalArgumentException | NullPointerException ignored) { return null; }
-    }
-
-    public static String site(String url) {
-        URI uri = webUri(url);
-        return uri == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
     }
 
     private static void validateMatch(String rule) {
@@ -245,7 +224,7 @@ public final class UserScript {
         if (base.endsWith(".*")) base = base.substring(0, base.length() - 2);
         else if (base.endsWith("*")) base = base.substring(0, base.length() - 1);
         if (base.isEmpty() || base.contains("*")
-                || webUri("https://" + base + "/") == null || base.contains(":")
+                || RemoteUrls.webUri("https://" + base + "/") == null || base.contains(":")
                 || base.contains("?") || base.contains("#")) {
             throw new IllegalArgumentException("@match 主机不支持端口或此通配方式: " + host);
         }
