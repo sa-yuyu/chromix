@@ -70,7 +70,7 @@ public final class ScriptUpdateController {
     private boolean checking;
     private int checkTotal, checkCompleted, checkGeneration;
     private UpdateBatch updateBatch;
-    private String checkSummary = "检查脚本更新";
+    private String checkSummary = "";
 
     public ScriptUpdateController(ScriptStore store, ScriptRemote remote, ExecutorService network,
             ModuleLog log, java.util.function.Consumer<Runnable> post, Runnable onChanged) {
@@ -103,7 +103,7 @@ public final class ScriptUpdateController {
         List<String> hints = new ArrayList<>();
         if (failed > 0) hints.add(failed + " 个检查失败");
         if (skipped > 0) hints.add(skipped + " 个无法在线检查");
-        return hints.isEmpty() ? "下拉或点击检查更新" : String.join(" · ", hints);
+        return String.join(" · ", hints);
     }
 
     public void prepareForDisplay() {

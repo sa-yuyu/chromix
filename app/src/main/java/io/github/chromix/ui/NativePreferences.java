@@ -159,7 +159,7 @@ final class NativePreferences {
                         try { change.accept(current); }
                         catch (RuntimeException failure) { NativeUi.snackbar(row, string(activity, R.string.could_not_save_settings), null, null); }
                     });
-            NativeUi.presentDialog(activity, dialog, box, 420);
+            NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
         }
     }
 
@@ -221,8 +221,8 @@ final class NativePreferences {
         item.setGravity(Gravity.CENTER_VERTICAL);
         item.setMinimumHeight(NativeUi.dp(ctx, 60));
         item.setPaddingRelative(NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12), NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12));
-        item.setBackground(NativeUi.groupedItemShape(ctx,
-                isSelected ? NativeUi.secondaryContainer(ctx) : NativeUi.groupSurface(ctx), i, total));
+        item.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), i, total));
+        item.setSelected(isSelected);
         item.setClipToOutline(true);
         item.setContentDescription(option.title()
                 + (option.subtitle().isEmpty() ? "" : "，" + option.subtitle())
@@ -256,7 +256,7 @@ final class NativePreferences {
         copy.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(ctx);
         name.setText(option.title());
-        name.setTextSize(15);
+        name.setTextSize(UiMetrics.ROW_TITLE);
         name.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
                 : NativeUi.color(ctx, android.R.attr.textColorPrimary));
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -267,10 +267,9 @@ final class NativePreferences {
         if (!option.subtitle().isEmpty()) {
             TextView detail = new TextView(ctx);
             detail.setText(option.subtitle());
-            detail.setTextSize(12);
+            detail.setTextSize(UiMetrics.CAPTION);
             detail.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
                     : NativeUi.color(ctx, android.R.attr.textColorSecondary));
-            if (isSelected) detail.setAlpha(0.82f);
             detail.setMaxLines(2);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
@@ -352,7 +351,7 @@ final class NativePreferences {
         boolean syncing;
         Row(String title, String summary) {
             super(context); setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL);
-            setMinimumHeight(dp(64)); setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
+            setMinimumHeight(dp(UiMetrics.ROW_HEIGHT)); setPaddingRelative(dp(UiMetrics.ROW_HORIZONTAL), dp(UiMetrics.ROW_VERTICAL), dp(UiMetrics.ROW_HORIZONTAL), dp(UiMetrics.ROW_VERTICAL));
             setClipToOutline(true);
             LinearLayout labels = new LinearLayout(context); labels.setOrientation(VERTICAL);
             labels.addView(label(title, 16, NativeUi.color(context, android.R.attr.textColorPrimary)), new LayoutParams(-1, -2));

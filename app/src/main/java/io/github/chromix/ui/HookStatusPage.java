@@ -154,9 +154,8 @@ public final class HookStatusPage {
         metricLp.topMargin = dp(6);
         hero.addView(metricView, metricLp);
 
-        LinearLayout actions = new LinearLayout(context);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(context, false);
+        actions.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(10);
 
@@ -164,7 +163,6 @@ public final class HookStatusPage {
         checkBtn.setText(string(context, R.string.check_again));
         checkBtn.setOnClickListener(v -> refresh(true));
         LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(-2, -2);
-        checkLp.setMarginEnd(dp(8));
         actions.addView(checkBtn, checkLp);
 
         Button copyBtn = material.compactOutlinedButton(context);
@@ -177,7 +175,7 @@ public final class HookStatusPage {
 
         // 2. Pinned Errors (only when present)
         if (!errorItems.isEmpty()) {
-            addSection(string(context, R.string.needs_attention) + errorItems.size() + "）", NativeUi.error(context), errorItems);
+            addRows(contents, errorItems);
         }
 
         // 3. Compact Runtime Environment Card
@@ -193,10 +191,10 @@ public final class HookStatusPage {
         contents.addView(envCard, envLp);
 
         // 4. Consolidated 4 Expressive Groups
-        addSection(string(context, R.string.browser_and_core), NativeUi.accent(context), coreItems);
-        addSection(string(context, R.string.ad_blocking_hooks), NativeUi.accent(context), adItems);
-        addSection(string(context, R.string.settings_and_system), NativeUi.accent(context), settingsItems);
-        addSection(string(context, R.string.startup), NativeUi.accent(context), initItems);
+        addSection("core", R.string.browser_and_core, coreItems);
+        addSection("adblock", R.string.ad_blocking_hooks, adItems);
+        addSection("settings", R.string.settings_and_system, settingsItems);
+        addSection("startup", R.string.startup, initItems);
 
         // 5. Subtle Explanatory Footer
         TextView note = label(string(context, R.string.status_reflects_installed_hooks_and_callbacks_in_the)
@@ -211,9 +209,41 @@ public final class HookStatusPage {
         }
     }
 
-    private void addSection(String title, int headingColor, List<Item> items) {
+    private void addSection(String id, int titleId, List<Item> items) {
+        items.removeIf(item -> item.health == HookStatus.Health.ERROR);
         if (items.isEmpty()) return;
-        addSectionHeader(title, headingColor);
+        String key = "hooks_expanded_" + id;
+        LinearLayout section = new LinearLayout(context);
+        section.setOrientation(LinearLayout.VERTICAL);
+        contents.addView(section, new LinearLayout.LayoutParams(-1, -2));
+        String title = string(context, titleId) + " · " + items.size();
+        TextView heading = label(title, UiMetrics.BODY, true, NativeUi.accent(context));
+        heading.setPaddingRelative(dp(16), dp(10), dp(16), dp(10));
+        heading.setMinHeight(dp(UiMetrics.CONTROL_HEIGHT));
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setAccessibilityHeading(true);
+        NativeUi.selectable(heading, 12);
+        section.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        Runnable bind = () -> {
+            boolean expanded = page.args.getBoolean(key);
+            ChromeUiIcon icon = new ChromeUiIcon(context, expanded ? "收起" : "展开");
+            icon.setTint(secondary());
+            icon.setBounds(0, 0, dp(20), dp(20));
+            heading.setCompoundDrawablesRelative(null, null, icon, null);
+            heading.setContentDescription(title + string(context, expanded ? R.string.tap_to_collapse : R.string.tap_to_expand));
+            if (expanded && section.getChildCount() == 1) addRows(section, items);
+            if (section.getChildCount() > 1) section.getChildAt(1).setVisibility(expanded ? View.VISIBLE : View.GONE);
+        };
+        bind.run();
+        heading.setOnClickListener(v -> {
+            boolean expanded = !page.args.getBoolean(key);
+            page.args.putBoolean(key, expanded);
+            bind.run();
+            ListUi.reveal(section.getChildAt(1), expanded);
+        });
+    }
+
+    private void addRows(LinearLayout parent, List<Item> items) {
         LinearLayout group = new LinearLayout(context);
         group.setOrientation(LinearLayout.VERTICAL);
         int total = items.size();
@@ -225,7 +255,7 @@ public final class HookStatusPage {
         }
         LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(-1, -2);
         groupLp.bottomMargin = dp(16);
-        contents.addView(group, groupLp);
+        parent.addView(group, groupLp);
     }
 
     private void addSectionHeader(String title, int color) {
@@ -255,7 +285,7 @@ public final class HookStatusPage {
         textCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleView = label(item.title, 15, false, primary());
-        titleView.setSingleLine(true);
+        titleView.setMaxLines(3);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
 
@@ -315,9 +345,7 @@ public final class HookStatusPage {
         scrollLp.topMargin = dp(14);
         box.addView(scroll, scrollLp);
 
-        LinearLayout actions = new LinearLayout(ctx);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(16);
 
@@ -333,11 +361,10 @@ public final class HookStatusPage {
             dialog.dismiss();
         });
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(-2, -2);
-        copyLp.setMarginStart(dp(8));
         actions.addView(copyBtn, copyLp);
         box.addView(actions, actLp);
 
-        NativeUi.presentDialog(activity, dialog, box, 420);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
     }
 
     private String adTitle(AdBlockHookStatus.Entry entry) {

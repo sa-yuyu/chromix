@@ -322,7 +322,7 @@ final class BackupPage {
         syncMode.run();
         syncSelection.run();
 
-        NativeUi.presentDialog(activity, dialog, box, 420);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
     }
 
     private static String formatManifestMeta(Activity activity, ScriptStore.BackupPreview preview) {

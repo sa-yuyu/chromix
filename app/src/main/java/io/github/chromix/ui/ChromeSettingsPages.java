@@ -143,7 +143,12 @@ final class ChromeSettingsPages {
                         if (!ours(hook.thisObject)) return;
                         Page page = new Page(hook.thisObject);
                         HostReflection.setAdditionalInstanceField(hook.thisObject, PAGE, page);
-                        hook.setResult(ui.page(page));
+                        View content = ui.page(page);
+                        if (content != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                            content.setAlpha(0.85f);
+                            content.animate().alpha(1f).setDuration(150).start();
+                        }
+                        hook.setResult(content);
                     }
                 });
         HookInstaller.find(FRAGMENT, loader, ChromeHostResolver.require("settings_created").getName(), View.class, Bundle.class, new HookInstaller.Callback("settings_view_created") {

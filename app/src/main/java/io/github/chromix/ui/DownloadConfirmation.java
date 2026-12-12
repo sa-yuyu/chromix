@@ -98,7 +98,7 @@ final class DownloadConfirmation {
             return true;
         });
         try {
-            NativeUi.presentDialog(activity, dialog, root, 380);
+            NativeUi.presentDialog(activity, dialog, root, NativeUi.DIALOG_COMPACT);
             if (Build.VERSION.SDK_INT >= 33) {
                 dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                         android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, () -> {
@@ -232,8 +232,9 @@ final class DownloadConfirmation {
         LinearLayout file = copy(card("文件", null, 40, unknown, true));
         TextView name = text(file, unknown ? label(R.string.download_filename_unknown) : filename, 15, unknown);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        name.setMaxLines(3);
-        name.setEllipsize(TextUtils.TruncateAt.END);
+        // The file card is already inside the bounded scroll area. Keep the suffix visible.
+        name.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        name.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         TextView source = text(file, host, 13, true);
         source.setPadding(0, dp(4), 0, 0);
         source.setSingleLine(true);

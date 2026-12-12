@@ -50,11 +50,11 @@ final class ModuleLogPage extends LinearLayout {
     private final ModuleLog log;
     private final Runnable exportAction;
     private final Consumer<String> allowRuleAction;
-    private final EditText search;
+    private final TextView search;
     private final Button[] chips = new Button[5];
     private final Button sourceChip;
     private final CompoundButton record;
-    private final Button exportBtn, clear, loadMoreBtn;
+    private final Button more, loadMoreBtn;
     private final TextView storage, empty;
     private final ListView list;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -89,42 +89,30 @@ final class ModuleLogPage extends LinearLayout {
         Context context = getContext();
         setOrientation(VERTICAL);
         setBackgroundColor(NativeUi.surface(context));
-        NativeUi.focusPageOnAttach(this);
+        setFocusableInTouchMode(true);
+        setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
 
         LinearLayout top = new LinearLayout(context);
         top.setOrientation(VERTICAL);
         addView(top, new LayoutParams(-1, -2));
 
         // 1. Search bar
-        search = material.inputNoAutofill(context);
-        search.setHint(string(page.activity, R.string.search_titles_urls_rules_scripts_or_details));
-        search.setSingleLine(true);
-        search.setTextSize(15);
-        search.setMinHeight(dp(48));
-        search.setPadding(dp(18), dp(10), dp(16), dp(10));
-        search.setBackgroundTintList(null);
-        search.setBackground(NativeUi.shape(context, NativeUi.groupSurface(context), 24));
-        LayoutParams searchParams = new LayoutParams(-1, -2);
-        searchParams.topMargin = dp(8);
-        top.addView(search, searchParams);
-        search.setText(page.args.getString("query", ""));
+        search = ListUi.search(top, material.manualSearchInput(context),
+                string(page.activity, R.string.search_titles_urls_rules_scripts_or_details),
+                page.args.getString("query", ""));
         lastQuery = search.getText().toString();
 
         // 2. Scrollable M3 Filter Chips (levels/kinds + source dropdown chip)
-        HorizontalScrollView chipScroll = new HorizontalScrollView(context);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        LayoutParams chipScrollParams = new LayoutParams(-1, -2);
-        chipScrollParams.topMargin = dp(4);
-        top.addView(chipScroll, chipScrollParams);
-        LinearLayout chipRow = new LinearLayout(context);
-        chipRow.setOrientation(HORIZONTAL);
-        chipScroll.addView(chipRow, new ViewGroup.LayoutParams(-2, -2));
-
+        LinearLayout filters = new LinearLayout(context);
+        filters.setGravity(Gravity.CENTER_VERTICAL);
+        filters.setPadding(0, dp(4), 0, 0);
+        top.addView(filters, new LayoutParams(-1, -2));
+        LinearLayout chipRow = ListUi.filters(filters, 0, 0);
         chipFilter = Math.max(0, Math.min(CHIP_REQUEST, page.args.getInt("chip", CHIP_ALL)));
         String[] chipNames = {string(page.activity, R.string.all), string(page.activity, R.string.errors_label_text), string(page.activity, R.string.warnings), string(page.activity, R.string.script_output), string(page.activity, R.string.network_request)};
         for (int i = 0; i < chipNames.length; i++) {
             final int idx = i;
-            Button chip = material.button(context, false);
+            Button chip = ListUi.chip(chipRow, material);
             chip.setText(chipNames[i]);
             chip.setOnClickListener(v -> {
                 if (chipFilter == idx) return;
@@ -134,9 +122,6 @@ final class ModuleLogPage extends LinearLayout {
                 refresh(true);
                 scrollToTop();
             });
-            LayoutParams cp = new LayoutParams(-2, -2);
-            if (i > 0) cp.setMarginStart(dp(6));
-            chipRow.addView(chip, cp);
             chips[i] = chip;
         }
 
@@ -145,14 +130,16 @@ final class ModuleLogPage extends LinearLayout {
         if (selection < 0 || selection > allSources.length) selection = 0;
         sourceFilter = selection == 0 ? null : allSources[selection - 1];
 
-        sourceChip = material.button(context, false);
+        sourceChip = ListUi.chip(filters, material);
+        sourceChip.setSingleLine(true);
+        sourceChip.setEllipsize(TextUtils.TruncateAt.END);
+        filters.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) sourceChip.setMaxWidth((r - l) / 2);
+        });
         sourceChip.setContentDescription(string(page.activity, R.string.filter_log_by_source));
         sourceChip.setOnClickListener(v -> showSourcePicker());
-        LayoutParams srcLp = new LayoutParams(-2, -2);
-        srcLp.setMarginStart(dp(6));
-        chipRow.addView(sourceChip, srcLp);
 
-        // 3. Single compact utility strip: Recording toggle on left, Export + Clear on right
+        // Keep recording visible; destructive and export actions live in the overflow.
         LinearLayout bar = new LinearLayout(context);
         bar.setOrientation(HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -165,9 +152,7 @@ final class ModuleLogPage extends LinearLayout {
         recWrap.setMinimumHeight(dp(48));
         TextView recLabel = label(14, true);
         recLabel.setText(string(page.activity, R.string.record_network_requests));
-        recLabel.setSingleLine(true);
-        recLabel.setEllipsize(TextUtils.TruncateAt.END);
-        recWrap.addView(recLabel, new LayoutParams(-2, -2));
+        recWrap.addView(recLabel, new LayoutParams(0, -2, 1));
 
         record = material.toggle(context);
         record.setText("");
@@ -178,42 +163,21 @@ final class ModuleLogPage extends LinearLayout {
         recSwitchLp.setMarginStart(dp(10));
         recWrap.addView(record, recSwitchLp);
         recWrap.setOnClickListener(v -> record.toggle());
-        bar.addView(recWrap, new LayoutParams(-2, -2));
-
-        bar.addView(new View(context), new LayoutParams(0, 1, 1));
-
-        exportBtn = material.compactOutlinedButton(context);
-        exportBtn.setText(string(page.activity, R.string.export));
-        exportBtn.setContentDescription(string(page.activity, R.string.export_diagnostic_log));
-        exportBtn.setTooltipText(string(page.activity, R.string.export_diagnostic_log));
-        exportBtn.setVisibility(exportAction != null ? VISIBLE : GONE);
-        exportBtn.setOnClickListener(v -> { if (exportAction != null) exportAction.run(); });
-        LayoutParams exportLp = new LayoutParams(-2, -2);
-        exportLp.setMarginEnd(dp(4));
-        bar.addView(exportBtn, exportLp);
-
-        clear = material.iconButton(context);
-        clear.setText("");
-        clear.setContentDescription(string(page.activity, R.string.clear_log));
-        clear.setTooltipText(string(page.activity, R.string.clear_log));
-        NativeUi.centeredIcon(clear, "删除");
-        bar.addView(clear, new LayoutParams(dp(48), dp(48)));
+        bar.addView(recWrap, new LayoutParams(0, -2, 1));
+        more = material.iconButton(context);
+        more.setContentDescription(string(activity, R.string.log_actions));
+        more.setTooltipText(more.getContentDescription());
+        NativeUi.centeredIcon(more, "更多");
+        more.setOnClickListener(v -> showActions());
+        bar.addView(more, new LayoutParams(dp(48), dp(48)));
 
         storage = label(13, false);
         storage.setTextColor(NativeUi.warning(context));
         storage.setPadding(dp(2), dp(2), dp(2), dp(4));
         top.addView(storage, new LayoutParams(-1, -2));
 
-        empty = label(14, false);
-        empty.setGravity(Gravity.CENTER);
-        addView(empty, new LayoutParams(-1, 0, 1));
-
-        list = new ListView(context);
-        list.setDivider(null);
-        list.setSelector(android.R.color.transparent);
-        list.setVerticalScrollbarPosition(View.SCROLLBAR_POSITION_RIGHT);
-        list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
-
+        empty = ListUi.empty(this);
+        list = ListUi.list(context);
         FrameLayout footer = new FrameLayout(context);
         footer.setPadding(0, dp(8), 0, dp(16));
         loadMoreBtn = material.outlinedButton(context);
@@ -248,7 +212,6 @@ final class ModuleLogPage extends LinearLayout {
         record.setOnCheckedChangeListener((button, checked) -> {
             if (!syncing) log.recording(checked);
         });
-        clear.setOnClickListener(v -> confirmClear());
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= rows.size()) return;
             expanded = expanded == id ? 0 : id;
@@ -301,7 +264,7 @@ final class ModuleLogPage extends LinearLayout {
                         scrollToTop();
                     }
                 });
-        NativeUi.presentDialog(activity, dialog, box, 380);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
     }
 
     private void refresh(boolean force) {
@@ -339,8 +302,7 @@ final class ModuleLogPage extends LinearLayout {
             if (!force && anchor != 0) list.setSelectionFromTop(Math.max(0, positionOf(anchor)), offset);
             else if (!force && !rows.isEmpty()) list.setSelectionFromTop(0, 0);
         }
-        clear.setEnabled(!log.isEmpty());
-        exportBtn.setEnabled(!log.isEmpty());
+        more.setEnabled(!log.isEmpty());
         if (rows.isEmpty()) {
             empty.setText(!q.trim().isEmpty() ? string(page.activity, R.string.no_matching_entries)
                     : sourceFilter == null ? string(page.activity, R.string.no_log_entries) : string(page.activity, R.string.none) + sourceLabel(sourceFilter) + string(page.activity, R.string.log));
@@ -398,6 +360,8 @@ final class ModuleLogPage extends LinearLayout {
         String srcLabel = filteredSource ? string(page.activity, R.string.source) + sourceLabel(sourceFilter) + " ▾" : string(page.activity, R.string.source_label);
         NativeUi.styleFilterChip(sourceChip, filteredSource, srcLabel);
         if (filteredSource) sourceChip.setText(srcLabel);
+        sourceChip.setContentDescription(string(activity, R.string.filter_log_by_source) + ": "
+                + (filteredSource ? sourceLabel(sourceFilter) : string(activity, R.string.all_sources)));
     }
 
     private void scrollToTop() {
@@ -412,14 +376,18 @@ final class ModuleLogPage extends LinearLayout {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private TextView label(int size, boolean primary) {
-        TextView view = new TextView(getContext());
-        view.setTextSize(size);
-        view.setTextColor(NativeUi.color(getContext(), primary ? android.R.attr.textColorPrimary : android.R.attr.textColorSecondary));
-        return view;
+        return ListUi.label(getContext(), size, primary);
     }
 
     private void copyText(String label, String text) {
         NativeUi.copyText(getContext(), this, label, text, string(page.activity, R.string.copied) + label);
+    }
+
+    private void showActions() {
+        AnchoredMenu menu = new AnchoredMenu(more);
+        if (exportAction != null) menu.add("导出", string(activity, R.string.export_diagnostic_log), false, exportAction);
+        menu.add("删除", string(activity, R.string.clear_log), true, this::confirmClear);
+        menu.show();
     }
 
     private void confirmClear() {
@@ -460,7 +428,7 @@ final class ModuleLogPage extends LinearLayout {
         });
         btns.addView(ok, new LayoutParams(-2, -2));
         box.addView(btns, btnsLp);
-        NativeUi.presentDialog(activity, dialog, box, 420);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
     }
 
     private int levelColor(ModuleLog.Entry entry) {
@@ -479,18 +447,6 @@ final class ModuleLogPage extends LinearLayout {
                 || entry.level() == ModuleLog.Level.WARN
                 || entry.kind() == ModuleLog.Kind.OUTPUT
                 || (entry.kind() == ModuleLog.Kind.REQUEST && "已拦截".equals(entry.status()));
-    }
-
-    private Button smallAction(LinearLayout parent, String text, Runnable action) {
-        Button b = material.compactOutlinedButton(getContext());
-        b.setText(text);
-        b.setTextSize(12);
-        b.setFocusable(false);
-        b.setOnClickListener(v -> action.run());
-        LayoutParams p = new LayoutParams(-2, -2);
-        p.setMarginEnd(dp(8));
-        parent.addView(b, p);
-        return b;
     }
 
     private String display(String text) {
@@ -551,7 +507,9 @@ final class ModuleLogPage extends LinearLayout {
             host.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             heading.addView(host, new LayoutParams(0, -2, 1));
 
-            badge.setPadding(dp(8), dp(2), dp(8), dp(2));
+            badge.setMaxWidth(dp(108));
+            badge.setMaxLines(2);
+            badge.setEllipsize(TextUtils.TruncateAt.END);
             badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             LayoutParams bp = new LayoutParams(-2, -2);
             bp.setMarginStart(dp(8));
@@ -572,7 +530,7 @@ final class ModuleLogPage extends LinearLayout {
             actionsRow = new LinearLayout(ctx);
             actionsRow.setOrientation(HORIZONTAL);
             actionsRow.setPadding(0, dp(6), 0, 0);
-            copyDetailBtn = smallAction(actionsRow, string(page.activity, R.string.copy_details), () -> {
+            copyDetailBtn = ListUi.smallAction(material, actionsRow, string(page.activity, R.string.copy_details), () -> {
                 if (bound == null) return;
                 StringBuilder sb = new StringBuilder();
                 sb.append('[').append(levelLabel(bound.level())).append("][").append(sourceLabel(bound.source())).append("] ")
@@ -583,10 +541,10 @@ final class ModuleLogPage extends LinearLayout {
                 if (!bound.details().isEmpty()) sb.append('\n').append(bound.displayDetails(ModuleStrings.forHost(getContext())));
                 copyText(string(page.activity, R.string.log_details), sb.toString());
             });
-            copyUrlBtn = smallAction(actionsRow, string(page.activity, R.string.copy_url), () -> {
+            copyUrlBtn = ListUi.smallAction(material, actionsRow, string(page.activity, R.string.copy_url), () -> {
                 if (bound != null && !bound.targetUrl().isEmpty()) copyText(string(page.activity, R.string.url), bound.targetUrl());
             });
-            allowBtn = smallAction(actionsRow, string(page.activity, R.string.allow_domain), () -> {
+            allowBtn = ListUi.smallAction(material, actionsRow, string(page.activity, R.string.allow_domain), () -> {
                 if (bound == null || allowRuleAction == null) return;
                 String h = UserScript.site(bound.targetUrl());
                 if (!h.isEmpty()) allowRuleAction.accept("@@||" + h + "^");
@@ -628,10 +586,7 @@ final class ModuleLogPage extends LinearLayout {
             if (entry.count() > 1) state += " ×" + entry.count();
             badge.setText(state);
             badge.setTextColor(color);
-            GradientDrawable pill = badge.getBackground() instanceof GradientDrawable existingPill ? existingPill : new GradientDrawable();
-            pill.setCornerRadius(dp(10));
-            pill.setColor((color & 0x00FFFFFF) | 0x22000000);
-            if (badge.getBackground() != pill) badge.setBackground(pill);
+            badge.setVisibility(state.isEmpty() ? GONE : VISIBLE);
 
             String clock = entry.time() > 0 ? timeOnly.format(new Date(entry.time())) : "";
             StringBuilder metaText = new StringBuilder();

@@ -395,7 +395,7 @@ final class ScriptPagePanel {
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
             save.run(); return true;
         });
-        NativeUi.presentDialog(activity, dialog, layout, 420);
+        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE);
         input.requestFocus(); input.setSelection(input.length());
     }
 

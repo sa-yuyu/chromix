@@ -12,12 +12,11 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 
 /** Top-only pull gesture around a native scroll list; ordinary scrolling stays with the child. */
 @android.annotation.SuppressLint("ViewConstructor") // Created with the host's resolved accent; never inflated from XML.
 final class ScriptRefreshLayout extends FrameLayout {
-    final ScrollView scroll;
+    private final View scroll;
     private final ProgressBar indicator;
     private final float trigger;
     private final int slop;
@@ -26,12 +25,13 @@ final class ScriptRefreshLayout extends FrameLayout {
     Runnable onRefresh = () -> {};
     boolean canRefresh = true;
 
-    ScriptRefreshLayout(Context context, int accent) {
-        super(context);
+    ScriptRefreshLayout(View scroll, int accent) {
+        super(scroll.getContext());
+        Context context = getContext();
         float density = getResources().getDisplayMetrics().density;
         trigger = 72 * density;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
-        scroll = new ScrollView(context); scroll.setFillViewport(true);
+        this.scroll = scroll;
         scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         scroll.setVerticalScrollbarPosition(View.SCROLLBAR_POSITION_RIGHT);
         addView(scroll, new LayoutParams(-1, -1));

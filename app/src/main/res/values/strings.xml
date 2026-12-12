@@ -900,4 +900,7 @@
     <string name="download_picker_once">Only for this download. Your default stays the same.</string>
     <string name="download_picker_loading">Loading other downloaders…</string>
     <string name="download_target_removed">Removed or unable to handle this link</string>
+    <string name="log_actions">Log actions</string>
+    <string name="subscription_ratio">%1$d/%2$d enabled</string>
+    <string name="script_update_check">Check for script updates</string>
 </resources>

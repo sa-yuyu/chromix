@@ -136,7 +136,7 @@ final class AdBlockListPage {
             card.addView(checkbox, new LinearLayout.LayoutParams(NativeUi.dp(context, 48), NativeUi.dp(context, 48)));
             checkbox.setOnClickListener(v -> select(index));
             label = new TextView(context);
-            label.setTextSize(15);
+            label.setTextSize(UiMetrics.ROW_TITLE);
             label.setTextColor(NativeUi.color(context, android.R.attr.textColorPrimary));
             label.setGravity(Gravity.CENTER_VERTICAL);
             label.setMinimumHeight(NativeUi.dp(context, 48));
@@ -322,7 +322,7 @@ final class AdBlockListPage {
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
         saveLp.setMarginStart(NativeUi.dp(ctx, 8));
         buttons.addView(saveBtn, saveLp);
-        NativeUi.presentDialog(activity, dialog, box, 420);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
     }
 
     private String normalizeHosts(String value, int index) {

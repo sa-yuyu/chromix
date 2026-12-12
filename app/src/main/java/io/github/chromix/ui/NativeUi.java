@@ -19,11 +19,13 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.FrameLayout;
 import android.widget.Switch;
 
 /** Framework widgets with module-owned geometry and a separate host color snapshot. */
 public final class NativeUi {
+    public static final int DIALOG_COMPACT = 380, DIALOG_WIDE = 420;
     private static final int[][] ENABLED_STATES = {{-android.R.attr.state_enabled}, {}};
 
     public static boolean dark(Context context) {
@@ -100,7 +102,7 @@ public final class NativeUi {
     }
     public static GradientDrawable surface(Context context, int radius) { return shape(context, surface(context), radius); }
     public static GradientDrawable dialogBackground(Context context) {
-        GradientDrawable bg = shape(context, dialogSurface(context), 28);
+        GradientDrawable bg = shape(context, dialogSurface(context), UiMetrics.DIALOG_RADIUS);
         if (palette(context).dark) {
             bg.setStroke(Math.max(1, dp(context, 1)), outlineVariant(context));
         }
@@ -114,8 +116,8 @@ public final class NativeUi {
 
     /** M3 Expressive grouped-list item shape: 20dp outer corners, 5dp inner corners. */
     public static GradientDrawable groupedItemShape(Context context, int color, int index, int total) {
-        float top = dp(context, index == 0 ? 20 : 5);
-        float bottom = dp(context, index == total - 1 ? 20 : 5);
+        float top = dp(context, index == 0 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+        float bottom = dp(context, index == total - 1 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
@@ -221,7 +223,7 @@ public final class NativeUi {
         int radius = compact ? 18 : 20;
         int insetV = compact ? 6 : 4;
         button.setMinWidth(minW); button.setMinimumWidth(minW);
-        button.setMinHeight(dp(themed, 48)); button.setMinimumHeight(dp(themed, 48));
+        button.setMinHeight(dp(themed, UiMetrics.CONTROL_HEIGHT)); button.setMinimumHeight(dp(themed, UiMetrics.CONTROL_HEIGHT));
         button.setPaddingRelative(padH, 0, padH, 0);
         button.setElevation(0); button.setStateListAnimator(null);
         button.setBackgroundTintList(null);
@@ -261,7 +263,8 @@ public final class NativeUi {
         Context themed = settingsContext(context);
         android.widget.LinearLayout box = new android.widget.LinearLayout(themed);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setPaddingRelative(dp(themed, 24), dp(themed, 24), dp(themed, 24), dp(themed, 20));
+        int padding = dp(themed, UiMetrics.DIALOG_PADDING);
+        box.setPaddingRelative(padding, padding, padding, dp(themed, 20));
         box.setBackground(dialogBackground(themed));
         box.setElevation(dp(themed, 6));
         return box;
@@ -292,7 +295,7 @@ public final class NativeUi {
         Context themed = settingsContext(context);
         android.widget.TextView title = new android.widget.TextView(themed);
         title.setText(text);
-        title.setTextSize(20);
+        title.setTextSize(UiMetrics.TITLE);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(color(themed, android.R.attr.textColorPrimary));
         title.setAccessibilityHeading(true);
@@ -305,7 +308,7 @@ public final class NativeUi {
         Context themed = settingsContext(context);
         android.widget.TextView body = new android.widget.TextView(themed);
         body.setText(text);
-        body.setTextSize(14);
+        body.setTextSize(UiMetrics.BODY);
         body.setLineSpacing(0f, 1.42f);
         body.setTextColor(color(themed, android.R.attr.textColorSecondary));
         if (centered) body.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -355,7 +358,9 @@ public final class NativeUi {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             }
             View decor = window.getDecorView();
-            decor.setBackground(null);
+            // Keep an alpha surface even on hosts whose decor defaults to opaque.
+            window.setFormat(android.graphics.PixelFormat.TRANSLUCENT);
+            decor.setBackgroundColor(Color.TRANSPARENT);
             decor.setElevation(0f);
             decor.setPadding(0, 0, 0, 0);
             View contentRoot = window.findViewById(android.R.id.content);
@@ -363,7 +368,8 @@ public final class NativeUi {
         }
         dialog.show();
         if (window != null) {
-            int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+            int screenW = activity.getWindow().getDecorView().getWidth();
+            if (screenW <= 0) screenW = activity.getResources().getDisplayMetrics().widthPixels;
             int width = Math.min(screenW - dp(ctx, 48), dp(ctx, maxWidthDp));
             width = Math.max(Math.min(screenW - dp(ctx, 32), dp(ctx, 280)), width);
             window.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -382,7 +388,7 @@ public final class NativeUi {
         DialogActions(Context context, boolean expandPrimary) {
             super(context);
             this.expandPrimary = expandPrimary;
-            this.gap = dp(context, 10);
+            this.gap = dp(context, UiMetrics.ACTION_GAP);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             GradientDrawable spacer = new GradientDrawable();
@@ -450,7 +456,7 @@ public final class NativeUi {
             fillColor = accent(themed);
             iconColor = onAccent(themed);
         } else if (tone == 2) {
-            fillColor = surface(themed);
+            fillColor = Color.TRANSPARENT;
             iconColor = error(themed);
         } else {
             fillColor = surface(themed);
@@ -460,7 +466,7 @@ public final class NativeUi {
         Button button = new Button(themed, null, android.R.attr.borderlessButtonStyle);
         button.setText("");
         button.setMinWidth(0); button.setMinimumWidth(0);
-        button.setMinHeight(dp(themed, 48)); button.setMinimumHeight(dp(themed, 48));
+        button.setMinHeight(dp(themed, UiMetrics.CONTROL_HEIGHT)); button.setMinimumHeight(dp(themed, UiMetrics.CONTROL_HEIGHT));
         button.setPadding(0, 0, 0, 0);
         button.setElevation(0); button.setStateListAnimator(null);
         button.setBackgroundTintList(null);
@@ -511,11 +517,12 @@ public final class NativeUi {
 
     /** Styles a Button as a 34dp visual M3 Filter Chip inside a 48dp touch target. */
     static void styleFilterChip(Button chip, boolean active, String label) {
+        chip.setSelected(active);
         Context ctx = chip.getContext();
         chip.setText((active ? "✓ " : "") + label);
-        chip.setTextSize(13);
+        chip.setTextSize(UiMetrics.SUPPORTING);
         chip.setMinWidth(dp(ctx, 56)); chip.setMinimumWidth(dp(ctx, 56));
-        chip.setMinHeight(dp(ctx, 48)); chip.setMinimumHeight(dp(ctx, 48));
+        chip.setMinHeight(dp(ctx, UiMetrics.CONTROL_HEIGHT)); chip.setMinimumHeight(dp(ctx, UiMetrics.CONTROL_HEIGHT));
         chip.setPaddingRelative(dp(ctx, 14), 0, dp(ctx, 14), 0);
         chip.setBackgroundTintList(null);
         GradientDrawable bg = new GradientDrawable();
@@ -562,11 +569,11 @@ public final class NativeUi {
         bar.setElevation(dp(context, 6));
         bar.setPaddingRelative(dp(context, 16), dp(context, 8),
                 dp(context, actionLabel != null ? 8 : 16), dp(context, 8));
-        bar.setMinimumHeight(dp(context, 48));
+        bar.setMinimumHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
 
         android.widget.TextView text = new android.widget.TextView(context);
         text.setText(message);
-        text.setTextSize(14);
+        text.setTextSize(UiMetrics.BODY);
         text.setTextColor(fg);
         text.setMaxLines(2);
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -584,11 +591,11 @@ public final class NativeUi {
             Button act = new Button(context, null, android.R.attr.borderlessButtonStyle);
             act.setText(actionLabel);
             act.setAllCaps(false);
-            act.setTextSize(14);
+            act.setTextSize(UiMetrics.BODY);
             act.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             act.setTextColor(actColor);
             act.setMinWidth(0); act.setMinimumWidth(0);
-            act.setMinHeight(dp(context, 48)); act.setMinimumHeight(dp(context, 48));
+            act.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT)); act.setMinimumHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
             act.setPaddingRelative(dp(context, 12), 0, dp(context, 12), 0);
             act.setBackground(new RippleDrawable(ColorStateList.valueOf((actColor & 0xffffff) | 0x24000000),
                     null, shape(context, Color.WHITE, 20)));
@@ -643,9 +650,9 @@ public final class NativeUi {
     public CompoundButton toggle(Context context) {
         context = settingsContext(context);
         Switch toggle = new Switch(context);
-        toggle.setShowText(false); toggle.setTextSize(16);
+        toggle.setShowText(false); toggle.setTextSize(UiMetrics.INPUT);
         toggle.setTextColor(color(context, android.R.attr.textColorPrimary));
-        toggle.setMinHeight(dp(context, 48)); toggle.setMinimumWidth(dp(context, 48));
+        toggle.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT)); toggle.setMinimumWidth(dp(context, 48));
         toggle.setSwitchPadding(dp(context, 12));
         UiPalette colors = palette(context);
         // Platform switch artwork contains its own alpha/tints, which wash out MD3 colors.
@@ -672,11 +679,11 @@ public final class NativeUi {
     EditText input(Context context) {
         return styleInput(new EditText(settingsContext(context)));
     }
-    private EditText styleInput(EditText input) {
+    private <T extends TextView> T styleInput(T input) {
         Context context = input.getContext();
         input.setTextColor(color(context, android.R.attr.textColorPrimary));
         input.setHintTextColor(color(context, android.R.attr.textColorSecondary));
-        input.setTextSize(16); input.setMinHeight(dp(context, 48));
+        input.setTextSize(UiMetrics.INPUT); input.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
         input.setBackgroundTintList(new ColorStateList(new int[][]{
                 {android.R.attr.state_focused}, {}}, new int[]{accent(context), color(context, android.R.attr.textColorSecondary)}));
         return input;
@@ -689,6 +696,24 @@ public final class NativeUi {
             @Override public android.view.autofill.AutofillValue getAutofillValue() { return null; }
             @Override public void autofill(android.view.autofill.AutofillValue value) { }
         };
+        return withoutAutofill(input);
+    }
+
+    // Chrome's MultiColumnSettings explicitly opens the IME for any EditText it finds.
+    TextView manualSearchInput(Context context) {
+        TextView input = new TextView(settingsContext(context), null, android.R.attr.editTextStyle) {
+            @Override public int getAutofillType() { return View.AUTOFILL_TYPE_NONE; }
+            @Override public android.view.autofill.AutofillValue getAutofillValue() { return null; }
+            @Override public void autofill(android.view.autofill.AutofillValue value) { }
+            @Override public CharSequence getAccessibilityClassName() { return EditText.class.getName(); }
+        };
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        input.setMovementMethod(android.text.method.ArrowKeyMovementMethod.getInstance());
+        input.setFocusableInTouchMode(true);
+        return withoutAutofill(input);
+    }
+
+    private <T extends TextView> T withoutAutofill(T input) {
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         input.setAutofillHints((String[]) null);
         if (android.os.Build.VERSION.SDK_INT >= 34) input.setIsCredential(false);
@@ -714,7 +739,7 @@ public final class NativeUi {
 
             labelView = new android.widget.TextView(themed);
             labelView.setText(label);
-            labelView.setTextSize(12);
+            labelView.setTextSize(UiMetrics.CAPTION);
             labelView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             labelView.setTextColor(color(themed, android.R.attr.textColorSecondary));
             labelView.setPaddingRelative(dp(themed, 4), 0, dp(themed, 4), dp(themed, 6));
@@ -731,7 +756,7 @@ public final class NativeUi {
             input = noAutofill ? inputNoAutofill(themed) : input(themed);
             input.setHint(hint);
             input.setHintTextColor((color(themed, android.R.attr.textColorSecondary) & 0xffffff) | 0x99000000);
-            input.setTextSize(15);
+            input.setTextSize(UiMetrics.ROW_TITLE);
             input.setSingleLine(true);
             input.setBackground(null);
             input.setBackgroundTintList(null);
@@ -743,7 +768,7 @@ public final class NativeUi {
             if (trailingLabel != null && trailingAction != null) {
                 Button trail = compactNeutralButton(themed);
                 trail.setText(trailingLabel);
-                trail.setTextSize(12);
+                trail.setTextSize(UiMetrics.CAPTION);
                 trail.setMinWidth(dp(themed, 52)); trail.setMinimumWidth(dp(themed, 52));
                 trail.setPaddingRelative(dp(themed, 12), 0, dp(themed, 12), 0);
                 trail.setOnClickListener(v -> trailingAction.run());
@@ -753,7 +778,7 @@ public final class NativeUi {
             }
 
             supporting = new android.widget.TextView(themed);
-            supporting.setTextSize(12);
+            supporting.setTextSize(UiMetrics.CAPTION);
             supporting.setLineSpacing(0f, 1.3f);
             supporting.setPaddingRelative(dp(themed, 4), dp(themed, 5), dp(themed, 4), 0);
             root.addView(supporting, new android.widget.LinearLayout.LayoutParams(-1, -2));

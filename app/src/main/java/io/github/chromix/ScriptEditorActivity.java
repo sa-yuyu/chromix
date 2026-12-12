@@ -567,7 +567,7 @@ public final class ScriptEditorActivity extends Activity {
         goLp.setMarginStart(dp(8));
         actions.addView(go, goLp);
 
-        NativeUi.presentDialog(this, dialog, layout, 380);
+        NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT);
     }
 
     private void saveAndFinish() {
@@ -651,7 +651,7 @@ public final class ScriptEditorActivity extends Activity {
         disLp.setMarginStart(dp(8));
         actions.addView(discard, disLp);
 
-        NativeUi.presentDialog(this, dialog, layout, 380);
+        NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT);
     }
 
     @SuppressWarnings("deprecation")

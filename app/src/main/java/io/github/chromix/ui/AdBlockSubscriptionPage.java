@@ -71,7 +71,9 @@ final class AdBlockSubscriptionPage {
         ui.iconAction(topRow, "+", string(page.activity, R.string.add_subscription), () -> editAdblockSubscription(page, null));
         updateAll = ui.iconAction(topRow, "更新", string(page.activity, R.string.update_all_enabled_subscriptions), () -> ui.adblock.updateSubscriptions(null));
 
-        pull = new ScriptRefreshLayout(context, NativeUi.accent(context));
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        pull = new ScriptRefreshLayout(scroll, NativeUi.accent(context));
         pull.canRefresh = true;
         pull.onRefresh = () -> {
             if (ui.adblock.preparing()) { pull.refreshing(false); return; }
@@ -86,7 +88,7 @@ final class AdBlockSubscriptionPage {
 
         list = new LinearLayout(context);
         list.setOrientation(LinearLayout.VERTICAL);
-        pull.scroll.addView(list);
+        scroll.addView(list);
 
         root = NativeScriptUi.settingsFrame(context, layout, (left, right) -> {
             header.setPadding(left, 0, right, 0);
@@ -202,7 +204,8 @@ final class AdBlockSubscriptionPage {
         for (JSONObject source : sources) {
             if (source.optBoolean("enabled")) enabled++;
         }
-        LinearLayout rows = groupContainer(key, title, sources.isEmpty() ? string(page.activity, R.string.label_0_items) : string(page.activity, R.string.selected) + enabled + "/" + sources.size());
+        LinearLayout rows = groupContainer(key, title, ModuleStrings.forHost(page.activity)
+                .getString(R.string.subscription_ratio, enabled, sources.size()));
         for (JSONObject source : sources) {
             addSubscriptionRow(rows, source, source.optString("title"), source.optString("url"));
         }
@@ -251,7 +254,7 @@ final class AdBlockSubscriptionPage {
         header.setOnClickListener(v -> {
             boolean next = rows.getVisibility() != View.VISIBLE;
             page.args.putBoolean(key, next);
-            rows.setVisibility(next ? View.VISIBLE : View.GONE);
+            ListUi.reveal(rows, next);
             bindChevron.run();
             syncLabel.run();
         });
@@ -284,16 +287,28 @@ final class AdBlockSubscriptionPage {
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setMaxLines(2); label.setEllipsize(TextUtils.TruncateAt.END);
 
-        TextView address = ui.secondary(info, conciseUrl(url));
-        address.setTextSize(13);
-        address.setMaxLines(1); address.setEllipsize(TextUtils.TruncateAt.END);
-
         TextView meta = ui.secondary(info, "");
-        meta.setTextSize(12);
+        meta.setTextSize(UiMetrics.SUPPORTING);
         meta.setMaxLines(2); meta.setEllipsize(TextUtils.TruncateAt.END);
+        meta.setMinLines(2);
+        if (!name.equals(conciseUrl(url))) {
+            TextView address = ui.secondary(info, conciseUrl(url));
+            address.setTextSize(UiMetrics.CAPTION);
+            address.setSingleLine(true);
+            address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        }
 
-        Button update = ui.iconAction(row, "更新", string(page.activity, R.string.update) + name,
+        LinearLayout action = new LinearLayout(context);
+        row.addView(action, new LinearLayout.LayoutParams(-2, -2));
+        Button update = ui.iconAction(action, "更新", string(page.activity, R.string.update) + name,
                 () -> ui.adblock.updateSubscriptions(url));
+        android.widget.ProgressBar progress = new android.widget.ProgressBar(context);
+        int inset = NativeUi.dp(context, 13);
+        progress.setPadding(inset, inset, inset, inset);
+        progress.setIndeterminateTintList(NativeUi.enabledColors(NativeUi.accent(context)));
+        progress.setVisibility(View.GONE);
+        int size = NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT);
+        action.addView(progress, new LinearLayout.LayoutParams(size, size));
 
         boolean subEnabled = source.optBoolean("enabled");
         CompoundButton toggle = ui.material.toggle(context);
@@ -312,13 +327,17 @@ final class AdBlockSubscriptionPage {
         });
 
         int defaultMetaColor = meta.getCurrentTextColor();
-        cardStates.add(() -> bindRowMeta(meta, defaultMetaColor, update, url, subEnabled));
+        cardStates.add(() -> {
+            boolean updating = ui.adblock.updating(url);
+            progress.setVisibility(updating ? View.VISIBLE : View.GONE);
+            update.setVisibility(updating ? View.GONE : View.VISIBLE);
+            bindRowMeta(meta, defaultMetaColor, update, url, subEnabled, updating);
+        });
     }
 
-    private void bindRowMeta(TextView meta, int defaultColor, Button update, String url, boolean subEnabled) {
+    private void bindRowMeta(TextView meta, int defaultColor, Button update, String url, boolean subEnabled, boolean isUpdating) {
         Context context = meta.getContext();
         boolean preparing = ui.adblock.preparing();
-        boolean isUpdating = ui.adblock.updating(url);
         long updatedAt = ui.adblock.updatedAt(url);
         int ruleCount = ui.adblock.sourceRuleCount(url);
         String note = ui.adblock.sourceNote(url);
@@ -563,6 +582,6 @@ final class AdBlockSubscriptionPage {
             buttons.addView(save, saveLp);
         }
 
-        NativeUi.presentDialog(activity, dialog, layout, 420);
+        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE);
     }
 }

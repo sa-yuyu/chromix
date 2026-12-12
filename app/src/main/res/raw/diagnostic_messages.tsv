@@ -249,6 +249,29 @@ exclude 未优先处理片段	Exclusion did not take precedence for the fragment
 普通请求被误拦截	Normal request was incorrectly blocked
 站点例外未生效	Site exception did not take effect
 正常请求、规则例外和站点例外匹配通过；此项不代表网页入口已验证。	Normal requests, rule exceptions, and site exceptions matched as expected. Page integration is checked separately.
+正在检查 {0:n}/{1:n}	Checking {0}/{1}
+正在更新 {0:n}/{1:n}	Updating {0}/{1}
+已更新 {0:n} 个 · {1:n} 个失败	Updated: {0} · Failed: {1}
+已更新 {0:n} 个	Updated: {0}
+发现 {0:n} 个更新	Updates available: {0}
+检查完成，暂无更新	All scripts are up to date
+检查完成	Check complete
+已停止检查	Check stopped
+暂无脚本	No scripts installed
+脚本正在更新中	Updating scripts
+正在检查更新	Checking for updates
+点击停止检查	Tap to stop checking
+完成后刷新网页生效	Reload the page when finished to apply updates
+失败项可点击更新重试	Tap Update to retry failed scripts
+{0:n} 个检查失败 · {1:n} 个无法在线检查	Checks failed: {0} · Cannot check online: {1}
+{0:n} 个检查失败	Checks failed: {0}
+{0:n} 个无法在线检查	Cannot check online: {0}
+正在重新下载并覆盖安装…	Downloading and reinstalling…
+正在下载并安装更新…	Downloading and installing update…
+已覆盖安装 {0}	Reinstalled {0}
+已更新至 {0}，刷新网页后生效	Updated to {0}. Reload the page to apply.
+更新失败：{0:m}；点击更新重试	Update failed: {0}. Tap Update to retry.
+更新失败：{0:m}	Update failed: {0}
 正在检查 Chrome 网页，请保持测试标签页在前台。	Checking the Chrome page. Keep the test tab in the foreground.
 无法打开测试页：{0:m}	Could not open the test page: {0}
 测试中断：{0:m}	Test interrupted: {0}

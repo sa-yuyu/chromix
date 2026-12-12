@@ -899,4 +899,7 @@
     <string name="download_picker_once">仅用于本次下载，不会更改默认设置</string>
     <string name="download_picker_loading">正在加载其他可用下载器…</string>
     <string name="download_target_removed">已卸载或无法接收此下载链接</string>
+    <string name="log_actions">日志操作</string>
+    <string name="subscription_ratio">已启用 %1$d/%2$d</string>
+    <string name="script_update_check">检查脚本更新</string>
 </resources>

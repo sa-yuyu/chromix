@@ -1,0 +1,71 @@
+package io.github.chromix.ui;
+
+import io.github.chromix.R;
+import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.script.ScriptStore;
+
+final class ChromeSettingsPage {
+    private ChromeSettingsPage() {}
+
+    static void build(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs,
+            ExternalDownloaderController downloaders) {
+        var activity = page.activity;
+        var strings = ModuleStrings.forHost(activity);
+        ScriptStore store = ui.store;
+        Object entries = prefs.category(strings.getString(R.string.shortcuts));
+        Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
+                ChromePageInfoHooks.isActive()
+                        ? strings.getString(R.string.site_controls_summary)
+                        : strings.getString(R.string.site_controls_unavailable),
+                () -> store.allowed(ScriptStore.PAGE_INFO_ENTRY), value -> {
+                    store.policy(ScriptStore.PAGE_INFO_ENTRY, value);
+                    page.refresh.run();
+                });
+        Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry),
+                strings.getString(R.string.menu_summary),
+                () -> store.allowed(ScriptStore.APP_MENU_ENTRY), value -> {
+                    store.policy(ScriptStore.APP_MENU_ENTRY, value);
+                    page.refresh.run();
+                });
+        Object omnibox = prefs.category(strings.getString(R.string.omnibox));
+        if (ui.omniboxHistoryAvailable) {
+            prefs.toggle(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.hide_history_summary),
+                    () -> store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY),
+                    value -> store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value));
+        } else {
+            prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
+        }
+        Object downloads = prefs.category(strings.getString(R.string.downloads));
+        ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, downloads);
+        Object network = prefs.category(strings.getString(R.string.network));
+        Object webRtc = prefs.toggle(network, strings.getString(R.string.disable_webrtc), "",
+                store::webRtcBlocked, value -> {
+                    store.setWebRtcBlocked(value);
+                    ChromeNetworkPolicy.sync(store);
+                    if (value && ChromeNetworkPolicy.webRtcState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
+                        ui.toast(activity, strings.getString(R.string.policy_notice));
+                    }
+                    page.refresh.run();
+                });
+        Object quic = prefs.toggle(network, strings.getString(R.string.disable_quic), "",
+                store::quicDisabled, value -> {
+                    store.setQuicDisabled(value);
+                    ChromeNetworkPolicy.sync(store);
+                    if (value && ChromeNetworkPolicy.quicState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
+                        ui.toast(activity, strings.getString(R.string.policy_notice));
+                    }
+                    page.refresh.run();
+                });
+        page.refresh = () -> {
+            prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
+            prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));
+            choice.refresh();
+            boolean webRtcBlocked = store.webRtcBlocked();
+            prefs.checked(webRtc, webRtcBlocked);
+            prefs.summary(webRtc, strings.getString(ChromeNetworkPolicy.summaryResource(true, webRtcBlocked)));
+            boolean quicDisabled = store.quicDisabled();
+            prefs.checked(quic, quicDisabled);
+            prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
+        };
+    }
+}

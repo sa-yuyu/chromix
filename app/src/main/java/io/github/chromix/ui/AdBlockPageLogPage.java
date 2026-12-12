@@ -66,30 +66,16 @@ public final class AdBlockPageLogPage extends LinearLayout {
         header.setOrientation(VERTICAL);
         addView(header, new LayoutParams(-1, -2));
 
-        search = material.inputNoAutofill(context);
-        search.setHint(string(getContext(), R.string.search_urls_types_or_matching_rules));
-        search.setSingleLine(true);
-        search.setTextSize(15);
-        search.setMinHeight(dp(48));
-        search.setPadding(dp(18), dp(10), dp(16), dp(10));
-        search.setBackgroundTintList(null);
-        search.setBackground(NativeUi.shape(context, NativeUi.groupSurface(context), 24));
-        LayoutParams searchParams = new LayoutParams(-1, -2);
-        searchParams.topMargin = dp(8);
-        header.addView(search, searchParams);
-        search.setText(page.args.getString("query", ""));
+        search = ListUi.search(header, material, string(getContext(), R.string.search_urls_types_or_matching_rules),
+                page.args.getString("query", ""));
 
         summary = label(14, false);
         summary.setPadding(0, dp(10), 0, dp(8));
         header.addView(summary, new LayoutParams(-1, -2));
 
-        TextView empty = label(14, false); empty.setText(string(getContext(), R.string.no_blocked_requests_on_this_page));
-        empty.setGravity(Gravity.CENTER);
-        addView(empty, new LayoutParams(-1, 0, 1));
-        list = new ListView(context); list.setDivider(null);
-        list.setSelector(android.R.color.transparent);
-        list.setVerticalScrollbarPosition(View.SCROLLBAR_POSITION_RIGHT);
-        list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        TextView empty = ListUi.empty(this);
+        empty.setText(string(getContext(), R.string.no_blocked_requests_on_this_page));
+        list = ListUi.list(context);
         addView(list, new LayoutParams(-1, 0, 1));
         list.setEmptyView(empty); list.setAdapter(adapter);
         // Apply Chrome's horizontal inset once, inside the full-width list.
@@ -202,21 +188,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView label(int size, boolean primary) {
-        TextView view = new TextView(getContext()); view.setTextSize(size);
-        view.setTextColor(NativeUi.color(getContext(), primary ? android.R.attr.textColorPrimary : android.R.attr.textColorSecondary));
-        return view;
-    }
-
-    private Button smallAction(LinearLayout parent, String text, Runnable action) {
-        Button b = material.compactOutlinedButton(getContext());
-        b.setText(text);
-        b.setTextSize(12);
-        b.setFocusable(false);
-        b.setOnClickListener(v -> action.run());
-        LayoutParams p = new LayoutParams(-2, -2);
-        p.setMarginEnd(dp(8));
-        parent.addView(b, p);
-        return b;
+        return ListUi.label(getContext(), size, primary);
     }
 
     private final class Row extends LinearLayout {
@@ -247,13 +219,13 @@ public final class AdBlockPageLogPage extends LinearLayout {
             actionsRow.setOrientation(HORIZONTAL);
             actionsRow.setGravity(Gravity.CENTER_VERTICAL);
             actionsRow.setPadding(0, dp(10), 0, 0);
-            copyUrlBtn = smallAction(actionsRow, string(getContext(), R.string.copy_url), () -> {
+            copyUrlBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.copy_url), () -> {
                 if (bound != null) copyText(string(getContext(), R.string.url), bound.address());
             });
-            copyRuleBtn = smallAction(actionsRow, string(getContext(), R.string.copy_rule), () -> {
+            copyRuleBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.copy_rule), () -> {
                 if (bound != null) copyText(string(getContext(), R.string.rule), extractRule(bound));
             });
-            allowHostBtn = smallAction(actionsRow, string(getContext(), R.string.allow_domain), () -> {
+            allowHostBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.allow_domain), () -> {
                 if (bound == null || allowRule == null) return;
                 String host = UserScript.site(bound.address());
                 if (host.isEmpty()) return;

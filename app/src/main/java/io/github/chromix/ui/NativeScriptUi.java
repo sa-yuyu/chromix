@@ -22,7 +22,6 @@ import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.adblock.AdBlockSession;
 import io.github.chromix.host.ChromeHost;
-import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.ChromixPolicy;
@@ -132,7 +131,7 @@ public final class NativeScriptUi {
 
     Button button(LinearLayout parent, String title, boolean primary, Runnable action) {
         Button view = material.button(parent.getContext(), primary);
-        view.setText(title); view.setAllCaps(false); view.setTextSize(14);
+        view.setText(title); view.setAllCaps(false); view.setTextSize(UiMetrics.BODY);
         view.setMinHeight(dp(parent.getContext(), 48));
         view.setMinimumWidth(0); view.setMinWidth(0);
         view.setOnClickListener(v -> attempt(parent.getContext(), action));
@@ -181,8 +180,8 @@ public final class NativeScriptUi {
         LinearLayout row = actions(parent);
         for (String[] link : new String[][]{{string(context, R.string.homepage), home}, {string(context, R.string.support), support}}) {
             if (link[1].isEmpty()) continue;
-            TextView view = new TextView(context); view.setText(link[0]); view.setTextSize(13);
-            view.setGravity(Gravity.CENTER_VERTICAL); view.setMinHeight(dp(context, 48));
+            TextView view = new TextView(context); view.setText(link[0]); view.setTextSize(UiMetrics.SUPPORTING);
+            view.setGravity(Gravity.CENTER_VERTICAL); view.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
             view.setPadding(0, 0, dp(context, 20), 0);
             android.content.res.ColorStateList tint = NativeUi.enabledColors(NativeUi.accent(context));
             view.setTextColor(tint);
@@ -202,7 +201,7 @@ public final class NativeScriptUi {
     Button compactAction(LinearLayout row, String icon, String label, Runnable action) {
         Context context = row.getContext();
         Button button = material.button(context, false);
-        button.setText(label); button.setTextSize(14); button.setAllCaps(false);
+        button.setText(label); button.setTextSize(UiMetrics.BODY); button.setAllCaps(false);
         button.setMinWidth(0); button.setMinimumWidth(0);
         button.setMinHeight(0); button.setMinimumHeight(0);
         int padding = label.isEmpty() ? 0 : dp(context, 12);
@@ -287,7 +286,7 @@ public final class NativeScriptUi {
         if (negative != null) lp.setMarginStart(dp(context, 8));
         actions.addView(accept, lp);
 
-        NativeUi.presentDialog(activity, dialog, layout, 380);
+        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_COMPACT);
         return dialog;
     }
 
@@ -460,63 +459,7 @@ public final class NativeScriptUi {
                                         .setPackage(activity.getPackageName()))));
                 prefs.row(about, strings.getString(R.string.tested_chrome), ChromixPolicy.TESTED_VERSION, null);
             }
-            case "chrome_settings", "downloader_settings" -> {
-                Object entries = prefs.category(strings.getString(R.string.shortcuts));
-                Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
-                        ChromePageInfoHooks.isActive()
-                                ? strings.getString(R.string.site_controls_summary)
-                                : strings.getString(R.string.site_controls_unavailable),
-                        () -> store.allowed(ScriptStore.PAGE_INFO_ENTRY), value -> {
-                            store.policy(ScriptStore.PAGE_INFO_ENTRY, value);
-                            page.refresh.run();
-                        });
-                Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry),
-                        strings.getString(R.string.menu_summary),
-                        () -> store.allowed(ScriptStore.APP_MENU_ENTRY), value -> {
-                            store.policy(ScriptStore.APP_MENU_ENTRY, value);
-                            page.refresh.run();
-                        });
-                Object omnibox = prefs.category(strings.getString(R.string.omnibox));
-                if (omniboxHistoryAvailable) {
-                    prefs.toggle(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.hide_history_summary),
-                            () -> store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY),
-                            value -> store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value));
-                } else {
-                    prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
-                }
-                Object downloads = prefs.category(strings.getString(R.string.downloads));
-                ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, downloads);
-                Object network = prefs.category(strings.getString(R.string.network));
-                Object webRtc = prefs.toggle(network, strings.getString(R.string.disable_webrtc), "",
-                        store::webRtcBlocked, value -> {
-                            store.setWebRtcBlocked(value);
-                            ChromeNetworkPolicy.sync(store);
-                            if (value && ChromeNetworkPolicy.webRtcState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
-                                toast(activity, strings.getString(R.string.policy_notice));
-                            }
-                            page.refresh.run();
-                        });
-                Object quic = prefs.toggle(network, strings.getString(R.string.disable_quic), "",
-                        store::quicDisabled, value -> {
-                            store.setQuicDisabled(value);
-                            ChromeNetworkPolicy.sync(store);
-                            if (value && ChromeNetworkPolicy.quicState() != ChromeNetworkPolicy.State.UNAVAILABLE) {
-                                toast(activity, strings.getString(R.string.policy_notice));
-                            }
-                            page.refresh.run();
-                        });
-                page.refresh = () -> {
-                    prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
-                    prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));
-                    choice.refresh();
-                    boolean webRtcBlocked = store.webRtcBlocked();
-                    prefs.checked(webRtc, webRtcBlocked);
-                    prefs.summary(webRtc, strings.getString(ChromeNetworkPolicy.summaryResource(true, webRtcBlocked)));
-                    boolean quicDisabled = store.quicDisabled();
-                    prefs.checked(quic, quicDisabled);
-                    prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
-                };
-            }
+            case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
             case "tests" -> {
                 if (!BuildConfig.DEBUG) {
                     prefs.row(prefs.screen, strings.getString(R.string.test_debug_only), strings.getString(R.string.test_release), null);
@@ -629,9 +572,9 @@ public final class NativeScriptUi {
             final int index = i;
             TextView item = new TextView(ctx);
             item.setText(labels[i]);
-            item.setTextSize(15);
+            item.setTextSize(UiMetrics.ROW_TITLE);
             item.setTextColor(itemText);
-            item.setMinHeight(dp(ctx, 48));
+            item.setMinHeight(dp(ctx, UiMetrics.CONTROL_HEIGHT));
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12));
             item.setBackground(NativeUi.groupedItemShape(ctx, itemSurface, i, labels.length));
@@ -653,7 +596,7 @@ public final class NativeScriptUi {
         cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        NativeUi.presentDialog(activity, dialog, layout, 420);
+        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE);
     }
 
     boolean openDownloaderDownloads(Activity activity) { return downloaders.openDownloaderDownloads(activity); }
