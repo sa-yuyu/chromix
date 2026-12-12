@@ -29,6 +29,29 @@ public final class ScriptStoreDeviceTest extends AndroidTestCase {
         store.save(id, source("renamed"), false);
         assertEquals(1, store.all().size()); assertFalse(store.find(id).enabled);
     }
+    public void testUpdatesKeepDefaultOrderAfterReopen() {
+        String first = store.save(null, source("one"), true);
+        String middle = store.save(null, source("two"), false);
+        String last = store.save(null, source("three"), true);
+        String updated = source("two") + "\n// updated";
+        String origin = "https://example.test/two.user.js";
+        store.installOnline(store.find(middle), updated, origin);
+        assertEquals(middle, store.all().get(1).id);
+        store.installOnline(store.find(middle), updated, origin);
+        store.save(first, source("renamed"), true);
+        store.close();
+        store = new ScriptStore(getContext());
+        var entries = store.all();
+        assertEquals(3, entries.size());
+        assertEquals(first, entries.get(0).id);
+        assertEquals("renamed", entries.get(0).script.name);
+        assertEquals(middle, entries.get(1).id);
+        assertEquals(updated, entries.get(1).script.source);
+        assertEquals(origin, entries.get(1).sourceUrl);
+        assertFalse(entries.get(1).enabled);
+        assertEquals(last, entries.get(2).id);
+    }
+
     public void testPolicyLayersAndDeleteCleanup() {
         String id = store.save(null, source("one"), true);
         String url = "https://example.test/page";

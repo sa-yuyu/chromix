@@ -117,7 +117,15 @@
     <string name="pull_updates">下拉或点击检查更新</string>
     <string name="update_all">一键更新</string>
     <string name="updating">更新中</string>
-    <string name="search_scripts">搜索脚本名称</string>
+    <string name="search_scripts">搜索脚本</string>
+    <string name="script_details_action">详情</string>
+    <string name="script_list_actions">脚本列表操作</string>
+    <string name="script_local">本地脚本</string>
+    <string name="script_stop_check">停止检查</string>
+    <string name="script_sort">脚本排序</string>
+    <string name="script_sort_default">默认顺序</string>
+    <string name="script_sort_name">按名称排序</string>
+    <string name="script_sort_recent">最近更新优先</string>
     <string name="add_script">添加脚本</string>
     <string name="update_available">可更新</string>
     <string name="add_method">选择新建或导入用户脚本的方式</string>

@@ -614,10 +614,17 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         row.put("source_url", sourceUrl.isEmpty() ? "" : ScriptRemote.url(sourceUrl));
         row.put("updated_at", previous != null && previous.script.source.equals(parsedScript.source)
                 ? previous.updatedAt : System.currentTimeMillis());
-        if (db.insertWithOnConflict("scripts", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
+        persistScript(db, row, previous);
+        return new SavedScript(id, parsedScript);
+    }
+
+    private static void persistScript(SQLiteDatabase db, ContentValues row, Entry previous) {
+        // all() uses rowid for the default order. REPLACE deletes the row and appends a new one.
+        if (previous == null) {
+            db.insertOrThrow("scripts", null, row);
+        } else if (db.update("scripts", row, "id = ?", new String[]{previous.id}) != 1) {
             throw new IllegalStateException("脚本保存失败");
         }
-        return new SavedScript(id, parsedScript);
     }
 
     private String save(String id, String source, boolean enabled, String sourceUrl) {
@@ -1212,7 +1219,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             row.put("enabled", incoming.enabled ? 1 : 0);
             row.put("source_url", incoming.sourceUrl);
             row.put("updated_at", incoming.updatedAt);
-            db.insertWithOnConflict("scripts", null, row, SQLiteDatabase.CONFLICT_REPLACE);
+            persistScript(db, row, matched);
             db.delete("script_assets", "script_id = ?", new String[]{targetId});
 
             // Merge script storage values (incoming keys overlay existing keys).

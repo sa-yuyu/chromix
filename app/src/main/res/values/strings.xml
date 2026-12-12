@@ -119,6 +119,14 @@
     <string name="update_all">Update all</string>
     <string name="updating">Updating</string>
     <string name="search_scripts">Search scripts</string>
+    <string name="script_details_action">Details</string>
+    <string name="script_list_actions">Script list actions</string>
+    <string name="script_local">Local script</string>
+    <string name="script_stop_check">Stop checking</string>
+    <string name="script_sort">Sort scripts</string>
+    <string name="script_sort_default">Default order</string>
+    <string name="script_sort_name">Name</string>
+    <string name="script_sort_recent">Recently updated</string>
     <string name="add_script">Add script</string>
     <string name="update_available">Updates</string>
     <string name="add_method">Choose how to add a userscript</string>

@@ -8,6 +8,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
 
 /** Module-owned action glyphs in a 24-unit viewport; the enclosing widget supplies tint. */
 final class ChromeUiIcon extends Drawable {
@@ -23,6 +25,62 @@ final class ChromeUiIcon extends Drawable {
     /** App menu glyphs use Chrome's 24dp icon slot; its binder supplies the stateful tint. */
     static ChromeUiIcon menu(Context context, boolean adblock) {
         return new ChromeUiIcon(context, adblock ? "广告拦截" : "用户脚本", 24);
+    }
+
+    static Drawable scriptPlaceholder(Context context) {
+        Path sheet = new Path();
+        sheet.moveTo(19, 1);
+        sheet.lineTo(28, 10);
+        sheet.lineTo(28, 27);
+        sheet.cubicTo(28, 29.4f, 26.4f, 31, 24, 31);
+        sheet.lineTo(8, 31);
+        sheet.cubicTo(5.6f, 31, 4, 29.4f, 4, 27);
+        sheet.lineTo(4, 5);
+        sheet.cubicTo(4, 2.6f, 5.6f, 1, 8, 1);
+        sheet.close();
+
+        Path fold = new Path();
+        fold.moveTo(19, 1);
+        fold.lineTo(19, 7);
+        fold.cubicTo(19, 9, 20, 10, 22, 10);
+        fold.lineTo(28, 10);
+        fold.close();
+
+        Path code = new Path();
+        code.moveTo(12.4f, 15.8f);
+        code.lineTo(8.6f, 19.7f);
+        code.lineTo(12.4f, 23.6f);
+        code.moveTo(19.6f, 15.8f);
+        code.lineTo(23.4f, 19.7f);
+        code.lineTo(19.6f, 23.6f);
+
+        int primary = NativeUi.accent(context);
+        int contrast = NativeUi.onAccent(context);
+        ShapeDrawable icon = new ShapeDrawable(new PathShape(sheet, 32, 32) {
+            @Override public void draw(Canvas canvas, Paint paint) {
+                int alpha = paint.getAlpha();
+                canvas.save();
+                canvas.scale(getWidth() / 32f, getHeight() / 32f);
+                paint.setColor(primary);
+                paint.setAlpha(alpha);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(sheet, paint);
+                paint.setColor(contrast);
+                paint.setAlpha(alpha / 3);
+                canvas.drawPath(fold, paint);
+                paint.setAlpha(alpha);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.35f);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                canvas.drawPath(code, paint);
+                canvas.restore();
+            }
+        });
+        int size = NativeUi.dp(context, 32);
+        icon.setIntrinsicWidth(size);
+        icon.setIntrinsicHeight(size);
+        return icon;
     }
 
     private ChromeUiIcon(Context context, String name, int sizeDp) {
@@ -60,6 +118,14 @@ final class ChromeUiIcon extends Drawable {
                 line(11, 10, 13, 21, 16, 17, 21, 15, 11, 10);
             }
             case "搜索" -> { path.addCircle(10, 10, 6, Path.Direction.CW); line(15, 15, 21, 21); }
+            case "排序" -> {
+                line(2, 5, 14, 5); line(2, 11, 11, 11); line(2, 17, 7, 17);
+                line(18, 5, 18, 19); line(14, 15, 18, 19, 22, 15);
+            }
+            case "检查更新" -> {
+                path.addArc(4, 4, 20, 20, 0, 310);
+                line(17.5f, 1.5f, 17.5f, 6, 13, 6);
+            }
             case "更多" -> {
                 paint.setStyle(Paint.Style.FILL);
                 for (int y : new int[]{5, 12, 19}) path.addCircle(12, y, 1.6f, Path.Direction.CW);

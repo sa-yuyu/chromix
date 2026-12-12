@@ -38,7 +38,6 @@ import android.widget.BaseAdapter;
 import android.widget.ListView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
@@ -88,77 +87,78 @@ final class ScriptManagerPage {
                 entry == null ? "" : ModuleLog.scriptName(entry.script.name), failure);
     }
 
+    private void menuButton(LinearLayout row, String glyph, int label, Consumer<View> show) {
+        Button button = ui.material.iconButton(row.getContext());
+        button.setContentDescription(string(row.getContext(), label));
+        button.setTooltipText(button.getContentDescription());
+        NativeUi.centeredIcon(button, glyph);
+        button.setOnClickListener(v -> ui.attempt(v.getContext(), () -> show.accept(v)));
+        int size = NativeUi.dp(row.getContext(), UiMetrics.CONTROL_HEIGHT);
+        row.addView(button, new LinearLayout.LayoutParams(size, size));
+    }
+
     private final class ManagerList {
-        final LinearLayout layout, header, checkAction;
+        final LinearLayout layout, header;
         final ListView list;
         final TextView empty;
-        final EditText search;
+        final TextView search;
         final ScriptRefreshLayout pull;
-        final ProgressBar progress;
-        final TextView updateStatus, updateHint;
-        final Button updateAll;
+        boolean wasBusy;
         final View root;
 
-        ManagerList(ChromeSettingsPages.Page page, String hint, String addLabel,
-                Runnable add, Runnable check, Runnable updateAllAction) {
+        ManagerList(ChromeSettingsPages.Page page) {
             Activity activity = page.activity;
             var strings = ModuleStrings.forHost(activity);
             layout = ui.pageLayout(activity); Context context = layout.getContext();
-            NativeUi.focusPageOnAttach(layout);
+            layout.setFocusableInTouchMode(true);
             // Keep Chrome's inset on the content, so the scroll track can reach the page edge.
             layout.setPadding(0, NativeScriptUi.dp(context, 4), 0, 0);
             header = new LinearLayout(context); header.setOrientation(LinearLayout.VERTICAL);
             layout.addView(header, new LinearLayout.LayoutParams(-1, -2));
             LinearLayout searchRow = ui.actions(header);
-            search = ListUi.search(searchRow, ui.material, hint, page.args.getString("query", ""));
-            ui.iconAction(searchRow, "+", addLabel, add);
+            search = ListUi.search(searchRow, ui.material.manualSearchInput(context),
+                    strings.getString(R.string.search_scripts), page.args.getString("query", ""));
+            ChromeUiIcon loupe = new ChromeUiIcon(context, "搜索");
+            loupe.setTint(NativeUi.color(context, android.R.attr.textColorSecondary));
+            search.setCompoundDrawablesRelativeWithIntrinsicBounds(loupe, null, null, null);
+            search.setCompoundDrawablePadding(NativeUi.dp(context, 8));
+            ui.iconAction(searchRow, "+", strings.getString(R.string.add_script), () -> addScriptOptions(activity));
+            menuButton(searchRow, "更多", R.string.script_list_actions, anchor -> {
+                AnchoredMenu menu = new AnchoredMenu(anchor);
+                if (updater.isBatchRunning()) {
+                    NativeUi.snackbar(anchor, DiagnosticMessages.display(strings, updater.statusText()), null, null);
+                    return;
+                }
+                boolean checking = updater.isChecking();
+                menu.add(checking ? "关闭" : "检查更新", strings.getString(checking
+                        ? R.string.script_stop_check : R.string.script_update_check), false, () -> {
+                    if (checking == updater.isChecking() && !updater.isBatchRunning()) updater.checkUpdates();
+                });
+                if (!checking && updater.availableCount() > 0) {
+                    menu.add("下载", strings.getString(R.string.update_all), false, updater::installAllUpdates);
+                }
+                menu.show();
+            });
             list = ListUi.list(context);
             list.setItemsCanFocus(true);
             pull = new ScriptRefreshLayout(list, NativeUi.accent(context));
             layout.addView(pull, new LinearLayout.LayoutParams(-1, 0, 1));
-            LinearLayout scrollContent = new LinearLayout(context); scrollContent.setOrientation(LinearLayout.VERTICAL);
-            list.addHeaderView(scrollContent, null, false);
-            // Updates scroll away with the scripts; search and add remain in the fixed header.
-            LinearLayout updateBar = ui.actions(scrollContent);
-            updateBar.setPaddingRelative(NativeUi.dp(context, 16), 0, NativeUi.dp(context, 8), 0);
-            updateBar.setBackground(NativeUi.shape(context, NativeUi.groupSurface(context), 20));
-            ((LinearLayout.LayoutParams) updateBar.getLayoutParams()).topMargin = NativeScriptUi.dp(context, 8);
-            progress = new ProgressBar(context);
-            progress.setIndeterminateTintList(NativeUi.enabledColors(NativeUi.accent(context)));
-            LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
-                    NativeScriptUi.dp(context, 20), NativeScriptUi.dp(context, 20));
-            progressParams.setMarginEnd(NativeScriptUi.dp(context, 10)); updateBar.addView(progress, progressParams);
-            checkAction = new LinearLayout(context); checkAction.setOrientation(LinearLayout.VERTICAL);
-            checkAction.setGravity(Gravity.CENTER_VERTICAL); checkAction.setMinimumHeight(NativeScriptUi.dp(context, UiMetrics.CONTROL_HEIGHT));
-            updateBar.addView(checkAction, new LinearLayout.LayoutParams(0, -2, 1));
-            updateStatus = ui.text(checkAction, "", 14);
-            updateStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            updateStatus.setMaxLines(2); updateStatus.setEllipsize(TextUtils.TruncateAt.END);
-            updateHint = ui.secondary(checkAction, strings.getString(R.string.pull_updates)); updateHint.setTextSize(UiMetrics.CAPTION);
-            updateHint.setMaxLines(2); updateHint.setEllipsize(TextUtils.TruncateAt.END);
-            ui.selectable(checkAction); checkAction.setOnClickListener(v -> ui.attempt(context, check));
-            pull.onRefresh = check;
-            updateAll = ui.compactAction(updateBar, "更新", strings.getString(R.string.update_all), updateAllAction);
-            updateAll.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-            updateAll.setMinHeight(NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT));
-            scrollContent.setPadding(0, 0, 0, NativeUi.dp(context, 8));
-            // ListView always has the update header, so an empty result lives in the footer.
-            LinearLayout footer = new LinearLayout(context);
-            footer.setOrientation(LinearLayout.VERTICAL);
-            footer.setPadding(0, 0, 0, NativeUi.dp(context, 16));
-            empty = ui.secondary(footer, "");
-            empty.setTextSize(UiMetrics.ROW_TITLE);
+            pull.onRefresh = updater::checkUpdates;
+            empty = ListUi.label(context, UiMetrics.BODY, false);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 36),
-                    NativeUi.dp(context, 16), NativeUi.dp(context, 36));
-            list.addFooterView(footer, null, false);
+            pull.addView(empty, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            pull.setClickable(true);
+            list.setEmptyView(empty);
             root = NativeScriptUi.settingsFrame(context, layout, (left, right) -> {
                 header.setPadding(left, 0, right, 0);
                 list.setPadding(left, 0, right, 0);
             });
             search.addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                public void onTextChanged(CharSequence s, int start, int before, int count) { page.refresh.run(); }
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    page.refresh.run();
+                    list.setSelection(0);
+                }
                 public void afterTextChanged(Editable value) {}
             });
             page.saveState = () -> page.args.putString("query", search.getText().toString());
@@ -169,13 +169,26 @@ final class ScriptManagerPage {
         updater.prepareForDisplay();
         Activity activity = page.activity;
         var strings = ModuleStrings.forHost(activity);
-        ManagerList view = new ManagerList(page, strings.getString(R.string.search_scripts), strings.getString(R.string.add_script),
-                () -> addScriptOptions(activity), updater::checkUpdates, updater::installAllUpdates);
+        ManagerList view = new ManagerList(page);
 
         final int[] filterMode = {Math.max(0, Math.min(2, page.args.getInt("script_filter", 0)))};
         ScriptRows rows = new ScriptRows(page, view);
         view.list.setAdapter(rows);
-        LinearLayout chipRow = ListUi.filters(view.header, 2, 4);
+        LinearLayout filters = ui.actions(view.header);
+        LinearLayout chipRow = ListUi.filters(filters, 2, 4);
+        int[] sorts = {R.string.script_sort_default, R.string.script_sort_name, R.string.script_sort_recent};
+        menuButton(filters, "排序", R.string.script_sort, anchor -> {
+            AnchoredMenu menu = new AnchoredMenu(anchor);
+            for (int i = 0; i < sorts.length; i++) {
+                int order = i;
+                menu.add(page.args.getInt("script_sort") == i ? "保存" : "排序", strings.getString(sorts[i]), false, () -> {
+                    page.args.putInt("script_sort", order);
+                    page.refresh.run();
+                    view.list.setSelection(0);
+                });
+            }
+            menu.show();
+        });
         Button[] filterChips = new Button[3];
         for (int i = 0; i < filterChips.length; i++) {
             final int idx = i;
@@ -184,6 +197,7 @@ final class ScriptManagerPage {
                 if (filterMode[0] == idx) return;
                 filterMode[0] = idx;
                 page.refresh.run();
+                view.list.setSelection(0);
             });
             filterChips[i] = chip;
         }
@@ -198,21 +212,16 @@ final class ScriptManagerPage {
             boolean checkingNow = updater.isChecking();
             boolean batchRunning = updater.isBatchRunning();
             int availableCount = updater.availableCount();
+            boolean busy = checkingNow || batchRunning;
+            view.pull.canRefresh = !busy;
             view.pull.refreshing(checkingNow);
-            view.progress.setVisibility(checkingNow || batchRunning ? View.VISIBLE : View.GONE);
-            String status = updater.statusText();
-            view.updateStatus.setText(status.isEmpty() ? strings.getString(R.string.script_update_check)
-                    : DiagnosticMessages.display(strings, status));
-            String hint = updater.hintText();
-            view.updateHint.setText(DiagnosticMessages.display(strings, hint));
-            view.updateHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
-            view.checkAction.setEnabled(!batchRunning);
-            view.checkAction.setContentDescription(view.updateStatus.getText() + " · "
-                    + (hint.isEmpty() ? strings.getString(R.string.pull_updates) : view.updateHint.getText()));
-            view.updateAll.setEnabled(!checkingNow && !batchRunning && availableCount > 0);
-            view.updateAll.setVisibility(availableCount > 0 || batchRunning ? View.VISIBLE : View.GONE);
-            view.updateAll.setText(batchRunning ? strings.getString(R.string.updating) : strings.getString(R.string.update_all));
-            view.updateAll.setContentDescription(batchRunning ? string(activity, R.string.updating_scripts) : string(activity, R.string.apply_all) + availableCount + string(activity, R.string.available_updates));
+            if (view.wasBusy && !busy && view.root.isShown()) {
+                String status = DiagnosticMessages.display(strings, updater.statusText());
+                String hint = updater.hintText();
+                if (!hint.isEmpty()) status += " · " + DiagnosticMessages.display(strings, hint);
+                NativeUi.snackbar(view.root, status, null, null);
+            }
+            view.wasBusy = busy;
 
             List<ScriptStore.Entry> allEntries = store.all();
             int enabledCount = 0;
@@ -240,7 +249,13 @@ final class ScriptManagerPage {
                 visible.add(e);
             }
 
-            view.empty.setVisibility(visible.isEmpty() ? View.VISIBLE : View.GONE);
+            switch (page.args.getInt("script_sort")) {
+                case 1 -> {
+                    java.text.Collator collator = java.text.Collator.getInstance(strings.getConfiguration().getLocales().get(0));
+                    visible.sort((a, b) -> collator.compare(a.script.name, b.script.name));
+                }
+                case 2 -> visible.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+            }
             if (visible.isEmpty()) ListUi.emptyIcon(view.empty, allEntries.isEmpty() ? "用户脚本" : "搜索");
             if (visible.isEmpty()) view.empty.setText(strings.getString(allEntries.isEmpty()
                     ? R.string.no_scripts : R.string.no_matches));
@@ -281,7 +296,7 @@ final class ScriptManagerPage {
         private final class Row extends LinearLayout {
             final LinearLayout item, head;
             final ImageView icon;
-            final ChromeUiIcon placeholder;
+            final android.graphics.drawable.Drawable placeholder;
             final TextView titleView, metaView;
             final CompoundButton toggle;
 
@@ -301,8 +316,7 @@ final class ScriptManagerPage {
                 NativeUi.selectable(head, 0);
                 item.addView(head, new LayoutParams(-1, -2));
                 icon = ui.scriptIcon(head, 32);
-                placeholder = new ChromeUiIcon(context, "用户脚本");
-                placeholder.setTint(NativeUi.color(context, android.R.attr.textColorSecondary));
+                placeholder = ChromeUiIcon.scriptPlaceholder(context);
                 LayoutParams iconLp = (LayoutParams) icon.getLayoutParams();
                 iconLp.gravity = Gravity.CENTER_VERTICAL;
                 iconLp.topMargin = 0;
@@ -344,11 +358,16 @@ final class ScriptManagerPage {
                 titleView.setMaxLines(e.id.equals(expandedId) ? Integer.MAX_VALUE : 1);
                 titleView.setText(script.name);
                 String authorStr = script.values("author").isEmpty() ? "" : " · " + script.values("author").get(0);
-                String metaText = "v" + ui.version(activity, script) + authorStr;
+                String version = "v" + ui.version(activity, script);
+                String metaText = version + (e.sourceUrl.isEmpty() ? " · " + string(activity, R.string.script_local) : authorStr);
                 boolean highlightMeta = false;
                 if (install != null) { metaText = DiagnosticMessages.display(ModuleStrings.forHost(activity), install.message); highlightMeta = true; }
                 else if (state != null && state.error != null) { metaText = string(activity, R.string.check_failed) + DiagnosticMessages.display(ModuleStrings.forHost(activity), state.error); }
-                else if (available) { metaText = string(activity, R.string.update_available_label) + state.check.version + authorStr; highlightMeta = true; }
+                else if (available) {
+                    metaText = version + " → v" + state.check.version + " · " + string(activity, R.string.update_available);
+                    highlightMeta = true;
+                }
+                metaView.setMaxLines(e.id.equals(expandedId) ? Integer.MAX_VALUE : 1);
                 metaView.setText(metaText);
                 metaView.setTextColor(highlightMeta ? NativeUi.accent(context)
                         : NativeUi.color(context, android.R.attr.textColorSecondary));
@@ -402,36 +421,71 @@ final class ScriptManagerPage {
                 lim.setPadding(NativeScriptUi.dp(context, 2), 0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8));
             }
 
+            String host = Uri.parse(e.sourceUrl).getHost();
+            String origin = TextUtils.isEmpty(host) ? strings.getString(R.string.script_local) : host;
+            String authors = String.join(", ", script.values("author"));
+            TextView source = ui.secondary(drawer, authors.isEmpty() ? origin : authors + " · " + origin);
+            source.setPaddingRelative(0, 0, 0, NativeUi.dp(context, 12));
             LinearLayout btnRow = ui.actions(drawer);
-            int gap = NativeScriptUi.dp(context, 2);
-            int rowHeight = NativeScriptUi.dp(context, 48);
-            Runnable installAction = () -> updater.installUpdate(e, offer);
-            String updDesc = installing ? strings.getString(R.string.updating) : available ? string(activity, R.string.update_script) : string(activity, R.string.reinstall_script);
-
-            Button updBtn = ui.material.connectedIconButton(context, "更新", updDesc, 0, 4, available ? 1 : 0);
-            updBtn.setEnabled(!installing);
-            updBtn.setOnClickListener(v -> ui.attempt(context, installAction));
-            LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(0, rowHeight, 1);
-            updLp.setMarginEnd(gap);
-            btnRow.addView(updBtn, updLp);
-
-            Button editBtn = ui.material.connectedIconButton(context, "编辑", string(activity, R.string.edit_script), 1, 4, 0);
-            editBtn.setOnClickListener(v -> ui.attempt(context, () -> openEditor(activity, e, script.source)));
-            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, rowHeight, 1);
-            editLp.setMarginEnd(gap);
-            btnRow.addView(editBtn, editLp);
-
-            Button detailBtn = ui.material.connectedIconButton(context, "详情", string(activity, R.string.details), 2, 4, 0);
-            detailBtn.setOnClickListener(v -> ui.attempt(context, () -> {
+            Button detail = detailButton(btnRow);
+            detail.setOnClickListener(v -> ui.attempt(context, () -> {
                 Bundle args = ChromeSettingsPages.args("detail"); args.putString("scriptId", e.id);
                 ui.pages.open(activity, args);
             }));
-            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(0, rowHeight, 1);
-            detailLp.setMarginEnd(gap);
-            btnRow.addView(detailBtn, detailLp);
+            int normal = NativeUi.color(context, android.R.attr.textColorSecondary);
+            int label = installing ? R.string.updating : available ? R.string.update_script : R.string.reinstall_script;
+            Button update = ui.iconAction(btnRow, "下载", strings.getString(label), () -> updater.installUpdate(e, offer));
+            tintAction(update, available ? NativeUi.accent(context) : normal);
+            update.setEnabled(!installing && (available || canReinstall(e)));
+            Button edit = ui.iconAction(btnRow, "编辑", strings.getString(R.string.edit_script),
+                    () -> openEditor(activity, e, script.source));
+            tintAction(edit, normal);
+            Button delete = ui.iconAction(btnRow, "删除", strings.getString(R.string.delete_script), () -> confirmDelete(e));
+            tintAction(delete, NativeUi.error(context));
+            return drawer;
+        }
 
-            Button delBtn = ui.material.connectedIconButton(context, "删除", string(activity, R.string.delete_script), 3, 4, 2);
-            delBtn.setOnClickListener(v -> ui.confirmDanger(activity, string(activity, R.string.delete_script_label),
+        private void tintAction(Button button, int color) {
+            button.setForegroundTintList(NativeUi.enabledColors(color));
+        }
+
+        private Button detailButton(LinearLayout row) {
+            Button button = ui.material.tonalButton(context);
+            String label = string(activity, R.string.script_details_action);
+            ChromeUiIcon icon = new ChromeUiIcon(context, "详情");
+            int size = NativeUi.dp(context, UiMetrics.MENU_ICON);
+            icon.setBounds(0, 0, size, size);
+            icon.setTint(button.getCurrentTextColor());
+            android.text.SpannableString text = new android.text.SpannableString("\uFFFC\u00A0\u00A0" + label);
+            text.setSpan(new android.text.style.ImageSpan(icon, android.text.style.ImageSpan.ALIGN_CENTER),
+                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            button.setText(text);
+            button.setContentDescription(string(activity, R.string.details));
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setSingleLine(false);
+            button.setMinHeight(NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT));
+            int inset = NativeUi.dp(context, 8);
+            button.setPaddingRelative(inset, inset, inset, inset);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            params.setMarginEnd(inset);
+            row.addView(button, params);
+            return button;
+        }
+
+        private boolean canReinstall(ScriptStore.Entry entry) {
+            try {
+                ScriptRemote.replacementUrl(entry.script, entry.sourceUrl);
+                return true;
+            } catch (IllegalArgumentException unavailable) {
+                return false;
+            }
+        }
+
+        private void confirmDelete(ScriptStore.Entry e) {
+            UserScript script = e.script;
+            var strings = ModuleStrings.forHost(activity);
+            ui.confirmDanger(activity, string(activity, R.string.delete_script_label),
                     script.name + string(activity, R.string.reload_open_pages_to_stop_the_running_script), string(activity, R.string.delete), strings.getString(R.string.cancel), () -> {
                         final String deletedId = e.id;
                         final String deletedSource = script.source;
@@ -444,9 +498,7 @@ final class ScriptManagerPage {
                             updater.updateSummary(); page.refresh.run();
                             NativeUi.snackbar(view.root, string(activity, R.string.restored) + script.name + "」", null, null);
                         }));
-                    }));
-            btnRow.addView(delBtn, new LinearLayout.LayoutParams(0, rowHeight, 1));
-            return drawer;
+                    });
         }
     }
 
