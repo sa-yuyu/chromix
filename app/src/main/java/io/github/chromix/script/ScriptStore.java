@@ -107,7 +107,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             this.updatedAt = updatedAt;
         }
         boolean sameContent(Entry other) {
-            return other != null && id.equals(other.id) && script.source.equals(other.script.source)
+            return other != null && updatedAt == other.updatedAt && id.equals(other.id) && script.source.equals(other.script.source)
                     && sourceUrl.equals(other.sourceUrl);
         }
     }
@@ -608,7 +608,8 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     private record SavedScript(String id, UserScript script) {}
 
-    private SavedScript writeScriptInTx(SQLiteDatabase db, String id, String source, boolean enabled, String sourceUrl) {
+    private SavedScript writeScriptInTx(SQLiteDatabase db, String id, String source, boolean enabled, String sourceUrl,
+            boolean reinstall) {
         UserScript parsedScript = UserScript.parse(source);
         Entry previous = id == null ? null : find(id);
         if (duplicate(parsedScript, id) != null) throw new IllegalArgumentException("已存在同名、同命名空间脚本，请编辑原脚本");
@@ -619,8 +620,16 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         ContentValues row = new ContentValues();
         row.put("id", id); row.put("source", parsedScript.source); row.put("enabled", enabled ? 1 : 0);
         row.put("source_url", sourceUrl.isEmpty() ? "" : ScriptRemote.url(sourceUrl));
-        row.put("updated_at", previous != null && previous.script.source.equals(parsedScript.source)
-                ? previous.updatedAt : System.currentTimeMillis());
+        boolean refreshAssets = reinstall && previous != null
+                && (!parsedScript.values("require").isEmpty() || !parsedScript.values("resource").isEmpty());
+        long updatedAt = System.currentTimeMillis();
+        if (previous != null && previous.script.source.equals(parsedScript.source)) {
+            // In-flight loads and precompiled scripts must not survive a same-source dependency refresh.
+            if (!refreshAssets) updatedAt = previous.updatedAt;
+            else if (updatedAt == previous.updatedAt) updatedAt++;
+        }
+        row.put("updated_at", updatedAt);
+        if (reinstall && previous != null) db.delete("script_assets", "script_id = ?", new String[]{id});
         persistScript(db, row, previous);
         return new SavedScript(id, parsedScript);
     }
@@ -635,7 +644,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     private String save(String id, String source, boolean enabled, String sourceUrl) {
-        SavedScript saved = writeScriptInTx(getWritableDatabase(), id, source, enabled, sourceUrl);
+        SavedScript saved = writeScriptInTx(getWritableDatabase(), id, source, enabled, sourceUrl, false);
         this.parsed.put(saved.id, saved.script); invalidateEntries(); scriptRevision.incrementAndGet();
         return saved.id;
     }
@@ -655,7 +664,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 throw new IllegalArgumentException("脚本身份与预览不一致");
             }
             saved = writeScriptInTx(db, current == null ? null : current.id, source,
-                    current == null || current.enabled, origin);
+                    current == null || current.enabled, origin, true);
             db.setTransactionSuccessful();
             return saved.id;
         } finally {

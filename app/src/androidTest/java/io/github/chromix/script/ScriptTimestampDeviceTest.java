@@ -40,6 +40,29 @@ public final class ScriptTimestampDeviceTest extends AndroidTestCase {
         store.getWritableDatabase().execSQL("UPDATE scripts SET updated_at = 123 WHERE id = ?", new Object[]{id});
         store.save(id, SOURCE + "\n// edited", false); assertTrue(store.find(id).updatedAt > 123);
     }
+    public void testSameSourceReinstallInvalidatesDependenciesAndRejectsLateCacheWrites() throws Exception {
+        String source = SOURCE.replace("// @version", "// @require data:text/javascript,void%200\n"
+                + "// @resource greeting data:text/plain,new\n// @version");
+        String origin = "https://example.test/s.user.js";
+        String id = store.installOnline(null, source, origin);
+        ScriptStore.Entry old = store.find(id);
+        JSONObject stale = new JSONObject().put("format", ScriptDependencies.CACHE_FORMAT).put("stale", true);
+        store.cacheAssets(old, stale);
+        store.save(id, source, false);
+        assertTrue(store.assets(store.find(id)).getBoolean("stale"));
+        store.installOnline(old, source, origin);
+        ScriptStore.Entry fresh = store.find(id);
+        assertFalse(fresh.enabled);
+        assertFalse(old.sameContent(fresh));
+        assertNull(store.assets(fresh));
+        JSONObject loaded = ScriptDependencies.load(fresh.script, new ScriptNetwork.Cancellation());
+        assertEquals("void 0", loaded.getJSONArray("requires").getString(0));
+        assertTrue(loaded.getJSONObject("resources").has("greeting"));
+        store.cacheAssets(fresh, loaded);
+        store.cacheAssets(old, stale);
+        store.close(); store = new ScriptStore(getContext());
+        assertEquals(loaded.toString(), store.assets(store.find(id)).toString());
+    }
     public void testMissingTimestampIsUnknownAndInvalidBackupDoesNotReplaceData() throws Exception {
         String id = store.save(null, SOURCE, true); String before = store.backup();
         for (Object value : new Object[]{-1, 1.5, "123", JSONObject.NULL, 253402300800000L}) {

@@ -874,11 +874,11 @@ public final class ScriptEngine {
                 }
                 for (int i = 0; i < remove.length(); i++) patch.put(remove.getString(i), JSONObject.NULL);
                 reply.put("valuePatch", patch);
-                if (session.valueSnapshots.containsKey(scriptId)) {
+                // The reply covers only this write. Preserve unseen writes from other documents for the next diff.
+                if (session.revision == beforeRevision && store.valuesRevision() == beforeRevision + 1
+                        && session.valueSnapshots.containsKey(scriptId)) {
                     session.valueSnapshots.put(scriptId, saved);
-                    if (session.revision == beforeRevision && store.valuesRevision() == beforeRevision + 1) {
-                        session.revision = beforeRevision + 1;
-                    }
+                    session.revision = beforeRevision + 1;
                 }
                 wakeSessionsForValues(scriptId, session);
             } else if ("xhr".equals(op)) {

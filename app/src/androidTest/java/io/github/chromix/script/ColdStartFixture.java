@@ -22,7 +22,16 @@ public final class ColdStartFixture {
                     row.put("enabled", 1);
                     db.insertOrThrow("scripts", null, row);
                 }
-                case "remove" -> db.delete("scripts", "id = ?", new String[]{id});
+                case "remove" -> {
+                    db.beginTransaction();
+                    try {
+                        String[] argsId = {id};
+                        db.delete("script_values", "script_id = ?", argsId);
+                        db.delete("script_assets", "script_id = ?", argsId);
+                        db.delete("scripts", "id = ?", argsId);
+                        db.setTransactionSuccessful();
+                    } finally { db.endTransaction(); }
+                }
                 default -> throw new IllegalArgumentException("Unknown operation");
             }
         }

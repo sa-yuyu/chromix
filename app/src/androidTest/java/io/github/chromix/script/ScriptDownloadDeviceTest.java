@@ -49,6 +49,51 @@ public final class ScriptDownloadDeviceTest extends AndroidTestCase {
         assertEquals("测试.txt", ScriptDownload.filename("测试.txt"));
     }
 
+    public void testStalledCopyReleasesWindowForNextPicker() throws Exception {
+        class Window extends android.app.Activity {
+            int code;
+            @Override public boolean hasWindowFocus() { return true; }
+            @Override public void startActivityForResult(android.content.Intent intent, int request) { code = request; }
+        }
+        String name = "chromix-timeout-" + System.nanoTime() + ".txt";
+        try (ScriptDownload first = new ScriptDownload(getContext(), name);
+             ScriptDownload second = new ScriptDownload(getContext(), "second-" + name)) {
+            var task = new java.util.concurrent.FutureTask<Void>(() -> {
+                Window window = new Window();
+                ScriptDownloadPicker.host(Window.class);
+                var cancelled = new ScriptNetwork.Cancellation();
+                boolean[] timeout = {false};
+                Object owner = new Object();
+                try {
+                    ScriptDownloadPicker.show(owner, window, first, name, "text/plain", cancelled,
+                            () -> true, (uri, error, aborted, timedOut) -> timeout[0] = timedOut);
+                    int oldCode = window.code;
+                    // Simulate a writer blocked in a document provider, without a minute-long sleep.
+                    var active = ScriptDownloadPicker.class.getDeclaredField("ACTIVE");
+                    active.setAccessible(true);
+                    Object pending = ((java.util.Map<?, ?>) active.get(null)).get(oldCode);
+                    for (String field : new String[]{"selecting", "copying"}) {
+                        var flag = pending.getClass().getDeclaredField(field);
+                        flag.setAccessible(true); flag.setBoolean(pending, field.equals("copying"));
+                    }
+                    var progress = ScriptDownload.class.getDeclaredField("copyProgressNanos");
+                    progress.setAccessible(true);
+                    progress.setLong(first, System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(61));
+                    var monitor = pending.getClass().getDeclaredField("monitor");
+                    monitor.setAccessible(true); ((Runnable) monitor.get(pending)).run();
+                    assertTrue(timeout[0]); assertTrue(cancelled.cancelled);
+                    ScriptDownloadPicker.show(owner, window, second, name, "text/plain", new ScriptNetwork.Cancellation(),
+                            () -> true, (uri, error, aborted, timedOut) -> {});
+                    assertFalse(ScriptDownloadPicker.result(window, oldCode, android.app.Activity.RESULT_CANCELED, null));
+                    assertTrue(ScriptDownloadPicker.result(window, window.code, android.app.Activity.RESULT_CANCELED, null));
+                } finally { ScriptDownloadPicker.cancelOwner(owner); }
+                return null;
+            });
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(task);
+            task.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
     public void testPublishedBytesAndUnfinishedFileCleanup() throws Exception {
         String prefix = "chrome-userscripts-device-test-" + System.nanoTime();
         String uri = null;

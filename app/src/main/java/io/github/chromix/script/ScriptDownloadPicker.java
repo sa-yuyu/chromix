@@ -22,6 +22,7 @@ public final class ScriptDownloadPicker {
     private static final Map<Integer, Pending> ACTIVE = new HashMap<>();
     private static final Set<Class<?>> HOSTS = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int sequence = 0x7200;
+    private static int writers;
     public static void host(Class<?> type) { HOSTS.add(type); }
     public static boolean supported(Activity activity) { return HOSTS.stream().anyMatch(type -> type.isInstance(activity)); }
 
@@ -32,7 +33,7 @@ public final class ScriptDownloadPicker {
             throw new IllegalStateException("请选择来源标签页后再下载");
         for (Pending pending : ACTIVE.values()) if (pending.activity.get() == activity)
             throw new IllegalStateException("当前窗口已有保存操作，请完成后重试");
-        if (ACTIVE.size() >= 4 || sequence > 0x7fff) throw new IllegalStateException("保存操作过多，请稍后重试或重启 Chrome");
+        if (ACTIVE.size() >= 4 || writers >= 4 || sequence > 0x7fff) throw new IllegalStateException("保存操作过多，请稍后重试或重启 Chrome");
         Pending pending = new Pending(owner, activity, file, cancel, allowed, callback, sequence++);
         ACTIVE.put(pending.code, pending);
         try {
@@ -60,7 +61,8 @@ public final class ScriptDownloadPicker {
         try {
             Uri uri = DocumentResult.singleUri(data);
             if (!pending.valid()) throw new IllegalStateException("页面已离开或脚本已停用");
-            pending.copying = true; pending.file.copyStarted();
+            if (writers >= 4) throw new IllegalStateException("保存操作过多，请稍后重试或重启 Chrome");
+            pending.file.copyStarted();
             Thread writer = ReloadWorkers.thread(() -> {
                 String error = null;
                 try { pending.file.copyTo(uri, pending.cancel); }
@@ -68,8 +70,8 @@ public final class ScriptDownloadPicker {
                 finally { pending.file.close(); }
                 String detail = error;
                 MAIN.post(() -> {
-                    pending.copying = false;
-                    if (pending.done) { ACTIVE.remove(pending.code); return; }
+                    writers--;
+                    if (pending.done) return;
                     try {
                         if (!pending.valid()) pending.finish(null, "页面已离开或下载已取消", true);
                         else pending.finish(detail == null ? uri.toString() : null, detail, false);
@@ -77,7 +79,9 @@ public final class ScriptDownloadPicker {
                 });
             }, "Script-download-save");
             writer.setDaemon(true);
-            try { writer.start(); } catch (RuntimeException failure) { pending.copying = false; throw failure; }
+            writer.start();
+            pending.copying = true;
+            writers++;
         } catch (Exception failure) { pending.finish(null, failure.getMessage() == null ? "保存文件失败" : failure.getMessage(), false); }
         return true;
     }
@@ -130,10 +134,9 @@ public final class ScriptDownloadPicker {
             Activity target = activity.get();
             if (selecting && target != null) try { target.finishActivity(code); } catch (RuntimeException ignored) { }
             selecting = false;
-            if (!copying) {
-                ACTIVE.remove(code);
-                file.close();
-            }
+            // The writer owns the staged file, but a stuck provider must not retain this window's slot.
+            ACTIVE.remove(code);
+            if (!copying) file.close();
             callback.finish(uri, error, aborted, timeout);
         }
     }

@@ -707,7 +707,7 @@ public final class ScriptEarlyRuntime {
                             .put("disabledSites", new JSONArray(store.disabledSites(entry.id)));
                     String policyText = policy.toString(), valuesText = store.values(entry.id).toString();
                     Prepared previous = existingById.get(entry.id);
-                    if (previous != null && previous.entry.sameContent(entry) && previous.entry.updatedAt == entry.updatedAt
+                    if (previous != null && previous.entry.sameContent(entry)
                             && policyText.equals(previous.policy) && valuesText.equals(previous.values)) continue;
                     Prepared item = new Prepared(entry);
                     ScriptNetwork.Cancellation cancellation = new ScriptNetwork.Cancellation(); loading = cancellation;
