@@ -57,14 +57,17 @@ try {
     const pending = new Map();
     socket.onmessage = ({ data }) => {
         const reply = JSON.parse(data);
-        pending.get(reply.id)?.(reply);
+        if (!Number.isSafeInteger(reply?.id) || reply.id <= 0) return;
+        const request = pending.get(reply.id);
+        if (!request) return;
+        request.resolve(reply);
     };
     async function command(method, params) {
         const id = ++serial;
         const signal = AbortSignal.timeout(5000);
         try {
             const reply = await new Promise((resolve, reject) => {
-                pending.set(id, resolve);
+                pending.set(id, { resolve });
                 signal.onabort = () => reject(new Error(method + ' timed out'));
                 socket.send(JSON.stringify({ id, method, params }));
             });
