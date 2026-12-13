@@ -461,10 +461,12 @@
     <string name="errors">" 项异常"</string>
     <string name="running">"运行中 · "</string>
     <string name="pending">" 项待验证"</string>
+    <string name="degraded_count">" 项降级"</string>
     <string name="all_entry_points_healthy">全部入口正常</string>
     <string name="no_active_entry_points">当前无运行中的入口</string>
     <string name="ok">"正常 "</string>
     <string name="pending_label">" · 待验证 "</string>
+    <string name="degraded_label">" · 降级 "</string>
     <string name="errors_label">" · 异常 "</string>
     <string name="finished">" · 已结束 "</string>
     <string name="check_again">重新检查</string>

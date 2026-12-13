@@ -100,7 +100,7 @@ public final class HookStatusPage {
                     entry.health(), string(context, badgeFor(entry.health()))));
         }
 
-        int ok = 0, pending = 0, errors = 0, done = 0;
+        int ok = 0, pending = 0, degraded = 0, errors = 0, done = 0;
         List<Item> all = new ArrayList<>(coreItems.size() + adItems.size() + settingsItems.size() + initItems.size());
         all.addAll(coreItems);
         all.addAll(adItems);
@@ -110,6 +110,7 @@ public final class HookStatusPage {
             switch (item.health) {
                 case OK -> ok++;
                 case PENDING -> pending++;
+                case DEGRADED -> degraded++;
                 case ERROR -> { errors++; errorItems.add(item); }
                 case DONE, OFF, NO_RULES -> done++;
             }
@@ -117,10 +118,9 @@ public final class HookStatusPage {
 
         String headline = errors > 0 ? string(context, R.string.detected) + errors + string(context, R.string.errors)
                 : pending > 0 ? string(context, R.string.running) + pending + string(context, R.string.pending)
+                : degraded > 0 ? string(context, R.string.running) + degraded + string(context, R.string.degraded_count)
                 : ok > 0 ? string(context, R.string.all_entry_points_healthy) : string(context, R.string.no_active_entry_points);
-        HookStatus.Health overall = errors > 0 ? HookStatus.Health.ERROR
-                : pending > 0 ? HookStatus.Health.PENDING
-                : ok > 0 ? HookStatus.Health.OK : HookStatus.Health.DONE;
+        HookStatus.Health overall = overallHealth(ok, pending, degraded, errors);
 
         contents.removeAllViews();
 
@@ -146,8 +146,9 @@ public final class HookStatusPage {
 
         StringBuilder metrics = new StringBuilder();
         metrics.append(string(context, R.string.ok)).append(ok)
-                .append(string(context, R.string.pending_label)).append(pending)
-                .append(string(context, R.string.errors_label)).append(errors);
+                .append(string(context, R.string.pending_label)).append(pending);
+        if (degraded > 0) metrics.append(string(context, R.string.degraded_label)).append(degraded);
+        metrics.append(string(context, R.string.errors_label)).append(errors);
         if (done > 0) metrics.append(string(context, R.string.finished)).append(done);
         TextView metricView = label(metrics.toString(), 13, false, secondary());
         LinearLayout.LayoutParams metricLp = new LinearLayout.LayoutParams(-1, -2);
@@ -291,7 +292,8 @@ public final class HookStatusPage {
 
         TextView summaryView = label(item.summary, 12, false,
                 item.health == HookStatus.Health.ERROR ? NativeUi.error(context)
-                        : item.health == HookStatus.Health.PENDING ? NativeUi.warning(context)
+                        : item.health == HookStatus.Health.PENDING || item.health == HookStatus.Health.DEGRADED
+                        ? NativeUi.warning(context)
                         : secondary());
         summaryView.setMaxLines(2);
         summaryView.setEllipsize(TextUtils.TruncateAt.END);
@@ -412,28 +414,25 @@ public final class HookStatusPage {
 
     Item nativeBridgeItem() {
         NativeDevToolsBridge.State bridgeState = NativeDevToolsBridge.bridgeState();
-        String status = diagnostic(NativeDevToolsBridge.status());
-        HookStatus.Health health;
+        String rawStatus = NativeDevToolsBridge.status();
+        String status = diagnostic(rawStatus);
+        HookStatus.Health health = nativeBridgeHealth(bridgeState, rawStatus);
         String summary;
         String badge;
         switch (bridgeState) {
             case ACTIVE -> {
-                health = HookStatus.Health.OK;
                 summary = status;
                 badge = string(context, R.string.ok_label);
             }
             case PREPARING -> {
-                health = HookStatus.Health.PENDING;
                 summary = status;
                 badge = string(context, R.string.preparing);
             }
             case DEGRADED -> {
-                health = HookStatus.Health.ERROR;
                 summary = string(context, R.string.degraded_cdp_only) + status;
-                badge = string(context, R.string.degraded);
+                badge = string(context, badgeFor(health));
             }
             default -> {
-                health = HookStatus.Health.PENDING;
                 summary = status;
                 badge = string(context, R.string.awaiting_activation);
             }
@@ -443,6 +442,38 @@ public final class HookStatusPage {
                         diagnostic(NativeDevToolsBridge.restoreStatus()), diagnostic(NativeDevToolsBridge.downloadStatus()))
                 + string(context, R.string.cross_site_child_frames_oopifs_inherit_preload_scripts);
         return new Item(string(context, R.string.native_devtools_bridge), summary, details, health, badge);
+    }
+
+    /** Classifies expected unverified-build / ABI native bridge fallbacks separately from real failures. */
+    public static HookStatus.Health nativeBridgeHealth(NativeDevToolsBridge.State bridgeState, String rawStatus) {
+        if (bridgeState == null) return HookStatus.Health.PENDING;
+        return switch (bridgeState) {
+            case ACTIVE -> HookStatus.Health.OK;
+            case PREPARING, UNINITIALIZED -> HookStatus.Health.PENDING;
+            case DEGRADED -> isExpectedBridgeFallback(rawStatus)
+                    ? HookStatus.Health.DEGRADED : HookStatus.Health.ERROR;
+        };
+    }
+
+    private static boolean isExpectedBridgeFallback(String rawStatus) {
+        if (rawStatus == null) return false;
+        return "未找到 arm64 原生库".equals(rawStatus)
+                || "inheritance_unverified".equals(rawStatus)
+                || "unsupported_abi".equals(rawStatus)
+                || matchesStatusPrefix(rawStatus, "status=inheritance_unverified")
+                || matchesStatusPrefix(rawStatus, "status=unsupported_abi");
+    }
+
+    private static boolean matchesStatusPrefix(String rawStatus, String prefix) {
+        return rawStatus.equals(prefix) || rawStatus.startsWith(prefix + " ");
+    }
+
+    /** Determines overall summary status with precedence: errors -> pending -> degraded -> ok -> done. */
+    public static HookStatus.Health overallHealth(int ok, int pending, int degraded, int errors) {
+        if (errors > 0) return HookStatus.Health.ERROR;
+        if (pending > 0) return HookStatus.Health.PENDING;
+        if (degraded > 0) return HookStatus.Health.DEGRADED;
+        return ok > 0 ? HookStatus.Health.OK : HookStatus.Health.DONE;
     }
 
     public static String bucket(HookStatus.Entry entry) {
@@ -459,6 +490,7 @@ public final class HookStatusPage {
         return switch (health) {
             case OK -> R.string.ok_label;
             case PENDING -> R.string.pending_label_text;
+            case DEGRADED -> R.string.degraded;
             case ERROR -> R.string.error;
             case DONE -> R.string.finished_label;
             case OFF -> R.string.off;
@@ -479,7 +511,7 @@ public final class HookStatusPage {
     private int healthAccent(HookStatus.Health health) {
         return switch (health) {
             case OK -> NativeUi.success(context);
-            case PENDING -> NativeUi.warning(context);
+            case PENDING, DEGRADED -> NativeUi.warning(context);
             case ERROR -> NativeUi.error(context);
             case DONE, OFF, NO_RULES -> NativeUi.outlineVariant(context);
         };
@@ -488,7 +520,7 @@ public final class HookStatusPage {
     private int badgeFg(HookStatus.Health health) {
         return switch (health) {
             case OK -> NativeUi.success(context);
-            case PENDING -> NativeUi.warning(context);
+            case PENDING, DEGRADED -> NativeUi.warning(context);
             case ERROR -> NativeUi.onErrorContainer(context);
             case DONE, OFF, NO_RULES -> secondary();
         };
@@ -497,7 +529,7 @@ public final class HookStatusPage {
     private int badgeBg(HookStatus.Health health) {
         return switch (health) {
             case OK -> NativeUi.successContainer(context);
-            case PENDING -> NativeUi.warningContainer(context);
+            case PENDING, DEGRADED -> NativeUi.warningContainer(context);
             case ERROR -> NativeUi.errorContainer(context);
             case DONE, OFF, NO_RULES -> NativeUi.surfaceHighest(context);
         };

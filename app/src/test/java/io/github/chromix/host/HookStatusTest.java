@@ -166,9 +166,57 @@ public final class HookStatusTest {
 
         assertEquals(io.github.chromix.R.string.ok_label, HookStatusPage.badgeFor(HookStatus.Health.OK));
         assertEquals(io.github.chromix.R.string.pending_label_text, HookStatusPage.badgeFor(HookStatus.Health.PENDING));
+        assertEquals(io.github.chromix.R.string.degraded, HookStatusPage.badgeFor(HookStatus.Health.DEGRADED));
         assertEquals(io.github.chromix.R.string.error, HookStatusPage.badgeFor(HookStatus.Health.ERROR));
         assertEquals(io.github.chromix.R.string.finished_label, HookStatusPage.badgeFor(HookStatus.Health.DONE));
         assertEquals(io.github.chromix.R.string.off, HookStatusPage.badgeFor(HookStatus.Health.OFF));
         assertNotNull(pendingPoint);
+    }
+
+    @Test public void nativeBridgeFallbackDegradesWithoutReportingError() {
+        assertEquals(HookStatus.Health.OK,
+                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.ACTIVE, "status=installed"));
+        assertEquals(HookStatus.Health.PENDING,
+                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.PREPARING, "preparing"));
+        assertEquals(HookStatus.Health.PENDING,
+                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.UNINITIALIZED, "未初始化"));
+        assertEquals(HookStatus.Health.PENDING,
+                HookStatusPage.nativeBridgeHealth(null, "未初始化"));
+
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED,
+                "status=inheritance_unverified build=4241b90810b05d26e9680e6ed87faa1b2c49fd4c hosts=0 inherited=0 nested=0"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED,
+                "status=unsupported_abi build=none hosts=0 inherited=0 nested=0"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "status=inheritance_unverified"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "status=unsupported_abi"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "inheritance_unverified"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "unsupported_abi"));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "未找到 arm64 原生库"));
+
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED,
+                "status=locate_failed:inheritance_signature build=78c0925cfb hosts=0 inherited=0 nested=0"));
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED,
+                "status=shadow_vtable_failed:mmap:13 build=78c0925cfb hosts=0 inherited=0 nested=0"));
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "原生库加载失败：UnsatisfiedLinkError"));
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, "激活异常：RuntimeException"));
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.DEGRADED, null));
+
+        assertEquals(HookStatus.Health.PENDING, HookStatusPage.overallHealth(16, 17, 1, 0));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.overallHealth(33, 0, 1, 0));
+        assertEquals(HookStatus.Health.OK, HookStatusPage.overallHealth(33, 0, 0, 0));
+        assertEquals(HookStatus.Health.ERROR, HookStatusPage.overallHealth(16, 17, 1, 1));
+        assertEquals(HookStatus.Health.DONE, HookStatusPage.overallHealth(0, 0, 0, 0));
     }
 }

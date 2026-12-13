@@ -4,7 +4,7 @@ import java.util.*;
 
 /** Read-only entry-point checks and observed callback outcomes, never an installation counter. */
 public final class HookStatus {
-    public enum Health { OK, PENDING, ERROR, DONE, OFF, NO_RULES }
+    public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
     public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, SETTINGS, INSTALL, DOWNLOAD, DOWNLOAD_HOME }
     private enum Phase { WAITING, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED }
     public interface Check { void run() throws Throwable; }

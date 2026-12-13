@@ -462,10 +462,12 @@
     <string name="errors">" errors"</string>
     <string name="running">"Running · "</string>
     <string name="pending">" pending"</string>
+    <string name="degraded_count">" degraded"</string>
     <string name="all_entry_points_healthy">All entry points healthy</string>
     <string name="no_active_entry_points">No active entry points</string>
     <string name="ok">"OK: "</string>
     <string name="pending_label">" · Pending: "</string>
+    <string name="degraded_label">" · Degraded: "</string>
     <string name="errors_label">" · Errors: "</string>
     <string name="finished">" · Finished: "</string>
     <string name="check_again">Check again</string>
