@@ -35,7 +35,7 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 /** Structured module log UI with compact M3 header, day-grouped Expressive list, and selectable detail blocks. */
-final class ModuleLogPage extends LinearLayout {
+public final class ModuleLogPage extends LinearLayout {
     private static final int PAGE_SIZE = 100;
     private static final int CHIP_ALL = 0;
     private static final int CHIP_ERROR = 1;
@@ -336,13 +336,18 @@ final class ModuleLogPage extends LinearLayout {
         });
     }
 
-    private String levelLabel(ModuleLog.Level level) {
-        return string(page.activity, switch (level) {
+    /** Maps a log level to its singular display label string resource. */
+    public static int levelLabelRes(ModuleLog.Level level) {
+        return switch (level) {
             case INFO -> R.string.log_info;
             case DEBUG -> R.string.log_debug;
-            case WARN -> R.string.warnings;
-            case ERROR -> R.string.errors;
-        });
+            case WARN -> R.string.log_warn;
+            case ERROR -> R.string.log_error;
+        };
+    }
+
+    private String levelLabel(ModuleLog.Level level) {
+        return string(page.activity, levelLabelRes(level));
     }
 
     private void updateChips(ModuleLog.Counts counts) {

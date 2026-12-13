@@ -813,6 +813,8 @@
     <string name="log_native_bridge">Native bridge</string>
     <string name="log_info">Info</string>
     <string name="log_debug">Debug</string>
+    <string name="log_warn">Warning</string>
+    <string name="log_error">Error</string>
     <string name="test_idle_script">Run the tests to open a dedicated tab. Test scripts are provided.</string>
     <string name="test_idle_ad">Tests use temporary subscriptions and a local page. Your configuration is kept.</string>
     <string name="test_pass">Passed</string>

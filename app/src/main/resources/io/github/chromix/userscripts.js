@@ -350,7 +350,35 @@
       } catch (error) { record.fail(error); }
     };
     if (script.runAt === 'document-start') {
-      if (execution.early) run(); else record.fail('document-start \u672a\u9884\u6ce8\u518c\uff0c\u8bf7\u5237\u65b0\u9875\u9762');
+      if (!execution.early) {
+        record.fail('document-start \u672a\u9884\u6ce8\u518c\uff0c\u8bf7\u5237\u65b0\u9875\u9762');
+      } else {
+        // Wait for documentElement (still before site scripts) so libraries
+        // like jQuery/Sizzle can inspect documentElement immediately.
+        let observer;
+        const onReady = () => {
+          if (observer) S.disconnect(observer);
+          S.off(S.global, 'DOMContentLoaded', onReady);
+          run();
+        };
+        const whenRoot = () => {
+          if (!document.documentElement && readReadyState() === 'loading') return false;
+          onReady();
+          return true;
+        };
+        try {
+          if (!whenRoot()) {
+            observer = new S.MutationObserver(whenRoot);
+            S.observe(observer, false);
+            listen('DOMContentLoaded', onReady, { __proto__: null, once: true });
+            whenRoot();
+          }
+        } catch (error) {
+          if (observer) S.disconnect(observer);
+          S.off(S.global, 'DOMContentLoaded', onReady);
+          record.fail(error);
+        }
+      }
     } else if (script.runAt === 'document-body') {
       // Adapt VM content/util.js:onElement. A subtree observer also handles a
       // replaced documentElement; disconnect BEFORE executing user code.

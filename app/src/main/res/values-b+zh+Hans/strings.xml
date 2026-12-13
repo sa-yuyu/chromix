@@ -812,6 +812,8 @@
     <string name="log_native_bridge">原生桥</string>
     <string name="log_info">信息</string>
     <string name="log_debug">调试</string>
+    <string name="log_warn">警告</string>
+    <string name="log_error">错误</string>
     <string name="test_idle_script">点击运行后自动打开测试标签页，无需安装测试脚本。</string>
     <string name="test_idle_ad">使用临时订阅和本机网页，不改动现有配置。</string>
     <string name="test_pass">通过</string>

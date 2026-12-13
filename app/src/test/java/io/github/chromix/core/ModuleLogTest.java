@@ -119,6 +119,18 @@ public class ModuleLogTest {
         assertFalse(row.toString().contains("secret"));
     }
 
+    @Test
+    public void levelLabelResUsesSingularLogLabels() {
+        assertEquals(io.github.chromix.R.string.log_info,
+                io.github.chromix.ui.ModuleLogPage.levelLabelRes(ModuleLog.Level.INFO));
+        assertEquals(io.github.chromix.R.string.log_debug,
+                io.github.chromix.ui.ModuleLogPage.levelLabelRes(ModuleLog.Level.DEBUG));
+        assertEquals(io.github.chromix.R.string.log_warn,
+                io.github.chromix.ui.ModuleLogPage.levelLabelRes(ModuleLog.Level.WARN));
+        assertEquals(io.github.chromix.R.string.log_error,
+                io.github.chromix.ui.ModuleLogPage.levelLabelRes(ModuleLog.Level.ERROR));
+    }
+
     @Test public void scriptFailuresDistinguishScriptStageAndCause() {
         String name = ModuleLog.scriptName("A\nB\tC\u2028D" + "x".repeat(120));
         assertTrue(name.startsWith("A B C D"));
