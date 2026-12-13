@@ -15,6 +15,7 @@ final class SwitchThumbDrawable extends Drawable {
     private final ColorStateList colors;
     private final int width, height;
     private int color, alpha = 255;
+    private boolean checked;
 
     SwitchThumbDrawable(ColorStateList colors, int width, int height) {
         this.colors = colors; this.width = width; this.height = height;
@@ -25,16 +26,29 @@ final class SwitchThumbDrawable extends Drawable {
         Rect bounds = getBounds();
         paint.setColor(color);
         paint.setAlpha(Color.alpha(color) * alpha / 255);
-        canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(),
-                Math.min(bounds.width(), bounds.height()) / 2f, paint);
+        float maxDiameter = Math.min(bounds.width(), bounds.height());
+        float diameter = checked ? maxDiameter : maxDiameter * (16f / 24f);
+        canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), diameter / 2f, paint);
     }
     @Override public int getIntrinsicWidth() { return width; }
     @Override public int getIntrinsicHeight() { return height; }
     @Override public boolean isStateful() { return colors.isStateful(); }
     @Override protected boolean onStateChange(int[] state) {
+        boolean nextChecked = false;
+        if (state != null) {
+            for (int attr : state) {
+                if (attr == android.R.attr.state_checked) {
+                    nextChecked = true;
+                    break;
+                }
+            }
+        }
         int next = colors.getColorForState(state, colors.getDefaultColor());
-        if (next == color) return false;
-        color = next; invalidateSelf(); return true;
+        if (next == color && nextChecked == checked) return false;
+        color = next;
+        checked = nextChecked;
+        invalidateSelf();
+        return true;
     }
     @Override public void setAlpha(int value) { alpha = value; invalidateSelf(); }
     @Override public void setColorFilter(ColorFilter value) { paint.setColorFilter(value); invalidateSelf(); }

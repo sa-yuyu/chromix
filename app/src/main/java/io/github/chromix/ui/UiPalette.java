@@ -48,8 +48,12 @@ final class UiPalette {
                         dynamic(host, "surface_bright", "neutral1_10", Color.WHITE));
         surfaceHighest = semantic(host, "colorSurfaceContainerHighest", 0,
                 dynamic(host, "surface_container_highest", dark ? "neutral1_700" : "neutral1_200", group));
-        outline = semantic(host, "colorOutline", 0,
-                dynamic(host, "outline", dark ? "neutral2_400" : "neutral2_500", secondaryText));
+        int fallbackOutline = dynamic(host, "outline", dark ? "neutral2_400" : "neutral2_500", secondaryText);
+        if (dark ? luminance(fallbackOutline) > 0.85 : luminance(fallbackOutline) < 0.04) {
+            Integer tone = systemColor(host, dark ? "system_neutral2_400" : "system_neutral2_500");
+            fallbackOutline = tone != null ? tone : (dark ? 0xFF938F99 : 0xFF74777F);
+        }
+        outline = semantic(host, "colorOutline", 0, fallbackOutline);
         outlineVariant = semantic(host, "colorOutlineVariant", 0,
                 dynamic(host, "outline_variant", dark ? "neutral2_700" : "neutral2_200", alpha(outline, .35f)));
         secondaryContainer = semantic(host, "colorSecondaryContainer", 0,

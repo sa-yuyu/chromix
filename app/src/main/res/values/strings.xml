@@ -152,9 +152,11 @@
     <string name="target_browser">Target browser</string>
     <string name="settings">Settings</string>
     <string name="hide_launcher_icon">Hide launcher icon</string>
+    <string name="hide_launcher_icon_summary">Still accessible from LSPosed Manager</string>
     <string name="launcher_icon_hidden">Launcher icon hidden</string>
     <string name="launcher_icon_visible">Launcher icon visible</string>
     <string name="about_chromix">About chromix</string>
+    <string name="about_chromix_summary">Source code, open-source licenses, and updates</string>
     <string name="not_installed">Not installed</string>
     <string name="disconnected_label">Disconnected</string>
     <string name="module_inactive">Module inactive</string>
@@ -897,6 +899,7 @@
     <string name="item_saved">Saved %1$s</string>
     <string name="item_enter">Enter %1$s</string>
     <string name="copy_environment">Copy environment info</string>
+    <string name="copy_environment_summary">Module version, Chrome build, and scope</string>
     <string name="default_downloader">Default downloader</string>
     <string name="confirm_before_download">Confirm before downloading</string>
     <string name="confirm_download_summary">Choose a downloader for each download</string>

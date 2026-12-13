@@ -151,9 +151,11 @@
     <string name="target_browser">目标宿主</string>
     <string name="settings">设置</string>
     <string name="hide_launcher_icon">隐藏桌面图标</string>
+    <string name="hide_launcher_icon_summary">隐藏后仍可从 LSPosed 管理器打开</string>
     <string name="launcher_icon_hidden">已隐藏桌面图标</string>
     <string name="launcher_icon_visible">已显示桌面图标</string>
     <string name="about_chromix">关于 chromix</string>
+    <string name="about_chromix_summary">项目源码、开源许可与版本更新</string>
     <string name="not_installed">未安装</string>
     <string name="disconnected_label">未连接</string>
     <string name="module_inactive">模块未激活</string>
@@ -896,6 +898,7 @@
     <string name="item_saved">已保存%1$s</string>
     <string name="item_enter">请输入%1$s</string>
     <string name="copy_environment">复制环境信息</string>
+    <string name="copy_environment_summary">模块版本、Chrome 渠道与作用域诊断摘要</string>
     <string name="default_downloader">默认下载器</string>
     <string name="confirm_before_download">下载前确认</string>
     <string name="confirm_download_summary">下载前可临时更换下载器</string>

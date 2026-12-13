@@ -39,6 +39,9 @@ public final class AboutPage {
     private static final int ICON_CHEVRON = 4;
     private static final int ICON_CHEVRON_DOWN = 5;
     private static final int ICON_CHEVRON_UP = 6;
+    public static final int GLYPH_EYE_OFF = 7;
+    public static final int GLYPH_COPY = 8;
+    public static final int GLYPH_INFO = 9;
 
     private AboutPage() { }
 
@@ -362,6 +365,13 @@ public final class AboutPage {
 
     private static void addActionRow(LinearLayout parent, Context ctx, int iconType, String titleText,
                                      String subtitleText, int textPrimary, int textSecondary, Runnable onClick) {
+        parent.addView(actionRow(ctx, iconType, titleText, subtitleText, textPrimary, textSecondary,
+                chevronView(ctx, textSecondary), onClick), matchWrap());
+    }
+
+    /** Shared two-line Material 3 action row with leading vector glyph and optional trailing view. */
+    public static LinearLayout actionRow(Context ctx, int glyph, String titleText, String subtitleText,
+                                         int textPrimary, int textSecondary, View trailing, Runnable onClick) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -372,7 +382,7 @@ public final class AboutPage {
         NativeUi.selectable(row, 0);
         row.setOnClickListener(v -> onClick.run());
 
-        View icon = new VectorGlyphView(ctx, iconType, textSecondary);
+        View icon = new VectorGlyphView(ctx, glyph, textSecondary);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24));
         iconLp.setMarginEnd(dp(ctx, 16));
         row.addView(icon, iconLp);
@@ -394,15 +404,22 @@ public final class AboutPage {
         subLp.topMargin = dp(ctx, 3);
         textCol.addView(subtitle, subLp);
 
-        View chevron = new VectorGlyphView(ctx, ICON_CHEVRON, textSecondary);
-        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20));
-        chevLp.setMarginStart(dp(ctx, 10));
-        row.addView(chevron, chevLp);
-
-        parent.addView(row, matchWrap());
+        if (trailing != null) {
+            LinearLayout.LayoutParams trailLp;
+            if (trailing instanceof VectorGlyphView) {
+                trailLp = new LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20));
+                trailLp.setMarginStart(dp(ctx, 10));
+            } else {
+                trailLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                trailLp.setMarginStart(dp(ctx, 12));
+            }
+            row.addView(trailing, trailLp);
+        }
+        return row;
     }
 
-    private static void addDivider(LinearLayout parent, Context ctx, int color) {
+    /** Thin horizontal separator inside a grouped settings card. */
+    public static void addDivider(LinearLayout parent, Context ctx, int color) {
         View line = new View(ctx);
         line.setBackgroundColor(color);
         parent.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -528,6 +545,35 @@ public final class AboutPage {
                     path.lineTo(w * 0.50f, h * 0.36f);
                     path.lineTo(w * 0.74f, h * 0.62f);
                     canvas.drawPath(path, stroke);
+                }
+                case GLYPH_EYE_OFF -> {
+                    path.moveTo(w * 0.14f, h * 0.50f);
+                    path.quadTo(w * 0.50f, h * 0.20f, w * 0.86f, h * 0.50f);
+                    path.quadTo(w * 0.50f, h * 0.80f, w * 0.14f, h * 0.50f);
+                    canvas.drawPath(path, stroke);
+                    canvas.drawCircle(w * 0.50f, h * 0.50f, s * 0.11f, stroke);
+                    path.reset();
+                    path.moveTo(w * 0.20f, h * 0.20f);
+                    path.lineTo(w * 0.80f, h * 0.80f);
+                    canvas.drawPath(path, stroke);
+                }
+                case GLYPH_COPY -> {
+                    rect.set(w * 0.34f, h * 0.30f, w * 0.82f, h * 0.84f);
+                    canvas.drawRoundRect(rect, s * 0.08f, s * 0.08f, stroke);
+                    path.moveTo(w * 0.22f, h * 0.68f);
+                    path.lineTo(w * 0.22f, h * 0.22f);
+                    path.quadTo(w * 0.22f, h * 0.16f, w * 0.28f, h * 0.16f);
+                    path.lineTo(w * 0.68f, h * 0.16f);
+                    canvas.drawPath(path, stroke);
+                }
+                case GLYPH_INFO -> {
+                    canvas.drawCircle(w * 0.50f, h * 0.50f, s * 0.38f, stroke);
+                    path.moveTo(w * 0.50f, h * 0.45f);
+                    path.lineTo(w * 0.50f, h * 0.68f);
+                    canvas.drawPath(path, stroke);
+                    stroke.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(w * 0.50f, h * 0.32f, s * 0.045f, stroke);
+                    stroke.setStyle(Paint.Style.STROKE);
                 }
                 default -> { }
             }
