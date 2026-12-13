@@ -414,9 +414,8 @@ public final class HookStatusPage {
 
     Item nativeBridgeItem() {
         NativeDevToolsBridge.State bridgeState = NativeDevToolsBridge.bridgeState();
-        String rawStatus = NativeDevToolsBridge.status();
-        String status = diagnostic(rawStatus);
-        HookStatus.Health health = nativeBridgeHealth(bridgeState, rawStatus);
+        String status = diagnostic(NativeDevToolsBridge.status());
+        HookStatus.Health health = nativeBridgeHealth(bridgeState, NativeDevToolsBridge.degradeReason());
         String summary;
         String badge;
         switch (bridgeState) {
@@ -445,27 +444,17 @@ public final class HookStatusPage {
     }
 
     /** Classifies expected unverified-build / ABI native bridge fallbacks separately from real failures. */
-    public static HookStatus.Health nativeBridgeHealth(NativeDevToolsBridge.State bridgeState, String rawStatus) {
+    public static HookStatus.Health nativeBridgeHealth(NativeDevToolsBridge.State bridgeState,
+            NativeDevToolsBridge.DegradeReason reason) {
         if (bridgeState == null) return HookStatus.Health.PENDING;
         return switch (bridgeState) {
             case ACTIVE -> HookStatus.Health.OK;
             case PREPARING, UNINITIALIZED -> HookStatus.Health.PENDING;
-            case DEGRADED -> isExpectedBridgeFallback(rawStatus)
+            case DEGRADED -> reason == NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD
+                    || reason == NativeDevToolsBridge.DegradeReason.UNSUPPORTED_ABI
+                    || reason == NativeDevToolsBridge.DegradeReason.MISSING_ARM64_LIBRARY
                     ? HookStatus.Health.DEGRADED : HookStatus.Health.ERROR;
         };
-    }
-
-    private static boolean isExpectedBridgeFallback(String rawStatus) {
-        if (rawStatus == null) return false;
-        return "未找到 arm64 原生库".equals(rawStatus)
-                || "inheritance_unverified".equals(rawStatus)
-                || "unsupported_abi".equals(rawStatus)
-                || matchesStatusPrefix(rawStatus, "status=inheritance_unverified")
-                || matchesStatusPrefix(rawStatus, "status=unsupported_abi");
-    }
-
-    private static boolean matchesStatusPrefix(String rawStatus, String prefix) {
-        return rawStatus.equals(prefix) || rawStatus.startsWith(prefix + " ");
     }
 
     /** Determines overall summary status with precedence: errors -> pending -> degraded -> ok -> done. */

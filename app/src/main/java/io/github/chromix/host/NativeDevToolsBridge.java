@@ -27,6 +27,9 @@ public final class NativeDevToolsBridge {
 
     public enum State { UNINITIALIZED, PREPARING, ACTIVE, DEGRADED }
 
+    /** Structured reason explaining why the native DevTools bridge is degraded. */
+    public enum DegradeReason { NONE, UNVERIFIED_BUILD, UNSUPPORTED_ABI, MISSING_ARM64_LIBRARY, FAILURE }
+
     private static volatile boolean loaded;
     private static volatile boolean active;
     private static volatile boolean preparing;
@@ -35,6 +38,7 @@ public final class NativeDevToolsBridge {
     private static volatile String restoreState = "not_prepared";
     private static volatile Runnable preparedListener;
     private static volatile boolean degraded;
+    private static volatile DegradeReason degradeReason = DegradeReason.NONE;
     private static volatile String state = "未初始化";
     private static volatile ModuleLog moduleLog;
 
@@ -88,6 +92,18 @@ public final class NativeDevToolsBridge {
         return degraded ? State.DEGRADED : State.UNINITIALIZED;
     }
 
+    /** Returns the structured degradation cause when the bridge is degraded. */
+    public static DegradeReason degradeReason() {
+        return active || preparing ? DegradeReason.NONE : degradeReason;
+    }
+
+    static DegradeReason classifyNativeResult(String nativeCode) {
+        if ("installed".equals(nativeCode) || "prepared".equals(nativeCode)) return DegradeReason.NONE;
+        if ("inheritance_unverified".equals(nativeCode)) return DegradeReason.UNVERIFIED_BUILD;
+        if ("unsupported_abi".equals(nativeCode)) return DegradeReason.UNSUPPORTED_ABI;
+        return DegradeReason.FAILURE;
+    }
+
     public static String status() {
         if (!loaded) return state;
         try { return nativeStatus(); }
@@ -96,10 +112,16 @@ public final class NativeDevToolsBridge {
 
     public static synchronized void ensureLoaded(ApplicationInfo moduleInfo) {
         if (loaded) return;
-        if (moduleInfo == null) { state = "模块信息缺失"; degraded = true; return; }
+        if (moduleInfo == null) {
+            state = "模块信息缺失";
+            degradeReason = DegradeReason.FAILURE;
+            degraded = true;
+            return;
+        }
         String loadedFrom = tryLoad(moduleInfo);
         if (loadedFrom != null) {
             loaded = true;
+            degradeReason = DegradeReason.NONE;
             degraded = false;
             state = "原生库已加载";
             Log.i(TAG, "loaded from=" + loadedFrom);
@@ -134,6 +156,7 @@ public final class NativeDevToolsBridge {
             }
         }
         state = last == null ? "未找到 arm64 原生库" : "原生库加载失败：" + last.getClass().getSimpleName();
+        degradeReason = last == null ? DegradeReason.MISSING_ARM64_LIBRARY : DegradeReason.FAILURE;
         Log.w(TAG, state);
         return null;
     }
@@ -165,6 +188,7 @@ public final class NativeDevToolsBridge {
                             String activated = nativeActivateOnUiThread();
                             state = activated;
                             active = "installed".equals(activated);
+                            degradeReason = active ? DegradeReason.NONE : classifyNativeResult(activated);
                             degraded = !active;
                             Log.i(TAG, "activate=" + activated);
                             HookInstaller.log("NATIVE_DEVTOOLS " + activated);
@@ -172,6 +196,7 @@ public final class NativeDevToolsBridge {
                                     "原生 DevTools 桥接", active ? "已激活" : "未激活", "状态　" + activated);
                         } catch (Throwable error) {
                             state = "激活异常：" + error.getClass().getSimpleName();
+                            degradeReason = DegradeReason.FAILURE;
                             degraded = true;
                             Log.w(TAG, state, error);
                             HookInstaller.log("NATIVE_DEVTOOLS_ERROR " + state);
@@ -183,6 +208,7 @@ public final class NativeDevToolsBridge {
                     });
                     return;
                 }
+                degradeReason = classifyNativeResult(result);
                 degraded = true;
                 Log.w(TAG, "prepare=" + result);
                 HookInstaller.log("NATIVE_DEVTOOLS " + result);
@@ -191,6 +217,7 @@ public final class NativeDevToolsBridge {
                 if ("preparing".equals(downloadState)) downloadState = "prepare_failed";
                 if ("preparing".equals(restoreState)) restoreState = "prepare_failed";
                 state = "定位异常：" + error.getClass().getSimpleName();
+                degradeReason = DegradeReason.FAILURE;
                 degraded = true;
                 Log.w(TAG, state, error);
                 HookInstaller.log("NATIVE_DEVTOOLS_ERROR " + state);

@@ -174,42 +174,26 @@ public final class HookStatusTest {
     }
 
     @Test public void nativeBridgeFallbackDegradesWithoutReportingError() {
-        assertEquals(HookStatus.Health.OK,
-                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.ACTIVE, "status=installed"));
-        assertEquals(HookStatus.Health.PENDING,
-                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.PREPARING, "preparing"));
-        assertEquals(HookStatus.Health.PENDING,
-                HookStatusPage.nativeBridgeHealth(NativeDevToolsBridge.State.UNINITIALIZED, "未初始化"));
-        assertEquals(HookStatus.Health.PENDING,
-                HookStatusPage.nativeBridgeHealth(null, "未初始化"));
+        assertEquals(HookStatus.Health.OK, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.ACTIVE, NativeDevToolsBridge.DegradeReason.NONE));
+        assertEquals(HookStatus.Health.PENDING, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.PREPARING, NativeDevToolsBridge.DegradeReason.NONE));
+        assertEquals(HookStatus.Health.PENDING, HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.State.UNINITIALIZED, NativeDevToolsBridge.DegradeReason.NONE));
+        assertEquals(HookStatus.Health.PENDING, HookStatusPage.nativeBridgeHealth(
+                null, NativeDevToolsBridge.DegradeReason.NONE));
 
         assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED,
-                "status=inheritance_unverified build=4241b90810b05d26e9680e6ed87faa1b2c49fd4c hosts=0 inherited=0 nested=0"));
+                NativeDevToolsBridge.State.DEGRADED, NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD));
         assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED,
-                "status=unsupported_abi build=none hosts=0 inherited=0 nested=0"));
+                NativeDevToolsBridge.State.DEGRADED, NativeDevToolsBridge.DegradeReason.UNSUPPORTED_ABI));
         assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "status=inheritance_unverified"));
-        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "status=unsupported_abi"));
-        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "inheritance_unverified"));
-        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "unsupported_abi"));
-        assertEquals(HookStatus.Health.DEGRADED, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "未找到 arm64 原生库"));
+                NativeDevToolsBridge.State.DEGRADED, NativeDevToolsBridge.DegradeReason.MISSING_ARM64_LIBRARY));
 
         assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED,
-                "status=locate_failed:inheritance_signature build=78c0925cfb hosts=0 inherited=0 nested=0"));
+                NativeDevToolsBridge.State.DEGRADED, NativeDevToolsBridge.DegradeReason.FAILURE));
         assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED,
-                "status=shadow_vtable_failed:mmap:13 build=78c0925cfb hosts=0 inherited=0 nested=0"));
-        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "原生库加载失败：UnsatisfiedLinkError"));
-        assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
-                NativeDevToolsBridge.State.DEGRADED, "激活异常：RuntimeException"));
+                NativeDevToolsBridge.State.DEGRADED, NativeDevToolsBridge.DegradeReason.NONE));
         assertEquals(HookStatus.Health.ERROR, HookStatusPage.nativeBridgeHealth(
                 NativeDevToolsBridge.State.DEGRADED, null));
 

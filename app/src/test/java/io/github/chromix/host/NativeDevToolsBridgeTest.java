@@ -79,4 +79,24 @@ public final class NativeDevToolsBridgeTest {
         assertFalse(NativeDevToolsBridge.isRestoreInstalled("restore_ambiguous"));
         assertFalse(NativeDevToolsBridge.isRestoreInstalled(null));
     }
+
+    @Test public void classifyNativeResultMapsStructuredDegradeReasons() {
+        assertEquals(NativeDevToolsBridge.DegradeReason.NONE,
+                NativeDevToolsBridge.classifyNativeResult("installed"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.NONE,
+                NativeDevToolsBridge.classifyNativeResult("prepared"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD,
+                NativeDevToolsBridge.classifyNativeResult("inheritance_unverified"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.UNSUPPORTED_ABI,
+                NativeDevToolsBridge.classifyNativeResult("unsupported_abi"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
+                NativeDevToolsBridge.classifyNativeResult("locate_failed:inheritance_signature"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
+                NativeDevToolsBridge.classifyNativeResult("shadow_vtable_failed:mmap:13"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
+                NativeDevToolsBridge.classifyNativeResult("libchrome_not_loaded"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
+                NativeDevToolsBridge.classifyNativeResult(null));
+        assertEquals(NativeDevToolsBridge.DegradeReason.NONE, NativeDevToolsBridge.degradeReason());
+    }
 }
