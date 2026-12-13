@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 
 /** Future-document registration and remote-object transport; page scripts never receive Java objects. */
 public final class ScriptEarlyRuntime {
+    private static final int IFRAME_WAIT_MS = 500;
     static final class Handle {
         final Connection connection;
         final ScriptDevTools client;
@@ -78,10 +79,17 @@ public final class ScriptEarlyRuntime {
         public volatile String pageFlushRegistration;
         public volatile boolean initialized, waitingForDebugger, nativelyInherited;
         public volatile CompletableFuture<JSONObject> childDiscovery;
+        volatile boolean pauseChildren;
         CompletableFuture<JSONObject> initialPageEnable;
         public String anchorRegistration;
         public volatile String failure;
         public Target(String session, String parent) { this.session = session; this.parent = parent; }
+
+        synchronized boolean claimResume() {
+            if (!waitingForDebugger) return false;
+            waitingForDebugger = false;
+            return true;
+        }
 
         boolean ready() {
             CompletableFuture<JSONObject> discovery = childDiscovery;
@@ -122,7 +130,7 @@ public final class ScriptEarlyRuntime {
         // A root auto-attach reset detaches its children. Queue their cleanup first.
         snapshot.sort(Comparator.comparing(target -> target.session.isEmpty()));
         List<CompletableFuture<?>> pending = new ArrayList<>();
-        for (Target target : snapshot) if (target.waitingForDebugger && !target.session.isEmpty())
+        for (Target target : snapshot) if (!target.session.isEmpty() && target.claimResume())
             cleanupCommand(transport, pending, target.session, "Runtime.runIfWaitingForDebugger", Collections.emptyMap());
         for (Target target : snapshot) {
             Set<String> identifiers = new LinkedHashSet<>(target.registrations.values());
@@ -165,15 +173,22 @@ public final class ScriptEarlyRuntime {
     private final ExecutorService preparation = Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-preparation"));
     private final ExecutorService transport = Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-transport"));
     volatile Consumer<String> diagnosticListener;
-    private record Demand(long scriptRevision, boolean scripts) { }
+    private record Demand(long scriptRevision, boolean scripts, boolean earlyFrames) { }
     private Demand cachedDemand;
 
     private synchronized Demand demand() {
         long scriptRev = store.scriptConfigurationRevision();
         if (cachedDemand == null || cachedDemand.scriptRevision != scriptRev) {
-            boolean scripts = store.allowed("global") && store.all().stream().anyMatch(
-                    e -> e.enabled && e.script.limitations.isEmpty());
-            cachedDemand = new Demand(scriptRev, scripts);
+            boolean scripts = false, earlyFrames = false;
+            if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
+                if (!entry.enabled || !entry.script.limitations.isEmpty()) continue;
+                scripts = true;
+                if (entry.script.runsInSubframes() && entry.script.earlyRuntime()) {
+                    earlyFrames = true;
+                    break;
+                }
+            }
+            cachedDemand = new Demand(scriptRev, scripts, earlyFrames);
         }
         return cachedDemand;
     }
@@ -556,7 +571,8 @@ public final class ScriptEarlyRuntime {
                         if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
                         for (Target target : new ArrayList<>(targets.values())) {
                             try {
-                                if (target.discoveryFailed()) discoverChildren(target, client);
+                                if (target.discoveryFailed() || target.pauseChildren != demand().earlyFrames)
+                                    discoverChildren(target, client);
                                 if (!target.initialized) initialize(target);
                                 if (target.initialized) target.failure = null;
                             } catch (Exception error) {
@@ -1064,7 +1080,8 @@ public final class ScriptEarlyRuntime {
             // Child attachment events can arrive before this command is acknowledged.
             // Let other sessions register while Chrome finishes discovering descendants.
             var options = new java.util.HashMap<>(IframeAttachPolicy.ENABLE);
-            if (NativeDevToolsBridge.isActive()) {
+            target.pauseChildren = demand().earlyFrames;
+            if (target.pauseChildren) {
                 // Chrome may pause dedicated workers even when the target filter hides them.
                 // Receive their attachment so attached() can resume them without injecting scripts.
                 options.put("waitForDebuggerOnStart", true);
@@ -1097,6 +1114,15 @@ public final class ScriptEarlyRuntime {
             if (!disposed && client == cdp && owner != null && ready(owner)) engine.onEarlyConnected(owner);
         }
 
+        private void resume(Target target, ScriptDevTools cdp) {
+            if (!target.claimResume() || cdp.isClosed()) return;
+            cdp.commandAsync(target.session, "Runtime.runIfWaitingForDebugger",
+                    new JSONObject(), 1500, false).whenComplete((v, error) -> {
+                if (error != null && !CdpErrors.isGoneTarget(error))
+                    cdp.close("iframe 恢复失败：" + CdpErrors.message(error));
+            });
+        }
+
         private void attached(JSONObject params, String parent) throws Exception {
             CdpTargets.Attachment attachment = CdpTargets.attached(parent, params);
             if (attachment == null) return;
@@ -1104,23 +1130,20 @@ public final class ScriptEarlyRuntime {
             ScriptDevTools cdp = client;
             if (cdp == null) return; // An idle teardown already owns and closes the previous socket.
             Target target = new Target(session, parent);
-            boolean initialize = attachment.iframe() && needed();
-            // The single writer must deliver Page.enable before releasing the first script.
-            if (initialize) target.initialPageEnable = cdp.commandAsync(session, "Page.enable", new JSONObject(), 10000, false);
             target.waitingForDebugger = attachment.paused();
-            if (target.waitingForDebugger) cdp.commandAsync(session, "Runtime.runIfWaitingForDebugger",
-                    new JSONObject(), 1500, false).whenComplete((v, error) -> {
-                if (error == null) target.waitingForDebugger = false;
-                else if (!CdpErrors.isGoneTarget(error)) {
-                    cdp.close("iframe 恢复失败：" + CdpErrors.message(error));
-                }
-            });
-            if (!initialize) return;
+            if (!attachment.iframe() || !needed()) {
+                resume(target, cdp);
+                return;
+            }
+            // Native inheritance only needs Page.enable queued. Pure CDP needs registration replies.
+            target.initialPageEnable = cdp.commandAsync(session, "Page.enable", new JSONObject(), 10000, false);
             applyInherited(target, NativeDevToolsBridge.takeInherited(session));
+            Runnable release = () -> resume(target, cdp);
+            boolean wait = target.waitingForDebugger && !target.nativelyInherited && demand().earlyFrames;
+            if (!wait || !main.postDelayed(release, IFRAME_WAIT_MS)) release.run();
             targets.put(session, target);
             discoverChildren(target, cdp);
             preparation.execute(() -> {
-                boolean needsRetry = false;
                 try {
                     synchronized (registrationLock) {
                         if (disposed || client != cdp || targets.get(session) != target || !needed()) return;
@@ -1133,11 +1156,15 @@ public final class ScriptEarlyRuntime {
                             evictTarget(target);
                         } else {
                             target.failure = "iframe 预注册失败：" + CdpErrors.message(error);
-                            needsRetry = true;
+                            revision = -1;
                         }
                     }
+                } finally {
+                    if (wait) {
+                        main.removeCallbacks(release);
+                        release.run();
+                    }
                 }
-                if (needsRetry) revision = -1;
             });
         }
 
