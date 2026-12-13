@@ -394,19 +394,30 @@
         record.fail('document-body \u672a\u9884\u6ce8\u518c\uff0c\u8bf7\u5237\u65b0\u9875\u9762');
       } else {
         let observer;
+        const onLoadEnd = () => {
+          cleanup();
+          if (S.findBody()) run();
+        };
+        const cleanup = () => {
+          const current = observer;
+          observer = null;
+          if (current) S.disconnect(current);
+          S.off(S.global, 'DOMContentLoaded', onLoadEnd);
+        };
         const whenBody = () => {
           if (!S.findBody()) return false;
-          if (observer) S.disconnect(observer);
+          cleanup();
           run(); return true;
         };
         try {
-          if (!whenBody()) {
+          if (!whenBody() && readReadyState() === 'loading') {
             observer = new S.MutationObserver(whenBody);
             S.observe(observer, true);
-            whenBody();
+            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+            if (!whenBody() && readReadyState() !== 'loading') cleanup();
           }
         } catch (error) {
-          if (observer) S.disconnect(observer);
+          cleanup();
           record.fail(error);
         }
       }

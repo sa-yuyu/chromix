@@ -12,14 +12,32 @@
       if (name === 'textContent') S.setText(element, value); else S.setAttribute(element, name, String(value));
     }
     if (parent) S.appendChild(parent, element);
-    else if (typeof MutationObserver === 'function') {
-      // Android document-start may precede the root node; retain this host fallback.
-      const observer = new MutationObserver(() => {
-        const root = document.head || document.documentElement;
-        if (root) { S.disconnect(observer); S.appendChild(root, element); }
+    else if (typeof MutationObserver === 'function' && document.readyState === 'loading') {
+      // Android document-start may precede the root node; stop cleanly once loading ends.
+      let observer;
+      const findRoot = () => (S.includes(S.array(['script', 'style', 'link', 'meta']), S.toLowerCase(String(tag))) && document.head)
+        || document.body || document.documentElement;
+      const onLoadEnd = () => {
+        cleanup();
+        const root = findRoot();
+        if (root) S.appendChild(root, element);
+      };
+      const cleanup = () => {
+        const current = observer;
+        observer = null;
+        if (current) S.disconnect(current);
+        S.off(S.global, 'DOMContentLoaded', onLoadEnd);
+      };
+      observer = new MutationObserver(() => {
+        const root = findRoot();
+        if (root) { cleanup(); S.appendChild(root, element); }
       });
       S.observe(observer);
-    } else throw new Error('Document root is not available');
+      S.listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+      const root = findRoot();
+      if (root) { cleanup(); S.appendChild(root, element); }
+      else if (document.readyState !== 'loading') cleanup();
+    } else if (typeof MutationObserver !== 'function') throw new Error('Document root is not available');
     return element;
   }
   function resources(script) {

@@ -43,9 +43,11 @@ function buildRuntime(configArgsExpr) {
     .replace('__CONFIG__', () => configArgsExpr);
 }
 
-function createHarness({ readyState = 'loading', documentElement = null } = {}) {
+function createHarness({ readyState = 'loading', documentElement = null, body = null } = {}) {
   let state = readyState;
   let root = documentElement;
+  let bodyNode = body;
+  const appended = [];
   const listeners = new Map();
   const observers = [];
   let observerCount = 0;
@@ -89,11 +91,14 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
     }
     dispatchEvent() { return true; }
   }
-  class MockNode { appendChild() {} set textContent(_) {} }
+  class MockNode {
+    appendChild(child) { appended.push(child); }
+    set textContent(_) {}
+  }
   class MockElement extends MockNode { setAttribute() {} }
   class MockDocument extends MockNode {
     createElement(tag) { return { tagName: tag }; }
-    querySelector() { return null; }
+    querySelector(sel) { return sel === 'body' ? bodyNode : null; }
   }
   class MockDOMParser { parseFromString() { return {}; } }
 
@@ -103,6 +108,8 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
   doc.defaultView = null;
   Object.defineProperty(doc, 'readyState', { get: () => state, configurable: true });
   Object.defineProperty(doc, 'documentElement', { get: () => root, configurable: true });
+  Object.defineProperty(doc, 'body', { get: () => bodyNode, configurable: true });
+  Object.defineProperty(doc, 'head', { get: () => null, configurable: true });
 
   const ctxObj = Object.create(MockEventTarget.prototype);
   Object.assign(ctxObj, {
@@ -134,17 +141,18 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
   ctx.self = ctx;
   doc.defaultView = ctx;
 
-  function runScript(early = true) {
+  function runScript(early = true, { runAt = 'document-start', grants = ['none'],
+      source = 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");' } = {}) {
     const token = 'vm-token';
     const script = {
       id: 'ds-test',
       uuid: 'ds-test',
-      runAt: 'document-start',
-      grants: ['none'],
-      meta: '// @name DS\n// @run-at document-start\n// @grant none',
+      runAt,
+      grants,
+      meta: `// @name DS\n// @run-at ${runAt}`,
       info: { name: 'DS', version: '1.0' },
       requires: [],
-      source: 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");',
+      source,
       values: {},
     };
     const cfg = `"k", "${token}", ${JSON.stringify([script])}, "0.4.108", "android", { __proto__: null, realm: "content", early: ${early}, waitForDom: true, wake: () => {} }`;
@@ -155,7 +163,9 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
   }
 
   return {
+    createNode: () => new MockNode(),
     setRoot: r => { root = r; },
+    setBody: b => { bodyNode = b; },
     setReadyState: s => { state = s; },
     flushObservers: () => { for (const o of observers) o.trigger(); },
     fireDOMContentLoaded: () => {
@@ -164,6 +174,7 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
     },
     counts: () => ({
       runCount,
+      appendedCount: appended.length,
       lastSeenTag,
       observerCount,
       activeObservers: observers.filter(o => o.observing).length,
@@ -174,7 +185,7 @@ function createHarness({ readyState = 'loading', documentElement = null } = {}) 
   };
 }
 
-function runVmTests() {
+async function runVmTests() {
   // 1. Delayed documentElement creation during loading
   {
     const h = createHarness({ readyState: 'loading', documentElement: null });
@@ -279,7 +290,83 @@ function runVmTests() {
     assert.ok(st.error.includes('document-start'));
   }
 
-  console.log('PASS vm document-start timing tests (7/7 scenarios)');
+  // 8. document-body delayed body during loading -> runs once and cleans up
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: { tagName: 'HTML' }, body: null });
+    const res = h.runScript(true, { runAt: 'document-body' });
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 1);
+    assert.equal(h.counts().dclListeners, 1);
+    h.setBody({ tagName: 'BODY' });
+    h.flushObservers();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 1);
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'injected');
+  }
+
+  // 9. document-body on SVG/bodyless doc when DOMContentLoaded fires -> cleans up without running
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: { tagName: 'svg' }, body: null });
+    const res = h.runScript(true, { runAt: 'document-body' });
+    assert.equal(h.counts().activeObservers, 1);
+    assert.equal(h.counts().dclListeners, 1);
+    h.setReadyState('interactive');
+    h.fireDOMContentLoaded();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'pending');
+    assert.equal(st.error, '');
+  }
+
+  // 10. document-body when already complete and bodyless -> never registers observer or listener
+  {
+    const h = createHarness({ readyState: 'complete', documentElement: { tagName: 'svg' }, body: null });
+    const res = h.runScript(true, { runAt: 'document-body' });
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().observerCount, 0);
+    assert.equal(h.counts().listenerAddCount, 0);
+    assert.equal(st.status, 'pending');
+    assert.equal(st.error, '');
+  }
+
+  // 11. GM_addStyle (appendElement) on rootless loading doc cleans up observer when DOMContentLoaded fires
+  {
+    const hImmediate = createHarness({ readyState: 'loading', documentElement: null, body: null });
+    hImmediate.setRoot(hImmediate.createNode());
+    const immediateRes = hImmediate.runScript(true, {
+      runAt: 'document-start',
+      grants: ['GM_addStyle'],
+      source: 'GM_addStyle("body{color:red}");',
+    });
+    assert.equal(immediateRes.snapshot().status, 'injected');
+    assert.equal(hImmediate.counts().appendedCount, 1);
+
+    const hRootless = createHarness({ readyState: 'loading', documentElement: null, body: null });
+    hRootless.setRoot(hRootless.createNode());
+    const rootlessRes = hRootless.runScript(true, {
+      runAt: 'document-start',
+      grants: ['GM_addStyle'],
+      source: 'setTimeout(() => GM_addStyle("body{color:red}"), 0);',
+    });
+    assert.equal(rootlessRes.snapshot().status, 'injected');
+    hRootless.setRoot(null);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(hRootless.counts().observerCount, 1);
+    assert.equal(hRootless.counts().activeObservers, 1);
+    assert.equal(hRootless.counts().dclListeners, 1);
+    hRootless.setReadyState('interactive');
+    hRootless.fireDOMContentLoaded();
+    assert.equal(hRootless.counts().activeObservers, 0);
+    assert.equal(hRootless.counts().dclListeners, 0);
+    assert.equal(hRootless.counts().appendedCount, 0);
+  }
+
+  console.log('PASS vm document-start/document-body/appendElement timing tests (11/11 scenarios)');
 }
 
 class CDPClient {
@@ -430,6 +517,23 @@ async function runChromeTests() {
       source: `globalThis.__chromixOrderRt = ${buildRuntime(cfg)};`
     }, sessionId);
 
+    const bodyToken = 'chrome-body-token';
+    const bodyScript = {
+      id: 'body-check',
+      uuid: 'body-check',
+      runAt: 'document-body',
+      grants: ['none'],
+      meta: '// @name BodyCheck\n// @run-at document-body\n// @grant none',
+      info: { name: 'BodyCheck', version: '1.0' },
+      requires: [],
+      source: 'window.__bodyRan = (window.__bodyRan || 0) + (document.body ? 1 : 0);',
+      values: {},
+    };
+    const bodyCfg = `"kb", "${bodyToken}", ${JSON.stringify([bodyScript])}, "0.4.108", "android", { __proto__: null, realm: "page", early: true, waitForDom: true, wake: () => {} }`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `globalThis.__chromixBodyRt = ${buildRuntime(bodyCfg)};`
+    }, sessionId);
+
     for (const p of ['/bare.html', '/external.html', '/csp.html', '/svg.html', '/empty.html', '/plain.txt']) {
       cdp.drainEvents('Page.loadEventFired', sessionId);
       cdp.drainEvents('Runtime.exceptionThrown', sessionId);
@@ -437,7 +541,7 @@ async function runChromeTests() {
       await cdp.waitForEvent('Page.loadEventFired', sessionId);
       await sleep(80);
       const evalRes = await cdp.send('Runtime.evaluate', {
-        expression: `JSON.stringify({ order: window.__order || [], snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0] })`,
+        expression: `JSON.stringify({ order: window.__order || [], bodyRan: window.__bodyRan || 0, snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0], bodySnap: globalThis.__chromixBodyRt.snapshot("${bodyToken}").scripts[0] })`,
         returnByValue: true
       }, sessionId);
       const exceptions = cdp.drainEvents('Runtime.exceptionThrown', sessionId);
@@ -446,8 +550,16 @@ async function runChromeTests() {
       assert.equal(parsed.snap.error, '', `${p}: ${JSON.stringify(parsed)}`);
       assert.equal(exceptions.length, 0, `${p}: unexpected exceptions`);
       assert.ok(parsed.order[0]?.startsWith('userscript:'), `${p}: unexpected order ${JSON.stringify(parsed.order)}`);
+      if (p === '/svg.html') {
+        assert.equal(parsed.bodySnap.status, 'pending', `${p} body: ${JSON.stringify(parsed.bodySnap)}`);
+        assert.equal(parsed.bodySnap.error, '', `${p} body error`);
+        assert.equal(parsed.bodyRan, 0, `${p} bodyRan`);
+      } else {
+        assert.equal(parsed.bodySnap.status, 'injected', `${p} body: ${JSON.stringify(parsed.bodySnap)}`);
+        assert.equal(parsed.bodyRan, 1, `${p} bodyRan`);
+      }
     }
-    console.log('PASS headless Chrome document-start tests (6/6 pages)');
+    console.log('PASS headless Chrome document-start/document-body tests (6/6 pages)');
   } finally {
     try { cdp.close(); } catch {}
     chrome.kill('SIGKILL');
@@ -456,7 +568,7 @@ async function runChromeTests() {
   }
 }
 
-runVmTests();
+await runVmTests();
 if (process.argv.includes('--chrome')) {
   await runChromeTests();
 }
