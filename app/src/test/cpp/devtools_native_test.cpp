@@ -62,7 +62,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
     const auto ok = check();
-    assert(!ok.skipped && ok.restore && ok.download && ok.release);
+    assert(!ok.skipped && ok.restore);
     auto rejected = [](const auto& result) {
         assert(result.skipped && !result.restore && !result.download && !result.release);
     };
@@ -81,6 +81,12 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     rejected(corrupt(base + offsetof(Elf64_Ehdr, e_machine)));
     const auto noRestore = corrupt(ok.restore + 0xb4);
     assert(!noRestore.restore && noRestore.download == ok.download && noRestore.release == ok.release);
+    if (id == "b744f8836986c002349fa5a6df0f17b55351b7f6") {
+        assert(!ok.download && !ok.release);
+        std::puts("PASS Chrome 158.0.8127.125: restore only, downloads disabled");
+        return;
+    }
+    assert(ok.download && ok.release);
     for (const auto address : {ok.download + 0xe8, ok.release + 0x10}) {
         const auto noDownload = corrupt(address);
         assert(noDownload.restore == ok.restore && !noDownload.download && !noDownload.release);

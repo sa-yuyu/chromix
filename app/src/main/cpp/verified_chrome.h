@@ -30,6 +30,12 @@ struct Build {
 };
 
 inline constexpr Build builds[] = {
+    { // Chrome 158.0.8127.125 (restore only)
+        "b744f8836986c002349fa5a6df0f17b55351b7f6",
+        {0x3708d24, 0xc0, {{0, 0xd503233f}, {0x18, 0xaa0003f4}, {0x78, 0x39420288},
+                     {0xb0, 0x90fe5bc0}, {0xb4, 0x91269000}}},
+        {}, {},
+    },
     { // Chrome 158.0.8127.107
         "12bc2fc5eb8176410e9dff1799a0dc9304705c30",
         {0x3708d24, 0xc0, {{0, 0xd503233f}, {0x18, 0xaa0003f4}, {0x78, 0x39420288},
