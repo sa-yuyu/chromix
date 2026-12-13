@@ -437,7 +437,56 @@ static void testInheritanceCache() {
     std::puts("PASS testInheritanceCache");
 }
 
+static void testRestoreSinglePtrTailCall() {
+    alignas(4096) uint8_t page[4096]{};
+    const uintptr_t base = reinterpret_cast<uintptr_t>(page);
+    const uint32_t eh[5] = {0x3b031b01u, 0u, 1u, 0x100u, 0u};
+    std::memcpy(page, eh, sizeof(eh));
+
+    Elf64_Phdr phdrs[2]{};
+    phdrs[0].p_type = PT_LOAD;
+    phdrs[0].p_flags = PF_R | PF_X;
+    phdrs[0].p_vaddr = 0;
+    phdrs[0].p_filesz = sizeof(page);
+    phdrs[0].p_memsz = sizeof(page);
+    phdrs[1].p_type = PT_GNU_EH_FRAME;
+    phdrs[1].p_flags = PF_R;
+    phdrs[1].p_vaddr = 0;
+    phdrs[1].p_filesz = sizeof(eh);
+    phdrs[1].p_memsz = sizeof(eh);
+
+    Image img;
+    assert(img.init(base, phdrs, 2) && img.valid());
+
+    auto checkSeq = [&](std::initializer_list<uint32_t> insns) -> bool {
+        uint32_t off = 0;
+        for (uint32_t w : insns) {
+            std::memcpy(page + 0x100 + off, &w, sizeof(w));
+            off += 4;
+        }
+        const Function vj{base + 0x100, off};
+        return chromix::verified::detail::isSinglePtrTailCall(img, vj, off - 4);
+    };
+
+    // Valid single-pointer tail calls loading x0 before restoring frame and branching.
+    assert(checkSeq({0xaa1303e0u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x0, x19; add sp, sp, #0x10; autiasp; b
+    assert(checkSeq({0xf9400a60u, 0xa8c17bfdu, 0xd50323bfu, 0x14000010u}));  // ldr x0, [x19, #0x10]; ldp x29, x30, [sp], #0x10; autiasp; b
+    assert(checkSeq({0xaa1303e0u, 0xf90003e1u, 0x910043ffu, 0x14000010u}));  // mov x0, x19; str x1, [sp]; add sp, sp, #0x10; b
+
+    // Reject non-x0 register moves/loads, shifted orr, argument register writes, and missing epilogue.
+    assert(!checkSeq({0xaa1303e8u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x8, x19
+    assert(!checkSeq({0xaa1403f3u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x19, x20
+    assert(!checkSeq({0xaa1e03fdu, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x29, x30
+    assert(!checkSeq({0xf9400a68u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // ldr x8, [x19, #0x10]
+    assert(!checkSeq({0xaa1307e0u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // orr x0, xzr, x19, lsl #1
+    assert(!checkSeq({0xaa1303e0u, 0xaa1403e1u, 0x910043ffu, 0x14000010u}));  // mov x1, x20
+    assert(!checkSeq({0xaa1303e0u, 0xb9800261u, 0x910043ffu, 0x14000010u}));  // ldrsw x1, [x19]
+    assert(!checkSeq({0xaa1303e0u, 0x14000010u}));                            // missing epilogue
+    std::puts("PASS testRestoreSinglePtrTailCall");
+}
+
 int main() {
+    testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();
     testCookieScriptIdExtraction();

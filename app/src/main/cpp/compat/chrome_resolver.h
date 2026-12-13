@@ -74,9 +74,9 @@ inline bool hasValidRestorePrologue(const devtools::Image& image, const devtools
 inline bool writesArgReg1to7(uint32_t w) {
     if ((w & 0xfffff000u) == 0xd5032000u) return false;        // hint (bti / autiasp / paciasp / nop)
     if (((w >> 26) & 0x7u) == 0x5u) return true;               // disallow intermediate branches/calls
-    if ((w & 0x3a400000u) == 0x38000000u) return false;        // str*
-    if ((w & 0x3a400000u) == 0x28000000u) return false;        // stp
-    if ((w & 0x3a400000u) == 0x28400000u) {                    // ldp
+    if ((w & 0x3ec00000u) == 0x38000000u) return false;        // GPR str* (excludes ldr/ldrsw)
+    if ((w & 0x3e400000u) == 0x28000000u) return false;        // GPR stp/stnp
+    if ((w & 0x3e400000u) == 0x28400000u) {                    // GPR ldp/ldnp
         const unsigned rt = w & 31u;
         const unsigned rt2 = (w >> 10) & 31u;
         return (rt >= 1 && rt <= 7) || (rt2 >= 1 && rt2 <= 7);
@@ -97,7 +97,7 @@ inline bool isSinglePtrTailCall(const devtools::Image& image, const devtools::Fu
         }
         if (writesArgReg1to7(w)) return false;
         if (w == 0xd50323bfu || (w & 0xffc003ffu) == 0x910003ffu) saw_epilogue = true;
-        if ((w & 0xffc0001fu) == 0xf9400000u || (w & 0xffe0ffe0u) == 0xaa0003e0u) saw_x0_load = true;
+        if ((w & 0xffc0001fu) == 0xf9400000u || (w & 0xffe0ffffu) == 0xaa0003e0u) saw_x0_load = true;
     }
     return saw_epilogue && saw_x0_load;
 }
