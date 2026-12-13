@@ -85,12 +85,6 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     rejected(corrupt(base + offsetof(Elf64_Ehdr, e_machine)));
     const auto noRestore = corrupt(ok.restore + 0xb4);
     assert(!noRestore.restore && noRestore.download == ok.download && noRestore.release == ok.release);
-    if (id == "b744f8836986c002349fa5a6df0f17b55351b7f6") {
-        assert(!ok.download && !ok.release);
-        assert(resolveInheritance(image, base, id, true, loc));
-        std::puts("PASS Chrome 158.0.8127.125: restore only, downloads disabled");
-        return;
-    }
     assert(ok.download && ok.release);
     Located scan{};
     assert(!resolveInheritance(image, base, id, true, loc));
