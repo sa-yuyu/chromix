@@ -1,6 +1,6 @@
 # Chrome 稳定版原生适配
 
-每个 arm64 ELF Build ID 在 `chrome_<主版本>.h` 中对应一条 `Build`。新增主版本时在 `chrome_resolver.h` 引入对应表并更新 `findBuild`。运行时只按 Build ID 查表、复核 ABI 和指令，不扫描未知构建。
+每个 arm64 ELF Build ID 在 `chrome_<主版本>.h` 中对应一条 `Build`。新增主版本时在 `chrome_resolver.h` 引入对应表并更新 `findBuild`。运行时对下载确认与子框架继承仅按 Build ID 查表、复核 ABI 和指令，不扫描未知构建；冷启动恢复在未命中已验证记录时，仅对稳定版通过 `Java_J_N_VJ` 与 `"Navigation.LoadIfNecessaryType"` 进行受控动态定位，校验失败则回退 CDP 补刷。
 
 从仓库根目录运行离线工具，需要 Python 3.9+ 和 GNU readelf：
 

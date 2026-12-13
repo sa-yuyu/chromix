@@ -73,20 +73,22 @@ std::string prepare(bool stable) {
     if (!inline_resolved) {
         inline_resolved = true;
         const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
-        if (targets.skipped) {
-            restore_status = download_status = targets.skipped;
-            __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools", "restore/download skipped: %s build=%s",
-                                targets.skipped, search.build_id.c_str());
-        } else {
-            if (std::string_view(restore_status.load()) != "installed") {
-                restore::prepare(targets.restore);
-                restore_status = targets.restore ? "prepared" : "restore_signature_mismatch";
-            }
-            if (std::string_view(download_status.load()) != "installed") {
-                download::prepare(targets.download, targets.release);
-                download_status = targets.download && targets.release ? "prepared" : "download_signature_mismatch";
-            }
+        const std::string_view cur_restore(restore_status.load());
+        if (cur_restore != "installed" && cur_restore != "installed_dynamic") {
+            restore::prepare(targets.restore);
+            restore_status = targets.restore
+                    ? (targets.restore_dynamic ? "prepared_dynamic" : "prepared")
+                    : (targets.restore_error ? targets.restore_error : "restore_not_found");
         }
+        if (std::string_view(download_status.load()) != "installed") {
+            download::prepare(targets.download, targets.release);
+            download_status = targets.download && targets.release
+                    ? "prepared"
+                    : (targets.download_error ? targets.download_error : "download_signature_mismatch");
+        }
+        __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools",
+                            "inline prepared restore=%s download=%s build=%s",
+                            restore_status.load(), download_status.load(), search.build_id.c_str());
     }
     if (!inheritance_resolved) {
         inheritance_result = inheritance::prepare(image, search.base, search.build_id, stable);
@@ -121,9 +123,11 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeBeginRestore(JNIEnv*, jclass) {
+    const std::string_view cur(restore_status.load());
+    const bool dynamic = cur == "prepared_dynamic" || cur == "installed_dynamic";
     const bool armed = restore::begin(native_hook);
-    if (armed) restore_status = "installed";
-    else if (std::string_view(restore_status.load()) == "prepared") restore_status = "install_failed";
+    if (armed) restore_status = dynamic ? "installed_dynamic" : "installed";
+    else if (cur == "prepared" || cur == "prepared_dynamic") restore_status = "install_failed";
     return armed;
 }
 

@@ -59,4 +59,24 @@ public final class NativeDevToolsBridgeTest {
         }).join();
         assertEquals(List.of("3", "4", "1"), removedIds);
     }
+
+    @Test public void restoreStatusHelpersRecognizeVerifiedAndDynamicStates() {
+        assertTrue(NativeDevToolsBridge.isRestorePrepared("prepared"));
+        assertTrue(NativeDevToolsBridge.isRestorePrepared("prepared_dynamic"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("installed"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("installed_dynamic"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("unverified_build"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("restore_not_found"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("restore_ambiguous"));
+        assertFalse(NativeDevToolsBridge.isRestorePrepared(null));
+
+        assertTrue(NativeDevToolsBridge.isRestoreInstalled("installed"));
+        assertTrue(NativeDevToolsBridge.isRestoreInstalled("installed_dynamic"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("prepared"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("prepared_dynamic"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("unverified_build"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("restore_not_found"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("restore_ambiguous"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled(null));
+    }
 }

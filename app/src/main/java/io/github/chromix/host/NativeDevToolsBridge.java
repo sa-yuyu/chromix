@@ -64,6 +64,14 @@ public final class NativeDevToolsBridge {
 
     public static String restoreStatus() { return loaded ? restoreState : state; }
 
+    static boolean isRestorePrepared(String status) {
+        return "prepared".equals(status) || "prepared_dynamic".equals(status);
+    }
+
+    static boolean isRestoreInstalled(String status) {
+        return "installed".equals(status) || "installed_dynamic".equals(status);
+    }
+
     public static boolean isPreparing() { return preparing; }
 
     public static void setPreparedListener(Runnable listener) { preparedListener = listener; }
@@ -137,7 +145,7 @@ public final class NativeDevToolsBridge {
             if (!loaded || active || preparing || preparedOnce) return;
             preparing = true;
             if (!downloadInstalled()) downloadState = "preparing";
-            if (!"installed".equals(restoreState)) restoreState = "preparing";
+            if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
         }
         Thread worker = ReloadWorkers.thread(() -> {
             try {
@@ -246,11 +254,16 @@ public final class NativeDevToolsBridge {
 
     public static boolean beginRestore() {
         if (!onUiThread()) return false;
-        boolean installing = "prepared".equals(restoreState);
-        if (!installing && !"installed".equals(restoreState)) return false;
+        String current = restoreState;
+        boolean installing = isRestorePrepared(current);
+        if (!installing && !isRestoreInstalled(current)) return false;
         try {
             boolean armed = nativeBeginRestore();
-            if (installing) restoreState = armed ? "installed" : "install_failed";
+            if (installing) {
+                restoreState = armed
+                        ? ("prepared_dynamic".equals(current) ? "installed_dynamic" : "installed")
+                        : "install_failed";
+            }
             return armed;
         } catch (LinkageError missing) { restoreState = "jni_unavailable"; return false; }
     }

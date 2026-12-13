@@ -138,6 +138,8 @@ class Image {
     uintptr_t eh_ = 0;
     uintptr_t entries_ = 0;
     uintptr_t first_function_ = 0;
+    uintptr_t dynamic_ = 0;
+    size_t dynamic_size_ = 0;
     uint32_t count_ = 0;
     bool valid_ = false;
 
@@ -154,6 +156,11 @@ public:
         for (size_t i = 0; i < count; ++i) {
             const auto& p = phdr[i];
             if (p.p_vaddr > UINTPTR_MAX - base || p.p_memsz > UINTPTR_MAX - base - p.p_vaddr) return false;
+            if (p.p_type == PT_DYNAMIC && p.p_memsz >= sizeof(Elf64_Dyn)
+                    && p.p_memsz <= std::numeric_limits<size_t>::max()) {
+                dynamic_ = base + p.p_vaddr;
+                dynamic_size_ = static_cast<size_t>(p.p_memsz);
+            }
             if (p.p_type == PT_GNU_EH_FRAME) {
                 eh_ = base + p.p_vaddr;
                 eh_size = p.p_memsz;
@@ -210,6 +217,122 @@ public:
     uintptr_t entry(uintptr_t table, uint32_t slot) const {
         const uintptr_t addr = table + static_cast<uint64_t>(slot) * 4;
         return contains(addr, 4) ? addSigned(table, delta(addr)) : 0;
+    }
+
+    /** Resolves an exported STT_FUNC symbol via mapped PT_DYNAMIC tables (no section headers). */
+    uintptr_t findDynamicSymbol(std::string_view name) const {
+        if (!valid_ || name.empty() || !dynamic_ || dynamic_size_ < sizeof(Elf64_Dyn)
+                || !contains(dynamic_, dynamic_size_)) {
+            return 0;
+        }
+        uintptr_t strtab = 0, symtab = 0, gnu_hash = 0, sysv_hash = 0;
+        size_t strsz = 0, syment = sizeof(Elf64_Sym);
+        for (size_t off = 0; off + sizeof(Elf64_Dyn) <= dynamic_size_; off += sizeof(Elf64_Dyn)) {
+            Elf64_Dyn d{};
+            if (!read(dynamic_ + off, d) || d.d_tag == DT_NULL) break;
+            switch (d.d_tag) {
+                case DT_STRTAB: strtab = static_cast<uintptr_t>(d.d_un.d_ptr); break;
+                case DT_SYMTAB: symtab = static_cast<uintptr_t>(d.d_un.d_ptr); break;
+                case DT_STRSZ: strsz = static_cast<size_t>(d.d_un.d_val); break;
+                case DT_SYMENT: syment = static_cast<size_t>(d.d_un.d_val); break;
+                case DT_GNU_HASH: gnu_hash = static_cast<uintptr_t>(d.d_un.d_ptr); break;
+                case DT_HASH: sysv_hash = static_cast<uintptr_t>(d.d_un.d_ptr); break;
+                default: break;
+            }
+        }
+        auto norm = [&](uintptr_t p) -> uintptr_t {
+            if (!p) return 0;
+            if (p <= UINTPTR_MAX - bias && contains(bias + p, 4)) return bias + p;
+            return contains(p, 4) ? p : 0;
+        };
+        strtab = norm(strtab);
+        symtab = norm(symtab);
+        gnu_hash = norm(gnu_hash);
+        sysv_hash = norm(sysv_hash);
+        if (!strtab || !symtab || !strsz || syment != sizeof(Elf64_Sym) || !contains(strtab, strsz)) return 0;
+
+        auto checkSym = [&](uint32_t idx) -> uintptr_t {
+            const uint64_t sym_off = static_cast<uint64_t>(idx) * sizeof(Elf64_Sym);
+            if (sym_off > UINTPTR_MAX - symtab) return 0;
+            Elf64_Sym sym{};
+            if (!read(symtab + static_cast<uintptr_t>(sym_off), sym)) return 0;
+            if (sym.st_shndx == SHN_UNDEF || !sym.st_value || ELF64_ST_TYPE(sym.st_info) != STT_FUNC) return 0;
+            if (name.size() >= strsz || sym.st_name > strsz - name.size() - 1) return 0;
+            const uintptr_t name_addr = strtab + sym.st_name;
+            if (!contains(name_addr, name.size() + 1)) return 0;
+            const auto* s = reinterpret_cast<const char*>(name_addr);
+            if (std::memcmp(s, name.data(), name.size()) != 0 || s[name.size()] != '\0') return 0;
+            if (sym.st_value > UINTPTR_MAX - bias) return 0;
+            const uintptr_t addr = bias + static_cast<uintptr_t>(sym.st_value);
+            return contains(addr, 4, PF_R | PF_X) ? addr : 0;
+        };
+
+        if (gnu_hash && contains(gnu_hash, 16)) {
+            uint32_t hdr[4]{};
+            if (read(gnu_hash, hdr)) {
+                const uint32_t nbuckets = hdr[0], symoffset = hdr[1], bloom_size = hdr[2];
+                if (nbuckets > 0 && nbuckets < 1000000 && bloom_size > 0 && bloom_size < 1000000) {
+                    const uint64_t bloom_bytes = static_cast<uint64_t>(bloom_size) * sizeof(uint64_t);
+                    const uint64_t bucket_bytes = static_cast<uint64_t>(nbuckets) * sizeof(uint32_t);
+                    if (16u + bloom_bytes <= UINTPTR_MAX - gnu_hash) {
+                        const uintptr_t buckets = gnu_hash + 16u + static_cast<uintptr_t>(bloom_bytes);
+                        if (bucket_bytes <= UINTPTR_MAX - buckets
+                                && contains(buckets, static_cast<size_t>(bucket_bytes))) {
+                            const uintptr_t chains = buckets + static_cast<uintptr_t>(bucket_bytes);
+                            uint32_t h = 5381;
+                            for (unsigned char c : name) h = (h << 5) + h + c;
+                            uint32_t idx = 0;
+                            if (read(buckets + static_cast<uintptr_t>(h % nbuckets) * 4u, idx)
+                                    && idx >= symoffset) {
+                                for (uint32_t step = 0; step < 1024; ++step, ++idx) {
+                                    const uint64_t chain_off = static_cast<uint64_t>(idx - symoffset) * 4u;
+                                    if (chain_off > UINTPTR_MAX - chains) break;
+                                    uint32_t chain = 0;
+                                    if (!read(chains + static_cast<uintptr_t>(chain_off), chain)) break;
+                                    if ((chain | 1u) == (h | 1u)) {
+                                        if (const uintptr_t res = checkSym(idx)) return res;
+                                    }
+                                    if (chain & 1u) break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (sysv_hash && contains(sysv_hash, 8)) {
+            uint32_t hdr[2]{};
+            if (read(sysv_hash, hdr)) {
+                const uint32_t nbuckets = hdr[0], nchains = hdr[1];
+                if (nbuckets > 0 && nbuckets < 1000000 && nchains > 0 && nchains < 2000000) {
+                    const uint64_t bucket_bytes = static_cast<uint64_t>(nbuckets) * 4u;
+                    const uintptr_t buckets = sysv_hash + 8u;
+                    if (bucket_bytes <= UINTPTR_MAX - buckets
+                            && contains(buckets, static_cast<size_t>(bucket_bytes))) {
+                        const uintptr_t chains = buckets + static_cast<uintptr_t>(bucket_bytes);
+                        if (static_cast<uint64_t>(nchains) * 4u <= UINTPTR_MAX - chains
+                                && contains(chains, static_cast<size_t>(nchains) * 4u)) {
+                            uint32_t h = 0;
+                            for (unsigned char c : name) {
+                                h = (h << 4) + c;
+                                const uint32_t g = h & 0xf0000000u;
+                                if (g) h ^= g >> 24;
+                                h &= ~g;
+                            }
+                            uint32_t idx = 0;
+                            if (read(buckets + static_cast<uintptr_t>(h % nbuckets) * 4u, idx)) {
+                                for (uint32_t step = 0; idx && idx < nchains && step < 1024; ++step) {
+                                    if (const uintptr_t res = checkSym(idx)) return res;
+                                    if (!read(chains + static_cast<uintptr_t>(idx) * 4u, idx)) break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return 0;
     }
 
     uintptr_t functionStart(uint32_t i) const {

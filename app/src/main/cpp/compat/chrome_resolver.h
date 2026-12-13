@@ -37,24 +37,186 @@ inline uintptr_t match(const devtools::Image& image, uintptr_t base, const Signa
 }
 
 struct Targets {
-    const char* skipped = nullptr;
+    const char* restore_error = nullptr;
+    const char* download_error = nullptr;
     uintptr_t restore = 0, download = 0, release = 0;
+    bool restore_dynamic = false;
 };
+
+namespace detail {
+
+inline bool isSafePrologueInsn(uint32_t w) {
+    if (!w) return false;
+    if (w == 0xd503233fu || w == 0xd503245fu || w == 0xd50324dfu || w == 0xd503201fu) return true;
+    if (((w >> 26) & 0x7u) == 0x5u) return false;  // branches / system
+    if ((w & 0x1f000000u) == 0x10000000u) return false;  // ADR / ADRP
+    if ((w & 0x3b000000u) == 0x18000000u) return false;  // LDR / PRFM literal
+    return true;
+}
+
+inline bool hasValidRestorePrologue(const devtools::Image& image, const devtools::Function& fn) {
+    if (fn.size < 0x40 || !image.contains(fn.start, 20, PF_R | PF_X)) return false;
+    const uint32_t w0 = image.word(fn.start);
+    const bool valid_start =
+            w0 == 0xd503233fu                                  // paciasp
+            || w0 == 0xd503245fu                               // bti c
+            || w0 == 0xd50324dfu                               // bti jc
+            || (w0 & 0xffc003ffu) == 0xd10003ffu               // sub sp, sp, #imm
+            || (w0 & 0xffc003e0u) == 0xa98003e0u               // stp ..., [sp, #imm]!
+            || (w0 & 0xffc003e0u) == 0xa90003e0u;              // stp ..., [sp, #imm]
+    if (!valid_start) return false;
+    for (uint32_t off = 0; off < 20; off += 4) {
+        if (!isSafePrologueInsn(image.word(fn.start + off))) return false;
+    }
+    return true;
+}
+
+inline bool writesArgReg1to7(uint32_t w) {
+    if ((w & 0xfffff000u) == 0xd5032000u) return false;        // hint (bti / autiasp / paciasp / nop)
+    if (((w >> 26) & 0x7u) == 0x5u) return true;               // disallow intermediate branches/calls
+    if ((w & 0x3a400000u) == 0x38000000u) return false;        // str*
+    if ((w & 0x3a400000u) == 0x28000000u) return false;        // stp
+    if ((w & 0x3a400000u) == 0x28400000u) {                    // ldp
+        const unsigned rt = w & 31u;
+        const unsigned rt2 = (w >> 10) & 31u;
+        return (rt >= 1 && rt <= 7) || (rt2 >= 1 && rt2 <= 7);
+    }
+    const unsigned rd = w & 31u;
+    return rd >= 1 && rd <= 7;
+}
+
+inline bool isSinglePtrTailCall(const devtools::Image& image, const devtools::Function& vj, uint32_t b_off) {
+    bool saw_epilogue = false;
+    bool saw_x0_load = false;
+    for (uint32_t back = 4; back <= 40 && back <= b_off; back += 4) {
+        const uint32_t w = image.word(vj.start + b_off - back);
+        if (w == 0xd503249fu || w == 0xd65f03c0u
+                || (w & 0xfc000000u) == 0x14000000u
+                || (w & 0xfffffc1fu) == 0xd61f0000u) {
+            break;  // previous case boundary (bti j / ret / b / br)
+        }
+        if (writesArgReg1to7(w)) return false;
+        if (w == 0xd50323bfu || (w & 0xffc003ffu) == 0x910003ffu) saw_epilogue = true;
+        if ((w & 0xffc0001fu) == 0xf9400000u || (w & 0xffe0ffe0u) == 0xaa0003e0u) saw_x0_load = true;
+    }
+    return saw_epilogue && saw_x0_load;
+}
+
+inline bool followSinglePtrThunk(const devtools::Image& image, const devtools::Function& fn,
+                                 devtools::Function& out) {
+    if (fn.size > 0x20 || !image.contains(fn.start, fn.size, PF_R | PF_X)) return false;
+    uintptr_t target = 0;
+    for (uint32_t off = 0; off + 4 <= fn.size; off += 4) {
+        const uint32_t w = image.word(fn.start + off);
+        if (w == 0xd503233fu || w == 0xd503245fu || w == 0xd50324dfu
+                || w == 0xd503241fu || w == 0xd503201fu) {
+            continue;
+        }
+        if ((w & 0xffc003ffu) == 0xf9400000u) continue;  // ldr x0, [x0, #imm]
+        bool is_bl = false;
+        const uintptr_t dst = devtools::Image::decodeBranchTarget(fn.start + off, w, &is_bl);
+        if (!is_bl && dst && off + 4 == fn.size) {
+            target = dst;
+            break;
+        }
+        return false;
+    }
+    return target && image.function(target, out, true);
+}
+
+inline bool referencesNulString(const devtools::Image& image, const devtools::Function& fn,
+                                std::string_view needle) {
+    if (fn.size < 8 || !image.contains(fn.start, fn.size, PF_R | PF_X)) return false;
+    for (uint32_t off = 0; off + 8 <= fn.size; off += 4) {
+        unsigned rd = 0;
+        uintptr_t page = 0;
+        if (!devtools::Image::decodeAdrp(fn.start + off, image.word(fn.start + off), rd, page)) continue;
+        for (uint32_t d = 4; d <= 16 && off + d + 4 <= fn.size; d += 4) {
+            unsigned dst = 0;
+            uint32_t imm = 0;
+            const uint32_t w = image.word(fn.start + off + d);
+            if (devtools::Image::decodeAddImm12(w, rd, dst, imm)) {
+                if (imm <= UINTPTR_MAX - page) {
+                    const uintptr_t addr = page + imm;
+                    if (addr > 0 && image.contains(addr - 1, needle.size() + 2)) {
+                        const auto* p = reinterpret_cast<const char*>(addr - 1);
+                        if (p[0] == '\0' && std::memcmp(p + 1, needle.data(), needle.size()) == 0
+                                && p[needle.size() + 1] == '\0') {
+                            return true;
+                        }
+                    }
+                }
+                if (dst == rd) break;
+            } else {
+                unsigned nrd = 0;
+                uintptr_t np = 0;
+                if (devtools::Image::decodeAdrp(fn.start + off + d, w, nrd, np) && nrd == rd) break;
+            }
+        }
+    }
+    return false;
+}
+
+}  // namespace detail
+
+// Resolves NavigationControllerImpl::LoadIfNecessary via Java_J_N_VJ without full-library scans.
+inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t& out) {
+    out = 0;
+    const uintptr_t vj = image.findDynamicSymbol("Java_J_N_VJ");
+    devtools::Function vj_fn{};
+    if (!vj || !image.function(vj, vj_fn, true) || !image.contains(vj_fn.start, vj_fn.size, PF_R | PF_X)) {
+        return "restore_not_found";
+    }
+    uintptr_t first = 0;
+    for (uint32_t off = 0; off + 4 <= vj_fn.size; off += 4) {
+        bool is_bl = false;
+        const uintptr_t dst = devtools::Image::decodeBranchTarget(vj_fn.start + off, image.word(vj_fn.start + off), &is_bl);
+        if (is_bl || !dst || (dst >= vj_fn.start && dst < vj_fn.start + vj_fn.size)) continue;
+        if (!detail::isSinglePtrTailCall(image, vj_fn, off)) continue;
+        devtools::Function cand{};
+        if (!image.function(dst, cand, true)) continue;
+        if (cand.size <= 0x20) {
+            devtools::Function thunked{};
+            if (!detail::followSinglePtrThunk(image, cand, thunked)) continue;
+            cand = thunked;
+        }
+        if (!detail::hasValidRestorePrologue(image, cand)) continue;
+        if (first && cand.start == first) continue;
+        if (detail::referencesNulString(image, cand, "Navigation.LoadIfNecessaryType")) {
+            if (!first) first = cand.start;
+            else return "restore_ambiguous";
+        }
+    }
+    if (!first) return "restore_not_found";
+    out = first;
+    return nullptr;
+}
 
 inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string_view id,
                        bool stable, bool hookAvailable) {
-    if (!stable) return {"non_stable"};
-    if (!hookAvailable) return {"hook_unavailable"};
-    if (const char* error = checkAbi(image, base)) return {error};
+    if (!stable) return {"non_stable", "non_stable"};
+    if (!hookAvailable) return {"hook_unavailable", "hook_unavailable"};
+    if (const char* error = checkAbi(image, base)) return {error, error};
     const auto* build = findBuild(id);
-    if (!build) return {"unverified_build"};
     Targets targets;
-    targets.restore = match(image, base, build->restore);
+    if (build && build->restore.offset) {
+        targets.restore = match(image, base, build->restore);
+        if (!targets.restore) targets.restore_error = "restore_signature_mismatch";
+    } else {
+        targets.restore_error = locateRestoreDynamic(image, targets.restore);
+        targets.restore_dynamic = targets.restore != 0;
+    }
+    if (!build) {
+        targets.download_error = "unverified_build";
+        return targets;
+    }
     const auto download = match(image, base, build->download);
     const auto release = match(image, base, build->release);
     if (download && release) {
         targets.download = download;
         targets.release = release;
+    } else {
+        targets.download_error = "download_signature_mismatch";
     }
     return targets;
 }

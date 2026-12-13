@@ -60,17 +60,47 @@ static void testCbor() {
                 cmd.size(), auto_attach.size(), auto_attach_workers.size(), fetch_enable.size());
 }
 
+enum class LibraryMode { UnverifiedWithLocate, Verified, DynamicRestoreOnly };
+
+static void assertDynamicRestoreRejections(const Image& image, uintptr_t restoreAddr) {
+    auto* prologue = reinterpret_cast<uint32_t*>(restoreAddr);
+    const uint32_t savedPrologue = *prologue;
+    *prologue = 0x14000001u;
+    const auto badPrologue = chromix::verified::resolve(image, image.bias, "unknown", true, true);
+    *prologue = savedPrologue;
+    assert(!badPrologue.restore && !badPrologue.restore_dynamic
+           && badPrologue.restore_error && std::string_view(badPrologue.restore_error) == "restore_not_found");
+    assert(badPrologue.download_error && std::string_view(badPrologue.download_error) == "unverified_build");
+
+    const uintptr_t metricStr = image.findUniqueString("Navigation.LoadIfNecessaryType");
+    assert(metricStr);
+    auto* metricByte = reinterpret_cast<uint8_t*>(metricStr);
+    *metricByte ^= 1;
+    const auto missingStr = chromix::verified::resolve(image, image.bias, "unknown", true, true);
+    *metricByte ^= 1;
+    assert(!missingStr.restore && !missingStr.restore_dynamic
+           && missingStr.restore_error && std::string_view(missingStr.restore_error) == "restore_not_found");
+}
+
 static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
     const auto ok = check();
-    assert(!ok.skipped && ok.restore);
-    auto rejected = [](const auto& result) {
-        assert(result.skipped && !result.restore && !result.download && !result.release);
+    assert(!ok.restore_error && ok.restore && !ok.restore_dynamic);
+    assert(!ok.download_error && ok.download && ok.release);
+    auto rejectedAll = [](const auto& result, const char* expectedError) {
+        assert(result.restore_error && std::string_view(result.restore_error) == expectedError);
+        assert(result.download_error && std::string_view(result.download_error) == expectedError);
+        assert(!result.restore && !result.restore_dynamic && !result.download && !result.release);
     };
-    rejected(resolve(image, base, id, false, true));
-    rejected(resolve(image, base, id, true, false));
-    rejected(resolve(image, base, "unknown", true, true));
+    rejectedAll(resolve(image, base, id, false, true), "non_stable");
+    rejectedAll(resolve(image, base, id, true, false), "hook_unavailable");
+
+    const auto dynamicOnly = resolve(image, base, "unknown", true, true);
+    assert(!dynamicOnly.restore_error && dynamicOnly.restore == ok.restore && dynamicOnly.restore_dynamic);
+    assert(dynamicOnly.download_error && std::string_view(dynamicOnly.download_error) == "unverified_build");
+    assert(!dynamicOnly.download && !dynamicOnly.release);
+
     using chromix::verified::resolveInheritance;
     Located loc{};
     assert(resolveInheritance(image, base, id, false, loc));
@@ -84,9 +114,12 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         *byte ^= 1;
         return result;
     };
-    rejected(corrupt(base + offsetof(Elf64_Ehdr, e_machine)));
+    rejectedAll(corrupt(base + offsetof(Elf64_Ehdr, e_machine)), "unsupported_abi");
     const auto noRestore = corrupt(ok.restore + 0xb4);
-    assert(!noRestore.restore && noRestore.download == ok.download && noRestore.release == ok.release);
+    assert(!noRestore.restore && !noRestore.restore_dynamic
+           && noRestore.restore_error && std::string_view(noRestore.restore_error) == "restore_signature_mismatch");
+    assert(!noRestore.download_error && noRestore.download == ok.download && noRestore.release == ok.release);
+    assertDynamicRestoreRejections(image, ok.restore);
     assert(ok.download && ok.release);
     Located scan{};
     assert(!resolveInheritance(image, base, id, true, loc));
@@ -125,12 +158,14 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     }
     for (const auto address : {ok.download + 0xe8, ok.release + 0x10}) {
         const auto noDownload = corrupt(address);
-        assert(noDownload.restore == ok.restore && !noDownload.download && !noDownload.release);
+        assert(noDownload.restore == ok.restore && !noDownload.restore_error
+               && noDownload.download_error && std::string_view(noDownload.download_error) == "download_signature_mismatch"
+               && !noDownload.download && !noDownload.release);
     }
     std::puts("PASS verified Chrome hooks: build, channel, ABI, framework and independent fallback");
 }
 
-static void testRealLibrary(const char* path, bool verifiedHooks = false) {
+static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::UnverifiedWithLocate) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     assert(file.is_open());
     const size_t file_size = static_cast<size_t>(file.tellg());
@@ -162,13 +197,28 @@ static void testRealLibrary(const char* path, bool verifiedHooks = false) {
     assert(img.init(base, phdrs.data(), phdrs.size()));
     const auto id = extractBuildId(base, phdrs.data(), phdrs.size());
     assert(!id.empty());
-    if (verifiedHooks) {
+    if (mode == LibraryMode::Verified) {
         testVerifiedHooks(img, base, id);
         munmap(mem, map_size);
         return;
     }
     const auto unknown = chromix::verified::resolve(img, base, id, true, true);
-    assert(unknown.skipped && std::string_view(unknown.skipped) == "unverified_build");
+    assert(!unknown.restore_error && unknown.restore && unknown.restore_dynamic);
+    assert(unknown.download_error && std::string_view(unknown.download_error) == "unverified_build");
+    assert(!unknown.download && !unknown.release);
+    if (mode == LibraryMode::DynamicRestoreOnly) {
+        const auto nonStable = chromix::verified::resolve(img, base, id, false, true);
+        assert(!nonStable.restore && nonStable.restore_error
+               && std::string_view(nonStable.restore_error) == "non_stable");
+        const auto noHook = chromix::verified::resolve(img, base, id, true, false);
+        assert(!noHook.restore && noHook.restore_error
+               && std::string_view(noHook.restore_error) == "hook_unavailable");
+        assertDynamicRestoreRejections(img, unknown.restore);
+        std::printf("PASS dynamic restore on %s (restore=%#lx)\n",
+                    path, static_cast<unsigned long>(unknown.restore - base));
+        munmap(mem, map_size);
+        return;
+    }
 
     Located loc{};
     const LocateStatus st = img.locate(loc);
@@ -393,7 +443,10 @@ int main() {
     testCookieScriptIdExtraction();
     testCbor();
     if (const char* stable = std::getenv("CHROME_VERIFIED_LIBRARY"); stable && stable[0]) {
-        testRealLibrary(stable, true);
+        testRealLibrary(stable, LibraryMode::Verified);
+    }
+    if (const char* dyn = std::getenv("CHROME_DYNAMIC_RESTORE_LIBRARY"); dyn && dyn[0]) {
+        testRealLibrary(dyn, LibraryMode::DynamicRestoreOnly);
     }
     const char* lib = std::getenv("CHROME_DEVTOOLS_LIBRARY");
     if (lib && lib[0]) {
