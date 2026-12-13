@@ -166,17 +166,8 @@ public final class AdBlockPageLogPage extends LinearLayout {
         };
     }
 
-    private static String extractRule(AdBlockPageLog.Entry entry) {
-        if (entry == null) return "";
-        if (entry.rule() != null && !entry.rule().isEmpty()) return entry.rule();
-        String details = entry.details();
-        if (details == null || details.isEmpty()) return "";
-        for (String line : details.split("\\R")) {
-            String trimmed = line.trim();
-            if (trimmed.startsWith("命中规则　") || trimmed.startsWith("命中规则：")) return trimmed.substring(5).trim();
-            if (trimmed.startsWith("规则　") || trimmed.startsWith("规则：")) return trimmed.substring(3).trim();
-        }
-        return details.trim();
+    public static String copyableRule(AdBlockPageLog.Entry entry) {
+        return entry == null || entry.rule() == null ? "" : entry.rule().trim();
     }
 
     private void copyText(String label, String text) {
@@ -223,7 +214,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
                 if (bound != null) copyText(string(getContext(), R.string.url), bound.address());
             });
             copyRuleBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.copy_rule), () -> {
-                if (bound != null) copyText(string(getContext(), R.string.rule), extractRule(bound));
+                if (bound != null) copyText(string(getContext(), R.string.rule), copyableRule(bound));
             });
             allowHostBtn = ListUi.smallAction(material, actionsRow, string(getContext(), R.string.allow_domain), () -> {
                 if (bound == null || allowRule == null) return;
@@ -245,7 +236,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
             details.setMaxLines(open ? Integer.MAX_VALUE : 6); details.setText(DiagnosticMessages.display(ModuleStrings.forHost(getContext()), entry.details()));
             actionsRow.setVisibility(open ? VISIBLE : GONE);
             if (open) {
-                copyRuleBtn.setVisibility(entry.details().trim().isEmpty() ? GONE : VISIBLE);
+                copyRuleBtn.setVisibility(copyableRule(entry).isEmpty() ? GONE : VISIBLE);
                 String host = RemoteUrls.site(entry.address());
                 allowHostBtn.setVisibility(allowRule != null && !host.isEmpty() ? VISIBLE : GONE);
             }

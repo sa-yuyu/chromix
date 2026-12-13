@@ -93,4 +93,16 @@ public class ScriptRequestCookiesTest {
         assertFalse(ScriptRequestCookies.shadowsSecure(update, "sid", ".other.com", "/"));
         assertFalse(ScriptRequestCookies.shadowsSecure(update, "sid", ".example.com", "/login/deeper/child"));
     }
+
+    @Test public void cookieTimeoutClassificationUsesStructuredExceptionsInsteadOfChineseText() {
+        assertTrue(ScriptCookies.isTimeoutFailure(new java.net.SocketTimeoutException("read timed out")));
+        assertTrue(ScriptCookies.isTimeoutFailure(new java.util.concurrent.ExecutionException(
+                new java.util.concurrent.TimeoutException("wait timed out"))));
+        assertFalse(ScriptCookies.isTimeoutFailure(new java.io.IOException("操作超时（非真实超时异常）")));
+        assertFalse(ScriptCookies.isTimeoutFailure(null));
+
+        assertTrue(ScriptNetworkCookies.wrapFailure("request timed out", true) instanceof java.net.SocketTimeoutException);
+        java.io.IOException nonTimeout = ScriptNetworkCookies.wrapFailure("操作超时文案但非超时状态", false);
+        assertFalse(nonTimeout instanceof java.net.SocketTimeoutException);
+    }
 }

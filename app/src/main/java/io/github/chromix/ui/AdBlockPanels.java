@@ -10,6 +10,7 @@ import io.github.chromix.R;
 
 
 
+import io.github.chromix.adblock.AdBlockCosmetics;
 import io.github.chromix.adblock.AdBlockPickerPresentation;
 import io.github.chromix.adblock.AdBlockSession;
 import io.github.chromix.host.ChromeHost;
@@ -306,7 +307,7 @@ final class AdBlockPanels {
                     if (error != null) {
                         Throwable reason = error;
                         while (reason.getCause() != null) reason = reason.getCause();
-                        String message = pickerMessage(activity, reason.getMessage());
+                        String message = pickerMessage(activity, error);
                         status.setText(message); caption.setText(string(activity, R.string.action_failed)); presentation.expanded = true;
                         ui.log.failure(ModuleLog.Source.ADBLOCK, "element_picker_" + operation,
                                 string(activity, R.string.could_not_pick_element), message, reason);
@@ -353,21 +354,54 @@ final class AdBlockPanels {
         controls.action("start"); watch.run();
     }
 
+    static String pickerMessage(Activity activity, Throwable error) {
+        return string(activity, pickerMessageRes(error));
+    }
+
     static String pickerMessage(Activity activity, String message) {
-        if (message == null) return string(activity, R.string.element_action_failed_try_again);
-        if (message.contains("Empty selector")) return string(activity, R.string.empty_selector_select_an_element_again);
-        if (message.contains("Invalid selector")) return string(activity, R.string.invalid_css_selector_edit_it_or_select_another);
-        if (message.contains("Selector is too long")) return string(activity, R.string.selector_too_long_choose_a_more_specific_element);
-        if (message.contains("does not match any elements")) return string(activity, R.string.no_matching_elements_select_another_element);
-        if (message.contains("would hide the document or picker")) return string(activity, R.string.this_would_hide_the_entire_page_select_a);
-        if (message.contains("Select an element") || message.contains("Picker is not active")) return string(activity, R.string.select_an_element_on_the_page_first);
-        if (message.contains("Could not build a bounded selector")) return string(activity, R.string.could_not_generate_a_selector_select_another_element);
-        if (message.contains("Preview was cancelled")) return string(activity, R.string.preview_canceled_try_again);
-        if (message.contains("Document URL changed")) return string(activity, R.string.the_page_changed_select_an_element_again);
-        String firstLine = message.split("[\r\n]", 2)[0];
-        if (firstLine.startsWith("当前页面") || firstLine.startsWith("元素") || firstLine.startsWith("Chrome 未提供")) {
-            return firstLine.substring(0, Math.min(80, firstLine.length()));
+        return string(activity, pickerMessageRes(message));
+    }
+
+    static int pickerMessageRes(Throwable error) {
+        int depth = 0;
+        for (Throwable cur = error; cur != null && depth++ < 16; cur = cur.getCause()) {
+            if (cur instanceof AdBlockCosmetics.PickerException pe) {
+                return pickerReasonRes(pe.reason);
+            }
         }
-        return string(activity, R.string.element_action_failed_see_the_module_log_for);
+        Throwable root = error;
+        while (root != null && root.getCause() != null) root = root.getCause();
+        return pickerMessageRes(root == null ? null : root.getMessage());
+    }
+
+    static int pickerMessageRes(String message) {
+        if (message == null) return R.string.element_action_failed_try_again;
+        if (AdBlockCosmetics.PickerException.Reason.STYLE_UNAVAILABLE.name().equals(message)) {
+            return pickerReasonRes(AdBlockCosmetics.PickerException.Reason.STYLE_UNAVAILABLE);
+        }
+        if (AdBlockCosmetics.PickerException.Reason.ENTRY_NOT_READY.name().equals(message)) {
+            return pickerReasonRes(AdBlockCosmetics.PickerException.Reason.ENTRY_NOT_READY);
+        }
+        if (AdBlockCosmetics.PickerException.Reason.PICKER_ENDED.name().equals(message)) {
+            return pickerReasonRes(AdBlockCosmetics.PickerException.Reason.PICKER_ENDED);
+        }
+        if (message.contains("Empty selector")) return R.string.empty_selector_select_an_element_again;
+        if (message.contains("Invalid selector")) return R.string.invalid_css_selector_edit_it_or_select_another;
+        if (message.contains("Selector is too long")) return R.string.selector_too_long_choose_a_more_specific_element;
+        if (message.contains("does not match any elements")) return R.string.no_matching_elements_select_another_element;
+        if (message.contains("would hide the document or picker")) return R.string.this_would_hide_the_entire_page_select_a;
+        if (message.contains("Select an element") || message.contains("Picker is not active")) return R.string.select_an_element_on_the_page_first;
+        if (message.contains("Could not build a bounded selector")) return R.string.could_not_generate_a_selector_select_another_element;
+        if (message.contains("Preview was cancelled")) return R.string.preview_canceled_try_again;
+        if (message.contains("Document URL changed")) return R.string.the_page_changed_select_an_element_again;
+        return R.string.element_action_failed_see_the_module_log_for;
+    }
+
+    private static int pickerReasonRes(AdBlockCosmetics.PickerException.Reason reason) {
+        return switch (reason) {
+            case STYLE_UNAVAILABLE -> R.string.picker_style_unavailable;
+            case ENTRY_NOT_READY -> R.string.picker_entry_not_ready;
+            case PICKER_ENDED -> R.string.picker_ended;
+        };
     }
 }

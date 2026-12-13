@@ -516,7 +516,7 @@ public final class ScriptEngine {
         String requestId = reply.getString("id");
         int epoch = instance.epoch;
         boolean[] completed = {false};
-        ScriptCookies.Callback callback = (result, error) -> {
+        ScriptCookies.Callback callback = (result, error, timedOut) -> {
             completed[0] = true; instance.cookieRequests.remove(requestId);
             if (instance.epoch != epoch || !currentInstance(instance)) return;
             try {

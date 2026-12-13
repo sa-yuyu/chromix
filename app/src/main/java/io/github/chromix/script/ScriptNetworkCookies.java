@@ -44,6 +44,10 @@ final class ScriptNetworkCookies implements ScriptNetwork.CookieAccess {
         if (!updates.isEmpty()) await(address, deadline, (owner, guard, callback) -> cookies.networkSave(owner, address, updates, guard, callback));
     }
 
+    static IOException wrapFailure(String error, boolean timedOut) {
+        return timedOut ? new SocketTimeoutException(error) : new IOException(error);
+    }
+
     private JSONArray await(String address, long deadline, Operation operation) throws IOException {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException("网络 Cookie 不能阻塞主线程");
         CompletableFuture<JSONArray> result = new CompletableFuture<>();
@@ -56,9 +60,9 @@ final class ScriptNetworkCookies implements ScriptNetwork.CookieAccess {
         Runnable start = () -> {
             try {
                 guard.check();
-                stop.set(operation.start(contents.get(), guard, (value, error) -> {
+                stop.set(operation.start(contents.get(), guard, (value, error, timedOut) -> {
                     if (error == null) result.complete(value);
-                    else result.completeExceptionally(error.contains("超时") ? new SocketTimeoutException(error) : new IOException(error));
+                    else result.completeExceptionally(wrapFailure(error, timedOut));
                 }));
                 if (result.isCancelled() || cancellation.cancelled) stop.get().run();
             } catch (Exception failure) { result.completeExceptionally(failure); }

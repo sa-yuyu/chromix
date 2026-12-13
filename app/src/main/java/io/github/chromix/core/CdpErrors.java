@@ -77,21 +77,25 @@ public final class CdpErrors {
     }
 
     public static boolean isGoneTarget(Throwable error) {
-        Throwable root = unwrap(error);
-        if (root instanceof SessionDetachedException) return true;
-        if (root instanceof ProtocolException pe) {
-            if (pe.code == -32001) return true;
-            String msg = pe.protocolMessage.toLowerCase(Locale.ROOT);
-            return msg.contains("session with given id")
-                    || msg.contains("no target with given id")
-                    || msg.contains("target closed");
+        int depth = 0;
+        for (Throwable cur = error; cur != null && depth++ < 16; cur = cur.getCause()) {
+            if (cur instanceof SessionDetachedException) return true;
+            if (cur instanceof ProtocolException pe) {
+                if (pe.code == -32001) return true;
+                String msg = pe.protocolMessage.toLowerCase(Locale.ROOT);
+                if (msg.contains("session with given id")
+                        || msg.contains("no target with given id")
+                        || msg.contains("target closed")) {
+                    return true;
+                }
+            }
         }
+        Throwable root = unwrap(error);
         String text = message(root).toLowerCase(Locale.ROOT);
         return text.contains("-32001")
                 || text.contains("session with given id")
                 || text.contains("no target with given id")
-                || text.contains("target closed")
-                || text.contains("iframe 已分离");
+                || text.contains("target closed");
     }
 
     public static boolean isAlreadyRemoved(Throwable error) {

@@ -288,6 +288,9 @@
     <string name="preview_canceled_try_again">Preview canceled. Try again.</string>
     <string name="the_page_changed_select_an_element_again">The page changed. Select an element again.</string>
     <string name="element_action_failed_see_the_module_log_for">Element action failed. See the module log for details.</string>
+    <string name="picker_style_unavailable">Chrome did not provide an isolated stylesheet. Element hiding is unavailable.</string>
+    <string name="picker_entry_not_ready">Element hiding is not ready on this page, or filtering is paused for this site.</string>
+    <string name="picker_ended">Element selection has ended.</string>
     <string name="status">Status</string>
     <string name="rule_count">Rule count</string>
     <string name="total_blocked">Total blocked</string>

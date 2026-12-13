@@ -29,9 +29,19 @@ import java.util.concurrent.TimeUnit;
 
 /** CDP Cookie client in Chrome's process. No native dispatch numbers or Cookie Java field mappings. */
 final class ScriptCookies {
-    interface Callback { void complete(JSONArray cookies, String error); }
+    interface Callback { void complete(JSONArray cookies, String error, boolean timedOut); }
     interface Guard { void check() throws Exception; }
     private interface Operation { JSONArray run(Pending pending, int tabId) throws Exception; }
+
+    static boolean isTimeoutFailure(Throwable failure) {
+        int depth = 0;
+        for (Throwable cur = failure; cur != null && depth++ < 16; cur = cur.getCause()) {
+            if (cur instanceof java.net.SocketTimeoutException || cur instanceof java.util.concurrent.TimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workers = Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-cookies"));
     private int active;
@@ -48,7 +58,7 @@ final class ScriptCookies {
     private final class Pending {
         final Callback callback;
         volatile boolean mutationSent;
-        final Runnable timeout = () -> finish(null, "Cookie 操作超时" + (mutationSent ? "；写入或删除可能已生效" : ""));
+        final Runnable timeout = () -> finish(null, "Cookie 操作超时" + (mutationSent ? "；写入或删除可能已生效" : ""), true);
         LocalSocket socket;
         String socketName;
         Future<?> task;
@@ -72,8 +82,8 @@ final class ScriptCookies {
             return true;
         }
 
-        void finish(JSONArray result, String error) {
-            if (cancel()) callback.complete(result, error);
+        void finish(JSONArray result, String error, boolean timedOut) {
+            if (cancel()) callback.complete(result, error, timedOut);
         }
 
         DevToolsWire connect() throws IOException {
@@ -341,15 +351,16 @@ final class ScriptCookies {
         main.postDelayed(pending.timeout, 10_000);
         try {
             pending.task = workers.submit(() -> {
-                JSONArray result = null; String error = null;
+                JSONArray result = null; String error = null; boolean timedOut = false;
                 try { result = operation.run(pending, tabId); }
                 catch (Exception failure) {
+                    timedOut = isTimeoutFailure(failure);
                     error = failure instanceof IOException || failure instanceof IllegalArgumentException
                             || failure instanceof IllegalStateException ? failure.getMessage() : "Chrome Cookie 操作未完成";
                     if (error == null || error.isEmpty()) error = "Chrome Cookie 操作未完成";
                 } finally { pending.disconnect(); }
-                JSONArray cookies = result; String message = error;
-                main.post(() -> pending.finish(cookies, message));
+                JSONArray cookies = result; String message = error; boolean expired = timedOut;
+                main.post(() -> pending.finish(cookies, message, expired));
             });
         } catch (RuntimeException failure) { pending.cancel(); throw failure; }
         return () -> pending.cancel();

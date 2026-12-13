@@ -287,6 +287,9 @@
     <string name="preview_canceled_try_again">预览已取消，请重试</string>
     <string name="the_page_changed_select_an_element_again">网页已变化，请重新选择元素</string>
     <string name="element_action_failed_see_the_module_log_for">元素操作失败，请重试；详情见模块日志</string>
+    <string name="picker_style_unavailable">Chrome 未提供独立样式表，元素隐藏不可用</string>
+    <string name="picker_entry_not_ready">当前页面的元素隐藏入口尚未就绪，或本站已暂停过滤</string>
+    <string name="picker_ended">元素选择已结束</string>
     <string name="status">运行状态</string>
     <string name="rule_count">规则数量</string>
     <string name="total_blocked">累计拦截</string>

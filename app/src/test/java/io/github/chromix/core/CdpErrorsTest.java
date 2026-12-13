@@ -14,4 +14,12 @@ public final class CdpErrorsTest {
         assertFalse(CdpErrors.isServiceUnavailable(new IOException("Chrome 本地脚本预注册服务不可用")));
         assertFalse(CdpErrors.isServiceUnavailable(null));
     }
+
+    @Test public void goneTargetUsesSessionDetachedTypeInsteadOfLocalizedDescription() {
+        assertTrue(CdpErrors.isGoneTarget(new CdpErrors.SessionDetachedException()));
+        assertTrue(CdpErrors.isGoneTarget(new IOException("wrapped", new CdpErrors.SessionDetachedException())));
+        assertTrue(CdpErrors.isGoneTarget(new CdpErrors.ProtocolException(-32001, "Session with given id not found")));
+        assertFalse(CdpErrors.isGoneTarget(new IOException("iframe 已分离")));
+        assertFalse(CdpErrors.isGoneTarget(null));
+    }
 }

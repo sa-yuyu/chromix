@@ -14,7 +14,18 @@ import java.util.concurrent.*;
 import java.util.function.*;
 
 /** All mutable protocol state belongs to the page session's queue. No main-world bridge. */
-final class AdBlockCosmetics {
+public final class AdBlockCosmetics {
+    /** Structured failure raised by picker stylesheet/entry availability checks. */
+    public static final class PickerException extends IllegalStateException {
+        public enum Reason { STYLE_UNAVAILABLE, ENTRY_NOT_READY, PICKER_ENDED }
+        public final Reason reason;
+
+        public PickerException(Reason reason, String message) {
+            super(message);
+            this.reason = reason;
+        }
+    }
+
     interface RuleSaver {
         CompletableFuture<JSONObject> save(String url, String selector, BooleanSupplier active);
     }
@@ -315,15 +326,28 @@ final class AdBlockCosmetics {
         if (!enabled) return ""; StringBuilder css = new StringBuilder();
         for (int i = 0; i < rules.length(); i++) css.append(rules.optString(i)).append('\n'); return css.toString();
     }
+    private static PickerException pickerCause(Throwable error) {
+        int depth = 0;
+        for (Throwable cur = error; cur != null && depth++ < 16; cur = cur.getCause()) {
+            if (cur instanceof PickerException pe) return pe;
+        }
+        return null;
+    }
+
     private void reply(Document doc, int id, Object value, Throwable error) {
+        String errMsg = null;
+        if (error != null) {
+            PickerException pe = pickerCause(error);
+            errMsg = pe != null ? pe.reason.name() : shortMessage(error.getMessage());
+        }
         evaluate(doc, "reply(" + id + "," + jsonValue(value) + ","
-                + (error == null ? "null" : JSONObject.quote(shortMessage(error.getMessage()))) + ")", false);
+                + (errMsg == null ? "null" : JSONObject.quote(errMsg)) + ")", false);
     }
     // Each document serializes creates, replacements and clears. A late write cannot overtake cleanup.
     private CompletableFuture<Void> style(Document doc, boolean preview, String text, BooleanSupplier valid) {
         CompletableFuture<Void> update = doc.styles.handleAsync((ignored, failure) -> null, loop).thenComposeAsync(ignored -> {
             if (!valid.getAsBoolean()) return failed(new CancellationException());
-            if (doc.styleUnavailable) return failed(new IllegalStateException("Chrome 未提供独立样式表"));
+            if (doc.styleUnavailable) return failed(new PickerException(PickerException.Reason.STYLE_UNAVAILABLE, "Chrome 未提供独立样式表"));
             String sheet = preview ? doc.previewSheet : doc.sheet;
             if (sheet == null && text.isEmpty()) return CompletableFuture.completedFuture(null);
             CompletableFuture<String> obtain;
@@ -336,7 +360,7 @@ final class AdBlockCosmetics {
                         String regular = first.optString("styleSheetId"), temporary = second.optString("styleSheetId");
                         if (regular.isEmpty() || temporary.isEmpty() || regular.equals(temporary)) {
                             doc.styleUnavailable = true;
-                            throw new IllegalStateException("Chrome 未提供独立样式表，元素隐藏已跳过");
+                            throw new PickerException(PickerException.Reason.STYLE_UNAVAILABLE, "Chrome 未提供独立样式表，元素隐藏已跳过");
                         }
                         forceSheetVerified = true;
                         doc.sheet = regular; doc.previewSheet = temporary;
@@ -347,7 +371,7 @@ final class AdBlockCosmetics {
                     String createdId = created.optString("styleSheetId");
                     if (createdId.isEmpty() || createdId.equals(preview ? doc.sheet : doc.previewSheet)) {
                         doc.styleUnavailable = true;
-                        throw new IllegalStateException("Chrome 未提供独立样式表，元素隐藏已跳过");
+                        throw new PickerException(PickerException.Reason.STYLE_UNAVAILABLE, "Chrome 未提供独立样式表，元素隐藏已跳过");
                     }
                     if (preview) doc.previewSheet = createdId;
                     else doc.sheet = createdId;
@@ -378,10 +402,10 @@ final class AdBlockCosmetics {
             cancelPicker();
             doc = null;
             for (Document candidate : documents.values()) if (candidate.frame.equals(frames.root()) && candidate.booted && allowed(candidate)) { doc = candidate; break; }
-            if (doc == null) return failed(new IllegalStateException("当前页面的元素隐藏入口尚未就绪，或本站已暂停过滤"));
+            if (doc == null) return failed(new PickerException(PickerException.Reason.ENTRY_NOT_READY, "当前页面的元素隐藏入口尚未就绪，或本站已暂停过滤"));
             picking = doc; pickerListener = listener; pickerPermit = new java.util.concurrent.atomic.AtomicBoolean(true);
         }
-        if (doc == null || !current(doc)) return failed(new IllegalStateException("元素选择已结束"));
+        if (doc == null || !current(doc)) return failed(new PickerException(PickerException.Reason.PICKER_ENDED, "元素选择已结束"));
         doc.saving = "save".equals(action);
         Document selected = doc;
         // An untouched editor uses the page's selected element; an explicit empty edit remains invalid.
