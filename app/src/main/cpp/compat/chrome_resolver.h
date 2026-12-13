@@ -2,11 +2,15 @@
 #pragma once
 
 #include "chrome_158.h"
+#include "chrome_159.h"
 #include "../devtools_locator.h"
 
 namespace chromix::verified {
 
 inline const Build* findBuild(std::string_view id) {
+    for (const auto& build : chrome159) {
+        if (build.id == id) return &build;
+    }
     for (const auto& build : chrome158) {
         if (build.id == id) return &build;
     }

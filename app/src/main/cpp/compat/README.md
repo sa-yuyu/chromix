@@ -12,3 +12,7 @@ python3 tools/chrome_candidates.py --cpp restore --cpp download /path/to/libchro
 默认输出 JSON。`--cpp` 只为指定功能生成候选初始化器，零个或多个匹配时拒绝生成。输出仅供实验包使用，不自动修改正式记录。只验收恢复时用 `--cpp restore`，其余字段留空。下载回调与释放函数必须成对验证。
 
 子框架继承需单独用宿主机 `Image::locate` 对照虚表、会话布局与函数签名，并核对 Observer ABI。桌面恢复、外链首段注入、一次性直链和 302、取消及两层跨进程 iframe 的真机验收要求见 [AGENTS.md](../../../../../AGENTS.md)。仅将对应构建已通过验收的功能写入正式表。
+
+## Chrome 159.0.8154.80
+
+稳定版 `815408004`（arm64-v8a）的冷启动恢复、下载确认和子框架继承已通过真机验证，记录见 [chrome_159.h](chrome_159.h)。该构建的 `state_cookie` 偏移为 `0x120`，与已适配的 158 构建（`0x130`）不同。
