@@ -3,7 +3,7 @@
 #include "../../main/cpp/devtools_locator.h"
 #include "../../main/cpp/devtools_shadow.h"
 #include "../../main/cpp/download_decision.h"
-#include "../../main/cpp/verified_chrome.h"
+#include "../../main/cpp/compat/chrome_resolver.h"
 
 #include <cassert>
 #include <cstdio>
@@ -69,6 +69,10 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     rejected(resolve(image, base, id, false, true));
     rejected(resolve(image, base, id, true, false));
     rejected(resolve(image, base, "unknown", true, true));
+    using chromix::verified::resolveInheritance;
+    Located loc{};
+    assert(resolveInheritance(image, base, id, false, loc));
+    assert(resolveInheritance(image, base, "unknown", true, loc));
 
     // Only mutate the private in-memory copy, never the input ELF.
     auto corrupt = [&](uintptr_t address) {
@@ -83,10 +87,30 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(!noRestore.restore && noRestore.download == ok.download && noRestore.release == ok.release);
     if (id == "b744f8836986c002349fa5a6df0f17b55351b7f6") {
         assert(!ok.download && !ok.release);
+        assert(resolveInheritance(image, base, id, true, loc));
         std::puts("PASS Chrome 158.0.8127.125: restore only, downloads disabled");
         return;
     }
     assert(ok.download && ok.release);
+    Located scan{};
+    assert(!resolveInheritance(image, base, id, true, loc));
+    assert(image.locate(scan) == LocateStatus::Found);
+    assert(loc.handle_command == scan.handle_command && loc.add_observer == scan.add_observer);
+    assert(loc.rfh_vtable == scan.rfh_vtable && loc.rfh_vtable_slots == scan.rfh_vtable_slots);
+    assert(loc.rfh_attach_session == scan.rfh_attach_session && loc.attach_session_offset == scan.attach_session_offset);
+    assert(loc.root_session_offset == scan.root_session_offset && loc.session_id_offset == scan.session_id_offset);
+    assert(loc.session_state_cookie_offset == scan.session_state_cookie_offset && loc.script_entry_stride == scan.script_entry_stride);
+    for (const auto address : {loc.handle_command, loc.add_observer, loc.rfh_attach_session,
+                               loc.rfh_vtable + loc.attach_session_offset, loc.rfh_vtable + 8}) {
+        auto* byte = reinterpret_cast<uint8_t*>(address);
+        *byte ^= 1;
+        Located rejectedLoc{};
+        assert(resolveInheritance(image, base, id, true, rejectedLoc));
+        assert(!rejectedLoc.rfh_vtable && !rejectedLoc.add_observer);
+        const auto unaffected = check();
+        assert(unaffected.restore && unaffected.download && unaffected.release);
+        *byte ^= 1;
+    }
     for (const auto address : {ok.download + 0xe8, ok.release + 0x10}) {
         const auto noDownload = corrupt(address);
         assert(noDownload.restore == ok.restore && !noDownload.download && !noDownload.release);

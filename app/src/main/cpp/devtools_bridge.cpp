@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native_features.h"
 #include "devtools_locator.h"
-#include "verified_chrome.h"
+#include "compat/chrome_resolver.h"
 
 #include <android/log.h>
 #include <link.h>

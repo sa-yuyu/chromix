@@ -3,6 +3,7 @@
 #include "devtools_cbor.h"
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
+#include "compat/chrome_resolver.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -265,17 +266,9 @@ std::string unavailable(const std::string& build_id, const std::string& reason) 
 }
 
 std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable) {
-    // Observer ABI and ownership must be verified separately from download/restore.
-    if (!stable || build_id != "12bc2fc5eb8176410e9dff1799a0dc9304705c30") {
-        return unavailable(build_id, "inheritance_unverified");
-    }
     Located loc{};
-    const LocateStatus ls = image.locate(loc);
-    if (ls != LocateStatus::Found) {
-        std::string msg = std::string("locate_failed:") + statusName(ls);
-        __android_log_print(ANDROID_LOG_WARN, kTag, "locate failed: %s build=%s",
-                            statusName(ls), build_id.c_str());
-        return unavailable(build_id, msg);
+    if (const char* error = verified::resolveInheritance(image, base, build_id, stable, loc)) {
+        return unavailable(build_id, error);
     }
 
     ShadowCallbacks cbs{};

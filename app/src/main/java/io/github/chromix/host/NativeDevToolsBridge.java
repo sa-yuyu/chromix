@@ -124,7 +124,9 @@ public final class NativeDevToolsBridge {
     public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage) {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
-            if (!loaded || active || preparing) return;
+            // An unsupported observer is final for this process. Rechecking already
+            // installed inline hooks would compare patched code to the original bytes.
+            if (!loaded || active || preparing || "inheritance_unverified".equals(state)) return;
             preparing = true;
         }
         Thread worker = ReloadWorkers.thread(() -> {

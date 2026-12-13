@@ -78,7 +78,7 @@ tasks.register('buildNativeDevToolsLib', Exec) {
     def cppDir = file('src/main/cpp')
     def outDir = layout.buildDirectory.dir('generated/devToolsJniLibs/arm64-v8a').get().asFile
     def outSo = new File(outDir, 'libchromix_devtools.so')
-    inputs.files(fileTree(cppDir) { include '*.cpp', '*.h' })
+    inputs.files(fileTree(cppDir) { include '*.cpp', '**/*.h' })
     outputs.file(outSo)
     doFirst {
         outDir.mkdirs()
