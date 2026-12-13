@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <jni.h>
+#include <string>
+
+namespace chromix {
+using NativeHook = int (*)(void*, void*, void**);
+namespace devtools { class Image; }
+
+namespace download {
+void prepare(uintptr_t entry, uintptr_t release);
+void activateOnUiThread(NativeHook hook);
+int64_t hold();
+bool finish(int64_t id, bool allow);
+}
+
+namespace restore {
+void prepare(uintptr_t entry);
+bool begin(NativeHook hook);
+bool held(bool release);
+}
+
+namespace inheritance {
+bool prepared();
+std::string unavailable(const std::string& build_id, const std::string& reason);
+std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable);
+std::string activateOnUiThread();
+void updateRoot(JNIEnv* env, jstring secret, jobjectArray keys, jobjectArray sources, jobjectArray worlds, jint flags);
+void removeRoot(JNIEnv* env, jstring secret);
+jobjectArray takeInherited(JNIEnv* env, jstring session);
+std::string status();
+}
+}  // namespace chromix
