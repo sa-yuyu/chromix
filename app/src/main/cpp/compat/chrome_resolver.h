@@ -74,12 +74,26 @@ inline bool hasValidRestorePrologue(const devtools::Image& image, const devtools
 inline bool writesArgReg1to7(uint32_t w) {
     if ((w & 0xfffff000u) == 0xd5032000u) return false;        // hint (bti / autiasp / paciasp / nop)
     if (((w >> 26) & 0x7u) == 0x5u) return true;               // disallow intermediate branches/calls
-    if ((w & 0x3ec00000u) == 0x38000000u) return false;        // GPR str* (excludes ldr/ldrsw)
-    if ((w & 0x3e400000u) == 0x28000000u) return false;        // GPR stp/stnp
+    if ((w & 0x3ec00000u) == 0x38000000u) {                    // GPR str* (excludes ldr/ldrsw)
+        if ((w & 0x01200400u) == 0x00000400u) {                // pre/post-index writeback updates Rn
+            const unsigned rn = (w >> 5) & 31u;
+            return rn >= 1 && rn <= 7;
+        }
+        return false;
+    }
+    if ((w & 0x3e400000u) == 0x28000000u) {                    // GPR stp/stnp
+        if ((w & 0x00800000u) != 0u) {                         // pre/post-index writeback updates Rn
+            const unsigned rn = (w >> 5) & 31u;
+            return rn >= 1 && rn <= 7;
+        }
+        return false;
+    }
     if ((w & 0x3e400000u) == 0x28400000u) {                    // GPR ldp/ldnp
         const unsigned rt = w & 31u;
         const unsigned rt2 = (w >> 10) & 31u;
-        return (rt >= 1 && rt <= 7) || (rt2 >= 1 && rt2 <= 7);
+        const unsigned rn = (w >> 5) & 31u;
+        const bool wb = (w & 0x00800000u) != 0u;
+        return (rt >= 1 && rt <= 7) || (rt2 >= 1 && rt2 <= 7) || (wb && rn >= 1 && rn <= 7);
     }
     const unsigned rd = w & 31u;
     return rd >= 1 && rd <= 7;

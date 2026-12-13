@@ -472,8 +472,10 @@ static void testRestoreSinglePtrTailCall() {
     assert(checkSeq({0xaa1303e0u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x0, x19; add sp, sp, #0x10; autiasp; b
     assert(checkSeq({0xf9400a60u, 0xa8c17bfdu, 0xd50323bfu, 0x14000010u}));  // ldr x0, [x19, #0x10]; ldp x29, x30, [sp], #0x10; autiasp; b
     assert(checkSeq({0xaa1303e0u, 0xf90003e1u, 0x910043ffu, 0x14000010u}));  // mov x0, x19; str x1, [sp]; add sp, sp, #0x10; b
+    assert(checkSeq({0xaa1303e0u, 0xf81f0fe8u, 0x910043ffu, 0x14000010u}));  // mov x0, x19; str x8, [sp, #-16]!; add sp, sp, #0x10; b
+    assert(checkSeq({0xaa1303e0u, 0xa9bf7bfdu, 0x910043ffu, 0x14000010u}));  // mov x0, x19; stp x29, x30, [sp, #-16]!; add sp, sp, #0x10; b
 
-    // Reject non-x0 register moves/loads, shifted orr, argument register writes, and missing epilogue.
+    // Reject non-x0 register moves/loads, shifted orr, argument register writes/writebacks, and missing epilogue.
     assert(!checkSeq({0xaa1303e8u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x8, x19
     assert(!checkSeq({0xaa1403f3u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x19, x20
     assert(!checkSeq({0xaa1e03fdu, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // mov x29, x30
@@ -481,6 +483,9 @@ static void testRestoreSinglePtrTailCall() {
     assert(!checkSeq({0xaa1307e0u, 0x910043ffu, 0xd50323bfu, 0x14000010u}));  // orr x0, xzr, x19, lsl #1
     assert(!checkSeq({0xaa1303e0u, 0xaa1403e1u, 0x910043ffu, 0x14000010u}));  // mov x1, x20
     assert(!checkSeq({0xaa1303e0u, 0xb9800261u, 0x910043ffu, 0x14000010u}));  // ldrsw x1, [x19]
+    assert(!checkSeq({0xaa1303e0u, 0xf8008c28u, 0x910043ffu, 0x14000010u}));  // str x8, [x1, #8]!
+    assert(!checkSeq({0xaa1303e0u, 0xa981785du, 0x910043ffu, 0x14000010u}));  // stp x29, x30, [x2, #16]!
+    assert(!checkSeq({0xaa1303e0u, 0xa8c1787du, 0x910043ffu, 0x14000010u}));  // ldp x29, x30, [x3], #16
     assert(!checkSeq({0xaa1303e0u, 0x14000010u}));                            // missing epilogue
     std::puts("PASS testRestoreSinglePtrTailCall");
 }
