@@ -181,9 +181,9 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             assertEquals(root, origin.getString("source"));
             assertEquals(child, origin.getString("resource"));
             assertEquals(3, origin.getInt("line"));
-            String details = AdBlockLogDetails.blockedDetails(decision);
-            assertEquals("Test", AdBlockLogDetails.primarySource(decision));
-            assertEquals("||old.test^", AdBlockLogDetails.primaryRule(decision));
+            String details = AdBlockLogDetails.blockedDetails(AdBlockDecision.from(decision));
+            assertEquals("Test", AdBlockLogDetails.primarySource(AdBlockDecision.from(decision)));
+            assertEquals("||old.test^", AdBlockLogDetails.primaryRule(AdBlockDecision.from(decision)));
             assertTrue(details.contains("Test"));
             assertTrue(details.contains("子列表　" + child));
             assertTrue(details.contains("第 3 行"));

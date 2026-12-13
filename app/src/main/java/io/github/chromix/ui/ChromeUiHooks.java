@@ -26,7 +26,7 @@ import java.util.List;
 
 /** Host UI contracts resolved from the installed APK; missing entry points fail per feature. */
 public final class ChromeUiHooks {
-    public static final String[] GROUPS = {"网页菜单", "网站控件", "下载内容", "设置", "脚本安装", "下载", "地址栏历史搜索"};
+    public static final HookStatus.Group[] GROUPS = {HookStatus.Group.MENU, HookStatus.Group.PAGE_INFO, HookStatus.Group.DOWNLOAD_HOME, HookStatus.Group.SETTINGS, HookStatus.Group.INSTALL, HookStatus.Group.DOWNLOAD, HookStatus.Group.OMNIBOX};
     private static final int MENU_ID = 0x00cf0101;
     private static final int ADBLOCK_MENU_ID = 0x00cf0102;
     private static final String CATEGORY_KEY = "chrome_probe_module";
@@ -72,19 +72,19 @@ public final class ChromeUiHooks {
     }
 
     public static void install(ClassLoader loader, NativeScriptUi ui) {
-        installGroup("地址栏历史搜索", () -> ChromeOmniboxHooks.install(ui));
-        installGroup("网页菜单", () -> installMenu(loader, ui));
-        installGroup("网站控件", () -> ChromePageInfoHooks.install(ui));
-        installGroup("下载内容", () -> ChromeDownloadHooks.installMenu(ui));
-        installGroup("设置", () -> installSettings(loader, ui));
-        installGroup("脚本安装", () -> {
+        installGroup(HookStatus.Group.OMNIBOX, () -> ChromeOmniboxHooks.install(ui));
+        installGroup(HookStatus.Group.MENU, () -> installMenu(loader, ui));
+        installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
+        installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));
+        installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));
+        installGroup(HookStatus.Group.INSTALL, () -> {
             try { ChromeScriptInstallHooks.install(loader, ui); }
             catch (Exception failure) { throw new IllegalStateException("Script install hook unavailable", failure); }
         });
     }
 
     public static void installDownload(ClassLoader loader, NativeScriptUi ui, java.util.function.Consumer<Object> downloadAllowed) {
-        installGroup("下载", () -> {
+        installGroup(HookStatus.Group.DOWNLOAD, () -> {
             try { ChromeDownloadHooks.install(loader, ui, downloadAllowed); }
             catch (Exception failure) { throw new IllegalStateException("Download hook unavailable", failure); }
         });
@@ -230,7 +230,7 @@ public final class ChromeUiHooks {
     private static void safely(Runnable action) {
         try { action.run(); } catch (Throwable failure) { log(failure); }
     }
-    private static void installGroup(String group, Runnable action) {
+    private static void installGroup(HookStatus.Group group, Runnable action) {
         try { action.run(); }
         catch (Throwable failure) { HookStatus.unavailable(group, failure, false); log(failure); }
     }

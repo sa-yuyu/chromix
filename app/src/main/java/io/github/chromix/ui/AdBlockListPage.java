@@ -59,15 +59,15 @@ final class AdBlockListPage {
         count.setMaxLines(2);
         count.setAccessibilityHeading(true);
         count.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        add = ui.iconAction(bar, "添加", ModuleStrings.forHost(page.activity).getString(R.string.item_add, item), () -> edit(-1));
-        selectAll = ui.iconAction(bar, "全选", string(page.activity, R.string.select_all), () -> {
+        add = ui.iconAction(bar, Icon.ADD, ModuleStrings.forHost(page.activity).getString(R.string.item_add, item), () -> edit(-1));
+        selectAll = ui.iconAction(bar, Icon.SELECT_ALL, string(page.activity, R.string.select_all), () -> {
             int active = rows.size() - deleted.cardinality();
             if (selected.cardinality() == active) selected.clear();
             else { selected.set(0, rows.size()); selected.andNot(deleted); }
             notifyRows();
         });
-        removeSelected = ui.iconAction(bar, "删除", ModuleStrings.forHost(page.activity).getString(R.string.item_delete_selected, item), this::deleteSelected);
-        cancelSelection = ui.iconAction(bar, "关闭", string(page.activity, R.string.leave_selection_mode), () -> setSelecting(false));
+        removeSelected = ui.iconAction(bar, Icon.DELETE, ModuleStrings.forHost(page.activity).getString(R.string.item_delete_selected, item), this::deleteSelected);
+        cancelSelection = ui.iconAction(bar, Icon.CLOSE, string(page.activity, R.string.leave_selection_mode), () -> setSelecting(false));
 
         TextView empty = ui.secondary(column, sites
                 ? string(page.activity, R.string.no_site_exceptions_tap_to_allow_a_domain)
@@ -154,7 +154,7 @@ final class AdBlockListPage {
                 setSelecting(true);
                 return true;
             });
-            action = ui.iconAction(card, "删除", ModuleStrings.forHost(page.activity).getString(R.string.item_delete, item), () -> toggle(index));
+            action = ui.iconAction(card, Icon.DELETE, ModuleStrings.forHost(page.activity).getString(R.string.item_delete, item), () -> toggle(index));
         }
 
         void bind(int position, int total) {
@@ -178,7 +178,7 @@ final class AdBlockListPage {
             checkbox.setChecked(selected.get(index));
             checkbox.setContentDescription(ModuleStrings.forHost(page.activity).getString(R.string.item_select, item) + " " + value);
             action.setVisibility(selecting ? View.GONE : View.VISIBLE);
-            NativeUi.centeredIcon(action, removed ? "撤回" : "删除");
+            NativeUi.centeredIcon(action, removed ? Icon.UNDO : Icon.DELETE);
             action.setContentDescription(command + " " + value);
             action.setTooltipText(command);
         }
@@ -211,7 +211,7 @@ final class AdBlockListPage {
         removeSelected.setVisibility(selecting ? View.VISIBLE : View.GONE);
         cancelSelection.setVisibility(selecting ? View.VISIBLE : View.GONE);
         String selectionAction = size > 0 && selected.cardinality() == size ? string(page.activity, R.string.clear_selection) : string(page.activity, R.string.select_all);
-        NativeUi.centeredIcon(selectAll, size > 0 && selected.cardinality() == size ? "取消全选" : "全选");
+        NativeUi.centeredIcon(selectAll, size > 0 && selected.cardinality() == size ? Icon.DESELECT_ALL : Icon.SELECT_ALL);
         selectAll.setContentDescription(selectionAction);
         selectAll.setTooltipText(selectionAction);
         removeSelected.setEnabled(!selected.isEmpty());

@@ -4,6 +4,7 @@ package io.github.chromix;
 
 
 
+import io.github.chromix.ui.Icon;
 import io.github.chromix.ui.NativeUi;
 import io.github.chromix.script.ScriptEditorBridge;
 import io.github.chromix.script.UserScript;
@@ -213,7 +214,7 @@ public final class ScriptEditorActivity extends Activity {
         toolbar.setPadding(dp(4), dp(4), dp(12), dp(4));
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
 
-        Button backBtn = toolbarButton("back", strings.getString(R.string.back), fg, this::confirmClose);
+        Button backBtn = toolbarButton(EditorIcon.BACK, strings.getString(R.string.back), fg, this::confirmClose);
         toolbar.addView(backBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         LinearLayout titleBox = new LinearLayout(this);
@@ -263,11 +264,11 @@ public final class ScriptEditorActivity extends Activity {
         actionStrip.setPadding(dp(8), 0, dp(8), dp(2));
         root.addView(actionStrip, new LinearLayout.LayoutParams(-1, -2));
 
-        undoBtn = toolbarButton("undo", strings.getString(R.string.undo), fg, () -> { if (editor.canUndo()) editor.undo(); });
-        redoBtn = toolbarButton("redo", strings.getString(R.string.redo), fg, () -> { if (editor.canRedo()) editor.redo(); });
-        Button searchBtn = toolbarButton("search", strings.getString(R.string.find_replace), fg, this::toggleSearch);
-        wrapBtn = toolbarButton("wrap", strings.getString(R.string.wrap), fg, this::toggleWrap);
-        Button jumpBtn = toolbarButton("jump", strings.getString(R.string.jump_line), fg, this::promptJumpToLine);
+        undoBtn = toolbarButton(EditorIcon.UNDO, strings.getString(R.string.undo), fg, () -> { if (editor.canUndo()) editor.undo(); });
+        redoBtn = toolbarButton(EditorIcon.REDO, strings.getString(R.string.redo), fg, () -> { if (editor.canRedo()) editor.redo(); });
+        Button searchBtn = toolbarButton(EditorIcon.SEARCH, strings.getString(R.string.find_replace), fg, this::toggleSearch);
+        wrapBtn = toolbarButton(EditorIcon.WRAP, strings.getString(R.string.wrap), fg, this::toggleWrap);
+        Button jumpBtn = toolbarButton(EditorIcon.JUMP, strings.getString(R.string.jump_line), fg, this::promptJumpToLine);
 
         actionStrip.addView(undoBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
         actionStrip.addView(redoBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -314,9 +315,9 @@ public final class ScriptEditorActivity extends Activity {
         regexBtn.setTextColor(fgSub);
         findRow.addView(regexBtn, chipParams());
 
-        findRow.addView(toolbarButton("prev", strings.getString(R.string.previous_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoPrevious(); }),
+        findRow.addView(toolbarButton(EditorIcon.PREV, strings.getString(R.string.previous_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoPrevious(); }),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
-        findRow.addView(toolbarButton("next", strings.getString(R.string.next_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoNext(); }),
+        findRow.addView(toolbarButton(EditorIcon.NEXT, strings.getString(R.string.next_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoNext(); }),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         LinearLayout replaceRow = new LinearLayout(this);
@@ -618,7 +619,7 @@ public final class ScriptEditorActivity extends Activity {
         Context ctx = dialog.getContext();
         NativeUi material = new NativeUi();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
-        layout.addView(NativeUi.dialogHeroIcon(ctx, "删除",
+        layout.addView(NativeUi.dialogHeroIcon(ctx, Icon.DELETE,
                 NativeUi.errorContainer(ctx), NativeUi.onErrorContainer(ctx)));
         layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.discard_prompt), true),
                 new LinearLayout.LayoutParams(-1, -2));
@@ -695,7 +696,9 @@ public final class ScriptEditorActivity extends Activity {
         if (f != null && f.isFile()) f.delete();
     }
 
-    private Button toolbarButton(String iconName, String desc, int color, Runnable action) {
+    private enum EditorIcon { BACK, UNDO, REDO, SEARCH, WRAP, JUMP, PREV, NEXT }
+
+    private Button toolbarButton(EditorIcon iconName, String desc, int color, Runnable action) {
         Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
         b.setText("");
         b.setContentDescription(desc);
@@ -713,11 +716,11 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     private static final class EditorIconDrawable extends android.graphics.drawable.Drawable {
-        private final String name;
+        private final EditorIcon name;
         private final int size;
         private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
 
-        EditorIconDrawable(String name, int color, int size) {
+        EditorIconDrawable(EditorIcon name, int color, int size) {
             this.name = name;
             this.size = size;
             paint.setColor(color);
@@ -742,29 +745,29 @@ public final class ScriptEditorActivity extends Activity {
             canvas.translate(b.left + (b.width() - 24f * s) / 2f, b.top + (b.height() - 24f * s) / 2f);
             android.graphics.Path p = new android.graphics.Path();
             switch (name) {
-                case "back" -> {
+                case BACK -> {
                     p.moveTo(19 * s, 12 * s); p.lineTo(5 * s, 12 * s);
                     p.moveTo(11 * s, 6 * s); p.lineTo(5 * s, 12 * s); p.lineTo(11 * s, 18 * s);
                 }
-                case "undo" -> {
+                case UNDO -> {
                     p.moveTo(9 * s, 7 * s); p.lineTo(4 * s, 11 * s); p.lineTo(9 * s, 15 * s);
                     p.moveTo(4 * s, 11 * s); p.lineTo(14.5f * s, 11 * s);
                     p.cubicTo(18 * s, 11 * s, 20 * s, 13 * s, 20 * s, 16 * s);
                     p.cubicTo(20 * s, 18.5f * s, 18 * s, 20 * s, 15 * s, 20 * s);
                     p.lineTo(12 * s, 20 * s);
                 }
-                case "redo" -> {
+                case REDO -> {
                     p.moveTo(15 * s, 7 * s); p.lineTo(20 * s, 11 * s); p.lineTo(15 * s, 15 * s);
                     p.moveTo(20 * s, 11 * s); p.lineTo(9.5f * s, 11 * s);
                     p.cubicTo(6 * s, 11 * s, 4 * s, 13 * s, 4 * s, 16 * s);
                     p.cubicTo(4 * s, 18.5f * s, 6 * s, 20 * s, 9 * s, 20 * s);
                     p.lineTo(12 * s, 20 * s);
                 }
-                case "search" -> {
+                case SEARCH -> {
                     canvas.drawCircle(10.5f * s, 10.5f * s, 6.2f * s, paint);
                     p.moveTo(15.2f * s, 15.2f * s); p.lineTo(20 * s, 20 * s);
                 }
-                case "wrap" -> {
+                case WRAP -> {
                     p.moveTo(4 * s, 6 * s); p.lineTo(20 * s, 6 * s);
                     p.moveTo(4 * s, 12 * s); p.lineTo(16.5f * s, 12 * s);
                     p.cubicTo(19 * s, 12 * s, 20 * s, 13.5f * s, 20 * s, 15.5f * s);
@@ -773,16 +776,16 @@ public final class ScriptEditorActivity extends Activity {
                     p.moveTo(14.5f * s, 16.5f * s); p.lineTo(12 * s, 19 * s); p.lineTo(14.5f * s, 21.5f * s);
                     p.moveTo(4 * s, 18 * s); p.lineTo(8.5f * s, 18 * s);
                 }
-                case "jump" -> {
+                case JUMP -> {
                     p.moveTo(9 * s, 4 * s); p.lineTo(7 * s, 20 * s);
                     p.moveTo(17 * s, 4 * s); p.lineTo(15 * s, 20 * s);
                     p.moveTo(4 * s, 9 * s); p.lineTo(20 * s, 9 * s);
                     p.moveTo(3 * s, 15 * s); p.lineTo(19 * s, 15 * s);
                 }
-                case "prev" -> {
+                case PREV -> {
                     p.moveTo(6 * s, 15 * s); p.lineTo(12 * s, 9 * s); p.lineTo(18 * s, 15 * s);
                 }
-                case "next" -> {
+                case NEXT -> {
                     p.moveTo(6 * s, 9 * s); p.lineTo(12 * s, 15 * s); p.lineTo(18 * s, 9 * s);
                 }
             }

@@ -136,7 +136,7 @@ final class DownloadConfirmation {
         TextView heading = NativeUi.dialogTitle(header.getContext(), title, false);
         if (chooser) {
             ImageView back = new ImageView(header.getContext());
-            ChromeUiIcon arrow = new ChromeUiIcon(header.getContext(), "返回");
+            ChromeUiIcon arrow = new ChromeUiIcon(header.getContext(), Icon.BACK);
             arrow.setAutoMirrored(true);
             arrow.setTint(NativeUi.color(header.getContext(), android.R.attr.textColorPrimary));
             back.setImageDrawable(arrow);
@@ -176,7 +176,7 @@ final class DownloadConfirmation {
         return ExternalDownloaderController.option(activity, new ExternalDownloader.App(pkg, name), icon);
     }
 
-    private LinearLayout card(String glyph, Drawable appIcon, int size, boolean muted, boolean file) {
+    private LinearLayout card(Icon glyph, Drawable appIcon, int size, boolean muted, boolean file) {
         Context ctx = content.getContext();
         LinearLayout row = new LinearLayout(ctx);
         row.setGravity(file ? Gravity.TOP : Gravity.CENTER_VERTICAL);
@@ -229,7 +229,7 @@ final class DownloadConfirmation {
         if (host == null || host.isEmpty()) host = uri.getAuthority();
         if (host == null) host = "";
         boolean unknown = filename.isEmpty() || filename.equalsIgnoreCase(host);
-        LinearLayout file = copy(card("文件", null, 40, unknown, true));
+        LinearLayout file = copy(card(Icon.FILE, null, 40, unknown, true));
         TextView name = text(file, unknown ? label(R.string.download_filename_unknown) : filename, 15, unknown);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         // The file card is already inside the bounded scroll area. Keep the suffix visible.
@@ -241,7 +241,7 @@ final class DownloadConfirmation {
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         if (unknown) text(file, label(R.string.download_filename_hint), 12, true).setPadding(0, dp(4), 0, 0);
 
-        LinearLayout row = card("下载", currentOption.icon(), 36, false, false);
+        LinearLayout row = card(Icon.DOWNLOAD, currentOption.icon(), 36, false, false);
         Context ctx = row.getContext();
         LinearLayout labels = copy(row);
         LinearLayout caption = new LinearLayout(ctx);
@@ -360,7 +360,7 @@ final class DownloadConfirmation {
 
     private void addChoice(LinearLayout list, String target, NativePreferences.DropDown.Option option,
             int index, int count, boolean available) {
-        LinearLayout item = NativePreferences.pickerRow(list.getContext(), option, "下载", available && selected.equals(target), index, count);
+        LinearLayout item = NativePreferences.pickerRow(list.getContext(), option, Icon.DOWNLOAD, available && selected.equals(target), index, count);
         if (available) {
             item.setOnClickListener(v -> {
                 selected = target;

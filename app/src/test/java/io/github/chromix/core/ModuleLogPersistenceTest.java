@@ -77,6 +77,7 @@ public class ModuleLogPersistenceTest {
             current.complete(id, "已拦截", "rule");
             assertEquals(id, current.recent(ADBLOCK).get(0).id());
             assertEquals("已拦截", current.recent(ADBLOCK).get(0).status());
+            assertEquals(ModuleLog.RequestStatus.BLOCKED, current.recent(ADBLOCK).get(0).requestStatus());
             assertEquals("已中断", current.recent(ADBLOCK).get(1).status());
         } finally { release.countDown(); current.close(); }
         assertEquals("已拦截", store.saved.rows().get(1).entry().status());

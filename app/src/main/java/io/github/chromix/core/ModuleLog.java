@@ -34,9 +34,27 @@ public final class ModuleLog implements AutoCloseable {
 
     public enum Kind { EVENT, ERROR, REQUEST, OUTPUT }
 
+    /** The stored values are part of the existing log format, independent of UI locale. */
+    public enum RequestStatus {
+        PENDING("处理中"), INTERRUPTED("已中断"), ALLOWED("已放行"), BLOCKED("已拦截"),
+        REWRITTEN("已改写"), SUBSTITUTED("已替代"), FAILED("处理失败"), UNKNOWN("未确认"), OTHER("");
+
+        private final String stored;
+        RequestStatus(String stored) { this.stored = stored; }
+        private static final RequestStatus[] ALL = values();
+        static RequestStatus decode(String stored) {
+            for (RequestStatus status : ALL) if (status.stored.equals(stored)) return status;
+            return OTHER;
+        }
+    }
+
     public record Entry(long id, long order, long time, Level level, Kind kind, Source source,
                         String title, String status, String context, String targetUrl, String rule,
                         String details, long count) {
+        public RequestStatus requestStatus() {
+            return kind == Kind.REQUEST ? RequestStatus.decode(status) : RequestStatus.OTHER;
+        }
+
         public String displayDetails(android.content.res.Resources strings) {
             if (kind == Kind.OUTPUT) return details;
             return DiagnosticMessages.display(strings, details);
@@ -153,7 +171,7 @@ public final class ModuleLog implements AutoCloseable {
             for (Saved saved : previous.rows) {
                 Entry old = saved.entry;
                 if (old.time > 0 && old.time < cutoff) continue;
-                String status = saved.kind == Kind.REQUEST && old.status.equals("处理中") ? "已中断" : old.status;
+                String status = old.requestStatus() == RequestStatus.PENDING ? RequestStatus.INTERRUPTED.stored : old.status;
                 Entry entry = new Entry(order, order, old.time, old.level, saved.kind, old.source,
                         old.title, status, old.context, old.targetUrl, old.rule, old.details, old.count);
                 switch (saved.kind) {
@@ -391,7 +409,7 @@ public final class ModuleLog implements AutoCloseable {
         String host = uri == null ? null : uri.getHost();
         long id = revision + 1;
         requests.put(id, new Entry(id, id, System.currentTimeMillis(), Level.DEBUG, Kind.REQUEST, Source.ADBLOCK,
-                host == null ? "网络请求" : host, "处理中", type + " · 标签页 " + tab, url, "", details, 1));
+                host == null ? "网络请求" : host, RequestStatus.PENDING.stored, type + " · 标签页 " + tab, url, "", details, 1));
         trim(requests, LIMIT_REQUESTS);
         changed();
         return id;
@@ -401,9 +419,13 @@ public final class ModuleLog implements AutoCloseable {
         complete(id, status, "", safeDetails, Level.INFO);
     }
 
+    public void complete(long id, RequestStatus status, String rule, String safeDetails, Level level) {
+        complete(id, status.stored, rule, safeDetails, level);
+    }
+
     public synchronized void complete(long id, String status, String rule, String safeDetails, Level level) {
         Entry previous = requests.get(id);
-        if (previous == null || !previous.status.equals("处理中")) return;
+        if (previous == null || previous.requestStatus() != RequestStatus.PENDING) return;
         requests.remove(id);
         requests.put(id, new Entry(id, revision + 1, System.currentTimeMillis(), level, Kind.REQUEST,
                 Source.ADBLOCK, previous.title, status, previous.context, previous.targetUrl,

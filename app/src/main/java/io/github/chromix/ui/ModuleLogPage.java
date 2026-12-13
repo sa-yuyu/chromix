@@ -167,7 +167,7 @@ final class ModuleLogPage extends LinearLayout {
         more = material.iconButton(context);
         more.setContentDescription(string(activity, R.string.log_actions));
         more.setTooltipText(more.getContentDescription());
-        NativeUi.centeredIcon(more, "更多");
+        NativeUi.centeredIcon(more, Icon.MORE);
         more.setOnClickListener(v -> showActions());
         bar.addView(more, new LayoutParams(dp(48), dp(48)));
 
@@ -385,8 +385,8 @@ final class ModuleLogPage extends LinearLayout {
 
     private void showActions() {
         AnchoredMenu menu = new AnchoredMenu(more);
-        if (exportAction != null) menu.add("导出", string(activity, R.string.export_diagnostic_log), false, exportAction);
-        menu.add("删除", string(activity, R.string.clear_log), true, this::confirmClear);
+        if (exportAction != null) menu.add(Icon.EXPORT, string(activity, R.string.export_diagnostic_log), false, exportAction);
+        menu.add(Icon.DELETE, string(activity, R.string.clear_log), true, this::confirmClear);
         menu.show();
     }
 
@@ -395,7 +395,7 @@ final class ModuleLogPage extends LinearLayout {
         Dialog dialog = page.dialog(string(page.activity, R.string.clear_log));
         Context ctx = dialog.getContext();
         LinearLayout box = NativeUi.dialogContainer(ctx);
-        box.addView(NativeUi.dialogHeroIcon(ctx, "删除",
+        box.addView(NativeUi.dialogHeroIcon(ctx, Icon.DELETE,
                 NativeUi.errorContainer(ctx), NativeUi.onErrorContainer(ctx)));
         box.addView(NativeUi.dialogTitle(ctx, string(page.activity, R.string.clear_log), true), new LayoutParams(-1, -2));
         TextView msg = NativeUi.dialogBody(ctx, string(page.activity, R.string.clear_network_requests_only_to_keep_errors_and), true);
@@ -436,7 +436,7 @@ final class ModuleLogPage extends LinearLayout {
         if (entry.level() == ModuleLog.Level.ERROR) return NativeUi.error(ctx);
         if (entry.level() == ModuleLog.Level.WARN) return NativeUi.warning(ctx);
         if (entry.kind() == ModuleLog.Kind.OUTPUT) return NativeUi.accent(ctx);
-        if (entry.kind() == ModuleLog.Kind.REQUEST && "已拦截".equals(entry.status())) {
+        if (entry.requestStatus() == ModuleLog.RequestStatus.BLOCKED) {
             return NativeUi.success(ctx);
         }
         return NativeUi.color(ctx, android.R.attr.textColorSecondary);
@@ -446,7 +446,7 @@ final class ModuleLogPage extends LinearLayout {
         return entry.level() == ModuleLog.Level.ERROR
                 || entry.level() == ModuleLog.Level.WARN
                 || entry.kind() == ModuleLog.Kind.OUTPUT
-                || (entry.kind() == ModuleLog.Kind.REQUEST && "已拦截".equals(entry.status()));
+                || entry.requestStatus() == ModuleLog.RequestStatus.BLOCKED;
     }
 
     private String display(String text) {

@@ -35,6 +35,6 @@ public final class AdBlockHookStatusTest {
         assertEquals(HookStatus.Health.ERROR, fail.get(0).health());
         assertEquals(HookStatus.Health.ERROR, fail.get(1).health());
         var disabled = AdBlockHookStatus.entries(false, false, false, "已关闭", 0, 0, List.of());
-        assertTrue(disabled.stream().allMatch(row -> row.health() == HookStatus.Health.DONE));
+        assertTrue(disabled.stream().allMatch(row -> row.health() == HookStatus.Health.OFF));
     }
 }

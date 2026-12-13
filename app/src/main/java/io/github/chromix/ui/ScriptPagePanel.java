@@ -102,14 +102,14 @@ final class ScriptPagePanel {
             ui.panelSwitch(siteRow, string(activity, R.string.enable_userscripts_on_this_site), ui.store.allowed("site:" + site), enabled -> {
                 ui.store.policy("site:" + site, enabled); changed.run();
             });
-            ui.iconAction(siteRow, "搜索", string(activity, R.string.find_scripts_for_this_site), () -> {
+            ui.iconAction(siteRow, Icon.SEARCH, string(activity, R.string.find_scripts_for_this_site), () -> {
                 host.dismiss();
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
                         "https://greasyfork.org/scripts/by-site/" + Uri.encode(java.net.URI.create(url).getHost())))
                         .setPackage(activity.getPackageName()));
             });
         }
-        ui.iconAction(siteRow, "设置", string(activity, R.string.userscript_settings), () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
+        ui.iconAction(siteRow, Icon.SETTINGS, string(activity, R.string.userscript_settings), () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
         TextView summary = ui.secondary(container, string(activity, R.string.reading_script_status));
         summary.setPaddingRelative(NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, 8),
                 NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, host.embedded() ? 4 : 8));
@@ -225,7 +225,7 @@ final class ScriptPagePanel {
                     statusView.setSingleLine(true); statusView.setEllipsize(TextUtils.TruncateAt.END);
                     statusView.setMaxWidth(NativeScriptUi.dp(context, 64)); statusView.setPadding(0, 0, 0, 0);
                     ImageView disclosure = new ImageView(context);
-                    ChromeUiIcon chevron = new ChromeUiIcon(context, "展开"); chevron.setTintList(statusView.getTextColors());
+                    ChromeUiIcon chevron = new ChromeUiIcon(context, Icon.EXPAND); chevron.setTintList(statusView.getTextColors());
                     disclosure.setImageDrawable(chevron);
                     disclosure.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                     LinearLayout.LayoutParams disclosureParams = new LinearLayout.LayoutParams(
@@ -260,7 +260,7 @@ final class ScriptPagePanel {
                             item.setMinHeight(NativeScriptUi.dp(context, 48)); item.setGravity(Gravity.CENTER_VERTICAL);
                             item.setMinWidth(NativeScriptUi.dp(context, 48));
                             item.setLayoutParams(new ViewGroup.LayoutParams(-2, -2));
-                            ChromeUiIcon arrow = new ChromeUiIcon(context, "命令");
+                            ChromeUiIcon arrow = new ChromeUiIcon(context, Icon.COMMAND);
                             arrow.setTintList(item.getTextColors());
                             arrow.setBounds(0, 0, NativeScriptUi.dp(context, 18), NativeScriptUi.dp(context, 18));
                             item.setCompoundDrawablesRelative(arrow, null, null, null);
@@ -414,7 +414,7 @@ final class ScriptPagePanel {
             text.setMinHeight(NativeScriptUi.dp(context, 48)); text.setGravity(Gravity.CENTER_VERTICAL);
             text.setTooltipText(rule); text.setContentDescription(string(context, R.string.edit_exclusion_label) + rule); ui.selectable(text);
             text.setOnClickListener(view -> ui.attempt(context, () -> edit.accept(rule)));
-            ui.iconAction(row, "删除", string(context, R.string.delete_exclusion) + rule, () -> {
+            ui.iconAction(row, Icon.DELETE, string(context, R.string.delete_exclusion) + rule, () -> {
                 ui.store.removeExclusion(id, rule); changed.run();
             });
         }
@@ -422,7 +422,7 @@ final class ScriptPagePanel {
             LinearLayout row = ui.actions(parent);
             TextView text = ui.text(row, host + string(context, R.string.legacy_site_exclusion), 13);
             text.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            ui.iconAction(row, "删除", string(context, R.string.remove_legacy_exclusion) + host, () -> {
+            ui.iconAction(row, Icon.DELETE, string(context, R.string.remove_legacy_exclusion) + host, () -> {
                 ui.store.policy("script:" + id + ":" + host, true); changed.run();
             });
         }

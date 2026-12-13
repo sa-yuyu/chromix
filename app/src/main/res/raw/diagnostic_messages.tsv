@@ -545,6 +545,7 @@ iframe 已分离	iframe detached
 运行中	Running
 重连中	Reconnecting
 已拦截	Blocked
+已中断	Interrupted
 已放行	Allowed
 已改写	Rewritten
 已替代	Substituted

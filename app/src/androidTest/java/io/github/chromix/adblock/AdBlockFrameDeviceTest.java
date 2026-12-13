@@ -83,7 +83,7 @@ public final class AdBlockFrameDeviceTest extends AndroidTestCase {
         JSONObject decision = new JSONObject("{rule:'||ads.example^$script,3p',origins:["
                 + "{source:'https://filters.test/list',title:'EasyList',line:12,raw:'||ads.example^$third-party,script'},"
                 + "{source:'user-rules',line:2,raw:'||ads.example^$script,3p'}]}");
-        String details = AdBlockLogDetails.blockedDetails(decision);
+        String details = AdBlockLogDetails.blockedDetails(AdBlockDecision.from(decision));
         assertTrue(details.contains("EasyList · 第 12 行"));
         assertTrue(details.contains("||ads.example^$third-party,script"));
         assertTrue(details.contains("自定义规则 · 第 2 行"));

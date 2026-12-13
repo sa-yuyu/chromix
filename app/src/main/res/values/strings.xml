@@ -602,7 +602,8 @@
     <string name="install_userscript">Install userscript</string>
     <string name="unsupported_declarations_script_will_not_run">"Unsupported declarations (script will not run): "</string>
     <string name="updating_replaces_the_source_and_keeps_stored_data">Updating replaces the source and keeps stored data, enabled state and site rules.</string>
-    <string name="match_patterns">Match patterns (</string>
+    <string name="match_patterns">Match patterns (%1$d)</string>
+    <string name="script_list_separator">", "</string>
     <string name="none_label">None</string>
     <string name="no_special_permissions_sandboxed">No special permissions (sandboxed)</string>
     <string name="network_hosts_connect">Network hosts (@connect)</string>

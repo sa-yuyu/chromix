@@ -68,8 +68,8 @@ final class AdBlockSubscriptionPage {
         ((LinearLayout.LayoutParams) summary.getLayoutParams()).width = 0;
         ((LinearLayout.LayoutParams) summary.getLayoutParams()).weight = 1;
 
-        ui.iconAction(topRow, "+", string(page.activity, R.string.add_subscription), () -> editAdblockSubscription(page, null));
-        updateAll = ui.iconAction(topRow, "更新", string(page.activity, R.string.update_all_enabled_subscriptions), () -> updateSubscriptions(null));
+        ui.iconAction(topRow, Icon.ADD, string(page.activity, R.string.add_subscription), () -> editAdblockSubscription(page, null));
+        updateAll = ui.iconAction(topRow, Icon.UPDATE, string(page.activity, R.string.update_all_enabled_subscriptions), () -> updateSubscriptions(null));
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -247,7 +247,7 @@ final class AdBlockSubscriptionPage {
 
         android.widget.ImageView chevron = new android.widget.ImageView(context);
         Runnable bindChevron = () -> {
-            ChromeUiIcon icon = new ChromeUiIcon(context, rows.getVisibility() == View.VISIBLE ? "收起" : "展开");
+            ChromeUiIcon icon = new ChromeUiIcon(context, rows.getVisibility() == View.VISIBLE ? Icon.COLLAPSE : Icon.EXPAND);
             icon.setTintList(count.getTextColors());
             chevron.setImageDrawable(icon);
         };
@@ -307,7 +307,7 @@ final class AdBlockSubscriptionPage {
 
         LinearLayout action = new LinearLayout(context);
         row.addView(action, new LinearLayout.LayoutParams(-2, -2));
-        Button update = ui.iconAction(action, "更新", string(page.activity, R.string.update) + name,
+        Button update = ui.iconAction(action, Icon.UPDATE, string(page.activity, R.string.update) + name,
                 () -> updateSubscriptions(url));
         android.widget.ProgressBar progress = new android.widget.ProgressBar(context);
         int inset = NativeUi.dp(context, 13);

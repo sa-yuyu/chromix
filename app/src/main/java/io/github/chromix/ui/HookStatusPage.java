@@ -88,7 +88,7 @@ public final class HookStatusPage {
         coreItems.add(nativeBridge);
         for (HookStatus.Entry entry : hooks) {
             Item item = new Item(string(context, entry.titleResource), diagnostic(entry.summary()), diagnostic(entry.details()),
-                    entry.health, string(context, badgeFor(entry.health, entry.summary())));
+                    entry.health, string(context, badgeFor(entry.health)));
             switch (bucket(entry)) {
                 case "init" -> initItems.add(item);
                 case "core" -> coreItems.add(item);
@@ -97,7 +97,7 @@ public final class HookStatusPage {
         }
         for (AdBlockHookStatus.Entry entry : adEntries) {
             adItems.add(new Item(adTitle(entry), diagnostic(entry.summary()), diagnostic(entry.summary()) + "\n" + diagnostic(entry.details()),
-                    entry.health(), string(context, badgeFor(entry.health(), entry.summary()))));
+                    entry.health(), string(context, badgeFor(entry.health()))));
         }
 
         int ok = 0, pending = 0, errors = 0, done = 0;
@@ -111,7 +111,7 @@ public final class HookStatusPage {
                 case OK -> ok++;
                 case PENDING -> pending++;
                 case ERROR -> { errors++; errorItems.add(item); }
-                case DONE -> done++;
+                case DONE, OFF, NO_RULES -> done++;
             }
         }
 
@@ -226,7 +226,7 @@ public final class HookStatusPage {
         section.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         Runnable bind = () -> {
             boolean expanded = page.args.getBoolean(key);
-            ChromeUiIcon icon = new ChromeUiIcon(context, expanded ? "收起" : "展开");
+            ChromeUiIcon icon = new ChromeUiIcon(context, expanded ? Icon.COLLAPSE : Icon.EXPAND);
             icon.setTint(secondary());
             icon.setBounds(0, 0, dp(20), dp(20));
             heading.setCompoundDrawablesRelative(null, null, icon, null);
@@ -447,19 +447,20 @@ public final class HookStatusPage {
         return switch (entry.id) {
             case "attach", "loader", "startup_view" -> "init";
             default -> switch (entry.group) {
-                case "网页", "网页菜单", "网站控件", "脚本安装" -> "core";
+                case PAGE, MENU, PAGE_INFO, INSTALL -> "core";
                 default -> "settings";
             };
         };
     }
 
-    public static int badgeFor(HookStatus.Health health, String summary) {
+    public static int badgeFor(HookStatus.Health health) {
         return switch (health) {
             case OK -> R.string.ok_label;
             case PENDING -> R.string.pending_label_text;
             case ERROR -> R.string.error;
-            case DONE -> summary.contains("已关闭") ? R.string.off
-                    : summary.contains("没有适用") ? R.string.disabled : R.string.finished_label;
+            case DONE -> R.string.finished_label;
+            case OFF -> R.string.off;
+            case NO_RULES -> R.string.disabled;
         };
     }
 
@@ -478,7 +479,7 @@ public final class HookStatusPage {
             case OK -> NativeUi.success(context);
             case PENDING -> NativeUi.warning(context);
             case ERROR -> NativeUi.error(context);
-            case DONE -> NativeUi.outlineVariant(context);
+            case DONE, OFF, NO_RULES -> NativeUi.outlineVariant(context);
         };
     }
 
@@ -487,7 +488,7 @@ public final class HookStatusPage {
             case OK -> NativeUi.success(context);
             case PENDING -> NativeUi.warning(context);
             case ERROR -> NativeUi.onErrorContainer(context);
-            case DONE -> secondary();
+            case DONE, OFF, NO_RULES -> secondary();
         };
     }
 
@@ -496,7 +497,7 @@ public final class HookStatusPage {
             case OK -> NativeUi.successContainer(context);
             case PENDING -> NativeUi.warningContainer(context);
             case ERROR -> NativeUi.errorContainer(context);
-            case DONE -> NativeUi.surfaceHighest(context);
+            case DONE, OFF, NO_RULES -> NativeUi.surfaceHighest(context);
         };
     }
 

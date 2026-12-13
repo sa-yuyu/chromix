@@ -20,7 +20,7 @@ public final class AdBlockRequestActionDeviceTest extends AndroidTestCase {
     }
     public void testQueryCleanupUsesOneContinueWithNoCopiedHeadersOrBody() throws Exception {
         JSONObject decision = new JSONObject().put("action", "rewrite").put("rewriteURL", "https://example.test/a?keep=2");
-        AdBlockRequestAction action = AdBlockRequestAction.create("r1", request("https://example.test/a?track=1&keep=2", "script"), decision, "");
+        AdBlockRequestAction action = AdBlockRequestAction.create("r1", request("https://example.test/a?track=1&keep=2", "script"), AdBlockDecision.from(decision), "");
         assertEquals("Fetch.continueRequest", action.method); assertEquals("rewritten", action.outcome);
         assertEquals("https://example.test/a?keep=2", action.params.getString("url"));
         assertEquals(2, action.params.length());
@@ -32,7 +32,7 @@ public final class AdBlockRequestActionDeviceTest extends AndroidTestCase {
         }
         assertTrue(AdBlockRequestAction.queryRewrite("https://example.test/a?track=1&empty=&q=a%2Bb", "https://example.test/a?empty&q=a%2Bb"));
         JSONObject decision = new JSONObject().put("action", "rewrite").put("rewriteURL", "https://example.test/a");
-        AdBlockRequestAction action = AdBlockRequestAction.create("r1", request(before, "xmlhttprequest").put("method", "POST"), decision, "");
+        AdBlockRequestAction action = AdBlockRequestAction.create("r1", request(before, "xmlhttprequest").put("method", "POST"), AdBlockDecision.from(decision), "");
         assertEquals("allowed", action.outcome); assertFalse(action.params.has("url"));
     }
     public void testOriginComesOnlyFromValidBrowserHeader() throws Exception {

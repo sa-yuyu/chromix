@@ -78,7 +78,7 @@ final class AdBlockPanels {
             TextView title = ui.text(header, string(activity, R.string.adblock), 18);
             title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            ui.iconAction(header, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+            ui.iconAction(header, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
         }
 
         LinearLayout identity;
@@ -121,7 +121,7 @@ final class AdBlockPanels {
                 });
             } catch (Exception error) { ui.toast(activity, error.getMessage()); }
             if (host.embedded()) {
-                ui.iconAction(statusCard, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+                ui.iconAction(statusCard, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             }
 
             LinearLayout quickActions = ui.actions(container);
@@ -158,7 +158,7 @@ final class AdBlockPanels {
                 LinearLayout row = ui.actions(container);
                 status = ui.secondary(row, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
                 status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                ui.iconAction(row, "设置", string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+                ui.iconAction(row, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             } else {
                 status = ui.secondary(container, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
             }
@@ -231,7 +231,7 @@ final class AdBlockPanels {
                 if (!presentation.expanded) ui.hideKeyboard(selector);
                 undo.setVisibility(previewing && !presentation.expanded ? View.VISIBLE : View.GONE);
                 quickSave.setVisibility(selected && !presentation.expanded ? View.VISIBLE : View.GONE);
-                NativeUi.centeredIcon(unfold, presentation.expanded ? "收起" : "展开");
+                NativeUi.centeredIcon(unfold, presentation.expanded ? Icon.COLLAPSE : Icon.EXPAND);
                 String label = presentation.expanded ? string(activity, R.string.collapse_picker) : string(activity, R.string.expand_picker);
                 unfold.setContentDescription(label); unfold.setTooltipText(label);
                 floating.present(presentation.expanded, presentation.dockTop, newSelection);
@@ -318,10 +318,10 @@ final class AdBlockPanels {
             }
         }
         PickerControls controls = new PickerControls();
-        controls.undo = ui.iconAction(floating.header, "撤回", string(activity, R.string.cancel_preview), () -> controls.action("unpreview"));
-        controls.quickSave = ui.iconAction(floating.header, "保存", string(activity, R.string.save_rule), () -> controls.action("save"));
-        controls.unfold = ui.iconAction(floating.header, "展开", string(activity, R.string.expand_picker), controls::fold);
-        ui.iconAction(floating.header, "关闭", string(activity, R.string.cancel_selection), dialog::dismiss);
+        controls.undo = ui.iconAction(floating.header, Icon.UNDO, string(activity, R.string.cancel_preview), () -> controls.action("unpreview"));
+        controls.quickSave = ui.iconAction(floating.header, Icon.SAVE, string(activity, R.string.save_rule), () -> controls.action("save"));
+        controls.unfold = ui.iconAction(floating.header, Icon.EXPAND, string(activity, R.string.expand_picker), controls::fold);
+        ui.iconAction(floating.header, Icon.CLOSE, string(activity, R.string.cancel_selection), dialog::dismiss);
         floating.draggable(handle, controls::fold, () -> ui.hideKeyboard(selector));
         selector.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }

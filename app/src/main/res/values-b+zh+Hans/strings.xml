@@ -601,7 +601,8 @@
     <string name="install_userscript">安装用户脚本</string>
     <string name="unsupported_declarations_script_will_not_run">暂不支持（安装后不会执行）：</string>
     <string name="updating_replaces_the_source_and_keeps_stored_data">覆盖更新：将替换脚本源码，保留已保存的脚本数据、启用状态和网站规则。</string>
-    <string name="match_patterns">匹配范围（</string>
+    <string name="match_patterns">匹配范围（%1$d）</string>
+    <string name="script_list_separator">、</string>
     <string name="none_label">无</string>
     <string name="no_special_permissions_sandboxed">无特殊权限（沙箱隔离）</string>
     <string name="network_hosts_connect">网络主机（@connect）</string>

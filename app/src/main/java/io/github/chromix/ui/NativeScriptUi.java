@@ -178,27 +178,29 @@ public final class NativeScriptUi {
         if (home.isEmpty() && support.isEmpty()) return;
         Context context = parent.getContext();
         LinearLayout row = actions(parent);
-        for (String[] link : new String[][]{{string(context, R.string.homepage), home}, {string(context, R.string.support), support}}) {
-            if (link[1].isEmpty()) continue;
-            TextView view = new TextView(context); view.setText(link[0]); view.setTextSize(UiMetrics.SUPPORTING);
+        record Link(Icon icon, int label, String url) { }
+        for (Link link : java.util.List.of(new Link(Icon.HOME, R.string.homepage, home),
+                new Link(Icon.SUPPORT, R.string.support, support))) {
+            if (link.url().isEmpty()) continue;
+            TextView view = new TextView(context); view.setText(string(context, link.label())); view.setTextSize(UiMetrics.SUPPORTING);
             view.setGravity(Gravity.CENTER_VERTICAL); view.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
             view.setPadding(0, 0, dp(context, 20), 0);
             android.content.res.ColorStateList tint = NativeUi.enabledColors(NativeUi.accent(context));
             view.setTextColor(tint);
-            ChromeUiIcon icon = new ChromeUiIcon(context, link[0]); icon.setTintList(tint);
+            ChromeUiIcon icon = new ChromeUiIcon(context, link.icon()); icon.setTintList(tint);
             icon.setBounds(0, 0, dp(context, 16), dp(context, 16));
             view.setCompoundDrawablesRelative(icon, null, null, null); view.setCompoundDrawablePadding(dp(context, 5));
-            view.setContentDescription(link[0] + "：" + link[1]); view.setTooltipText(link[1]);
+            view.setContentDescription(view.getText() + ": " + link.url()); view.setTooltipText(link.url());
             android.util.TypedValue ripple = new android.util.TypedValue();
             context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
             if (ripple.resourceId != 0) view.setBackground(context.getDrawable(ripple.resourceId));
             view.setOnClickListener(v -> attempt(context, () -> context.startActivity(
-                    new Intent(Intent.ACTION_VIEW, Uri.parse(link[1])).setPackage(context.getPackageName()))));
+                    new Intent(Intent.ACTION_VIEW, Uri.parse(link.url())).setPackage(context.getPackageName()))));
             row.addView(view, new LinearLayout.LayoutParams(-2, -2));
         }
     }
 
-    Button compactAction(LinearLayout row, String icon, String label, Runnable action) {
+    Button compactAction(LinearLayout row, Icon icon, String label, Runnable action) {
         Context context = row.getContext();
         Button button = material.button(context, false);
         button.setText(label); button.setTextSize(UiMetrics.BODY); button.setAllCaps(false);
@@ -220,7 +222,7 @@ public final class NativeScriptUi {
         return button;
     }
 
-    Button iconAction(LinearLayout row, String icon, String description, Runnable action) {
+    Button iconAction(LinearLayout row, Icon icon, String description, Runnable action) {
         Button button = compactAction(row, icon, "", action);
         button.setContentDescription(description); button.setTooltipText(description);
         return button;
@@ -252,7 +254,7 @@ public final class NativeScriptUi {
         LinearLayout layout = NativeUi.dialogContainer(context);
 
         if (danger) {
-            layout.addView(NativeUi.dialogHeroIcon(context, "删除",
+            layout.addView(NativeUi.dialogHeroIcon(context, Icon.DELETE,
                     NativeUi.errorContainer(context), NativeUi.onErrorContainer(context)));
         }
 

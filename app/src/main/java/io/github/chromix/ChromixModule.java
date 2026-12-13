@@ -233,7 +233,7 @@ public final class ChromixModule extends XposedModule {
             log("HOOKS_READY loader=" + loader);
         } catch (Throwable failure) {
             for (HookHandle hook : added) hook.unhook();
-            HookStatus.unavailable("网页", failure, true);
+            HookStatus.unavailable(HookStatus.Group.PAGE, failure, true);
             error("HOOK_INSTALL", failure);
         } finally {
             // An incompatible host must not retry partial installation on every class lookup.
@@ -247,7 +247,7 @@ public final class ChromixModule extends XposedModule {
             ChromeUiHooks.installDownload(loader, ui, startupReload::downloadAllowed);
             application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
         } catch (Throwable failure) {
-            HookStatus.unavailable("系统回调", failure, false);
+            HookStatus.unavailable(HookStatus.Group.SYSTEM, failure, false);
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
@@ -281,7 +281,7 @@ public final class ChromixModule extends XposedModule {
             if (ui == null) throw new IllegalStateException("UI initialization unavailable");
             ChromeUiHooks.install(loader, ui);
         } catch (Throwable failure) {
-            for (String group : ChromeUiHooks.GROUPS) HookStatus.unavailable(group, failure, false);
+            for (HookStatus.Group group : ChromeUiHooks.GROUPS) HookStatus.unavailable(group, failure, false);
             error("UI_INSTALL", failure);
         }
     }

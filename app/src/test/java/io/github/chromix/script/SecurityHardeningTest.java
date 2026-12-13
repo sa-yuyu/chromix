@@ -4,6 +4,7 @@ package io.github.chromix.script;
 
 import io.github.chromix.adblock.AdBlockConfig;
 import io.github.chromix.adblock.AdBlockRequestAction;
+import io.github.chromix.adblock.AdBlockDecision;
 import io.github.chromix.core.SafeNetworkDns;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -158,13 +159,15 @@ public final class SecurityHardeningTest {
         JSONObject mods = new JSONObject()
                 .put("removeHeaders", new JSONArray().put("content-security-policy").put("location"))
                 .put("csp", new JSONArray().put("default-src 'none'\r\nX-Injected: 1"));
-        AdBlockRequestAction action = AdBlockRequestAction.responseModify("req-1", orig, mods, new JSONObject());
+        AdBlockRequestAction action = AdBlockRequestAction.responseModify("req-1", orig,
+                AdBlockDecision.from(new JSONObject().put("action", "allow").put("responseModifiers", mods)));
         String headersStr = action.params.getJSONArray("responseHeaders").toString();
         assertTrue(headersStr.contains("default-src 'self'"));
         assertFalse(headersStr.contains("https://ad.test/"));
         assertFalse(headersStr.contains("X-Injected"));
 
-        AdBlockRequestAction blocked = AdBlockRequestAction.strictBlock("req-2", "https://ads.test/", "https://ads.test/?bypass=1", new JSONObject());
+        AdBlockRequestAction blocked = AdBlockRequestAction.strictBlock("req-2", "https://ads.test/", "https://ads.test/?bypass=1",
+                AdBlockDecision.from(new JSONObject().put("action", "block")));
         String blockHeaders = blocked.params.getJSONArray("responseHeaders").toString();
         assertTrue(blockHeaders.contains("Referrer-Policy"));
         assertTrue(blockHeaders.contains("Cross-Origin-Opener-Policy"));

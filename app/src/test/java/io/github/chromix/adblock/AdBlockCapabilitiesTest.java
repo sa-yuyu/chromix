@@ -19,7 +19,7 @@ public final class AdBlockCapabilitiesTest {
                 .put("action", "rewrite")
                 .put("reason", "removeparam")
                 .put("rewriteURL", "https://news.example/article?id=42");
-        AdBlockRequestAction rewrite = AdBlockRequestAction.create("req-1", req, rewriteDecision, "");
+        AdBlockRequestAction rewrite = AdBlockRequestAction.create("req-1", req, AdBlockDecision.from(rewriteDecision), "");
         assertEquals("Fetch.fulfillRequest", rewrite.method);
         assertEquals("rewritten", rewrite.outcome);
         assertEquals(307, rewrite.params.getInt("responseCode"));
@@ -30,7 +30,7 @@ public final class AdBlockCapabilitiesTest {
                 .put("rule", "||malware.example^$document");
         AdBlockRequestAction blocked = AdBlockRequestAction.strictBlock(
                 "req-2", "https://malware.example/p?x=<script>",
-                "https://malware.example/p?x=%3Cscript%3E&__cpab=tok", blockDecision);
+                "https://malware.example/p?x=%3Cscript%3E&__cpab=tok", AdBlockDecision.from(blockDecision));
         assertEquals("Fetch.fulfillRequest", blocked.method);
         assertEquals("blocked", blocked.outcome);
         assertEquals(200, blocked.params.getInt("responseCode"));
@@ -43,6 +43,20 @@ public final class AdBlockCapabilitiesTest {
         assertTrue(html.contains("__cpab=tok"));
     }
 
+    @Test public void delayedResponseAndLogKeepOriginalDecision() throws Exception {
+        JSONObject origin = new JSONObject().put("title", "Original").put("raw", "||ads.test^");
+        JSONArray csp = new JSONArray().put("script-src 'none'");
+        JSONObject reply = new JSONObject().put("action", "allow").put("origins", new JSONArray().put(origin))
+                .put("responseModifiers", new JSONObject().put("csp", csp));
+        AdBlockDecision decision = AdBlockDecision.from(reply);
+        origin.put("title", "Another list").put("raw", "||changed.test^");
+        csp.put(0, "default-src *");
+        assertEquals("Original", AdBlockLogDetails.primarySource(decision));
+        assertEquals("||ads.test^", AdBlockLogDetails.primaryRule(decision));
+        AdBlockRequestAction result = AdBlockRequestAction.responseModify("req", new JSONArray(), decision);
+        assertEquals("script-src 'none'", result.params.getJSONArray("responseHeaders").getJSONObject(0).getString("value"));
+    }
+
     @Test public void responseModifyAddsCspPermissionsAndStripsTargetHeaders() throws Exception {
         JSONArray orig = new JSONArray()
                 .put(new JSONObject().put("name", "Content-Type").put("value", "text/html"))
@@ -53,8 +67,8 @@ public final class AdBlockCapabilitiesTest {
                 .put("csp", new JSONArray().put("script-src 'self'"))
                 .put("permissions", new JSONArray().put("geolocation=()"))
                 .put("removeHeaders", new JSONArray().put("x-pingback").put("x-frame-options"));
-        AdBlockRequestAction action = AdBlockRequestAction.responseModify("req-3", orig, mods,
-                new JSONObject().put("action", "allow"));
+        AdBlockDecision decision = AdBlockDecision.from(new JSONObject().put("action", "allow").put("responseModifiers", mods));
+        AdBlockRequestAction action = AdBlockRequestAction.responseModify("req-3", orig, decision);
         assertEquals("Fetch.continueResponse", action.method);
         assertEquals("modified", action.outcome);
         assertEquals(200, action.params.getInt("responseCode"));
@@ -70,8 +84,7 @@ public final class AdBlockCapabilitiesTest {
 
         JSONArray h2 = new JSONArray().put(new JSONObject().put("name", ":status").put("value", "302"))
                 .put(new JSONObject().put("name", "Location").put("value", "https://example.org/"));
-        AdBlockRequestAction redir = AdBlockRequestAction.responseModify("req-4", 302, "Found", h2, mods,
-                new JSONObject().put("action", "allow"));
+        AdBlockRequestAction redir = AdBlockRequestAction.responseModify("req-4", 302, "Found", h2, decision);
         assertEquals(302, redir.params.getInt("responseCode"));
         assertEquals("Found", redir.params.getString("responsePhrase"));
         assertFalse(redir.params.getJSONArray("responseHeaders").toString().contains(":status"));

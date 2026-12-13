@@ -3,30 +3,33 @@ package io.github.chromix.adblock;
 
 
 import io.github.chromix.core.ModuleLog;
-import org.json.JSONArray;
-import org.json.JSONObject;
+import io.github.chromix.core.ModuleLog.RequestStatus;
+import java.util.List;
+import io.github.chromix.adblock.AdBlockDecision.Origin;
 
 /** Converts engine diagnostics into display fields before they enter the module history. */
 public final class AdBlockLogDetails {
-    static void complete(ModuleLog log, long id, JSONObject decision, String outcome) {
+    static void complete(ModuleLog log, long id, AdBlockDecision decision, String outcome) {
         if (id == 0) return;
-        String status = switch (outcome) {
-            case "allowed" -> "已放行";
-            case "blocked" -> "已拦截";
-            case "rewritten" -> "已改写";
-            case "substituted" -> "已替代";
-            case "failed" -> "处理失败";
-            default -> "未确认";
+        RequestStatus status = switch (outcome) {
+            case "allowed" -> RequestStatus.ALLOWED;
+            case "blocked" -> RequestStatus.BLOCKED;
+            case "rewritten" -> RequestStatus.REWRITTEN;
+            case "substituted" -> RequestStatus.SUBSTITUTED;
+            case "failed" -> RequestStatus.FAILED;
+            default -> RequestStatus.UNKNOWN;
         };
-        ModuleLog.Level level = "failed".equals(outcome) ? ModuleLog.Level.ERROR
-                : ("blocked".equals(outcome) || "rewritten".equals(outcome) || "substituted".equals(outcome))
-                ? ModuleLog.Level.INFO : ModuleLog.Level.DEBUG;
-        log.complete(id, status, safeRule(decision.optString("rule")), details(decision, outcome), level);
+        ModuleLog.Level level = switch (status) {
+            case FAILED -> ModuleLog.Level.ERROR;
+            case BLOCKED, REWRITTEN, SUBSTITUTED -> ModuleLog.Level.INFO;
+            default -> ModuleLog.Level.DEBUG;
+        };
+        log.complete(id, status, safeRule(decision.rule()), details(decision, outcome), level);
     }
 
-    static String details(JSONObject decision, String outcome) {
+    static String details(AdBlockDecision decision, String outcome) {
         StringBuilder details = new StringBuilder();
-        String reason = decision.optString("reason");
+        String reason = decision.reason();
         field(details, "原因", switch (reason) {
             case "rule" -> "命中拦截规则";
             case "exception-rule" -> "命中例外规则";
@@ -45,73 +48,67 @@ public final class AdBlockLogDetails {
             case "invalid-query-rewrite", "query-rewrite-limit", "invalid-decision" -> "规则结果无效或达到限制";
             default -> "";
         });
-        field(details, "命中规则", safeRule(decision.optString("rule")));
-        sources(details, decision.optJSONArray("origins"));
-        field(details, "改写地址", ModuleLog.safeUrl(decision.optString("rewriteURL")));
-        String evaluated = decision.optString("evaluatedURL");
-        if (!evaluated.equals(decision.optString("rewriteURL"))) field(details, "匹配地址", ModuleLog.safeUrl(evaluated));
-        String resource = decision.optString("redirectResource");
+        field(details, "命中规则", safeRule(decision.rule()));
+        sources(details, decision.origins());
+        field(details, "改写地址", ModuleLog.safeUrl(decision.rewriteUrl()));
+        String evaluated = decision.evaluatedUrl();
+        if (!evaluated.equals(decision.rewriteUrl())) field(details, "匹配地址", ModuleLog.safeUrl(evaluated));
+        String resource = decision.redirectResource();
         if ("substituted".equals(outcome)) field(details, "替代资源", resource);
-        if (!decision.optString("modifierStatus").isEmpty()) field(details, "修饰状态", "未应用修饰规则");
-        JSONArray modifiers = decision.optJSONArray("modifiers");
-        for (int i = 0; modifiers != null && i < modifiers.length() && details.length() < 4096; i++) {
-            JSONObject item = modifiers.optJSONObject(i);
-            if (item == null) continue;
-            field(details, "修饰规则", safeRule(item.optString("rule")));
-            sources(details, item.optJSONArray("origins"));
+        if (!decision.modifierStatus().isEmpty()) field(details, "修饰状态", "未应用修饰规则");
+        List<AdBlockDecision.Modifier> modifiers = decision.modifiers();
+        for (int i = 0; i < modifiers.size() && details.length() < 4096; i++) {
+            AdBlockDecision.Modifier item = modifiers.get(i);
+            field(details, "修饰规则", safeRule(item.rule()));
+            sources(details, item.origins());
         }
-        if (decision.optBoolean("modifiersTruncated")) details.append("\n…");
+        if (decision.modifiersTruncated()) details.append("\n…");
         return clip(details.toString());
     }
     /** Filter text comes from installed lists, never from request headers or bodies. */
-    static String blockedDetails(JSONObject decision) {
+    static String blockedDetails(AdBlockDecision decision) {
         StringBuilder out = new StringBuilder();
-        JSONArray origins = decision.optJSONArray("origins");
-        if (origins == null || origins.length() == 0) {
-            out.append("订阅来源　未能定位\n命中规则　").append(decision.optString("rule", "未提供"));
+        List<Origin> origins = decision.origins();
+        if (origins.isEmpty()) {
+            out.append("订阅来源　未能定位\n命中规则　").append(decision.rule().isEmpty() ? "未提供" : decision.rule());
             return out.toString();
         }
-        for (int i = 0; i < origins.length() && out.length() < 12 * 1024; i++) {
-            JSONObject origin = origins.optJSONObject(i);
-            if (origin == null) continue;
+        for (int i = 0; i < origins.size() && out.length() < 12 * 1024; i++) {
+            Origin origin = origins.get(i);
             if (out.length() > 0) out.append("\n\n");
-            String source = origin.optString("source"), title = origin.optString("title");
+            String source = origin.source(), title = origin.title();
             if ("user-rules".equals(source)) title = "自定义规则";
             if (title.isEmpty()) title = ModuleLog.safeUrl(source);
             out.append("订阅来源　").append(title);
-            String resource = ModuleLog.safeUrl(origin.optString("resource"));
+            String resource = ModuleLog.safeUrl(origin.resource());
             if (!resource.isEmpty()) out.append("\n子列表　").append(resource);
-            int line = origin.optInt("line");
+            int line = origin.line();
             if (line > 0) out.append(" · 第 ").append(line).append(" 行");
-            String raw = origin.optString("raw", decision.optString("rule"));
+            String raw = origin.raw().isEmpty() ? decision.rule() : origin.raw();
             out.append("\n命中规则　").append(raw);
-            if (origin.optBoolean("truncated")) out.append("…（规则过长，已截断）");
+            if (origin.truncated()) out.append("…（规则过长，已截断）");
         }
-        if (decision.optBoolean("originsTruncated")) out.append("\n…（还有其他来源）");
+        if (decision.originsTruncated()) out.append("\n…（还有其他来源）");
         return out.toString();
     }
-    static String primaryRule(JSONObject decision) {
+    static String primaryRule(AdBlockDecision decision) {
         if (decision == null) return "";
-        JSONArray origins = decision.optJSONArray("origins");
-        if (origins != null && origins.length() > 0) {
-            JSONObject first = origins.optJSONObject(0);
-            if (first != null) {
-                String raw = first.optString("raw");
-                if (!raw.isEmpty()) return raw;
-            }
+        List<Origin> origins = decision.origins();
+        if (!origins.isEmpty()) {
+            String raw = origins.get(0).raw();
+            if (!raw.isEmpty()) return raw;
         }
-        return decision.optString("rule", "");
+        return decision.rule();
     }
 
-    static String primarySource(JSONObject decision) {
+    static String primarySource(AdBlockDecision decision) {
         if (decision == null) return "";
-        JSONArray origins = decision.optJSONArray("origins");
-        if (origins == null || origins.length() == 0) return "";
-        JSONObject first = origins.optJSONObject(0);
-        if (first == null) return "";
-        String source = first.optString("source");
+        List<Origin> origins = decision.origins();
+        if (origins.isEmpty()) return "";
+        Origin first = origins.get(0);
+        String source = first.source();
         if ("user-rules".equals(source)) return "自定义规则";
-        String title = first.optString("title");
+        String title = first.title();
         return title.isEmpty() ? ModuleLog.safeUrl(source) : title;
     }
 
@@ -128,15 +125,14 @@ public final class AdBlockLogDetails {
         }
         return "请在规则来源中查看";
     }
-    private static void sources(StringBuilder details, JSONArray origins) {
-        for (int i = 0; origins != null && i < origins.length() && details.length() < 4096; i++) {
-            JSONObject origin = origins.optJSONObject(i);
-            if (origin == null) continue;
-            String source = origin.optString("source");
-            String resource = ModuleLog.safeUrl(origin.optString("resource"));
+    private static void sources(StringBuilder details, List<Origin> origins) {
+        for (int i = 0; i < origins.size() && details.length() < 4096; i++) {
+            Origin origin = origins.get(i);
+            String source = origin.source();
+            String resource = ModuleLog.safeUrl(origin.resource());
             if (!resource.isEmpty()) field(details, "子列表", resource);
             field(details, "规则来源", ("user-rules".equals(source) ? "自定义规则" : ModuleLog.safeUrl(source))
-                    + " · 第 " + origin.optInt("line") + " 行");
+                    + " · 第 " + origin.line() + " 行");
         }
     }
     private static void field(StringBuilder out, String label, String value) {

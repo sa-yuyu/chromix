@@ -85,7 +85,7 @@ public final class HookStatusTest {
         active("document_dom", () -> {}); HookStatus.check();
         HookStatus.Entry snapshot = HookStatus.entry("document_dom");
         HookStatus.failed("document_page", new NoSuchMethodException("missing"));
-        HookStatus.unavailable("网页", new NoSuchMethodException(), true);
+        HookStatus.unavailable(HookStatus.Group.PAGE, new NoSuchMethodException(), true);
         assertEquals("已回滚", HookStatus.entry("document_dom").state);
         assertEquals("入口不可用", HookStatus.entry("document_page").state);
         assertEquals("入口可用 · 待触发验证", snapshot.state);
@@ -162,11 +162,11 @@ public final class HookStatusTest {
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("loader")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("startup_view")));
 
-        assertEquals(io.github.chromix.R.string.ok_label, HookStatusPage.badgeFor(HookStatus.Health.OK, "回调正常"));
-        assertEquals(io.github.chromix.R.string.pending_label_text, HookStatusPage.badgeFor(HookStatus.Health.PENDING, "入口可用 · 待触发验证"));
-        assertEquals(io.github.chromix.R.string.error, HookStatusPage.badgeFor(HookStatus.Health.ERROR, "回调异常"));
-        assertEquals(io.github.chromix.R.string.finished_label, HookStatusPage.badgeFor(HookStatus.Health.DONE, "已结束（初始化完成）"));
-        assertEquals(io.github.chromix.R.string.off, HookStatusPage.badgeFor(HookStatus.Health.DONE, "已关闭"));
+        assertEquals(io.github.chromix.R.string.ok_label, HookStatusPage.badgeFor(HookStatus.Health.OK));
+        assertEquals(io.github.chromix.R.string.pending_label_text, HookStatusPage.badgeFor(HookStatus.Health.PENDING));
+        assertEquals(io.github.chromix.R.string.error, HookStatusPage.badgeFor(HookStatus.Health.ERROR));
+        assertEquals(io.github.chromix.R.string.finished_label, HookStatusPage.badgeFor(HookStatus.Health.DONE));
+        assertEquals(io.github.chromix.R.string.off, HookStatusPage.badgeFor(HookStatus.Health.OFF));
         assertNotNull(pendingPoint);
     }
 }

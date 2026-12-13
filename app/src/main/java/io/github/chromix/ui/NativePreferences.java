@@ -165,11 +165,11 @@ final class NativePreferences {
 
     static LinearLayout pickerContent(Context ctx, String title, String dialogSubtitle,
             List<DropDown.Option> options, int selected, String footerLabel, Runnable close, Consumer<Integer> choose) {
-        return pickerContent(ctx, title, dialogSubtitle, options, selected, "下载", footerLabel, close, choose);
+        return pickerContent(ctx, title, dialogSubtitle, options, selected, Icon.DOWNLOAD, footerLabel, close, choose);
     }
 
     static LinearLayout pickerContent(Context ctx, String title, String dialogSubtitle,
-            List<DropDown.Option> options, int selected, String fallbackIcon, String footerLabel, Runnable close, Consumer<Integer> choose) {
+            List<DropDown.Option> options, int selected, Icon fallbackIcon, String footerLabel, Runnable close, Consumer<Integer> choose) {
         NativeUi material = new NativeUi();
         LinearLayout box = NativeUi.dialogContainer(ctx);
         box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
@@ -213,7 +213,7 @@ final class NativePreferences {
         return box;
     }
 
-    static LinearLayout pickerRow(Context ctx, DropDown.Option option, String fallbackIcon, boolean isSelected,
+    static LinearLayout pickerRow(Context ctx, DropDown.Option option, Icon fallbackIcon, boolean isSelected,
             int i, int total) {
         int iconSize = NativeUi.dp(ctx, 36);
         LinearLayout item = new LinearLayout(ctx);
@@ -236,7 +236,7 @@ final class NativePreferences {
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             iconLp.setMarginEnd(NativeUi.dp(ctx, 14));
             item.addView(iconView, iconLp);
-        } else if (fallbackIcon != null && !fallbackIcon.isEmpty()) {
+        } else if (fallbackIcon != null) {
             android.widget.FrameLayout badge = new android.widget.FrameLayout(ctx);
             badge.setBackground(NativeUi.shape(ctx,
                     isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));

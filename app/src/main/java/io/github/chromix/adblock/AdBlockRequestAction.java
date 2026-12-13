@@ -11,16 +11,16 @@ import java.util.*;
 /** Convert a trusted engine decision into one bounded request-stage CDP action. */
 public final class AdBlockRequestAction {
     public final String method, outcome;
-    public final JSONObject params, decision;
-    private AdBlockRequestAction(String method, String outcome, JSONObject params, JSONObject decision) {
+    public final JSONObject params;
+    final AdBlockDecision decision;
+    private AdBlockRequestAction(String method, String outcome, JSONObject params, AdBlockDecision decision) {
         this.method = method; this.outcome = outcome; this.params = params; this.decision = decision;
     }
-    static AdBlockRequestAction create(String id, JSONObject request, JSONObject proposed, String origin) throws Exception {
-        JSONObject decision = new JSONObject(proposed.toString());
+    static AdBlockRequestAction create(String id, JSONObject request, AdBlockDecision decision, String origin) throws Exception {
         JSONObject params = new JSONObject().put("requestId", id);
-        String action = decision.optString("action");
-        if ("rewrite".equals(action)) {
-            String target = decision.optString("rewriteURL");
+        AdBlockDecision.Action action = decision.action();
+        if (action == AdBlockDecision.Action.REWRITE) {
+            String target = decision.rewriteUrl();
             if (supportsQueryRewrite(request) && queryRewrite(request.optString("url"), target)) {
                 if ("main_frame".equals(request.optString("type"))) {
                     JSONArray headers = new JSONArray();
@@ -31,12 +31,12 @@ public final class AdBlockRequestAction {
                 }
                 return new AdBlockRequestAction("Fetch.continueRequest", "rewritten", params.put("url", target), decision);
             }
-            decision = AdBlockSession.allow("invalid-query-rewrite"); action = "allow";
+            decision = AdBlockDecision.allow("invalid-query-rewrite"); action = AdBlockDecision.Action.ALLOW;
         }
-        if ("block".equals(action)) {
+        if (action == AdBlockDecision.Action.BLOCK) {
             return new AdBlockRequestAction("Fetch.failRequest", "blocked", params.put("errorReason", "BlockedByClient"), decision);
         }
-        if (!"allow".equals(action)) decision = AdBlockSession.allow("invalid-decision");
+        if (action != AdBlockDecision.Action.ALLOW) decision = AdBlockDecision.allow("invalid-decision");
         return new AdBlockRequestAction("Fetch.continueRequest", "allowed", params, decision);
     }
     private static void header(JSONArray headers, String name, String value) throws Exception {
@@ -54,9 +54,8 @@ public final class AdBlockRequestAction {
         }
         return "";
     }
-    public static AdBlockRequestAction strictBlock(String id, String blockedUrl, String bypassUrl, JSONObject proposed) throws Exception {
-        JSONObject decision = new JSONObject(proposed.toString());
-        String rule = escapeHtml(decision.optString("rule", ""));
+    public static AdBlockRequestAction strictBlock(String id, String blockedUrl, String bypassUrl, AdBlockDecision decision) throws Exception {
+        String rule = escapeHtml(decision.rule());
         String host = escapeHtml(RemoteUrls.site(blockedUrl));
         String safeUrl = escapeHtml(blockedUrl);
         String safeBypass = escapeHtml(bypassUrl);
@@ -97,17 +96,17 @@ public final class AdBlockRequestAction {
         return false;
     }
 
-    public static AdBlockRequestAction responseModify(String id, JSONArray originalHeaders, JSONObject mods, JSONObject proposed) throws Exception {
-        return responseModify(id, 200, "", originalHeaders, mods, proposed);
+    public static AdBlockRequestAction responseModify(String id, JSONArray originalHeaders, AdBlockDecision decision) throws Exception {
+        return responseModify(id, 200, "", originalHeaders, decision);
     }
 
     public static AdBlockRequestAction responseModify(String id, int responseCode, String responsePhrase,
-                                               JSONArray originalHeaders, JSONObject mods, JSONObject proposed) throws Exception {
-        JSONObject decision = new JSONObject(proposed.toString());
+                                               JSONArray originalHeaders, AdBlockDecision decision) throws Exception {
+        AdBlockDecision.Response mods = decision.response();
+        if (mods == null) return null;
         Set<String> remove = new HashSet<>();
-        JSONArray removeArr = mods == null ? null : mods.optJSONArray("removeHeaders");
-        if (removeArr != null) for (int i = 0; i < removeArr.length(); i++) {
-            String h = removeArr.optString(i).trim().toLowerCase(Locale.ROOT);
+        for (String name : mods.removeHeaders()) {
+            String h = name.toLowerCase(Locale.ROOT);
             if (!h.isEmpty() && REMOVABLE_RESPONSE_HEADERS.contains(h)) remove.add(h);
         }
         JSONArray out = new JSONArray();
@@ -119,14 +118,10 @@ public final class AdBlockRequestAction {
             if (remove.contains(name.toLowerCase(Locale.ROOT))) continue;
             out.put(new JSONObject().put("name", name).put("value", item.optString("value")));
         }
-        JSONArray cspArr = mods == null ? null : mods.optJSONArray("csp");
-        if (cspArr != null) for (int i = 0; i < cspArr.length(); i++) {
-            String v = cspArr.optString(i).trim();
+        for (String v : mods.csp()) {
             if (!v.isEmpty() && !containsControlChars(v)) header(out, "Content-Security-Policy", v);
         }
-        JSONArray permArr = mods == null ? null : mods.optJSONArray("permissions");
-        if (permArr != null) for (int i = 0; i < permArr.length(); i++) {
-            String v = permArr.optString(i).trim();
+        for (String v : mods.permissions()) {
             if (!v.isEmpty() && !containsControlChars(v)) header(out, "Permissions-Policy", v);
         }
         // CDP Fetch.continueResponse rejects overriding responseHeaders unless responseCode is also provided.

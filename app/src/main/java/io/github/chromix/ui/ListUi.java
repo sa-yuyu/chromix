@@ -82,12 +82,12 @@ final class ListUi {
     static TextView empty(LinearLayout parent) {
         TextView empty = label(parent.getContext(), UiMetrics.BODY, false);
         empty.setGravity(Gravity.CENTER);
-        emptyIcon(empty, "搜索");
+        emptyIcon(empty, Icon.SEARCH);
         parent.addView(empty, new LayoutParams(-1, 0, 1));
         return empty;
     }
 
-    static void emptyIcon(TextView text, String glyph) {
+    static void emptyIcon(TextView text, Icon glyph) {
         if (glyph.equals(text.getTag())) return;
         text.setTag(glyph);
         Context ctx = text.getContext();

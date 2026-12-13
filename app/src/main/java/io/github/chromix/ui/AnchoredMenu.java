@@ -35,7 +35,7 @@ final class AnchoredMenu implements View.OnAttachStateChangeListener {
         popup.setOnDismissListener(() -> anchor.removeOnAttachStateChangeListener(this));
     }
 
-    void add(String glyph, CharSequence title, boolean destructive, Runnable action) {
+    void add(Icon glyph, CharSequence title, boolean destructive, Runnable action) {
         Context context = anchor.getContext();
         TextView item = new TextView(context);
         int color = destructive ? NativeUi.error(context) : NativeUi.color(context, android.R.attr.textColorPrimary);

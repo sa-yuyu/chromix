@@ -54,11 +54,11 @@ final class ScriptDetailsPage {
         TextView name = ui.text(titleLabels, "", 18);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         TextView authorName = ui.secondary(titleLabels, "");
-        ui.iconAction(titleRow, "编辑", string(page.activity, R.string.edit_script), () -> {
+        ui.iconAction(titleRow, Icon.EDIT, string(page.activity, R.string.edit_script), () -> {
             ScriptStore.Entry entry = detailEntry(page);
             ui.openEditor(activity, entry, entry.script.source);
         });
-        ui.iconAction(titleRow, "导出", string(page.activity, R.string.export_script), () ->
+        ui.iconAction(titleRow, Icon.EXPORT, string(page.activity, R.string.export_script), () ->
                 ui.export(activity, detailEntry(page).script.source, "userscript.user.js", "text/javascript"));
         TextView description = ui.secondary(heading, "");
         description.setLineSpacing(0f, 1.35f);
@@ -94,7 +94,7 @@ final class ScriptDetailsPage {
             page.refresh.run();
             NativeUi.snackbar(scroll, string(page.activity, R.string.saved_reload_the_page_to_apply), null, null);
         };
-        ui.iconAction(exclusionHeader, "添加", string(page.activity, R.string.add_exclusion), () ->
+        ui.iconAction(exclusionHeader, Icon.ADD, string(page.activity, R.string.add_exclusion), () ->
                 ui.editExclusion(activity, detailEntry(page).id, null, exclusionsChanged));
         ui.secondary(exclusions, string(page.activity, R.string.tap_a_rule_to_edit_it_reload_the));
         LinearLayout exclusionList = new LinearLayout(context);

@@ -30,26 +30,27 @@ public final class AdBlockHookStatus {
         List<Entry> result = new ArrayList<>();
         result.add(new Entry("engine", "广告规则引擎", !enabled ? "已关闭" : engineReady ? "可用 · " + rules + " 条规则" : idle,
                 engineStatus + (scriptletRules >= 0 ? "\nScriptlet 规则：" + scriptletRules : "") + "\n状态来自生产引擎。",
-                !enabled ? HookStatus.Health.DONE : engineReady ? HookStatus.Health.OK
+                !enabled ? HookStatus.Health.OFF : engineReady ? HookStatus.Health.OK
                         : preparing ? HookStatus.Health.PENDING : HookStatus.Health.ERROR));
         result.add(new Entry("connection", "广告请求入口", !enabled ? idle : connected > 0 ? "已连接 " + connected + " 个标签页"
                 + (failed > 0 ? " · " + failed + " 个异常" : "") : failed > 0 ? "连接异常 · " + failed + " 个标签页" : idle,
                 "Page / Network / Fetch 的当前连接与协议确认。" + connections,
-                !enabled ? HookStatus.Health.DONE : failed > 0 || (!engineReady && !preparing) ? HookStatus.Health.ERROR
+                !enabled ? HookStatus.Health.OFF : failed > 0 || (!engineReady && !preparing) ? HookStatus.Health.ERROR
                         : connected > 0 ? HookStatus.Health.OK : HookStatus.Health.PENDING));
         result.add(new Entry("requests", "请求回调与动作确认", !enabled ? idle : observed == 0 ? "尚未观察到请求回调"
                 : "已接收 " + observed + " · 已确认 " + confirmed + " · 故障放行 " + failOpen,
                 "只统计当前生产连接。确认包含放行、拦截、参数清理和替代资源，不等于拦截数量或测试通过。",
-                !enabled ? HookStatus.Health.DONE : observed == 0 ? HookStatus.Health.PENDING
+                !enabled ? HookStatus.Health.OFF : observed == 0 ? HookStatus.Health.PENDING
                         : failOpen > 0 && confirmed == 0 ? HookStatus.Health.ERROR
                         : failOpen > 0 ? HookStatus.Health.PENDING : HookStatus.Health.OK));
         result.add(new Entry("cosmetics", "元素隐藏入口", !enabled || connected == 0 ? idle : "查看各标签页执行状态",
                 "隔离环境与样式应用的实际状态；协议确认不代表视觉效果验收。" + cosmetics,
-                !enabled ? HookStatus.Health.DONE : connected == 0 ? HookStatus.Health.PENDING : HookStatus.Health.OK));
+                !enabled ? HookStatus.Health.OFF : connected == 0 ? HookStatus.Health.PENDING : HookStatus.Health.OK));
         result.add(new Entry("scriptlets", "Scriptlet 新文档入口", !enabled ? idle : scriptletRules == 0 ? "没有适用的规则"
                 : scriptletFailure ? "存在注册或同步调用异常" : connected == 0 ? idle : "查看注册与执行状态",
                 "预注册与观察到执行分别记录；调用次数不等于广告拦截数量，异步效果仍需页面验证。" + scriptlets,
-                !enabled || scriptletRules == 0 ? HookStatus.Health.DONE : scriptletFailure ? HookStatus.Health.ERROR
+                !enabled ? HookStatus.Health.OFF : scriptletRules == 0 ? HookStatus.Health.NO_RULES
+                        : scriptletFailure ? HookStatus.Health.ERROR
                         : connected == 0 ? HookStatus.Health.PENDING : HookStatus.Health.OK));
         return result;
     }
