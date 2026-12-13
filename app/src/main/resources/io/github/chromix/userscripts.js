@@ -355,27 +355,35 @@
       } else {
         // Wait for documentElement (still before site scripts) so libraries
         // like jQuery/Sizzle can inspect documentElement immediately.
+        // If loading finishes without a documentElement (e.g., root removed
+        // or rootless document), stop waiting cleanly instead of running
+        // against a null root.
         let observer;
-        const onReady = () => {
-          if (observer) S.disconnect(observer);
-          S.off(S.global, 'DOMContentLoaded', onReady);
-          run();
+        const onLoadEnd = () => {
+          cleanup();
+          if (document.documentElement) run();
+        };
+        const cleanup = () => {
+          const current = observer;
+          observer = null;
+          if (current) S.disconnect(current);
+          S.off(S.global, 'DOMContentLoaded', onLoadEnd);
         };
         const whenRoot = () => {
-          if (!document.documentElement && readReadyState() === 'loading') return false;
-          onReady();
+          if (!document.documentElement) return false;
+          cleanup();
+          run();
           return true;
         };
         try {
-          if (!whenRoot()) {
+          if (!whenRoot() && readReadyState() === 'loading') {
             observer = new S.MutationObserver(whenRoot);
             S.observe(observer, false);
-            listen('DOMContentLoaded', onReady, { __proto__: null, once: true });
-            whenRoot();
+            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+            if (!whenRoot() && readReadyState() !== 'loading') cleanup();
           }
         } catch (error) {
-          if (observer) S.disconnect(observer);
-          S.off(S.global, 'DOMContentLoaded', onReady);
+          cleanup();
           record.fail(error);
         }
       }

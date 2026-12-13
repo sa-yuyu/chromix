@@ -1,0 +1,462 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import vm from 'node:vm';
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const RES_DIR = path.join(REPO, 'app/src/main/resources/io/github/chromix');
+
+function readRes(rel) {
+  return fs.readFileSync(path.join(RES_DIR, rel), 'utf8').trim();
+}
+
+function assertAscii(text, name) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 0x7f) {
+      throw new Error(`${name} contains non-ASCII char at index ${i}: U+${code.toString(16)}`);
+    }
+  }
+}
+
+function buildRuntime(configArgsExpr) {
+  const userscripts = fs.readFileSync(path.join(RES_DIR, 'userscripts.js'), 'utf8');
+  assertAscii(userscripts, 'userscripts.js');
+  return userscripts
+    .replace('__GM_WIRE_LIMIT__', String(16 * 1024 * 1024))
+    .replace('__SAFE_GLOBALS__', () => readRes('sandbox-safe.js'))
+    .replace('__GLOBAL_WRAPPER__', () => readRes('sandbox-global.js'))
+    .replace('__GM_VALUES__', () => readRes('violentmonkey/gm-values.js'))
+    .replace('__GM_REQUESTS__', () => readRes('violentmonkey/requests.js'))
+    .replace('__GM_HOST__', () => readRes('android-gm-bridge.js'))
+    .replace('__GM_PAGE__', () => readRes('android-gm-page.js'))
+    .replace('__GM_BROWSER__', () => readRes('android-gm-browser.js'))
+    .replace('__GM_DOWNLOAD__', () => readRes('android-gm-download.js'))
+    .replace('__GM_COOKIE__', () => readRes('android-gm-cookie.js'))
+    .replace('__GM_TABS__', () => readRes('violentmonkey/tabs.js'))
+    .replace('__GM_NOTIFICATIONS__', () => readRes('violentmonkey/notifications.js'))
+    .replace('__GM_API__', () => readRes('violentmonkey/gm-api.js'))
+    .replace('__GM_API_WRAPPER__', () => readRes('violentmonkey/gm-api-wrapper.js'))
+    .replace('__CONFIG__', () => configArgsExpr);
+}
+
+function createHarness({ readyState = 'loading', documentElement = null } = {}) {
+  let state = readyState;
+  let root = documentElement;
+  const listeners = new Map();
+  const observers = [];
+  let observerCount = 0;
+  let listenerAddCount = 0;
+  let runCount = 0;
+  let lastSeenTag = null;
+
+  class MockMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observing = false;
+      this.disconnected = false;
+      observerCount++;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.target = target;
+      this.opts = opts;
+      this.observing = true;
+    }
+    disconnect() {
+      this.observing = false;
+      this.disconnected = true;
+    }
+    trigger() {
+      if (this.observing) this.cb([], this);
+    }
+  }
+
+  class MockEvent {}
+  class MockMouseEvent extends MockEvent {}
+  class MockEventTarget {
+    addEventListener(name, fn) {
+      listenerAddCount++;
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(fn);
+    }
+    removeEventListener(name, fn) {
+      const set = listeners.get(name);
+      if (set) set.delete(fn);
+    }
+    dispatchEvent() { return true; }
+  }
+  class MockNode { appendChild() {} set textContent(_) {} }
+  class MockElement extends MockNode { setAttribute() {} }
+  class MockDocument extends MockNode {
+    createElement(tag) { return { tagName: tag }; }
+    querySelector() { return null; }
+  }
+  class MockDOMParser { parseFromString() { return {}; } }
+
+  const doc = new MockDocument();
+  doc.hidden = false;
+  doc.location = { href: 'https://example.test/app' };
+  doc.defaultView = null;
+  Object.defineProperty(doc, 'readyState', { get: () => state, configurable: true });
+  Object.defineProperty(doc, 'documentElement', { get: () => root, configurable: true });
+
+  const ctxObj = Object.create(MockEventTarget.prototype);
+  Object.assign(ctxObj, {
+    Event: MockEvent,
+    MouseEvent: MockMouseEvent,
+    EventTarget: MockEventTarget,
+    Node: MockNode,
+    Element: MockElement,
+    Document: MockDocument,
+    DOMParser: MockDOMParser,
+    MutationObserver: MockMutationObserver,
+    URL, URLSearchParams, Blob, File, FormData, Response, Headers,
+    TextEncoder, TextDecoder, AbortController, ReadableStream, fetch,
+    atob, btoa,
+    document: doc,
+    location: doc.location,
+    navigator: { userAgent: 'ChromeTest', userAgentData: { brands: [], mobile: false, platform: 'Android' } },
+    console: { log() {}, error() {}, warn() {} },
+    setTimeout,
+    clearTimeout,
+    __onScriptRun(tag) {
+      runCount++;
+      lastSeenTag = tag;
+    },
+  });
+  const ctx = vm.createContext(ctxObj);
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  ctx.self = ctx;
+  doc.defaultView = ctx;
+
+  function runScript(early = true) {
+    const token = 'vm-token';
+    const script = {
+      id: 'ds-test',
+      uuid: 'ds-test',
+      runAt: 'document-start',
+      grants: ['none'],
+      meta: '// @name DS\n// @run-at document-start\n// @grant none',
+      info: { name: 'DS', version: '1.0' },
+      requires: [],
+      source: 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");',
+      values: {},
+    };
+    const cfg = `"k", "${token}", ${JSON.stringify([script])}, "0.4.108", "android", { __proto__: null, realm: "content", early: ${early}, waitForDom: true, wake: () => {} }`;
+    const rt = vm.runInContext(buildRuntime(cfg), ctx);
+    return {
+      snapshot: () => rt.snapshot(token).scripts[0],
+    };
+  }
+
+  return {
+    setRoot: r => { root = r; },
+    setReadyState: s => { state = s; },
+    flushObservers: () => { for (const o of observers) o.trigger(); },
+    fireDOMContentLoaded: () => {
+      const fns = [...(listeners.get('DOMContentLoaded') || [])];
+      for (const fn of fns) fn(new MockEvent());
+    },
+    counts: () => ({
+      runCount,
+      lastSeenTag,
+      observerCount,
+      activeObservers: observers.filter(o => o.observing).length,
+      listenerAddCount,
+      dclListeners: (listeners.get('DOMContentLoaded') || new Set()).size,
+    }),
+    runScript,
+  };
+}
+
+function runVmTests() {
+  // 1. Delayed documentElement creation during loading
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: null });
+    const res = h.runScript(true);
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 1);
+    assert.equal(h.counts().dclListeners, 1);
+    h.setRoot({ tagName: 'HTML' });
+    h.flushObservers();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 1);
+    assert.equal(h.counts().lastSeenTag, 'HTML');
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'injected');
+    assert.equal(st.error, '');
+  }
+
+  // 2. documentElement already present at install()
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: { tagName: 'HTML' } });
+    const res = h.runScript(true);
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 1);
+    assert.equal(h.counts().lastSeenTag, 'HTML');
+    assert.equal(h.counts().observerCount, 0);
+    assert.equal(h.counts().listenerAddCount, 0);
+    assert.equal(st.status, 'injected');
+    assert.equal(st.error, '');
+  }
+
+  // 3. P2: DOMContentLoaded fires while documentElement is still null -> stop waiting cleanly, do NOT run
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: null });
+    const res = h.runScript(true);
+    assert.equal(h.counts().activeObservers, 1);
+    assert.equal(h.counts().dclListeners, 1);
+    h.setReadyState('interactive');
+    h.fireDOMContentLoaded();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'pending');
+    assert.equal(st.error, '');
+  }
+
+  // 4. P2: Document already interactive or complete with null documentElement at install() -> do NOT run or leak listeners
+  for (const rs of ['interactive', 'complete']) {
+    const h = createHarness({ readyState: rs, documentElement: null });
+    const res = h.runScript(true);
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().observerCount, 0);
+    assert.equal(h.counts().listenerAddCount, 0);
+    assert.equal(st.status, 'pending');
+    assert.equal(st.error, '');
+  }
+
+  // 5. P2: Root inserted and removed before MutationObserver runs, then DOMContentLoaded ends with null root
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: null });
+    const res = h.runScript(true);
+    h.setRoot({ tagName: 'HTML' });
+    h.setRoot(null);
+    h.flushObservers();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 1);
+    assert.equal(h.counts().dclListeners, 1);
+    h.setReadyState('complete');
+    h.fireDOMContentLoaded();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'pending');
+    assert.equal(st.error, '');
+  }
+
+  // 6. documentElement becomes present right before DOMContentLoaded (without prior observer callback)
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: null });
+    const res = h.runScript(true);
+    h.setRoot({ tagName: 'svg' });
+    h.setReadyState('interactive');
+    h.fireDOMContentLoaded();
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 1);
+    assert.equal(h.counts().lastSeenTag, 'svg');
+    assert.equal(h.counts().activeObservers, 0);
+    assert.equal(h.counts().dclListeners, 0);
+    assert.equal(st.status, 'injected');
+  }
+
+  // 7. document-start without execution.early fails closed
+  {
+    const h = createHarness({ readyState: 'loading', documentElement: { tagName: 'HTML' } });
+    const res = h.runScript(false);
+    const st = res.snapshot();
+    assert.equal(h.counts().runCount, 0);
+    assert.equal(st.status, 'error');
+    assert.ok(st.error.includes('document-start'));
+  }
+
+  console.log('PASS vm document-start timing tests (7/7 scenarios)');
+}
+
+class CDPClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.events = [];
+    this.openPromise = new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', ev => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id) {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
+          this.pending.delete(msg.id);
+          if (msg.error) entry.reject(new Error(JSON.stringify(msg.error)));
+          else entry.resolve(msg.result);
+        }
+      } else {
+        this.events.push(msg);
+      }
+    });
+  }
+  async connect() { await this.openPromise; }
+  send(method, params = {}, sessionId = undefined) {
+    const id = this.nextId++;
+    const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
+    this.ws.send(JSON.stringify(payload));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+  async waitForEvent(method, sessionId = undefined, timeoutMs = 8000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const idx = this.events.findIndex(e => e.method === method && (!sessionId || e.sessionId === sessionId));
+      if (idx >= 0) return this.events.splice(idx, 1)[0];
+      await sleep(20);
+    }
+    throw new Error(`Timed out waiting for ${method}`);
+  }
+  drainEvents(method, sessionId = undefined) {
+    const kept = [], matched = [];
+    for (const e of this.events) {
+      if (e.method === method && (!sessionId || e.sessionId === sessionId)) matched.push(e);
+      else kept.push(e);
+    }
+    this.events = kept;
+    return matched;
+  }
+  close() { this.ws.close(); }
+}
+
+function startServer() {
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (urlPath === '/ext.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('window.__order = window.__order || []; window.__order.push("external:ok");');
+      return;
+    }
+    if (urlPath === '/bare.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<script>window.__order = window.__order || []; window.__order.push("inline:" + Boolean(document.documentElement));</script>');
+      return;
+    }
+    if (urlPath === '/external.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><head><script src="/ext.js"></script></head><body><script>window.__order.push("inline_after_ext");</script></body></html>');
+      return;
+    }
+    if (urlPath === '/csp.html') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': "script-src 'self'; object-src 'none';"
+      });
+      res.end('<!doctype html><html><body><div>csp</div></body></html>');
+      return;
+    }
+    if (urlPath === '/svg.html') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8' });
+      res.end('<svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[window.__order = window.__order || []; window.__order.push("svg_script");]]></script></svg>');
+      return;
+    }
+    if (urlPath === '/empty.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('');
+      return;
+    }
+    if (urlPath === '/plain.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('hello plain');
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+async function runChromeTests() {
+  const server = await startServer();
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const userDataDir = fs.mkdtempSync('/tmp/chromix-timing-');
+  const chrome = spawn('/usr/bin/google-chrome', [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank'
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let wsUrl;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Chrome startup timeout')), 10000);
+    let buf = '';
+    chrome.stderr.on('data', chunk => {
+      buf += chunk.toString();
+      const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) { wsUrl = m[1]; clearTimeout(timer); resolve(); }
+    });
+  });
+
+  const cdp = new CDPClient(wsUrl);
+  try {
+    await cdp.connect();
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+
+    const token = 'chrome-token';
+    const orderScript = {
+      id: 'order-check',
+      uuid: 'order-check',
+      runAt: 'document-start',
+      grants: ['none'],
+      meta: '// @name OrderCheck\n// @run-at document-start\n// @grant none',
+      info: { name: 'OrderCheck', version: '1.0' },
+      requires: [],
+      source: 'window.__order = window.__order || []; window.__order.push("userscript:" + document.documentElement.tagName);',
+      values: {},
+    };
+    const cfg = `"kc", "${token}", ${JSON.stringify([orderScript])}, "0.4.108", "android", { __proto__: null, realm: "page", early: true, waitForDom: true, wake: () => {} }`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `globalThis.__chromixOrderRt = ${buildRuntime(cfg)};`
+    }, sessionId);
+
+    for (const p of ['/bare.html', '/external.html', '/csp.html', '/svg.html', '/empty.html', '/plain.txt']) {
+      cdp.drainEvents('Page.loadEventFired', sessionId);
+      cdp.drainEvents('Runtime.exceptionThrown', sessionId);
+      await cdp.send('Page.navigate', { url: baseUrl + p }, sessionId);
+      await cdp.waitForEvent('Page.loadEventFired', sessionId);
+      await sleep(80);
+      const evalRes = await cdp.send('Runtime.evaluate', {
+        expression: `JSON.stringify({ order: window.__order || [], snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0] })`,
+        returnByValue: true
+      }, sessionId);
+      const exceptions = cdp.drainEvents('Runtime.exceptionThrown', sessionId);
+      const parsed = JSON.parse(evalRes.result.value);
+      assert.equal(parsed.snap.status, 'injected', `${p}: ${JSON.stringify(parsed)}`);
+      assert.equal(parsed.snap.error, '', `${p}: ${JSON.stringify(parsed)}`);
+      assert.equal(exceptions.length, 0, `${p}: unexpected exceptions`);
+      assert.ok(parsed.order[0]?.startsWith('userscript:'), `${p}: unexpected order ${JSON.stringify(parsed.order)}`);
+    }
+    console.log('PASS headless Chrome document-start tests (6/6 pages)');
+  } finally {
+    try { cdp.close(); } catch {}
+    chrome.kill('SIGKILL');
+    server.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+}
+
+runVmTests();
+if (process.argv.includes('--chrome')) {
+  await runChromeTests();
+}
