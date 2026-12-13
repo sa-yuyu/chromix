@@ -8,6 +8,7 @@ local.properties
 *.keystore
 __pycache__/
 artifacts/
+chrome-apks/
 extras/
 node_modules/
 patch/
