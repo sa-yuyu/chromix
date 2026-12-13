@@ -76,9 +76,10 @@ final class StartupRestoreReload {
             String marker = "https://example.invalid/";
             Field spec = StartupScriptNavigation.markedString(
                     getUrl.getReturnType().getConstructor(String.class).newInstance(marker), marker);
-            restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_load") {
+            restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_restore") {
                 private HookInstaller.Call armed;
                 private String address;
+                private long armedAt;
                 private boolean needsEarly, needsFilter, wasFrozen;
                 private Object replayingTab;
 
@@ -100,6 +101,7 @@ final class StartupRestoreReload {
                     Object wc = HostReflection.callMethod(tab, "getWebContents");
                     if (wc != null && (!needsEarly || scripts.earlyReady(wc))
                             && (!needsFilter || ads.readySession(wc) != null)) return;
+                    armedAt = SystemClock.uptimeMillis();
                     if (NativeDevToolsBridge.beginRestore()) {
                         wasFrozen = wc == null;
                         address = target;
@@ -121,11 +123,9 @@ final class StartupRestoreReload {
                     catch (RuntimeException | LinkageError unavailable) { initial = null; }
                     Object owner = initial;
                     boolean forceSize = (boolean) call.args[0];
-                    long start = SystemClock.uptimeMillis();
+                    long start = armedAt;
                     boolean launch = active && contents == null && SystemClock.elapsedRealtime() < deadline;
-                    if (!launch && wasFrozen && owner != null) {
-                        forgetProxy = ScriptDevTools.markThawedTab(ChromeHost.tabId(tab));
-                    }
+                    boolean thawed = !launch && wasFrozen && owner != null;
                     long end = start + 1800L;
                     restoreTab = tab;
                     restoreOwner = owner;
@@ -151,7 +151,7 @@ final class StartupRestoreReload {
                                 if (owner != null && SystemClock.uptimeMillis() < end) {
                                     if (ChromeHostResolver.ready()) {
                                         if (!warmed) {
-                                            if (!NativeDevToolsBridge.restoreHeld(false)) throw new IllegalStateException();
+                                            if (thawed) forgetProxy = ScriptDevTools.markThawedTab(ChromeHost.tabId(tab));
                                             ChromeHostResolver.call("contents_warm_renderer", wc, "void 0");
                                             warmed = true;
                                             if (early) scripts.prepareNavigation(wc, ChromeHost.tabId(tab), end);
@@ -165,7 +165,7 @@ final class StartupRestoreReload {
                                 HookInstaller.log("STARTUP_RESTORE_FAILED type=" + error.getClass().getSimpleName());
                             }
                             if (pendingRestore != this) return;
-                            releaseRestore();
+                            if (!releaseRestore()) return;
                             Object previous = replayingTab;
                             replayingTab = tab;
                             try {
@@ -177,7 +177,7 @@ final class StartupRestoreReload {
                             finally { replayingTab = previous; }
                         }
                     };
-                    main.postAtTime(pendingRestore, end);
+                    if (!main.postAtTime(pendingRestore, end)) { releaseRestore(); return; }
                     if (owner == null || ChromeHostResolver.ready()) main.post(pendingRestore);
                 }
             });
@@ -190,16 +190,19 @@ final class StartupRestoreReload {
         if (pendingRestore != null) main.post(pendingRestore);
     }
 
-    private void releaseRestore() {
-        if (forgetProxy != null) {
-            forgetProxy.run();
-            forgetProxy = null;
-        }
+    private boolean releaseRestore() {
+        boolean held = NativeDevToolsBridge.restoreHeld(true);
         main.removeCallbacks(pendingRestore);
         pendingRestore = null;
         restoreOwner = null;
         restoreTab = null;
-        NativeDevToolsBridge.restoreHeld(true);
+        Runnable forget = forgetProxy;
+        forgetProxy = null;
+        if (forget != null) {
+            try { forget.run(); }
+            catch (RuntimeException | LinkageError failure) { HookInstaller.error(failure); }
+        }
+        return held;
     }
 
     void pageChanged(Object owner, Object nextPage) {

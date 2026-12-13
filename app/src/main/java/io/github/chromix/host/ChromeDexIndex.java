@@ -20,7 +20,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 21;
+    public static final int SCHEMA = 22;
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -244,9 +244,12 @@ public final class ChromeDexIndex {
             Method setter = referenced(build, ref -> ref.getDefiningClass().equals(PROPERTY)
                     && ref.getParameterTypes().size() == 2
                     && ref.getParameterTypes().get(1).equals("Ljava/lang/Object;") && ref.getReturnType().equals("V"));
+            Set<String> vertical = new HashSet<>();
+            for (String key : keys) vertical.add(require(key).name());
             return uniqueField(fieldReferences(build, "sget-object"), field ->
                     field.getDefiningClass().equals(require("omnibox_position").owner())
-                            && field.getType().equals(setter.getParameterTypes().get(0)));
+                            && field.getType().equals(setter.getParameterTypes().get(0))
+                            && !vertical.contains(field.getName()));
         });
         resolveField("omnibox_default_allowed", () -> uniqueField(
                 fieldReferences(implementation(require("omnibox_show")), "iget-boolean"),
@@ -278,7 +281,11 @@ public final class ChromeDexIndex {
             previous = insn.getOpcode() == org.jf.dexlib2.Opcode.SGET_OBJECT
                     ? (FieldReference) ((ReferenceInstruction) insn).getReference() : null;
         }
-        if (!types.equals(List.of("I", "Z", "I", "I", "I"))) throw new IllegalStateException("Unknown vertical group layout");
+        if (!types.equals(List.of("I", "Z", "I", "I", "I"))
+                || keys.stream().map(FieldReference::getName).distinct().count() != 5
+                || keys.stream().map(FieldReference::getDefiningClass).distinct().count() != 1) {
+            throw new IllegalStateException("Unknown vertical group layout");
+        }
         return keys;
     }
     private static FieldReference matchTypeField(Method description) {
@@ -372,8 +379,12 @@ public final class ChromeDexIndex {
                 throw new IllegalStateException("Fragment lifecycle owners disagree");
             return uniqueField(fields(owner), field -> !staticField(field) && field.getType().equals(definition(EMPTY).getSuperclass()));
         });
-        resolve("settings_back_activity", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsActivity;"), method -> instance(method) && signature(method,"V",definition(EMPTY).getSuperclass())));
-        resolve("settings_back_host", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsHostFragment;"), method -> instance(method) && signature(method,"V",definition(EMPTY).getSuperclass())));
+        resolve("settings_back_activity", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsActivity;"), method -> instance(method)
+                && signature(method, "V", definition(EMPTY).getSuperclass())
+                && references(method).stream().anyMatch(ref -> ref.getDefiningClass().equals("Ljava/lang/ref/WeakReference;") && ref.getName().equals("<init>"))));
+        resolve("settings_back_host", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsHostFragment;"), method -> instance(method)
+                && signature(method, "V", definition(EMPTY).getSuperclass())
+                && references(method).stream().anyMatch(ref -> ref.getDefiningClass().equals("Ljava/lang/ref/WeakReference;") && ref.getName().equals("<init>"))));
         resolve("preference_find", () -> unique(methods(definition(SCREEN).getSuperclass()), method -> instance(method) && signature(method,PREF,TEXT)));
         resolve("preference_add", () -> unique(methods(definition(SCREEN).getSuperclass()), method -> instance(method) && signature(method,"V",PREF)
                 && strings(method).stream().anyMatch(value -> value.startsWith("Found duplicated key:"))));

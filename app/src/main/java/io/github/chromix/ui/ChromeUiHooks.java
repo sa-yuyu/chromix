@@ -52,14 +52,23 @@ public final class ChromeUiHooks {
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}
             public void onActivityDestroyed(Activity a) { safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); }); }
         };
+        ThreadLocal<Integer> intentDepth = ThreadLocal.withInitial(() -> 0);
         HookInstaller.all(android.app.Instrumentation.class, "callActivityOnNewIntent", new HookInstaller.Callback("ui_intent") {
             @Override protected void beforeCall(HookInstaller.Call hook) {
+                int depth = intentDepth.get();
+                intentDepth.set(depth + 1);
+                hook.cleanup = () -> {
+                    if (depth == 0) intentDepth.remove();
+                    else intentDepth.set(depth);
+                };
+                if (depth > 0) return;
                 for (Object argument : hook.args) if (argument instanceof Intent) {
                     safely(() -> ui.notificationIntent((Intent) argument)); break;
                 }
             }
             @Override protected void afterCall(HookInstaller.Call hook) {
-                if (hook.hasThrowable() || hook.args.length == 0 || !(hook.args[0] instanceof Activity target)) return;
+                if (intentDepth.get() > 1 || hook.hasThrowable() || hook.args.length == 0
+                        || !(hook.args[0] instanceof Activity target)) return;
                 java.lang.ref.WeakReference<Activity> ref = new java.lang.ref.WeakReference<>(target);
                 main.postDelayed(() -> {
                     Activity live = ref.get();
@@ -175,9 +184,11 @@ public final class ChromeUiHooks {
                 });
         for (String settings : new String[]{"org.chromium.chrome.browser.settings.SettingsActivity",
                 "org.chromium.chrome.browser.ChromeTabbedActivity"}) {
+            Class<?> hostClass = HostReflection.findClass(settings, loader);
             HookInstaller.find(settings, loader, "onActivityResult", int.class, int.class, Intent.class,
                     new HookInstaller.Callback(settings.endsWith("SettingsActivity") ? "settings_result_activity" : "settings_result_host") {
                         @Override protected void beforeCall(HookInstaller.Call hook) {
+                            if (!hostClass.isInstance(hook.thisObject)) return;
                             safely(() -> {
                                 if (ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
                                         (Integer) hook.args[1], (Intent) hook.args[2])
@@ -186,7 +197,7 @@ public final class ChromeUiHooks {
                             });
                         }
                     });
-            ScriptDownloadPicker.host(HostReflection.findClass(settings, loader));
+            ScriptDownloadPicker.host(hostClass);
         }
         Log.i(ChromixPolicy.LOG_TAG, "US_SETTINGS_HOOK_READY");
     }

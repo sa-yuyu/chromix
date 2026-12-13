@@ -356,4 +356,24 @@ public class ChromeDexIndexTest {
         assertFalse(result.members().containsKey("user_prefs_get"));
         assertTrue(result.failures().get("user_prefs_get").contains("found 2"));
     }
+
+    @Test public void settingsBackMethodRequiresWeakReferenceTracking() {
+        String fragBase = "Landroidx/fragment/app/Fragment;";
+        var emptyDef = definition(ChromeDexIndex.EMPTY, fragBase);
+        var decoy = new ImmutableMethod("Lorg/chromium/chrome/browser/settings/SettingsActivity;", "decoy",
+                List.of(new ImmutableMethodParameter(fragBase, Set.of(), null)), "V", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(new ImmutableInstruction10x(Opcode.RETURN_VOID)),
+                        List.of(), List.of()));
+        var actual = new ImmutableMethod("Lorg/chromium/chrome/browser/settings/SettingsActivity;", "c",
+                List.of(new ImmutableMethodParameter(fragBase, Set.of(), null)), "V", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(
+                        new ImmutableInstruction35c(Opcode.INVOKE_DIRECT, 2, 0, 1, 0, 0, 0,
+                                new ImmutableMethodReference("Ljava/lang/ref/WeakReference;", "<init>",
+                                        List.of("Ljava/lang/Object;"), "V")),
+                        new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()));
+        var activityDef = definition("Lorg/chromium/chrome/browser/settings/SettingsActivity;",
+                "Landroid/app/Activity;", decoy, actual);
+        var result = ChromeDexIndex.scanClasses(List.of(emptyDef, activityDef));
+        assertEquals("c", result.members().get("settings_back_activity").name());
+    }
 }

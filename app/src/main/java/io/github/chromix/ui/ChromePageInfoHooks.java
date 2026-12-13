@@ -87,6 +87,7 @@ public final class ChromePageInfoHooks {
                 try {
                     attach(hook.thisObject, ui);
                 } catch (Throwable failure) {
+                    HookInstaller.error(failure);
                     Log.w(ChromixPolicy.LOG_TAG, "PAGE_INFO_ATTACH_FAILED: " + failure.getClass().getSimpleName());
                 }
             }

@@ -58,6 +58,12 @@ struct Located {
     uint32_t session_id_offset = 0;
     uint32_t session_state_cookie_offset = 0;
     uint32_t script_entry_stride = 0;
+    uint32_t script_entry_id_offset = 0x00;
+    uint32_t script_entry_source_offset = 0x18;
+    uint32_t script_entry_is_set_offset = 0x50;
+    uint32_t cookie_renderer_state_offset = 0x08;
+    uint32_t observer_force_slot_offset = 0;
+    uint32_t observer_attached_slot_offset = 0;
 };
 
 enum class LocateStatus {
@@ -635,6 +641,7 @@ public:
         for (uint32_t off = 0; off + 24 <= attach_internal.size; off += 4) {
             uint32_t voff = 0;
             if (matchRelVcallAt(attach_internal.start + off, voff) && voff == 0x18) {
+                out.observer_attached_slot_offset = voff;
                 for (uint32_t back = 4; back <= 256 && off >= back; back += 4) {
                     bool is_bl = false;
                     const uintptr_t cand = decodeBranchTarget(attach_internal.start + off - back,
@@ -697,6 +704,7 @@ public:
                     } else {
                         if (add_hits == 0 || fn.start != out.add_observer) {
                             out.add_observer = fn.start;
+                            out.observer_force_slot_offset = 0x08;
                             ++add_hits;
                         }
                     }

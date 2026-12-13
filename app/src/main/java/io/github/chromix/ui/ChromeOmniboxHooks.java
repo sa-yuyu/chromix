@@ -94,13 +94,19 @@ final class ChromeOmniboxHooks {
         });
         HookInstaller.method(build, new HookInstaller.Callback("omnibox_build") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                Build parent = current.get();
-                if (parent != null) current.remove();
+                Build scope = current.get();
+                if (!ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) {
+                    if (scope != null) {
+                        current.remove();
+                        call.cleanup = () -> current.set(scope);
+                    }
+                    return;
+                }
+                if (scope != null) current.remove();
                 call.cleanup = () -> {
-                    if (parent == null) current.remove();
-                    else current.set(parent);
+                    if (scope == null) current.remove();
+                    else current.set(scope);
                 };
-                if (!ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) return;
                 Object batch = result.get(call.thisObject);
                 if (batch == null || !(matches.get(batch) instanceof List<?> list) || list.isEmpty()) return;
                 current.set(new Build(manager.get(call.thisObject)));

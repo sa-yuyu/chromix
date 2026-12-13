@@ -43,6 +43,7 @@ public final class ChromixModule extends XposedModule {
     // Public RenderFrameHost::LifecycleState, not the internal C++ lifecycle enum.
     private static final int ACTIVE = 1;
     private final AtomicBoolean hookAttempted = new AtomicBoolean();
+    private final AtomicBoolean loaderRetired = new AtomicBoolean();
     private final AtomicInteger events = new AtomicInteger();
     private final List<HookHandle> loaderHooks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.Map<Object, ScriptEngine> engines = new WeakHashMap<>();
@@ -116,10 +117,13 @@ public final class ChromixModule extends XposedModule {
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
             @Override public boolean needsFilter(String url) { return adblock.needsColdReload(url); }
             @Override public boolean filterReady(Object contents) { return adblock.readySession(contents) != null; }
+            @Override public boolean canWaitForFilter(Object contents, String url, boolean observed) {
+                return adblock.canWaitForFilter(contents, url, observed);
+            }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
-            @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean filter) {
-                userscripts.prepareNavigation(contents, tabId, deadline);
-                if (filter) adblock.observe(contents);
+            @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url) {
+                if (early) userscripts.prepareNavigation(contents, tabId, deadline);
+                if (filter) adblock.observe(contents, tabId, url);
             }
         });
         java.util.function.Consumer<Object> channelReady = contents -> {
@@ -153,19 +157,31 @@ public final class ChromixModule extends XposedModule {
         }
     }
 
+    private void retireLoaderHooks() {
+        synchronized (loaderHooks) {
+            for (HookHandle hook : loaderHooks) {
+                try { hook.unhook(); } catch (Throwable ignored) { }
+            }
+            loaderHooks.clear();
+        }
+        if (loaderRetired.compareAndSet(false, true)) HookStatus.removed("loader");
+    }
+
     private void watchClassLoading() {
-        loaderHooks.addAll(HookInstaller.all(ClassLoader.class, "loadClass",
+        var added = HookInstaller.all(ClassLoader.class, "loadClass",
                 new HookInstaller.Callback("loader") {
                     @Override protected void afterCall(HookInstaller.Call hook) {
                         if (hookAttempted.get() || hook.hasThrowable() || hook.args.length == 0
                                 || !OBSERVER.equals(hook.args[0])) return;
                         if (hook.getResult() instanceof Class<?>) install((Class<?>) hook.getResult());
                     }
-                }));
+                });
+        synchronized (loaderHooks) {
+            loaderHooks.addAll(added);
+        }
         // A matching class can load while the overload hooks are being registered.
         if (hookAttempted.get()) {
-            for (HookHandle hook : loaderHooks) hook.unhook();
-            loaderHooks.clear(); HookStatus.removed("loader");
+            retireLoaderHooks();
         } else log("WAITING_FOR_SPLIT_CLASS");
     }
 
@@ -237,9 +253,7 @@ public final class ChromixModule extends XposedModule {
             error("HOOK_INSTALL", failure);
         } finally {
             // An incompatible host must not retry partial installation on every class lookup.
-            for (HookHandle hook : loaderHooks) hook.unhook();
-            loaderHooks.clear();
-            HookStatus.removed("loader");
+            retireLoaderHooks();
         }
         // System callbacks must not wait for DEX discovery or any optional UI mapping.
         try {

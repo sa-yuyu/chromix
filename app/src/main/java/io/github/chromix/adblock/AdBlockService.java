@@ -7,6 +7,7 @@ import io.github.chromix.core.RemoteUrls;
 
 
 import io.github.chromix.host.ChromeHost;
+import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
@@ -133,6 +134,7 @@ public final class AdBlockService {
         final AdBlockCounts.Tab counts = AdBlockService.this.counts.new Tab();
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
+        String pendingUrl;
         AdBlockSession session;
         long retryAfter;
         int disconnectStreak;
@@ -173,17 +175,110 @@ public final class AdBlockService {
         });
         main.post(this::tick);
     }
+    private volatile boolean frameBindingWarned;
+
+    private static boolean hasFrameBindings() {
+        return ChromeHostResolver.ready() && ChromeHostResolver.has("main_frame")
+                && ChromeHostResolver.has("frame_url") && ChromeHostResolver.has("url_spec");
+    }
+
+    private static boolean hasTabLookupBindings() {
+        return ChromeHostResolver.ready() && ChromeHostResolver.has("activity_from_contents")
+                && ChromeHostResolver.has("tab_selector") && ChromeHostResolver.has("selector_model");
+    }
+
+    private String safeFrameUrl(Object contents) {
+        if (!ChromeHostResolver.ready()) return null;
+        if (!hasFrameBindings()) {
+            if (!frameBindingWarned) {
+                frameBindingWarned = true;
+                log.foldedWarn(ModuleLog.Source.ADBLOCK, "frame_binding_missing",
+                        "广告主框架绑定缺失", "已降级", "missing=main_frame/frame_url/url_spec");
+            }
+            return null;
+        }
+        try {
+            Object frame = ChromeHost.mainFrame(contents);
+            return frame != null ? ChromeHost.frameUrl(frame) : null;
+        } catch (Exception failure) {
+            return null;
+        }
+    }
+
     public void observe(Object contents) {
+        observe(contents, 0, null);
+    }
+
+    public boolean observe(Object contents, int tabId, String url) {
         selfTest.observe(contents);
         try {
-            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
-            Object frame = ChromeHost.mainFrame(contents);
-            if (frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) return;
-            for (Tab tab : tabs) if (tab.contents.get() == contents) { connectIfReady(tab); return; }
-            Tab tab = new Tab(contents, ChromeHost.tabId(ScriptBrowser.findTab(contents)));
+            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
+            if (url != null && SelfTestUrls.reserved(url)) return false;
+            String frameUrl = safeFrameUrl(contents);
+            if (frameUrl != null && SelfTestUrls.reserved(frameUrl)) return false;
+            for (Tab tab : tabs) {
+                if (tab.contents.get() == contents) {
+                    if (url != null) tab.pendingUrl = url;
+                    connectIfReady(tab);
+                    return tab.session != null || engine == null;
+                }
+            }
+            int resolvedId = tabId > 0 ? tabId
+                    : (hasTabLookupBindings() ? ChromeHost.tabId(ScriptBrowser.findTab(contents)) : 0);
+            if (resolvedId <= 0) {
+                if (ChromeHostResolver.ready() && !hasTabLookupBindings() && !frameBindingWarned) {
+                    frameBindingWarned = true;
+                    log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_binding_missing",
+                            "广告标签页绑定缺失", "已降级", "missing=tab_lookup");
+                }
+                return false;
+            }
+            Tab tab = new Tab(contents, resolvedId);
+            tab.pendingUrl = url;
             tabs.add(tab);
             connectIfReady(tab);
-        } catch (Exception ignored) { }
+            return tab.session != null || engine == null;
+        } catch (Exception failure) {
+            log.foldedWarn(ModuleLog.Source.ADBLOCK, "observe_failed",
+                    "广告会话登记失败", "已放行", failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    public boolean canWaitForFilter(Object contents, String url, boolean observed) {
+        try {
+            JSONObject settings = config == null ? config() : config;
+            if (closed || !settings.optBoolean("enabled") || SelfTestUrls.reserved(url)
+                    || !siteEnabled(RemoteUrls.site(url))) return false;
+            AdBlockEngine current = engine;
+            if (current != null) {
+                if (current.failed || ruleCount() == 0) return false;
+            } else {
+                // Only wait for initial engine load inside the cold-start window with a snapshot.
+                long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
+                if (elapsed > 4000L || !snapshot.isFile() || autoRecoveryAttempts > 0
+                        || (requested != null && !preparing) || !prepareError.isEmpty()) {
+                    return false;
+                }
+            }
+            Tab found = null;
+            for (Tab tab : tabs) {
+                if (tab.contents.get() == contents) {
+                    found = tab;
+                    break;
+                }
+            }
+            if (observed && found == null) return false;
+            if (found != null) {
+                if (found.session != null && found.session.closed) {
+                    return found.session.startupServiceUnavailable && !found.retriedStartupConnection
+                            && android.os.SystemClock.elapsedRealtime() - startedAt < 4000L;
+                }
+                if (android.os.SystemClock.elapsedRealtime() < found.retryAfter) return false;
+                if (current != null && found.session == null) return false;
+            }
+            return true;
+        } catch (Exception unavailable) { return false; }
     }
     public boolean needsColdReload(String url) {
         try {
@@ -445,6 +540,7 @@ public final class AdBlockService {
                     if (!applyEngine) {
                         if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, "广告拦截已关闭");
                         subscriptionsChanged();
+                        notifyPendingTabs();
                         return;
                     }
                     AdBlockEngine old = engine; engine = prepared; loadedConfigKey = configKey; loadedRulesKey = rulesKey;
@@ -467,6 +563,7 @@ public final class AdBlockService {
                             : "已加载可用规则（" + batch.failures.size() + " 个订阅更新失败），刷新网页后生效";
                     subscriptionsChanged();
                     for (Tab tab : tabs) connectIfReady(tab);
+                    if (ruleCount() == 0) notifyPendingTabs();
                 });
             } catch (Exception | LinkageError failure) {
                 if (candidate != null) candidate.close();
@@ -484,10 +581,20 @@ public final class AdBlockService {
                     } else log.failure(ModuleLog.Source.ADBLOCK, "engine", "规则加载失败", "", failure);
                     status = (engine == null ? "尚未启用过滤：" : "更新失败，保留上一版规则：") + reason;
                     subscriptionsChanged();
+                    notifyPendingTabs();
                 });
             }
         });
     }
+    private void notifyPendingTabs() {
+        var listener = sessionReadyListener;
+        if (listener == null) return;
+        for (Tab tab : tabs) {
+            Object contents = tab.contents.get();
+            if (contents != null) listener.accept(contents);
+        }
+    }
+
     static String rulesKey(JSONObject config) {
         if (config == null) return "";
         JSONArray subs = config.optJSONArray("subscriptions");
@@ -523,14 +630,15 @@ public final class AdBlockService {
         try {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
-            Object frame = ChromeHost.mainFrame(contents);
-            if (frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) return;
+            String frameUrl = safeFrameUrl(contents);
+            String activeUrl = frameUrl != null ? frameUrl : tab.pendingUrl;
+            if (activeUrl != null && SelfTestUrls.reserved(activeUrl)) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
             sessions.add(session);
             tab.session = session;
             connections.execute(() -> {
                 session.connect();
-                if (session.ready) main.post(() -> {
+                if (session.ready || session.closed) main.post(() -> {
                     if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
                 });
                 if (session.startupServiceUnavailable) main.post(() -> retryStartupConnection(tab, session));
@@ -587,8 +695,9 @@ public final class AdBlockService {
             for (Tab tab : new ArrayList<>(tabs)) {
                 Object contents = tab.contents.get();
                 if (contents == null || ChromeHost.destroyed(contents)) { stop(tab); tab.pageLog.navigate("", ""); tabs.remove(tab); continue; }
-                Object frame = ChromeHost.mainFrame(contents);
-                if (!enabled || ChromeHost.incognito(contents) || frame != null && SelfTestUrls.reserved(ChromeHost.frameUrl(frame))) {
+                String frameUrl = safeFrameUrl(contents);
+                String activeUrl = frameUrl != null ? frameUrl : tab.pendingUrl;
+                if (!enabled || ChromeHost.incognito(contents) || activeUrl != null && SelfTestUrls.reserved(activeUrl)) {
                     stop(tab); continue;
                 }
                 if (tab.session != null && tab.session.closed) {

@@ -4,7 +4,9 @@
 #include "compat/chrome_resolver.h"
 
 #include <android/log.h>
+#include <atomic>
 #include <link.h>
+#include <mutex>
 
 using namespace chromix;
 
@@ -22,6 +24,11 @@ extern "C" JNIEXPORT OnLibraryLoaded native_init(const NativeEntries* entries) {
 
 namespace {
 using namespace chromix::devtools;
+std::atomic<const char*> restore_status{"not_prepared"}, download_status{"not_prepared"};
+std::mutex prepare_mutex;
+bool inline_resolved = false;
+bool inheritance_resolved = false;
+std::string inheritance_result;
 struct PhdrSearch {
     uintptr_t base = 0;
     const Elf64_Phdr* phdr = nullptr;
@@ -48,23 +55,44 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
 }
 
 std::string prepare(bool stable) {
-    if (inheritance::prepared()) return "prepared";
+    std::lock_guard<std::mutex> lock(prepare_mutex);
+    if (inline_resolved && inheritance_resolved) {
+        return inheritance::prepared() ? "prepared" : inheritance_result;
+    }
     PhdrSearch search;
     dl_iterate_phdr(phdrCallback, &search);
-    if (!search.found) return inheritance::unavailable({}, "libchrome_not_loaded");
+    if (!search.found) {
+        if (!inline_resolved) restore_status = download_status = "libchrome_not_loaded";
+        return inheritance_resolved ? inheritance_result : inheritance::unavailable({}, "libchrome_not_loaded");
+    }
     Image image;
     if (!image.init(search.base, search.phdr, search.phnum)) {
-        return inheritance::unavailable(search.build_id, "invalid_elf_image");
+        if (!inline_resolved) restore_status = download_status = "invalid_elf_image";
+        return inheritance_resolved ? inheritance_result : inheritance::unavailable(search.build_id, "invalid_elf_image");
     }
-    const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
-    if (targets.skipped) {
-        __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools", "restore/download skipped: %s build=%s",
-                            targets.skipped, search.build_id.c_str());
-    } else {
-        restore::prepare(targets.restore);
-        download::prepare(targets.download, targets.release);
+    if (!inline_resolved) {
+        inline_resolved = true;
+        const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
+        if (targets.skipped) {
+            restore_status = download_status = targets.skipped;
+            __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools", "restore/download skipped: %s build=%s",
+                                targets.skipped, search.build_id.c_str());
+        } else {
+            if (std::string_view(restore_status.load()) != "installed") {
+                restore::prepare(targets.restore);
+                restore_status = targets.restore ? "prepared" : "restore_signature_mismatch";
+            }
+            if (std::string_view(download_status.load()) != "installed") {
+                download::prepare(targets.download, targets.release);
+                download_status = targets.download && targets.release ? "prepared" : "download_signature_mismatch";
+            }
+        }
     }
-    return inheritance::prepare(image, search.base, search.build_id, stable);
+    if (!inheritance_resolved) {
+        inheritance_result = inheritance::prepare(image, search.base, search.build_id, stable);
+        inheritance_resolved = true;
+    }
+    return inheritance_result;
 }
 }  // namespace
 
@@ -74,18 +102,33 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jcla
 }
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeInlineStatus(JNIEnv* env, jclass, jboolean download) {
+    return env->NewStringUTF(download ? download_status.load() : restore_status.load());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateDownload(JNIEnv* env, jclass) {
+    if (std::string_view(download_status.load()) == "prepared") {
+        download_status = download::activateOnUiThread(native_hook);
+    }
+    return env->NewStringUTF(download_status.load());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv* env, jclass) {
-    download::activateOnUiThread(native_hook);
     return env->NewStringUTF(inheritance::activateOnUiThread().c_str());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_beginRestore(JNIEnv*, jclass) {
-    return restore::begin(native_hook);
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeBeginRestore(JNIEnv*, jclass) {
+    const bool armed = restore::begin(native_hook);
+    if (armed) restore_status = "installed";
+    else if (std::string_view(restore_status.load()) == "prepared") restore_status = "install_failed";
+    return armed;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_restoreHeld(JNIEnv*, jclass, jboolean release) {
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeRestoreHeld(JNIEnv*, jclass, jboolean release) {
     return restore::held(release);
 }
 
@@ -95,7 +138,7 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeHoldDownload(JNIEnv*, jcl
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_finishDownload(JNIEnv*, jclass, jlong id, jboolean allow) {
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeFinishDownload(JNIEnv*, jclass, jlong id, jboolean allow) {
     return download::finish(id, allow);
 }
 

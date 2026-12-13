@@ -849,6 +849,9 @@
     <string name="hook_ui_intent">Notification intent delivery</string>
     <string name="hook_startup_view">Cold launch from an external link</string>
     <string name="hook_startup_tab_load">Preload scripts for new tabs</string>
+    <string name="hook_startup_tab_restore">Restore previous tabs</string>
+    <string name="download_decision_failed">Chrome could not confirm the download decision. Check Downloads before retrying.</string>
+    <string name="native_inline_status">Tab restore: %1$s\nDownload confirmation: %2$s</string>
     <string name="hook_menu_build">Build userscript menu</string>
     <string name="hook_menu_click">Userscript menu selection</string>
     <string name="hook_page_info">Site controls shortcut</string>

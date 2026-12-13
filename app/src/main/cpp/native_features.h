@@ -11,7 +11,7 @@ namespace devtools { class Image; }
 
 namespace download {
 void prepare(uintptr_t entry, uintptr_t release);
-void activateOnUiThread(NativeHook hook);
+const char* activateOnUiThread(NativeHook hook);
 int64_t hold();
 bool finish(int64_t id, bool allow);
 }

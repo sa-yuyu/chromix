@@ -25,6 +25,13 @@ public final class NativeDevToolsBridgeTest {
         NativeDevToolsBridge.removeRoot("secret-1");
         assertFalse(NativeDevToolsBridge.isActive());
         assertFalse(NativeDevToolsBridge.isPreparing());
+        assertFalse(NativeDevToolsBridge.downloadInstalled());
+        assertFalse(NativeDevToolsBridge.beginRestore());
+        assertFalse(NativeDevToolsBridge.restoreHeld(true));
+        assertEquals(0L, NativeDevToolsBridge.holdDownload());
+        assertFalse(NativeDevToolsBridge.finishDownload(1L, true));
+        assertNotNull(NativeDevToolsBridge.downloadStatus());
+        assertNotNull(NativeDevToolsBridge.restoreStatus());
     }
 
     @Test public void applyInheritedPopulatesTargetAndIntegratesWithReleaseTargets() {

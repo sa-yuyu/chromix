@@ -3,6 +3,7 @@
 #include "devtools_cbor.h"
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
+#include "inheritance_cache.h"
 #include "compat/chrome_resolver.h"
 
 #include <android/log.h>
@@ -23,35 +24,15 @@ constexpr const char* kTag = "ChromixDevTools";
 
 using namespace chromix::devtools;
 
-struct ScriptItem {
-    std::string key;
-    std::string source;
-    std::string world_name;
-};
-
 constexpr uint32_t kFlagEnableFetch = 1u;
 constexpr uint32_t kFlagAttachWorkers = 2u;
-
-struct RootSpec {
-    std::string secret;
-    uint32_t flags = 0;
-    std::vector<ScriptItem> scripts;
-};
-
-struct InheritedRecord {
-    std::string root_secret;
-    std::vector<std::pair<std::string, std::string>> registrations;  // (key, identifier)
-    bool auto_attach_dispatched = false;
-    bool fetch_enabled = false;
-};
 
 struct RawObserver {
     uintptr_t vptr = 0;
 };
 
 std::mutex g_state_mutex;
-std::unordered_map<std::string, RootSpec> g_roots;
-std::unordered_map<std::string, InheritedRecord> g_inherited;
+InheritanceCache g_cache;
 
 // Browser UI thread state (observer callbacks and AttachSession).
 Located g_loc{};
@@ -68,26 +49,6 @@ std::atomic<uint64_t> g_children_inherited_count{0};
 std::atomic<uint64_t> g_nested_armed_count{0};
 std::atomic<int32_t> g_synthetic_call_id{-100000};
 
-// Reads Chromium's arm64 libc++ std::string (little-endian SSO: high bit of byte 23 = long).
-bool readLibcxxString(const void* addr, std::string_view& out) {
-    if (!addr) return false;
-    const auto* bytes = static_cast<const uint8_t*>(addr);
-    const int8_t tag = static_cast<int8_t>(bytes[23]);
-    if (tag < 0) {
-        const char* data = nullptr;
-        size_t size = 0;
-        std::memcpy(&data, bytes, sizeof(data));
-        std::memcpy(&size, bytes + 8, sizeof(size));
-        if (!data || size > 32u * 1024u * 1024u) return false;
-        out = std::string_view(data, size);
-        return true;
-    }
-    const size_t size = static_cast<uint8_t>(tag);
-    if (size > 22) return false;
-    out = std::string_view(reinterpret_cast<const char*>(bytes), size);
-    return true;
-}
-
 // Scans root_session->session_state_cookie_->browser_originating_session_state->scripts_to_evaluate_on_new_document
 // for our per-connection sentinel "/*cp:<secret>*/" and returns the matching secret if opted in.
 bool matchOptedInRoot(void* root_session, RootSpec& matched) {
@@ -95,36 +56,19 @@ bool matchOptedInRoot(void* root_session, RootSpec& matched) {
     void* cookie = nullptr;
     std::memcpy(&cookie, static_cast<const uint8_t*>(root_session) + g_loc.session_state_cookie_offset, sizeof(cookie));
     if (!cookie) return false;
-    void* browser_state = nullptr;
-    std::memcpy(&browser_state, cookie, sizeof(browser_state));
-    if (!browser_state) return false;
-    const uint8_t* data = nullptr;
-    size_t count = 0;
-    std::memcpy(&data, browser_state, sizeof(data));
-    std::memcpy(&count, static_cast<const uint8_t*>(browser_state) + 8, sizeof(count));
-    if (!data || count == 0 || count > 2048) return false;
 
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    if (g_roots.empty()) return false;
-    const uint32_t stride = g_loc.script_entry_stride;
-    for (size_t i = 0; i < count; ++i) {
-        const uint8_t* entry = data + i * stride;
-        uint32_t is_set = 0;
-        std::memcpy(&is_set, entry + 0x50, sizeof(is_set));
-        if (is_set != 1) continue;
-        std::string_view source;
-        if (!readLibcxxString(entry + 0x18, source)) continue;
-        if (source.size() < 40 || source.compare(0, 5, "/*cp:") != 0) continue;
-        const size_t end = source.find("*/", 5);
-        if (end == std::string_view::npos || end > 80) continue;
-        std::string secret(source.substr(5, end - 5));
-        auto it = g_roots.find(secret);
-        if (it != g_roots.end()) {
-            matched = it->second;
-            return true;
-        }
-    }
-    return false;
+    if (g_cache.emptyRoots()) return false;
+    return visitCookieScripts(
+            cookie, g_loc.script_entry_stride, g_loc.script_entry_id_offset,
+            g_loc.script_entry_source_offset, g_loc.script_entry_is_set_offset,
+            [&](std::string_view /*id*/, std::string_view source) {
+                if (source.size() < 40 || source.compare(0, 5, "/*cp:") != 0) return false;
+                const size_t end = source.find("*/", 5);
+                if (end == std::string_view::npos || end > 80) return false;
+                std::string secret(source.substr(5, end - 5));
+                return g_cache.findRoot(secret, matched);
+            });
 }
 
 void patchHostVptr(void* host) {
@@ -166,8 +110,7 @@ void armChild(void* session, uint32_t flags, std::string sid, InheritedRecord re
     // Only owned values survive AttachSession. Never retain Chrome session pointers.
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
-        if (g_inherited.size() > 512) g_inherited.clear();
-        g_inherited[std::move(sid)] = std::move(record);
+        g_cache.putInherited(std::move(sid), std::move(record));
     }
     g_children_inherited_count.fetch_add(1, std::memory_order_relaxed);
 }
@@ -190,7 +133,9 @@ extern "C" bool attachSessionHook(void* host, void* session) {
     if (!child_cookie) return true;
 
     void* child_renderer_state = nullptr;
-    std::memcpy(&child_renderer_state, static_cast<const uint8_t*>(child_cookie) + 8, sizeof(child_renderer_state));
+    std::memcpy(&child_renderer_state,
+                static_cast<const uint8_t*>(child_cookie) + g_loc.cookie_renderer_state_offset,
+                sizeof(child_renderer_state));
     if (child_renderer_state != nullptr) return true;
 
     std::string_view child_sid;
@@ -201,20 +146,39 @@ extern "C" bool attachSessionHook(void* host, void* session) {
 
     std::string sid(child_sid);
     // Register each subframe preload script into child_session via Chromium's own
-    //    DevToolsSession::HandleCommand -> PageHandler::AddScriptToEvaluateOnNewDocument.
-    //    Because child_session starts empty, PageHandler assigns deterministic IDs "1", "2", ...
+    // DevToolsSession::HandleCommand -> PageHandler::AddScriptToEvaluateOnNewDocument,
+    // then read the assigned identifier back from child_cookie instead of guessing.
     using HandleCommandFn = void (*)(void*, const uint8_t*, size_t);
     auto handle_command = reinterpret_cast<HandleCommandFn>(g_loc.handle_command);
+    if (!handle_command) return true;
     InheritedRecord record;
     record.root_secret = spec.secret;
-    int next_id = 1;
+    std::vector<std::string> seen_ids;
+    visitCookieScripts(child_cookie, g_loc.script_entry_stride, g_loc.script_entry_id_offset,
+                       g_loc.script_entry_source_offset, g_loc.script_entry_is_set_offset,
+                       [&](std::string_view id, std::string_view /*source*/) {
+                           if (!id.empty()) seen_ids.emplace_back(id);
+                           return false;
+                       });
     for (const auto& item : spec.scripts) {
+        if (item.key.empty()) continue;
         const int32_t call_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
         const auto cbor_cmd = chromix::cbor::encodeAddScriptOnNewDocument(call_id, item.source, item.world_name);
         if (cbor_cmd.empty()) continue;
         handle_command(session, cbor_cmd.data(), cbor_cmd.size());
-        record.registrations.emplace_back(item.key, std::to_string(next_id++));
+        std::string assigned = findNewCookieScriptId(
+                child_cookie, g_loc.script_entry_stride, g_loc.script_entry_id_offset,
+                g_loc.script_entry_source_offset, g_loc.script_entry_is_set_offset,
+                item.source, seen_ids);
+        if (assigned.empty()) {
+            __android_log_print(ANDROID_LOG_WARN, kTag,
+                                "Subframe script registration missing id for key=%s", item.key.c_str());
+            continue;
+        }
+        seen_ids.push_back(assigned);
+        record.registrations.emplace_back(item.key, std::move(assigned));
     }
+    if (!spec.scripts.empty() && record.registrations.empty()) return true;
 
     armChild(session, spec.flags, std::move(sid), std::move(record));
     return true;
@@ -361,14 +325,14 @@ void updateRoot(JNIEnv* env, jstring jsecret, jobjectArray jkeys, jobjectArray j
         }
     }
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_roots[secret] = std::move(spec);
+    g_cache.updateRoot(std::move(spec));
 }
 
 void removeRoot(JNIEnv* env, jstring jsecret) {
     const std::string secret = jstringToStd(env, jsecret);
     if (secret.empty()) return;
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_roots.erase(secret);
+    g_cache.removeRoot(secret);
 }
 
 jobjectArray takeInherited(JNIEnv* env, jstring jsid) {
@@ -377,27 +341,46 @@ jobjectArray takeInherited(JNIEnv* env, jstring jsid) {
     InheritedRecord rec;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
-        auto it = g_inherited.find(sid);
-        if (it == g_inherited.end()) return nullptr;
-        rec = std::move(it->second);
-        g_inherited.erase(it);
+        if (!g_cache.takeInherited(sid, rec)) return nullptr;
     }
+    auto clearJniError = [&]() -> jobjectArray {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return nullptr;
+    };
     jclass str_cls = env->FindClass("java/lang/String");
-    if (!str_cls) return nullptr;
+    if (!str_cls || env->ExceptionCheck()) return clearJniError();
     const jsize len = static_cast<jsize>(rec.registrations.size() * 2);
     jobjectArray arr = env->NewObjectArray(len, str_cls, nullptr);
-    if (!arr) return nullptr;
+    env->DeleteLocalRef(str_cls);
+    if (!arr || env->ExceptionCheck()) return clearJniError();
     for (size_t i = 0; i < rec.registrations.size(); ++i) {
         jstring k = env->NewStringUTF(rec.registrations[i].first.c_str());
-        if (!k || env->ExceptionCheck()) return nullptr;
+        if (!k || env->ExceptionCheck()) {
+            if (k) env->DeleteLocalRef(k);
+            env->DeleteLocalRef(arr);
+            return clearJniError();
+        }
         jstring v = env->NewStringUTF(rec.registrations[i].second.c_str());
-        if (!v || env->ExceptionCheck()) return nullptr;
+        if (!v || env->ExceptionCheck()) {
+            if (v) env->DeleteLocalRef(v);
+            env->DeleteLocalRef(k);
+            env->DeleteLocalRef(arr);
+            return clearJniError();
+        }
         env->SetObjectArrayElement(arr, static_cast<jsize>(i * 2), k);
-        if (env->ExceptionCheck()) return nullptr;
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(k);
+            env->DeleteLocalRef(v);
+            env->DeleteLocalRef(arr);
+            return clearJniError();
+        }
         env->SetObjectArrayElement(arr, static_cast<jsize>(i * 2 + 1), v);
-        if (env->ExceptionCheck()) return nullptr;
         env->DeleteLocalRef(k);
         env->DeleteLocalRef(v);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(arr);
+            return clearJniError();
+        }
     }
     return arr;
 }

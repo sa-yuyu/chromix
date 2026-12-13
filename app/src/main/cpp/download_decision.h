@@ -20,6 +20,7 @@ using Release = void (*)(State**);
 
 class Decisions {
     State* current_ = nullptr;
+    uint64_t current_token_ = 0;
     uint64_t held_ = 0;
     uint64_t next_ = 0;
     std::unordered_map<uint64_t, State*> pending_;
@@ -30,7 +31,11 @@ class Decisions {
     }
 
 public:
-    void begin(State* state) { current_ = state; }
+    uint64_t begin(State* state) {
+        current_ = state;
+        current_token_ = ++next_;
+        return current_token_;
+    }
 
     uint64_t hold() {
         if (!current_ || held_) return 0;
@@ -38,16 +43,41 @@ public:
         return held_;
     }
 
-    void decide(bool allowed, Release release) {
+    bool decideFor(uint64_t token, bool allowed, Release release) {
+        if (!current_ || current_token_ != token) return false;
         State* state = current_;
         current_ = nullptr;
-        if (!state) return;
+        current_token_ = 0;
         if (held_) {
             pending_.emplace(held_, state);
             held_ = 0;
         } else {
             complete(state, allowed, release);
         }
+        return true;
+    }
+
+    // Drop an uninvoked callback without running invoke unless Java already held it.
+    bool cancelFor(uint64_t token, Release release) {
+        if (!current_ || current_token_ != token) return false;
+        State* state = current_;
+        current_ = nullptr;
+        current_token_ = 0;
+        if (held_) {
+            pending_.emplace(held_, state);
+            held_ = 0;
+        } else {
+            release(&state);
+        }
+        return true;
+    }
+
+    void decide(bool allowed, Release release) {
+        decideFor(current_token_, allowed, release);
+    }
+
+    void cancel(Release release) {
+        cancelFor(current_token_, release);
     }
 
     bool finish(uint64_t id, bool allow, Release release) {

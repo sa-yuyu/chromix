@@ -3,6 +3,7 @@
 #include "../../main/cpp/devtools_locator.h"
 #include "../../main/cpp/devtools_shadow.h"
 #include "../../main/cpp/download_decision.h"
+#include "../../main/cpp/inheritance_cache.h"
 #include "../../main/cpp/compat/chrome_resolver.h"
 
 #include <cassert>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <string>
 #include <sys/mman.h>
+#include <thread>
 #include <vector>
 
 using namespace chromix::devtools;
@@ -94,6 +96,22 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(loc.rfh_attach_session == scan.rfh_attach_session && loc.attach_session_offset == scan.attach_session_offset);
     assert(loc.root_session_offset == scan.root_session_offset && loc.session_id_offset == scan.session_id_offset);
     assert(loc.session_state_cookie_offset == scan.session_state_cookie_offset && loc.script_entry_stride == scan.script_entry_stride);
+    assert(loc.script_entry_id_offset == 0x00u && loc.script_entry_source_offset == 0x18u
+           && loc.script_entry_is_set_offset == 0x50u && loc.cookie_renderer_state_offset == 0x08u);
+    assert(loc.observer_force_slot_offset == scan.observer_force_slot_offset
+           && loc.observer_attached_slot_offset == scan.observer_attached_slot_offset);
+    assert(loc.observer_force_slot_offset == 0x08u && loc.observer_attached_slot_offset == 0x18u);
+
+    ShadowCallbacks cbs{0x1000, 0x3000, 0x4000, 0x5000};
+    ShadowBlock shadow{};
+    assert(buildShadowBlock(image, loc, cbs, 4096, 0, shadow));
+    const auto* obs_slots = reinterpret_cast<const int32_t*>(shadow.observer_vtable);
+    const uintptr_t code_page = reinterpret_cast<uintptr_t>(shadow.mapping) + 4096;
+    assert(addSigned(shadow.observer_vtable, obs_slots[loc.observer_force_slot_offset / 4u]) == code_page + 0x10);
+    assert(addSigned(shadow.observer_vtable, obs_slots[loc.observer_attached_slot_offset / 4u]) == code_page + 0x60);
+    assert(addSigned(shadow.observer_vtable, obs_slots[3]) == code_page + 0x40);
+    assert(addSigned(shadow.observer_vtable, obs_slots[9]) == code_page + 0x80);
+    shadow.release();
     for (const auto address : {loc.handle_command, loc.add_observer, loc.rfh_attach_session,
                                loc.rfh_vtable + loc.attach_session_offset, loc.rfh_vtable + 8}) {
         auto* byte = reinterpret_cast<uint8_t*>(address);
@@ -250,11 +268,129 @@ static void testDownloadDecisions() {
     assert(!queue.finish(b, false, release) && first.result == -1);
     assert(queue.finish(a, false, release));
     assert(first.result == 0 && second.result == 1 && !first.refs && !second.refs);
+
+    // Uninvoked early return without hold releases callback without running invoke.
+    TestState dropped{{1, invoke, nullptr}};
+    const auto tokDrop = queue.begin(&dropped);
+    assert(queue.cancelFor(tokDrop, release));
+    assert(dropped.result == -1 && dropped.refs == 0);
+
+    // Late callback from canceled request A must not consume active request B.
+    TestState reqA{{1, invoke, nullptr}}, reqB{{1, invoke, nullptr}};
+    const auto tokA = queue.begin(&reqA);
+    assert(queue.cancelFor(tokA, release));
+    assert(reqA.result == -1 && reqA.refs == 0);
+    const auto tokB = queue.begin(&reqB);
+    assert(!queue.decideFor(tokA, false, release));
+    assert(reqB.result == -1 && reqB.refs == 1);
+    assert(queue.decideFor(tokB, true, release));
+    assert(reqB.result == 1 && reqB.refs == 0);
+
+    // Uninvoked early return while held preserves callback for Java finish.
+    TestState heldUninvoked{{1, invoke, nullptr}};
+    const auto tokHeld = queue.begin(&heldUninvoked);
+    auto c = queue.hold();
+    assert(queue.cancelFor(tokHeld, release));
+    assert(c != 0 && heldUninvoked.result == -1 && heldUninvoked.refs == 1);
+    assert(queue.finish(c, false, release));
+    assert(heldUninvoked.result == 0 && heldUninvoked.refs == 0);
     std::puts("PASS testDownloadDecisions");
+}
+
+static void writeLibcxxString(uint8_t* dst, const std::string& value) {
+    std::memset(dst, 0, 24);
+    if (value.size() <= 22) {
+        std::memcpy(dst, value.data(), value.size());
+        dst[23] = static_cast<uint8_t>(value.size());
+        return;
+    }
+    const char* ptr = value.data();
+    const size_t len = value.size();
+    std::memcpy(dst, &ptr, sizeof(ptr));
+    std::memcpy(dst + 8, &len, sizeof(len));
+    dst[23] = 0x80u;
+}
+
+static void testCookieScriptIdExtraction() {
+    using namespace chromix::inheritance;
+    constexpr uint32_t kStride = 0x58;
+    std::vector<uint8_t> table(kStride * 3, 0);
+    struct BrowserState { const uint8_t* data; size_t count; };
+    BrowserState state{table.data(), 0};
+    void* cookie[2] = {&state, nullptr};
+
+    const std::string src1 = "/*cp:secret*/console.log('anchor')";
+    const std::string src2 = "console.log('duplicate')";
+    const std::string src3 = "console.log('duplicate')";
+    // Non-sequential and out-of-order identifiers (flat_map order differs from registration order).
+    writeLibcxxString(table.data() + 0 * kStride + 0x00, "10");
+    writeLibcxxString(table.data() + 0 * kStride + 0x18, src1);
+    uint32_t one = 1;
+    std::memcpy(table.data() + 0 * kStride + 0x50, &one, 4);
+    state.count = 1;
+
+    std::vector<std::string> seen;
+    auto id1 = findNewCookieScriptId(cookie, kStride, 0x00, 0x18, 0x50, src1, seen);
+    assert(id1 == "10");
+    seen.push_back(id1);
+
+    // Failed command leaves table unchanged -> must return empty instead of guessing.
+    assert(findNewCookieScriptId(cookie, kStride, 0x00, 0x18, 0x50, "missing", seen).empty());
+
+    writeLibcxxString(table.data() + 1 * kStride + 0x00, "2");
+    writeLibcxxString(table.data() + 1 * kStride + 0x18, src2);
+    std::memcpy(table.data() + 1 * kStride + 0x50, &one, 4);
+    state.count = 2;
+    auto id2 = findNewCookieScriptId(cookie, kStride, 0x00, 0x18, 0x50, src2, seen);
+    assert(id2 == "2");
+    seen.push_back(id2);
+
+    // Even identical source gets the newly assigned ID because seen_ids excludes "2".
+    writeLibcxxString(table.data() + 2 * kStride + 0x00, "id-alpha");
+    writeLibcxxString(table.data() + 2 * kStride + 0x18, src3);
+    std::memcpy(table.data() + 2 * kStride + 0x50, &one, 4);
+    state.count = 3;
+    auto id3 = findNewCookieScriptId(cookie, kStride, 0x00, 0x18, 0x50, src3, seen);
+    assert(id3 == "id-alpha");
+    std::puts("PASS testCookieScriptIdExtraction");
+}
+
+static void testInheritanceCache() {
+    using namespace chromix::inheritance;
+    InheritanceCache cache;
+    const auto t0 = InheritanceCache::Clock::now();
+    cache.updateRoot({"root-a", 1, {{"k1", "s1", ""}}});
+    cache.updateRoot({"root-b", 1, {{"k2", "s2", ""}}});
+
+    for (size_t i = 0; i < InheritanceCache::kMaxInherited + 5; ++i) {
+        InheritedRecord rec;
+        rec.root_secret = (i % 2 == 0) ? "root-a" : "root-b";
+        rec.registrations.emplace_back("k", std::to_string(i));
+        cache.putInherited("sid-" + std::to_string(i), std::move(rec), t0 + std::chrono::milliseconds(i));
+    }
+    assert(cache.inheritedCount() == InheritanceCache::kMaxInherited);
+    InheritedRecord out;
+    // Oldest entries (0..4) were evicted; newer entries survive.
+    assert(!cache.takeInherited("sid-0", out, t0 + std::chrono::seconds(1)));
+    assert(cache.takeInherited("sid-" + std::to_string(InheritanceCache::kMaxInherited + 4),
+                               out, t0 + std::chrono::seconds(1)));
+
+    // Expired records cannot be claimed.
+    cache.putInherited("sid-exp", InheritedRecord{"root-a", {{"k", "1"}}, false, false, {}}, t0);
+    assert(!cache.takeInherited("sid-exp", out, t0 + InheritanceCache::kRecordTtl + std::chrono::seconds(1)));
+
+    // removeRoot purges only that root's unclaimed records.
+    const size_t removed = cache.removeRoot("root-a");
+    assert(removed > 0 && cache.inheritedCount() > 0);
+    RootSpec spec;
+    assert(!cache.findRoot("root-a", spec) && cache.findRoot("root-b", spec));
+    std::puts("PASS testInheritanceCache");
 }
 
 int main() {
     testDownloadDecisions();
+    testInheritanceCache();
+    testCookieScriptIdExtraction();
     testCbor();
     if (const char* stable = std::getenv("CHROME_VERIFIED_LIBRARY"); stable && stable[0]) {
         testRealLibrary(stable, true);

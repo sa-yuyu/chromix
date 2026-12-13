@@ -91,10 +91,24 @@ inline const char* resolveInheritance(const devtools::Image& image, uintptr_t ba
             return "locate_failed:inheritance_slot";
         }
     }
+    if (spec.script_stride < 0x40 || spec.script_id + 24u > spec.script_stride
+            || spec.script_source + 24u > spec.script_stride
+            || spec.script_is_set + 4u > spec.script_stride
+            || spec.script_id + 24u > spec.script_source
+            || (spec.cookie_renderer_state & 7u) != 0
+            || spec.observer_force_slot != 0x08u || spec.observer_attached_slot != 0x18u) {
+        return "locate_failed:inheritance_layout";
+    }
     loc.root_session_offset = spec.root_session;
     loc.session_id_offset = spec.session_id;
     loc.session_state_cookie_offset = spec.state_cookie;
     loc.script_entry_stride = spec.script_stride;
+    loc.script_entry_id_offset = spec.script_id;
+    loc.script_entry_source_offset = spec.script_source;
+    loc.script_entry_is_set_offset = spec.script_is_set;
+    loc.cookie_renderer_state_offset = spec.cookie_renderer_state;
+    loc.observer_force_slot_offset = spec.observer_force_slot;
+    loc.observer_attached_slot_offset = spec.observer_attached_slot;
     out = loc;
     return nullptr;
 }

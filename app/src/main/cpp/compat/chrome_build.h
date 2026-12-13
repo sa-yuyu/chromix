@@ -18,6 +18,8 @@ struct Inheritance {
     uintptr_t vtable, attach_client, last_slot;
     uint32_t slots, attach_offset;
     uint32_t root_session, session_id, state_cookie, script_stride;
+    uint32_t script_id = 0x00, script_source = 0x18, script_is_set = 0x50, cookie_renderer_state = 0x08;
+    uint32_t observer_force_slot = 0x08, observer_attached_slot = 0x18;
 };
 
 // Empty fields disable a feature for this build. A download needs both functions.

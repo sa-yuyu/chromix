@@ -27,13 +27,16 @@ public final class StartupScriptNavigation {
         boolean earlyReady(Object contents);
         boolean needsFilter(String url);
         boolean filterReady(Object contents);
+        boolean canWaitForFilter(Object contents, String url, boolean observed);
         void launcherStart(Activity activity);
-        void prepareNavigation(Object contents, int tabId, long deadline, boolean filter);
+        void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url);
     }
 
     private final Delegate delegate;
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final long WAIT_MS = 1800;
+    private static final long FILTER_WAIT_MS = 600;
+    private static final int LAUNCH_FROM_LONGPRESS_BACKGROUND = 5;
     // Main thread only. A second navigation supersedes just its own tab's wait.
     private final IdentityHashMap<Object, PendingLoad> pending = new IdentityHashMap<>();
     private PendingLoad replaying;
@@ -97,7 +100,7 @@ public final class StartupScriptNavigation {
         String address = intent.getDataString();
         if (!delegate.isWebUrl(address)) return;
         try {
-            if (!delegate.hasEarlyScript(address)) return;
+            if (!delegate.hasEarlyScript(address) && !delegate.needsFilter(address)) return;
             if (loadHook == null) install(activity.createContextForSplit("chrome").getClassLoader());
         } catch (Exception | LinkageError failure) {
             // If the split isn't ready yet, install() retries with the observer's loader.
@@ -143,13 +146,26 @@ public final class StartupScriptNavigation {
                 String address = (String) url.get(arguments);
                 if (!delegate.isWebUrl(address) || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
                 Object contents = HostReflection.callMethod(tab, "getWebContents");
-                if (contents == null || ChromeHost.incognito(contents) || !delegate.hasEarlyScript(address)) return;
+                if (contents == null || ChromeHost.incognito(contents)) return;
+                boolean early = delegate.hasEarlyScript(address);
                 boolean filter = delegate.needsFilter(address);
-                if (delegate.earlyReady(contents) && (!filter || delegate.filterReady(contents))) return;
+                if (!early && !filter) return;
+                if ((!early || delegate.earlyReady(contents)) && (!filter || delegate.filterReady(contents))) return;
+                if (!early) {
+                    int launchType = -1;
+                    try { launchType = (Integer) HostReflection.callMethod(tab, "getLaunchType"); }
+                    catch (RuntimeException | LinkageError ignored) { }
+                    if (launchType == LAUNCH_FROM_LONGPRESS_BACKGROUND
+                            || !delegate.canWaitForFilter(contents, address, false) || FILTER_WAIT_MS <= 0) {
+                        delegate.prepareNavigation(contents, ChromeHost.tabId(tab), 0L, false, true, address);
+                        return;
+                    }
+                }
 
                 // Start the empty document's renderer without committing a history entry.
                 Object warmup = newLoad.newInstance("javascript:void(0)", 0);
-                PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl, filter);
+                PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl,
+                        address, early, filter, early ? WAIT_MS : FILTER_WAIT_MS);
                 pending.put(tab, task);
                 main.post(task);
                 call.args[0] = warmup;
@@ -172,13 +188,18 @@ public final class StartupScriptNavigation {
         final Object tab, contents, arguments;
         final Method loadUrl, getUrl;
         final Field visibleUrl;
-        final boolean filter;
+        final String address;
+        final boolean early, filter;
+        final long waitMs;
         final long start = SystemClock.uptimeMillis();
         boolean preparing;
 
         PendingLoad(Object tab, Object contents, Object arguments, Method loadUrl, Method getUrl, Field visibleUrl,
-                    boolean filter) {
+                    String address, boolean early, boolean filter, long waitMs) {
+            this.address = address;
+            this.early = early;
             this.filter = filter;
+            this.waitMs = waitMs;
             this.tab = tab;
             this.contents = contents;
             this.arguments = arguments;
@@ -201,15 +222,20 @@ public final class StartupScriptNavigation {
                     cancel();
                     return;
                 }
-                if (!preparing && SystemClock.uptimeMillis() < start + WAIT_MS) {
+                long deadline = start + waitMs;
+                if (!preparing && SystemClock.uptimeMillis() < deadline) {
                     preparing = true;
-                    main.postAtTime(this, start + WAIT_MS);
-                    delegate.prepareNavigation(contents, ChromeHost.tabId(tab), start + WAIT_MS, filter);
+                    main.postAtTime(this, deadline);
+                    delegate.prepareNavigation(contents, ChromeHost.tabId(tab), deadline, early, filter, address);
                 }
+                boolean earlyReady = !early || (delegate.earlyReady(contents) && !NativeDevToolsBridge.isPreparing());
+                boolean filterReady = !filter || delegate.filterReady(contents);
                 // Enabling a second auto-attacher during iframe creation can detach the script session.
-                ready = delegate.earlyReady(contents) && (!filter || delegate.filterReady(contents))
-                        && !NativeDevToolsBridge.isPreparing();
-                if (!ready && SystemClock.uptimeMillis() < start + WAIT_MS) return;
+                ready = earlyReady && filterReady;
+                boolean hiddenFilterOnly = !early && (boolean) HostReflection.callMethod(tab, "isHidden");
+                boolean canFinish = earlyReady && (filterReady || hiddenFilterOnly
+                        || !delegate.canWaitForFilter(contents, address, preparing));
+                if (!canFinish && SystemClock.uptimeMillis() < deadline) return;
             } catch (Exception | LinkageError failure) {
                 HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
             }

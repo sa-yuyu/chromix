@@ -3,7 +3,9 @@
 #include "download_decision.h"
 
 #include <android/log.h>
+#include <atomic>
 #include <mutex>
+#include <thread>
 
 namespace chromix::download {
 using CanDownload = void (*)(void*, const void*, const void*, State*);
@@ -14,10 +16,24 @@ static uintptr_t prepared_entry, prepared_release;
 static thread_local Decisions decisions;
 static thread_local unsigned depth;
 
+struct ProxyState : State {
+    uint64_t token;
+    std::thread::id owner;
+    std::atomic<bool> invoked{false};
+};
+
+static void destroyProxy(State* state) {
+    delete static_cast<ProxyState*>(state);
+}
+
 // Chrome consumes one reference synchronously. Keep a second reference until
-// the delegate returns. The real OnceCallback never crosses JNI.
-static void decide(State*, bool allowed) {
-    decisions.decide(allowed, release);
+// the delegate returns. Heap-allocate the proxy and bind it to (owner, token)
+// so a late async callback cannot touch a later request or wrong thread.
+static void decide(State* state, bool allowed) {
+    auto* proxy = static_cast<ProxyState*>(state);
+    if (proxy->owner != std::this_thread::get_id()) return;
+    proxy->invoked.store(true, std::memory_order_release);
+    decisions.decideFor(proxy->token, allowed, release);
 }
 
 static void intercept(void* self, const void* url, const void* method, State* callback) {
@@ -28,11 +44,14 @@ static void intercept(void* self, const void* url, const void* method, State* ca
         --depth;
         return;
     }
-    State proxy{2, decide, [](State*) {}};
-    decisions.begin(callback);
-    original(self, url, method, &proxy);
-    // An early return without Run must still consume Chrome's reference.
-    decisions.decide(false, release);
+    const uint64_t token = decisions.begin(callback);
+    auto* proxy = new ProxyState{{2, decide, destroyProxy}, token, std::this_thread::get_id(), false};
+    original(self, url, method, proxy);
+    // An early return without Run must release Chrome's callback without forcing false unless held.
+    if (!proxy->invoked.load(std::memory_order_acquire)) decisions.cancelFor(token, release);
+    if (proxy->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        proxy->destroy(proxy);
+    }
     --depth;
 }
 
@@ -46,15 +65,21 @@ void prepare(uintptr_t entry, uintptr_t drop) {
     prepared_release = drop;
 }
 
-void activateOnUiThread(NativeHook hook) {
+const char* activateOnUiThread(NativeHook hook) {
     std::lock_guard<std::mutex> lock(activation_mutex);
-    if (!prepared_entry || !hook || original) return;
-    release = reinterpret_cast<Release>(prepared_release);
+    if (original && release) return "installed";
+    if (!prepared_entry || !prepared_release) return "not_prepared";
+    if (!hook) return "hook_unavailable";
+    const auto drop = reinterpret_cast<Release>(prepared_release);
     int result = hook(reinterpret_cast<void*>(prepared_entry), reinterpret_cast<void*>(intercept),
                       reinterpret_cast<void**>(&original));
     prepared_entry = prepared_release = 0;
-    if (result != 0 || !original) __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools",
-            "Download confirmation hook unavailable: %d", result);
+    if (result != 0 || !original) {
+        __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools", "Download confirmation hook unavailable: %d", result);
+        return "install_failed";
+    }
+    release = drop;
+    return "installed";
 }
 
 int64_t hold() {

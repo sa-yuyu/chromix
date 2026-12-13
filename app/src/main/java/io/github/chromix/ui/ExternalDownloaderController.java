@@ -12,6 +12,7 @@ import io.github.chromix.script.ScriptStore;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HostReflection;
+import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.DownloadRequest;
 import io.github.chromix.core.ExternalDownloader;
 import io.github.chromix.core.ModuleLog;
@@ -149,7 +150,8 @@ final class ExternalDownloaderController {
         try {
             boolean external = store.externalDownloaderEnabled();
             boolean confirm = store.optedIn(ScriptStore.CONFIRM_DOWNLOAD);
-            if (!external && (!confirm || !ChromeHostResolver.has("download_in_chrome"))) return false;
+            if (!external && (!confirm || (!NativeDevToolsBridge.downloadInstalled()
+                    && !ChromeHostResolver.has("download_in_chrome")))) return false;
             String configured = store.externalDownloader();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
             Activity activity = ChromeHost.activity(contents);

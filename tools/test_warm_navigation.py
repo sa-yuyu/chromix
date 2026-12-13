@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from test_cold_start import CHROME, ROOT, adb, install_fixture, stop
+import debug_settings
 
 
 def run(rounds):
@@ -102,6 +103,7 @@ else {
 
         launch('match/cold')
         collect(1)
+        adblock_on = debug_settings.broadcast('get', key='adblock.enabled')['enabled']
         pid = adb('shell', 'pidof', '-s', CHROME)
         time.sleep(5.1)
         warm = [f'match/{i}' for i in range(rounds)]
@@ -131,8 +133,9 @@ else {
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(dict(rows=rows, waits=waits), indent=2) + '\n')
         print(output, waits)
+        expected_waits = rounds + 5 if adblock_on else rounds + 4
         return (rows.keys() == expected and all(row['passed'] for row in rows.values())
-                and len(waits) == rounds + 4 and all(v == 'true' for v, _ in waits))
+                and len(waits) == expected_waits and all(v == 'true' for v, _ in waits))
 
 
 if __name__ == '__main__':

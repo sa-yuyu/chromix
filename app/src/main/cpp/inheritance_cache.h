@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace chromix::inheritance {
+
+struct ScriptItem {
+    std::string key;
+    std::string source;
+    std::string world_name;
+};
+
+struct RootSpec {
+    std::string secret;
+    uint32_t flags = 0;
+    std::vector<ScriptItem> scripts;
+};
+
+struct InheritedRecord {
+    std::string root_secret;
+    std::vector<std::pair<std::string, std::string>> registrations;  // (key, identifier)
+    bool auto_attach_dispatched = false;
+    bool fetch_enabled = false;
+    std::chrono::steady_clock::time_point created_at{};
+};
+
+// Bounded store of root script specs and unclaimed child inheritance records.
+// Callers must hold their external mutex.
+class InheritanceCache {
+public:
+    static constexpr size_t kMaxInherited = 512;
+    static constexpr auto kRecordTtl = std::chrono::seconds(60);
+
+    using Clock = std::chrono::steady_clock;
+
+    void updateRoot(RootSpec spec) {
+        std::string key = spec.secret;
+        roots_[std::move(key)] = std::move(spec);
+    }
+
+    size_t removeRoot(const std::string& secret) {
+        roots_.erase(secret);
+        return std::erase_if(inherited_, [&](const auto& pair) {
+            return pair.second.root_secret == secret;
+        });
+    }
+
+    bool emptyRoots() const { return roots_.empty(); }
+
+    bool findRoot(const std::string& secret, RootSpec& out) const {
+        auto it = roots_.find(secret);
+        if (it == roots_.end()) return false;
+        out = it->second;
+        return true;
+    }
+
+    void putInherited(std::string sid, InheritedRecord record,
+                      Clock::time_point now = Clock::now()) {
+        record.created_at = now;
+        pruneExpired(now);
+        if (inherited_.find(sid) == inherited_.end()) {
+            while (inherited_.size() >= kMaxInherited) {
+                auto oldest = std::min_element(
+                        inherited_.begin(), inherited_.end(),
+                        [](const auto& a, const auto& b) {
+                            return a.second.created_at < b.second.created_at;
+                        });
+                if (oldest == inherited_.end()) break;
+                inherited_.erase(oldest);
+            }
+        }
+        inherited_[std::move(sid)] = std::move(record);
+    }
+
+    bool takeInherited(const std::string& sid, InheritedRecord& out,
+                       Clock::time_point now = Clock::now()) {
+        auto it = inherited_.find(sid);
+        if (it == inherited_.end()) return false;
+        if (now - it->second.created_at > kRecordTtl) {
+            inherited_.erase(it);
+            return false;
+        }
+        out = std::move(it->second);
+        inherited_.erase(it);
+        return true;
+    }
+
+    size_t inheritedCount() const { return inherited_.size(); }
+
+private:
+    void pruneExpired(Clock::time_point now) {
+        std::erase_if(inherited_, [&](const auto& pair) {
+            return now - pair.second.created_at > kRecordTtl;
+        });
+    }
+
+    std::unordered_map<std::string, RootSpec> roots_;
+    std::unordered_map<std::string, InheritedRecord> inherited_;
+};
+
+// Reads Chromium's arm64 libc++ std::string (little-endian SSO: high bit of byte 23 = long).
+inline bool readLibcxxString(const void* addr, std::string_view& out) {
+    if (!addr) return false;
+    const auto* bytes = static_cast<const uint8_t*>(addr);
+    const int8_t tag = static_cast<int8_t>(bytes[23]);
+    if (tag < 0) {
+        const char* data = nullptr;
+        size_t size = 0;
+        std::memcpy(&data, bytes, sizeof(data));
+        std::memcpy(&size, bytes + 8, sizeof(size));
+        if (!data || size > 32u * 1024u * 1024u) return false;
+        out = std::string_view(data, size);
+        return true;
+    }
+    const size_t size = static_cast<uint8_t>(tag);
+    if (size > 22) return false;
+    out = std::string_view(reinterpret_cast<const char*>(bytes), size);
+    return true;
+}
+
+template <class F>
+inline bool visitCookieScripts(const void* cookie, uint32_t stride, uint32_t id_offset,
+                               uint32_t source_offset, uint32_t is_set_offset, F visit) {
+    if (!cookie || stride < 0x40) return false;
+    const void* browser_state = nullptr;
+    std::memcpy(&browser_state, cookie, sizeof(browser_state));
+    if (!browser_state) return false;
+    const uint8_t* data = nullptr;
+    size_t count = 0;
+    std::memcpy(&data, browser_state, sizeof(data));
+    std::memcpy(&count, static_cast<const uint8_t*>(browser_state) + 8, sizeof(count));
+    if (!data || count == 0 || count > 2048) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* entry = data + i * stride;
+        uint32_t is_set = 0;
+        std::memcpy(&is_set, entry + is_set_offset, sizeof(is_set));
+        if (is_set != 1) continue;
+        std::string_view id, source;
+        if (!readLibcxxString(entry + id_offset, id) || !readLibcxxString(entry + source_offset, source)) continue;
+        if (visit(id, source)) return true;
+    }
+    return false;
+}
+
+inline std::string findNewCookieScriptId(const void* cookie, uint32_t stride, uint32_t id_offset,
+                                         uint32_t source_offset, uint32_t is_set_offset,
+                                         std::string_view expected_source,
+                                         const std::vector<std::string>& seen_ids) {
+    std::string matched;
+    visitCookieScripts(cookie, stride, id_offset, source_offset, is_set_offset,
+                       [&](std::string_view id, std::string_view source) {
+        if (id.empty() || source != expected_source) return false;
+        if (std::find(seen_ids.begin(), seen_ids.end(), id) != seen_ids.end()) return false;
+        matched.assign(id);
+        return true;
+    });
+    return matched;
+}
+
+}  // namespace chromix::inheritance

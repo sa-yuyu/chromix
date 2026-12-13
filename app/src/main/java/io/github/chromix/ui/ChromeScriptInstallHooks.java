@@ -11,6 +11,7 @@ import io.github.chromix.core.ChromixPolicy;
 import android.os.Looper;
 import android.util.Log;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /** Discover and validate the navigation delegate before intercepting script installation links. */
@@ -38,8 +39,15 @@ final class ChromeScriptInstallHooks {
                     if (show == null) return;
                     // Complete Chromium's required callback once, synchronously. Returning void
                     // alone would leave its navigation deferred. Show UI after native cancellation.
+                    try {
+                        result.invoke(hook.args[5], Boolean.TRUE);
+                    } catch (InvocationTargetException entered) {
+                        // The callback may already have consumed the navigation. Never invoke it twice.
+                        hook.setResult(null);
+                        HookInstaller.error(entered.getCause());
+                        return;
+                    }
                     hook.setResult(null);
-                    result.invoke(hook.args[5], Boolean.TRUE);
                     ui.post(show);
                     Log.i(ChromixPolicy.LOG_TAG, "US_INSTALL_LINK_INTERCEPTED");
                 } catch (Throwable failure) {

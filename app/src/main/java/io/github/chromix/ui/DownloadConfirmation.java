@@ -1,6 +1,8 @@
 package io.github.chromix.ui;
 
 import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.host.ChromeHostResolver;
+import io.github.chromix.core.ModuleLog;
 
 import static io.github.chromix.ui.ModuleStrings.string;
 
@@ -86,8 +88,20 @@ final class DownloadConfirmation {
         long id = pendingDownload;
         pendingDownload = 0;
         if (id == 0) return;
-        NativeDevToolsBridge.finishDownload(id, allow);
+        boolean completed = NativeDevToolsBridge.finishDownload(id, allow);
         if (dialog.isShowing()) dialog.dismiss();
+        if (!completed) decisionFailed();
+    }
+
+    private void decisionFailed() {
+        String message = label(R.string.download_decision_failed);
+        ui.log.diagnostic(ModuleLog.Source.MODULE, label(R.string.confirm_download_title), message,
+                "download=" + NativeDevToolsBridge.downloadStatus());
+        if (ui.alive(activity)) ui.toast(activity, message);
+    }
+
+    private boolean chromeAvailable() {
+        return pendingDownload != 0 || ChromeHostResolver.has("download_in_chrome");
     }
 
     boolean show() {
@@ -108,7 +122,12 @@ final class DownloadConfirmation {
             if (!dialog.isShowing()) return false;
             dialog.setOnDismissListener(ignored -> closePending(false));
             pendingDownload = NativeDevToolsBridge.holdDownload();
-            if (pendingDownload != 0) main.postDelayed(timeout, 60_000L);
+            if (pendingDownload != 0) {
+                main.postDelayed(timeout, 60_000L);
+            } else if (activity.getPackageName().equals(selected) && !chromeAvailable()) {
+                dialog.dismiss();
+                return false;
+            }
             return true;
         } catch (RuntimeException failure) {
             dialog.dismiss();
@@ -275,12 +294,12 @@ final class DownloadConfirmation {
 
     private void submit() {
         if (submitting || choosing || !dialog.isShowing()) return;
-        if (!sourceCurrent.getAsBoolean()) {
-            dialog.cancel();
-            return;
-        }
         submitting = true;
         try {
+            if (!sourceCurrent.getAsBoolean()) {
+                dialog.cancel();
+                return;
+            }
             if (pendingDownload != 0 && activity.getPackageName().equals(selected)) {
                 closePending(true);
                 return;
@@ -289,6 +308,11 @@ final class DownloadConfirmation {
                 dialog.dismiss();
                 return;
             }
+        } catch (RuntimeException | LinkageError failure) {
+            // Dispatch may already have reached Chrome or another app. Do not retry.
+            dialog.dismiss();
+            decisionFailed();
+            return;
         } finally {
             submitting = false;
         }
@@ -313,7 +337,7 @@ final class DownloadConfirmation {
         list.setOrientation(LinearLayout.VERTICAL);
         content.addView(list);
         List<String> builtins = new ArrayList<>();
-        if (pendingDownload != 0 || io.github.chromix.host.ChromeHostResolver.has("download_in_chrome")) {
+        if (chromeAvailable()) {
             builtins.add(activity.getPackageName());
         }
         builtins.add("");

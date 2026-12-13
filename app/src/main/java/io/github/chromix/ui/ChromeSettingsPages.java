@@ -124,8 +124,11 @@ final class ChromeSettingsPages {
     void install() {
         for (String key : new String[]{"settings_title", "settings_title_factory", "settings_view",
                 "settings_created", "settings_save", "fragment_activity", "lifecycle_resume", "lifecycle_pause", "lifecycle_destroy",
-                "settings_back_activity", "settings_back_host", "settings_navigation", "settings_open", "settings_close"}) ChromeHostResolver.require(key);
+                "settings_navigation", "settings_open", "settings_close"}) ChromeHostResolver.require(key);
         ChromeHostResolver.requireField("lifecycle_fragment");
+        if (!ChromeHostResolver.has("settings_back_activity") && !ChromeHostResolver.has("settings_back_host")) {
+            ChromeHostResolver.require("settings_back_activity");
+        }
         HookInstaller.find(FRAGMENT, loader, ChromeHostResolver.require("settings_title").getName(), new HookInstaller.Callback("settings_title_view") {
             @Override protected void beforeCall(HookInstaller.Call hook) {
                 if (!ours(hook.thisObject)) return;
@@ -181,6 +184,10 @@ final class ChromeSettingsPages {
             });
         }
         for (String key : new String[]{"settings_back_activity", "settings_back_host"}) {
+            if (!ChromeHostResolver.has(key)) {
+                io.github.chromix.host.HookStatus.removed(key);
+                continue;
+            }
             HookInstaller.method(ChromeHostResolver.require(key), new HookInstaller.Callback(key) {
                         @Override protected void beforeCall(HookInstaller.Call hook) {
                             if (!ours(hook.args[0])) return;

@@ -157,6 +157,8 @@ public final class HookStatusTest {
         assertEquals(HookStatus.Health.DONE, HookStatus.entry("loader").health);
 
         assertEquals("core", HookStatusPage.bucket(HookStatus.entry("document_dom")));
+        assertEquals("core", HookStatusPage.bucket(HookStatus.entry("startup_tab_load")));
+        assertEquals("core", HookStatusPage.bucket(HookStatus.entry("startup_tab_restore")));
         assertEquals("core", HookStatusPage.bucket(HookStatus.entry("menu_click")));
         assertEquals("settings", HookStatusPage.bucket(HookStatus.entry("settings_main")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("loader")));

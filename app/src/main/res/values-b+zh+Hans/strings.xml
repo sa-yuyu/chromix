@@ -848,6 +848,9 @@
     <string name="hook_ui_intent">通知 Intent 交付</string>
     <string name="hook_startup_view">外部链接冷启动</string>
     <string name="hook_startup_tab_load">新标签页首次导航脚本预注册</string>
+    <string name="hook_startup_tab_restore">历史标签页恢复</string>
+    <string name="download_decision_failed">Chrome 未能确认下载操作，请先检查下载记录再重试。</string>
+    <string name="native_inline_status">标签页恢复：%1$s\n下载确认：%2$s</string>
     <string name="hook_menu_build">用户脚本菜单构建</string>
     <string name="hook_menu_click">用户脚本菜单点击</string>
     <string name="hook_page_info">网站控件快捷入口</string>

@@ -30,6 +30,9 @@ public final class NativeDevToolsBridge {
     private static volatile boolean loaded;
     private static volatile boolean active;
     private static volatile boolean preparing;
+    private static volatile boolean preparedOnce;
+    private static volatile String downloadState = "not_prepared";
+    private static volatile String restoreState = "not_prepared";
     private static volatile Runnable preparedListener;
     private static volatile boolean degraded;
     private static volatile String state = "未初始化";
@@ -54,6 +57,12 @@ public final class NativeDevToolsBridge {
     private NativeDevToolsBridge() {}
 
     public static boolean isActive() { return active; }
+
+    public static boolean downloadInstalled() { return "installed".equals(downloadState); }
+
+    public static String downloadStatus() { return loaded ? downloadState : state; }
+
+    public static String restoreStatus() { return loaded ? restoreState : state; }
 
     public static boolean isPreparing() { return preparing; }
 
@@ -124,19 +133,27 @@ public final class NativeDevToolsBridge {
     public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage) {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
-            // An unsupported observer is final for this process. Rechecking already
-            // installed inline hooks would compare patched code to the original bytes.
-            if (!loaded || active || preparing || "inheritance_unverified".equals(state)) return;
+            // Once libchrome.so has been resolved, avoid re-scanning or rechecking patched inline entries.
+            if (!loaded || active || preparing || preparedOnce) return;
             preparing = true;
+            if (!downloadInstalled()) downloadState = "preparing";
+            if (!"installed".equals(restoreState)) restoreState = "preparing";
         }
         Thread worker = ReloadWorkers.thread(() -> {
             try {
                 String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage));
                 state = result;
-                // Download activation is independent of the optional observer.
+                restoreState = nativeInlineStatus(false);
+                downloadState = nativeInlineStatus(true);
                 if (!"libchrome_not_loaded".equals(result) && !"invalid_elf_image".equals(result)) {
+                    preparedOnce = true;
                     new Handler(Looper.getMainLooper()).post(() -> {
                         try {
+                            if ("prepared".equals(downloadState)) {
+                                try { downloadState = nativeActivateDownload(); }
+                                catch (LinkageError missing) { downloadState = "jni_unavailable"; }
+                            }
+                            Log.i(TAG, "download=" + downloadState + " restore=" + restoreState);
                             String activated = nativeActivateOnUiThread();
                             state = activated;
                             active = "installed".equals(activated);
@@ -163,6 +180,8 @@ public final class NativeDevToolsBridge {
                 HookInstaller.log("NATIVE_DEVTOOLS " + result);
                 logNative(ModuleLog.Level.WARN, "原生 DevTools 桥接定位", "降级", "结果　" + result);
             } catch (Throwable error) {
+                if ("preparing".equals(downloadState)) downloadState = "prepare_failed";
+                if ("preparing".equals(restoreState)) restoreState = "prepare_failed";
                 state = "定位异常：" + error.getClass().getSimpleName();
                 degraded = true;
                 Log.w(TAG, state, error);
@@ -221,16 +240,45 @@ public final class NativeDevToolsBridge {
         }
     }
 
+    private static boolean onUiThread() {
+        return loaded && Looper.myLooper() == Looper.getMainLooper();
+    }
+
+    public static boolean beginRestore() {
+        if (!onUiThread()) return false;
+        boolean installing = "prepared".equals(restoreState);
+        if (!installing && !"installed".equals(restoreState)) return false;
+        try {
+            boolean armed = nativeBeginRestore();
+            if (installing) restoreState = armed ? "installed" : "install_failed";
+            return armed;
+        } catch (LinkageError missing) { restoreState = "jni_unavailable"; return false; }
+    }
+
+    public static boolean restoreHeld(boolean release) {
+        if (!onUiThread()) return false;
+        try { return nativeRestoreHeld(release); }
+        catch (LinkageError missing) { restoreState = "jni_unavailable"; return false; }
+    }
+
     public static long holdDownload() {
-        if (!loaded || Looper.myLooper() != Looper.getMainLooper()) return 0;
+        if (!onUiThread() || !downloadInstalled()) return 0;
         try { return nativeHoldDownload(); }
-        catch (UnsatisfiedLinkError unavailable) { return 0; }
+        catch (LinkageError missing) { downloadState = "jni_unavailable"; return 0; }
+    }
+
+    public static boolean finishDownload(long id, boolean allow) {
+        if (id == 0 || !onUiThread()) return false;
+        try { return nativeFinishDownload(id, allow); }
+        catch (LinkageError missing) { downloadState = "jni_unavailable"; return false; }
     }
 
     private static native long nativeHoldDownload();
-    public static native boolean finishDownload(long id, boolean allow);
-    public static native boolean beginRestore();
-    public static native boolean restoreHeld(boolean release);
+    private static native boolean nativeFinishDownload(long id, boolean allow);
+    private static native boolean nativeBeginRestore();
+    private static native boolean nativeRestoreHeld(boolean release);
+    private static native String nativeInlineStatus(boolean download);
+    private static native String nativeActivateDownload();
     private static native String nativePrepare(boolean stable);
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);

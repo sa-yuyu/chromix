@@ -58,12 +58,18 @@ public final class ChromeHost {
     public static Object observerOwner(Object observer) {
         Object result = null;
         Object observers = ChromeHostResolver.get("observer_list", observer);
-        if (!(observers instanceof Iterable<?>)) return null;
-        for (Object registered : (Iterable<?>) observers) {
-            if (registered == null) continue;
-            Object owner = ChromeHostResolver.get("observer_contents", registered);
-            if (owner != null && ChromeHostResolver.call("observer_proxy", null, owner) == observer) result = owner;
+        if (!(observers instanceof Iterable<?> iterable)) return null;
+        java.util.Iterator<?> it = iterable.iterator();
+        try {
+            while (it.hasNext()) {
+                Object registered = it.next();
+                if (result != null || registered == null) continue;
+                Object owner = ChromeHostResolver.get("observer_contents", registered);
+                if (owner != null && ChromeHostResolver.call("observer_proxy", null, owner) == observer) result = owner;
+            }
+        } finally {
             // Exhaust Chromium's iterator so its active-iteration counter is released.
+            while (it.hasNext()) it.next();
         }
         return result;
     }
