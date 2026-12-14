@@ -1,6 +1,7 @@
 package io.github.chromix.script;
 
 import android.content.ContentValues;
+import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -14,6 +15,19 @@ public final class ColdStartFixture {
         if (!id.matches("chromix-cold-[0-9a-f]{32}")) throw new IllegalArgumentException("Invalid fixture ID");
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(args[0], null, SQLiteDatabase.OPEN_READWRITE)) {
             switch (args[1]) {
+                case "startup-get" -> {
+                    try (Cursor rows = db.rawQuery("SELECT enabled FROM policy WHERE key = ?",
+                            new String[]{ScriptStore.STARTUP_NEW_TAB})) {
+                        System.out.println(rows.moveToFirst() ? rows.getInt(0) : 0);
+                    }
+                }
+                case "startup-off", "startup-on" -> {
+                    ContentValues row = new ContentValues();
+                    row.put("enabled", args[1].equals("startup-on") ? 1 : 0);
+                    if (db.update("policy", row, "key = ?", new String[]{ScriptStore.STARTUP_NEW_TAB}) != 1) {
+                        throw new IllegalStateException("Startup setting missing");
+                    }
+                }
                 case "install" -> {
                     BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
                     ContentValues row = new ContentValues();

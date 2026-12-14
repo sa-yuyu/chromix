@@ -7,7 +7,7 @@ The test force-stops Chrome and opens local test tabs in the regular profile.
 """
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
@@ -158,9 +158,34 @@ def install_fixture():
 
     def helper(op, key, source=None):
         command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", DB, op, key])
-        adb("shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command), source=source)
+        return adb("shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command), source=source)
 
     return helper
+
+
+@contextmanager
+def restore_previous_tab(helper):
+    # Launcher restore needs the last tab, not a fresh homepage. Leave absent policies absent.
+    key = "chromix-cold-" + uuid.uuid4().hex
+    stop()
+    original = helper("startup-get", key)
+    if original not in ("0", "1"):
+        raise RuntimeError("Could not read startup homepage policy")
+    if original == "0":
+        yield
+        return
+    try:
+        helper("startup-off", key)
+        if helper("startup-get", key) != "0":
+            raise RuntimeError("Could not disable startup homepage")
+        print("Temporarily disabled startup homepage", flush=True)
+        yield
+    finally:
+        stop()
+        helper("startup-on", key)
+        if helper("startup-get", key) != original:
+            raise RuntimeError("Could not restore startup homepage")
+        print("Restored startup homepage", flush=True)
 
 
 def main():
@@ -176,9 +201,10 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     results = []
     try:
-        for _ in range(args.rounds):
-            for phase in ("document-start", "document-idle"):
-                run_case(phase, helper, results, args.require_no_reload)
+        with restore_previous_tab(helper):
+            for _ in range(args.rounds):
+                for phase in ("document-start", "document-idle"):
+                    run_case(phase, helper, results, args.require_no_reload)
     finally:
         output.write_text(json.dumps(results, indent=2) + "\n")
         print(output)

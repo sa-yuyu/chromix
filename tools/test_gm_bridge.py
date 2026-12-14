@@ -30,17 +30,25 @@ SCRIPT = r'''// ==UserScript==
 // @grant GM_addValueChangeListener
 // ==/UserScript==
 (async () => {
-  const report = result => document.documentElement.dataset.report = JSON.stringify(result);
+  const report = result => document.dispatchEvent(new CustomEvent('gm-report', {detail:JSON.stringify(result)}));
   let step = 'writer';
   try {
     if (location.pathname.endsWith('/writer')) {
       const stored = [GM_getValue('localB'), GM_getValue('copy')];
       GM_addValueChangeListener('confirm', async (_, old, value, remote) => {
         if (!remote) return;
-        await GM.setValue('x', 1);
-        await new Promise(resolve => setTimeout(resolve, 1800));
-        await GM.setValue('x', 0);
-        report({stage:'written', at:Date.now(), stored});
+        // A hidden reader may poll less often than the old 1.8s delay. Do not
+        // revert x until its listener has actually entered the recovery test.
+        try {
+          await GM.setValue('x', 1);
+          const [seen] = await Promise.all([
+            fetch('/reader-started', {signal:AbortSignal.timeout(7000)}),
+            new Promise(resolve => setTimeout(resolve, 1800)),
+          ]);
+          if (!seen.ok) throw Error('reader not ready');
+          await GM.setValue('x', 0);
+          report({stage:'written', at:Date.now(), stored});
+        } catch (_) { report({stage:'error', step:'reader acknowledgement or revert'}); }
       });
       await GM.setValues({a: 1, b: 1});
       return;
@@ -140,9 +148,14 @@ SCRIPT = r'''// ==UserScript==
         // Hold only the test renderer through both 5s CDP attempts. The writer
         // runs on another site so it can revert the key while the reply is lost.
         began = Date.now();
+        document.dispatchEvent(new Event('probe-busy'));
         const until = performance.now() + 10600;
         while (performance.now() < until) {}
-      } else if (began) report({stage:'recovered', began, at:Date.now(), x:GM_getValue('x')});
+        document.dispatchEvent(new Event('probe-resumed'));
+      } else if (began) {
+        document.dispatchEvent(new Event('probe-recovered'));
+        report({stage:'recovered', began, at:Date.now(), x:GM_getValue('x')});
+      }
     });
     GM_addValueChangeListener('b', (_, old, value, remote) => events.push([value,remote]));
     GM_addValueChangeListener('a', (_, old, value, remote) => {
@@ -166,11 +179,18 @@ def main():
     uploads = []
     gets = []
     rows = []
+    timeline = []
+    reader_started = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args): pass
 
         def do_GET(self):
+            if self.path == '/reader-started':
+                self.send_response(204 if reader_started.wait(6) else 408)
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                return
             case = self.path.rsplit('/', 1)[-1]
             if case in ('json', 'xml', 'chunks'):
                 gets.append(case)
@@ -188,15 +208,22 @@ def main():
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
             self.wfile.write(b'''<body>Chromix GM bridge test<script>
-              const root = document.documentElement;
-              new MutationObserver(() => fetch('/report', {method:'POST',body:root.dataset.report}))
-                .observe(root,{attributes:true,attributeFilter:['data-report']});
+              for (const name of ['probe-busy', 'probe-resumed', 'probe-recovered']) {
+                document.addEventListener(name, () => fetch('/trace', {method:'POST',
+                  body:JSON.stringify({name, at:Date.now(), hidden:document.hidden})}));
+              }
+              document.addEventListener('gm-report', e => fetch('/report', {method:'POST',body:e.detail}));
             </script>''')
 
         def do_POST(self):
             n = int(self.headers['Content-Length'])
             data = self.rfile.read(n)
             if self.path == '/report': events.put(json.loads(data))
+            elif self.path == '/trace':
+                event = json.loads(data)
+                timeline.append(event)
+                if event['name'] == 'probe-busy': reader_started.set()
+                print('reader', event, flush=True)
             else: uploads.append(len(data))
             self.send_response(200)
             self.end_headers()
@@ -227,7 +254,10 @@ def main():
             adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',target+'/'+tab,
                 '--ez','com.android.browser.create_new_tab','true','-p',CHROME)
             for _ in range(1 if tab == 'reader' else 3):
-                row = events.get(timeout=20)
+                try:
+                    row = events.get(timeout=20)
+                except queue.Empty:
+                    raise TimeoutError(f'{tab}: received {[r["stage"] for r in rows]}, reader={timeline}') from None
                 rows.append(row)
                 print(row, flush=True)
                 if row['stage'] == 'error': raise RuntimeError(f'GM fixture failed after GETs: {gets}')
@@ -245,7 +275,7 @@ def main():
         assert dict(stage='confirmed',events=[[2,False]],b=2) in rows
     report = ROOT/'build/reports/gm-bridge-device.json'
     report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(dict(rows=rows,uploads=uploads),indent=2)+'\n')
+    report.write_text(json.dumps(dict(rows=rows, uploads=uploads, reader=timeline),indent=2)+'\n')
 
 
 if __name__ == '__main__':
