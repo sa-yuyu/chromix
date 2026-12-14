@@ -142,7 +142,7 @@ public final class AdBlockService {
         final Runnable reconnect = () -> {
             if (!closed && tabs.contains(this)) connectIfReady(this);
         };
-        boolean retriedStartupConnection;
+        StartupRetry startupRetry = StartupRetry.AVAILABLE;
         String lastFailure;
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
     }
@@ -249,6 +249,16 @@ public final class AdBlockService {
         }
     }
 
+    enum StartupRetry {
+        AVAILABLE, PENDING, USED;
+
+        boolean canWait(boolean unavailable, long elapsedMs) {
+            return elapsedMs < 4000L && (this == PENDING || (this == AVAILABLE && unavailable));
+        }
+
+        StartupRetry finish() { return this == PENDING ? USED : this; }
+    }
+
     public boolean canWaitForFilter(Object contents, String url, boolean observed) {
         try {
             JSONObject settings = config == null ? config() : config;
@@ -274,11 +284,13 @@ public final class AdBlockService {
             }
             if (observed && found == null) return false;
             if (found != null) {
-                if (found.session != null && found.session.closed) {
-                    return found.session.startupServiceUnavailable && !found.retriedStartupConnection
-                            && android.os.SystemClock.elapsedRealtime() - startedAt < 4000L;
+                long now = android.os.SystemClock.elapsedRealtime();
+                // The socket callback clears the failed session before the fast retry runs.
+                if (found.startupRetry == StartupRetry.PENDING || (found.session != null && found.session.closed)) {
+                    return found.startupRetry.canWait(found.session != null && found.session.startupServiceUnavailable,
+                            now - startedAt);
                 }
-                if (android.os.SystemClock.elapsedRealtime() < found.retryAfter) return false;
+                if (now < found.retryAfter) return false;
                 if (current != null && found.session == null) return false;
             }
             return true;
@@ -631,6 +643,7 @@ public final class AdBlockService {
     }
     private void stop(Tab tab) {
         main.removeCallbacks(tab.reconnect);
+        tab.startupRetry = tab.startupRetry.finish();
         if (tab.pendingCloseCheck != null) {
             main.removeCallbacks(tab.pendingCloseCheck);
             tab.pendingCloseCheck = null;
@@ -643,6 +656,7 @@ public final class AdBlockService {
     private void connectIfReady(Tab tab) {
         if (closed || tab.session != null || config == null || !config.optBoolean("enabled") || engine == null
                 || ruleCount() == 0 || engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
+        tab.startupRetry = tab.startupRetry.finish();
         try {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
@@ -708,9 +722,9 @@ public final class AdBlockService {
         long now = android.os.SystemClock.elapsedRealtime();
         long connectedAt = failed.connectedAt();
         long startupDelay = quietStartupRetryMs(failed.startupServiceUnavailable, connectedAt > 0,
-                tab.retriedStartupConnection, now - startedAt);
+                tab.startupRetry != StartupRetry.AVAILABLE, now - startedAt);
         if (startupDelay >= 0 && tab.lastFailure == null) {
-            tab.retriedStartupConnection = true;
+            if (tab.startupRetry == StartupRetry.AVAILABLE) tab.startupRetry = StartupRetry.PENDING;
             scheduleReconnect(tab, now, startupDelay);
             return;
         }

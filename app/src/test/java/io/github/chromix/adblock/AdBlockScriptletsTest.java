@@ -96,6 +96,19 @@ public final class AdBlockScriptletsTest {
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "n()", "", sigA, 1));
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "m()", "", sigA, 0));
     }
+    @Test public void navigationCanWaitAcrossTheFirstRetryButNotSubsequentBackoff() {
+        AdBlockService.StartupRetry initial = AdBlockService.StartupRetry.AVAILABLE;
+        assertSame(initial, initial.finish());
+        assertFalse(initial.canWait(false, 900L));
+        assertTrue(initial.canWait(true, 900L));
+        AdBlockService.StartupRetry pending = AdBlockService.StartupRetry.PENDING;
+        assertTrue(pending.canWait(false, 999L));
+        assertTrue(pending.canWait(false, 1001L));
+        assertFalse(pending.canWait(false, 4000L));
+        assertFalse(pending.finish().canWait(true, 1100L));
+        assertFalse(pending.finish().canWait(false, 1100L));
+    }
+
     @Test public void startupUnavailableGetsBoundedQuietRetriesOnlyBeforeConnection() {
         assertEquals(100L, AdBlockService.quietStartupRetryMs(true, false, false, 900L));
         assertEquals(500L, AdBlockService.quietStartupRetryMs(true, false, true, 1_999L));
