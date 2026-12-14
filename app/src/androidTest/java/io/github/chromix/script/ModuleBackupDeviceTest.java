@@ -221,23 +221,36 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
 
     public void testStartupNewTabBackupAndLegacyRestore() throws Exception {
         String key = ScriptStore.STARTUP_NEW_TAB;
+        String keep = ScriptStore.KEEP_STARTUP_TABS;
+        assertFalse(store.optedIn(keep));
         assertFalse(store.optedIn(key));
         store.policy(key, true);
+        store.policy(keep, true);
         byte[] zip = store.backup(EnumSet.of(CHROME));
         Map<BackupArchive.Part, String> sections = BackupArchive.read(new ByteArrayInputStream(zip)).sections();
         JSONObject section = new JSONObject(sections.get(CHROME));
         JSONObject data = section.getJSONObject("data");
         assertTrue(data.getBoolean("startupNewTab"));
+        assertTrue(data.getBoolean("keepStartupTabs"));
+        data.remove("keepStartupTabs");
         data.remove("startupNewTab");
         sections.put(CHROME, section.toString());
         byte[] legacy = BackupArchive.write(sections);
         for (ScriptStore.RestoreMode mode : ScriptStore.RestoreMode.values()) {
             store.policy(key, false);
+            store.policy(keep, false);
             store.restore(preview(zip, CHROME), EnumSet.of(CHROME), mode);
             assertTrue(store.optedIn(key));
+            assertTrue(store.optedIn(keep));
             store.restore(preview(legacy, CHROME), EnumSet.of(CHROME), mode);
             assertTrue(store.optedIn(key));
+            assertTrue(store.optedIn(keep));
         }
+        data.put("keepStartupTabs", "false");
+        sections.put(CHROME, section.toString());
+        try { preview(BackupArchive.write(sections), CHROME); fail("Invalid retention switch accepted"); }
+        catch (IllegalArgumentException expected) { }
+        data.remove("keepStartupTabs");
         data.put("startupNewTab", "false");
         sections.put(CHROME, section.toString());
         try { preview(BackupArchive.write(sections), CHROME); fail("Invalid switch accepted"); }

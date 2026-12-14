@@ -16,7 +16,15 @@ final class ChromeSettingsPage {
         Object startupNewTab = prefs.toggle(startup, strings.getString(R.string.startup_new_tab),
                 strings.getString(R.string.startup_new_tab_summary),
                 () -> store.optedIn(ScriptStore.STARTUP_NEW_TAB),
-                value -> store.policy(ScriptStore.STARTUP_NEW_TAB, value));
+                value -> {
+                    store.policy(ScriptStore.STARTUP_NEW_TAB, value);
+                    page.refresh.run();
+                });
+        Object keepStartupTabs = prefs.toggle(startup, strings.getString(R.string.keep_startup_tabs),
+                strings.getString(R.string.keep_startup_tabs_summary),
+                () -> store.optedIn(ScriptStore.KEEP_STARTUP_TABS),
+                value -> store.policy(ScriptStore.KEEP_STARTUP_TABS, value));
+        prefs.choiceVisible(keepStartupTabs, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                 ChromePageInfoHooks.isActive()
@@ -62,7 +70,10 @@ final class ChromeSettingsPage {
                     page.refresh.run();
                 });
         page.refresh = () -> {
-            prefs.checked(startupNewTab, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
+            boolean startupEnabled = store.optedIn(ScriptStore.STARTUP_NEW_TAB);
+            prefs.checked(startupNewTab, startupEnabled);
+            prefs.checked(keepStartupTabs, store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
+            prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));
             choice.refresh();

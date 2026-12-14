@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 23;
+    public static final int SCHEMA = 25;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -38,6 +38,7 @@ public final class ChromeDexIndex {
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
     public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "startup_ntp", "startup_selector", "startup_private",
+            "startup_orchestrator", "startup_load_state", "startup_last_url",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
@@ -612,10 +613,76 @@ public final class ChromeDexIndex {
             resolved.put("startup_ntp", Member.of(decision, false));
             resolved.put("startup_selector", Member.of(selector, false));
             resolved.put("startup_private", Member.of(guard, false));
+            discoverLastActiveUrl(init, decision);
         } catch (RuntimeException unavailable) {
-            for (String key : List.of("startup_ntp", "startup_selector", "startup_private"))
+            for (String key : List.of("startup_ntp", "startup_selector", "startup_private", "startup_orchestrator", "startup_load_state", "startup_last_url"))
                 failures.put(key, "Startup decision unavailable");
+            return;
         }
+        discoverStartupLoad();
+    }
+
+    private void discoverLastActiveUrl(Method init, Method decision) {
+        // initializeState reads the active URL for the home surface, then clears it before recording UMA.
+        boolean afterDecision = false;
+        Set<FieldReference> reads = new HashSet<>();
+        Set<FieldReference> cleared = new HashSet<>();
+        for (Instruction ins : init.getImplementation().getInstructions()) {
+            if (!(ins instanceof ReferenceInstruction ref)) continue;
+            if (decision.equals(ref.getReference())) afterDecision = true;
+            if (!afterDecision) continue;
+            if (ref.getReference() instanceof StringReference text
+                    && "NewTabPage.AsHomeSurface.ShownAtStartup".equals(text.getString())) break;
+            if (!(ref.getReference() instanceof FieldReference field) || !TABBED.equals(field.getDefiningClass())
+                    || !"Ljava/lang/String;".equals(field.getType())) continue;
+            if (ins.getOpcode() == Opcode.IGET_OBJECT) reads.add(field);
+            if (ins.getOpcode() == Opcode.IPUT_OBJECT && reads.contains(field)) cleared.add(field);
+        }
+        if (cleared.size() == 1) resolved.put("startup_last_url", Member.of(cleared.iterator().next(), false));
+        else failures.put("startup_last_url", "Startup active URL unavailable");
+    }
+
+    private void discoverStartupLoad() {
+        try {
+            Method init = unique(methods(TABBED), method -> instance(method)
+                    && strings(method).containsAll(List.of("ChromeTabbedActivity.initializeState", "no-restore-state")));
+            MethodReference load = uniqueReference(references(init));
+            Method method = unique(methods(load.getDefiningClass()), m -> instance(m) && m.equals(load));
+            // The two restoration flags are passed on to the tab store. Only the second is regular tabs.
+            if (references(method).stream().noneMatch(ref -> signature(ref, "V", "Z", "Z")))
+                throw new IllegalStateException("Tab store call");
+            Instruction previous = null;
+            boolean afterDecision = false;
+            for (Instruction ins : init.getImplementation().getInstructions()) {
+                if (ins instanceof ReferenceInstruction ref && ref.getReference() instanceof MethodReference call) {
+                    if (Member.of(call, false).equals(require("startup_ntp"))) afterDecision = true;
+                    if (call.equals(load) && afterDecision && ins.getOpcode() == Opcode.INVOKE_VIRTUAL
+                            && ins instanceof FiveRegisterInstruction invoke && previous instanceof TwoRegisterInstruction get
+                            && previous.getOpcode() == Opcode.IGET_OBJECT && get.getRegisterA() == invoke.getRegisterC()
+                            && ((ReferenceInstruction) previous).getReference() instanceof FieldReference field
+                            && TABBED.equals(field.getDefiningClass())
+                            && load.getDefiningClass().equals(definition(field.getType()).getSuperclass())) {
+                        resolved.put("startup_orchestrator", Member.of(field, false));
+                        resolved.put("startup_load_state", Member.of(load, false));
+                        return;
+                    }
+                }
+                previous = ins;
+            }
+            throw new IllegalStateException("Startup tab orchestrator");
+        } catch (RuntimeException unavailable) {
+            failures.put("startup_load_state", "Startup state unavailable");
+            failures.put("startup_orchestrator", "Startup state unavailable");
+        }
+    }
+    private static MethodReference uniqueReference(List<MethodReference> calls) {
+        MethodReference found = null;
+        for (MethodReference call : calls) if (signature(call, "V", "Z", "Z", "Lorg/chromium/base/Callback;")) {
+            if (found != null) throw new IllegalStateException("Ambiguous startup load");
+            found = call;
+        }
+        if (found == null) throw new IllegalStateException("Missing startup load");
+        return found;
     }
     static boolean branchesOnResult(Iterator<? extends Instruction> code) {
         if (!code.hasNext() || !(code.next() instanceof OneRegisterInstruction result)

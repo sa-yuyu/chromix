@@ -29,7 +29,8 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.confirmDownload", "chrome.disableWebRtc", "chrome.disableQuic");
+            "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.confirmDownload",
+            "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
     private final Context context;
@@ -308,6 +309,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.startupNewTab" -> {
                 if (value != null) store.policy(ScriptStore.STARTUP_NEW_TAB, value);
                 yield store.optedIn(ScriptStore.STARTUP_NEW_TAB);
+            }
+            case "chrome.keepStartupTabs" -> {
+                if (value != null) store.policy(ScriptStore.KEEP_STARTUP_TABS, value);
+                yield store.optedIn(ScriptStore.KEEP_STARTUP_TABS);
             }
             case "chrome.hideSearchHistory" -> {
                 if (value != null) store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value);

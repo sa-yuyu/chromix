@@ -91,7 +91,9 @@
     <string name="omnibox">地址栏</string>
     <string name="startup_group">启动</string>
     <string name="startup_new_tab">启动时打开新标签页</string>
-    <string name="startup_new_tab_summary">Chrome 未运行时，从桌面启动会显示新标签页，并保留之前的标签页。</string>
+    <string name="startup_new_tab_summary">Chrome 未运行时，从桌面启动会显示新标签页。</string>
+    <string name="keep_startup_tabs">保留上次的标签页</string>
+    <string name="keep_startup_tabs_summary">关闭后不再恢复上次的普通标签页，不清除浏览记录。</string>
     <string name="hide_history">隐藏历史搜索</string>
     <string name="hide_history_summary">隐藏普通候选中的历史搜索词，下次输入或聚焦时生效</string>
     <string name="unavailable">当前 Chrome 版本不可用</string>

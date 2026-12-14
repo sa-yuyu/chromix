@@ -9,10 +9,10 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-/** Let Chrome create or reuse its own NTP before it restores the previous tabs. */
+/** One cold-launch hook: either ask for the NTP or skip restoring this window's regular tabs. */
 public final class StartupNewTab extends HookInstaller.Callback {
     static final String ID = "startup_new_tab";
-    record Target(Method decision, Field selector, Method privateSelected) {}
+    record Target(Method entry, Field selector, Method privateSelected, Field orchestrator, Field lastActiveUrl) {}
     private final WeakReference<Activity> owner;
     private final Target target;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -25,23 +25,24 @@ public final class StartupNewTab extends HookInstaller.Callback {
         this.target = target;
     }
 
-    public static void install(Activity activity, boolean enabled) {
+    public static void install(Activity activity, boolean enabled, boolean keep) {
         if (!enabled) {
             HookStatus.disabled(ID);
             return;
         }
         if (!eligible(activity)) return;
         try {
-            Target target = ChromeHostResolver.startupTarget(activity);
+            Target target = ChromeHostResolver.startupTarget(activity, keep);
             if (target == null) {
                 HookInstaller.log("STARTUP_NEW_TAB skipped: no verified binding");
-                if (ChromeHostResolver.ready() && !ChromeHostResolver.has("startup_ntp"))
-                    HookStatus.failed(ID, new NoSuchMethodException("startup_ntp"));
+                String key = keep ? "startup_ntp" : "startup_load_state";
+                if (ChromeHostResolver.ready() && !ChromeHostResolver.has(key))
+                    HookStatus.failed(ID, new NoSuchMethodException(key));
                 return;
             }
-            if (target.decision().getDeclaringClass() != activity.getClass()) return;
+            if (target.selector().getDeclaringClass() != activity.getClass()) return;
             StartupNewTab callback = new StartupNewTab(activity, target);
-            callback.hook = HookInstaller.method(target.decision(), callback);
+            callback.hook = HookInstaller.method(target.entry(), callback);
             callback.main.postDelayed(callback.expire, 5000);
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(ID, failure);
@@ -58,17 +59,32 @@ public final class StartupNewTab extends HookInstaller.Callback {
                 && !activity.isFinishing() && !activity.isDestroyed();
     }
 
-    @Override protected void afterCall(HookInstaller.Call call) throws Throwable {
+    private boolean regularWindow(HookInstaller.Call call) throws ReflectiveOperationException {
         Activity activity = owner.get();
-        if (activity == null || call.thisObject != activity || Looper.myLooper() != Looper.getMainLooper()) return;
+        if (activity == null || Looper.myLooper() != Looper.getMainLooper()) return false;
+        Object expected = target.orchestrator() == null ? activity : target.orchestrator().get(activity);
+        if (call.thisObject != expected || expected == null) return false;
         owner.clear();
         main.removeCallbacks(expire);
         main.post(expire);
-        if (call.hasThrowable() || !Boolean.FALSE.equals(call.getResult()) || !eligible(activity)) return;
+        if (!eligible(activity)) return false;
         Object selector = target.selector().get(activity);
-        if (selector != null && Boolean.FALSE.equals(target.privateSelected().invoke(selector))) {
-            call.setResult(true);
-        }
+        return selector != null && Boolean.FALSE.equals(target.privateSelected().invoke(selector));
+    }
+
+    @Override protected void beforeCall(HookInstaller.Call call) throws Throwable {
+        if (target.orchestrator() == null || !regularWindow(call)) return;
+        // loadState(ignoreIncognitoFiles, ignoreRegularFiles, onStandardActiveIndexRead)
+        call.args[1] = true;
+    }
+
+    @Override protected void afterCall(HookInstaller.Call call) throws Throwable {
+        if (target.orchestrator() != null || !regularWindow(call) || call.hasThrowable()) return;
+        if (Boolean.FALSE.equals(call.getResult())) call.setResult(true);
+        // A missing active index leaves the URL null and Chrome restores a background tab instead.
+        // Seed only the missing value before loadState; its callback still wins for any saved URL.
+        Field url = target.lastActiveUrl();
+        if (url != null && url.get(call.thisObject) == null) url.set(call.thisObject, "");
     }
 
     private void remove() {

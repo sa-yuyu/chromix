@@ -86,6 +86,13 @@ final class NativePreferences {
     }
     void summary(Object row, String value) { ((Row) row).summary(value); }
     void checked(Object row, boolean checked) { ((Row) row).checked(checked); }
+    void choiceVisible(Object item, boolean visible) {
+        Row row = (Row) item;
+        int visibility = visible ? View.VISIBLE : View.GONE;
+        if (row.getVisibility() == visibility) return;
+        row.setVisibility(visibility);
+        if (row.getParent() instanceof Group group) group.restyle();
+    }
     void refreshChoices() { for (Row row : choices) row.checked(row.value.getAsBoolean()); }
 
     DropDown dropdown(Object parent, String title, Consumer<Integer> change) {
