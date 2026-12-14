@@ -247,7 +247,7 @@ public final class ScriptUpdateController {
                         : remote.downloadUpdate(expected.script, offer);
                 String origin = expected.sourceUrl.isEmpty() ? address : expected.sourceUrl;
                 try {
-                    var assets = ScriptDependencies.load(parsed, new ScriptNetwork.Cancellation());
+                    var assets = ScriptDependencies.load(parsed, origin, new ScriptNetwork.Cancellation());
                     store.installOnline(expected, parsed.source, origin, assets.toString());
                 } catch (Exception failure) {
                     post.accept(() -> updateFailed(expected, "脚本更新安装失败", failure));

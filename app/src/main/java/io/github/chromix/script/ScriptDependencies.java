@@ -7,31 +7,57 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 
 /** Bounded HTTP and data dependencies in metadata order; HTTP integrity is checked before execution. */
 final class ScriptDependencies {
-    static final int CACHE_FORMAT = 2;
+    static final int CACHE_FORMAT = 3;
     static final int MAX_ITEM_BYTES = 8 * 1024 * 1024;
     static final int MAX_TOTAL_BYTES = 16 * 1024 * 1024;
     // JSON escaping and the text + base64 resource representation can exceed raw bytes.
     static final int MAX_CACHE_BYTES = 128 * 1024 * 1024;
+    private record Dependency(String name, String address) {}
+
+    // Resolve only against the saved installation URL, never against the active tab.
+    static String resolve(String sourceUrl, String address) {
+        if (ScriptDataUrl.isData(address)) return address;
+        URI uri;
+        try {
+            uri = URI.create(address);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("依赖地址无效 / Invalid dependency URL");
+        }
+        if (!uri.isAbsolute()) {
+            if (sourceUrl == null || sourceUrl.isEmpty()) {
+                throw new IllegalArgumentException("相对依赖缺少脚本来源 / Relative dependency requires an installation URL");
+            }
+            URI base = URI.create(ScriptRemote.url(sourceUrl));
+            // URI.resolve drops the file name for query-only references.
+            uri = address.startsWith("?") ? URI.create(base.toString().split("[?]", 2)[0] + address)
+                    : base.resolve(uri);
+        }
+        String fragment = uri.getRawFragment();
+        String target = ScriptRemote.url(uri.toString().split("#", 2)[0]);
+        return fragment == null ? target : target + "#" + fragment;
+    }
+
     static JSONObject load(UserScript script, ScriptNetwork.Cancellation cancel) throws Exception {
+        return load(script, "", cancel);
+    }
+
+    static JSONObject load(UserScript script, String sourceUrl, ScriptNetwork.Cancellation cancel) throws Exception {
         JSONArray requires = new JSONArray(); JSONObject resources = new JSONObject();
         int count = script.values("require").size() + script.values("resource").size(), total = 0;
         if (count > 20) throw new IllegalArgumentException("最多 20 项依赖和资源");
-        Set<String> names = new HashSet<>();
+        var dependencies = new ArrayList<Dependency>(count);
+        for (String url : script.values("require")) dependencies.add(new Dependency(null, resolve(sourceUrl, url)));
+        script.resources(true).forEach((key, url) -> dependencies.add(new Dependency(key, resolve(sourceUrl, url))));
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
-        for (String kind : new String[]{"require", "resource"}) for (String declaration : script.values(kind)) {
-            String name = "", address = declaration;
-            if (kind.equals("resource")) {
-                String[] parts = declaration.split("\\s+", 2);
-                if (parts.length != 2 || !names.add(parts[0])) throw new IllegalArgumentException("无效或重复的 @resource");
-                name = parts[0]; address = parts[1];
-            }
+        for (Dependency dependency : dependencies) {
             cancel.check();
+            String name = dependency.name(), address = dependency.address();
             boolean inline = ScriptDataUrl.isData(address);
             String integrity = inline ? null : URI.create(address).getRawFragment();
             long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
@@ -52,7 +78,7 @@ final class ScriptDependencies {
             if (integrity != null) verify(bytes, integrity);
             cancel.check();
             if (System.nanoTime() >= deadline) throw new java.net.SocketTimeoutException("依赖加载超时");
-            if (kind.equals("require")) {
+            if (name == null) {
                 requires.put(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().replaceFirst("^\\uFEFF", ""));
             } else {
                 // VM decodes resource text with TextDecoder's UTF-8 default. MIME and

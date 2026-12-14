@@ -1,5 +1,6 @@
 package io.github.chromix.script;
 
+import io.github.chromix.selftest.SelfTestServer;
 import io.github.chromix.core.SelfTestUrls;
 import java.io.*;
 import java.net.*;
@@ -8,7 +9,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptTestServerTest {
-    private String request(ScriptTestServer server, String request) throws Exception {
+    private String request(SelfTestServer server, String request) throws Exception {
         URI root = URI.create(server.root);
         try (Socket socket = new Socket(root.getHost(), root.getPort())) {
             socket.setSoTimeout(4000);
@@ -19,11 +20,11 @@ public final class ScriptTestServerTest {
             return output.toString(StandardCharsets.UTF_8.name());
         }
     }
-    private String get(ScriptTestServer server, String path) throws Exception {
+    private String get(SelfTestServer server, String path) throws Exception {
         return request(server, "GET " + path + " HTTP/1.1\r\nHost: " + URI.create(server.root).getAuthority() + "\r\n\r\n");
     }
     @Test public void fixtureHasAnUnpredictableScopeAndCannotReceiveResultsOrReadFiles() throws Exception {
-        try (ScriptTestServer server = new ScriptTestServer()) {
+        try (SelfTestServer server = new SelfTestServer()) {
             assertTrue(server.owns(server.root + "suite?phase=2#fragment"));
             assertFalse(server.owns(server.root.replace("127.0.0.1", "localhost") + "suite"));
             assertFalse(server.owns(server.root.replace("http://", "http://user@") + "suite"));
@@ -38,7 +39,7 @@ public final class ScriptTestServerTest {
         }
     }
     @Test public void foreignOriginAndHostAreRejectedAndUnicodeBodyIsPreserved() throws Exception {
-        try (ScriptTestServer server = new ScriptTestServer()) {
+        try (SelfTestServer server = new SelfTestServer()) {
             String host = URI.create(server.root).getAuthority();
             assertTrue(request(server, "GET " + server.path + "json HTTP/1.1\r\nHost: evil.example\r\n\r\n").startsWith("HTTP/1.1 400"));
             assertTrue(request(server, "GET " + server.path + "json HTTP/1.1\r\nHost: " + host
@@ -52,7 +53,7 @@ public final class ScriptTestServerTest {
         }
     }
     @Test public void readinessAndShutdownDoNotDependOnAdb() throws Exception {
-        ScriptTestServer server = new ScriptTestServer(); int port = URI.create(server.root).getPort();
+        SelfTestServer server = new SelfTestServer(); int port = URI.create(server.root).getPort();
         try {
             assertTrue(get(server, server.path + "state").endsWith("{\"ready\":false}"));
             server.ready = true; assertTrue(get(server, server.path + "state").endsWith("{\"ready\":true}"));
@@ -68,7 +69,7 @@ public final class ScriptTestServerTest {
         }
     }
     @Test public void strictCspFixtureDoesNotAllowInlineOrEval() throws Exception {
-        try (ScriptTestServer server = new ScriptTestServer()) {
+        try (SelfTestServer server = new SelfTestServer()) {
             String response = get(server, server.path + "csp");
             String headers = response.substring(0, response.indexOf("\r\n\r\n"));
             assertTrue(headers.contains("script-src 'self'; style-src 'none'"));
@@ -79,7 +80,7 @@ public final class ScriptTestServerTest {
         }
     }
     @Test public void servedDocumentsHaveDistinctGenerationsAndNestedFramesPreserveThem() throws Exception {
-        try (ScriptTestServer server = new ScriptTestServer()) {
+        try (SelfTestServer server = new SelfTestServer()) {
             String first = get(server, server.path + "suite"), second = get(server, server.path + "suite?phase=2");
             java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("data-frame-generation=\"([0-9a-f-]{36})\"");
             var a = pattern.matcher(first); var b = pattern.matcher(second);

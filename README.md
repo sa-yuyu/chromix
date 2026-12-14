@@ -12,7 +12,9 @@
 
 ### 1. 油猴用户脚本（Userscripts）
 - **一键安装与管理**：浏览 Greasy Fork 等脚本站时直接拦截 `.user.js` 链接预览安装；支持本地导入、内置语法高亮编辑器、按站点开关与自定义排除规则。
-- **高兼容性运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end`、页面/隔离环境以及同源/跨源 iframe。
+- **脚本运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end` / `document-idle`、页面和隔离环境以及同源和跨源 iframe。
+- **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。沙箱脚本可直接使用当前环境的 `unsafeWindow`，不会因此切换到页面环境。详见[兼容性对照表](VIOLENTMONKEY_COMPATIBILITY.md)。
+- **名称与依赖**：按界面语言显示脚本名称和描述，不改变脚本身份。相对的 `@require` 和 `@resource` 地址以保存的安装网址为准；没有安装网址时请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
 
 ### 2. 广告拦截
 

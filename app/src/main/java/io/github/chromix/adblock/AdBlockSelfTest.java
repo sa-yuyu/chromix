@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
-
-
+import io.github.chromix.selftest.SelfTestResult;
+import io.github.chromix.selftest.SelfTestServer;
+import io.github.chromix.selftest.SelfTestReport;
 
 import io.github.chromix.core.DiagnosticMessages;
-import io.github.chromix.script.ScriptSelfTest;
-import io.github.chromix.script.ScriptTestServer;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.NativeDevToolsBridge;
@@ -101,10 +100,10 @@ public final class AdBlockSelfTest {
         return selected.isEmpty() ? EnumSet.of(Group.OFFLINE, Group.WEB_FILTER, Group.SCRIPTLET_OOPIF) : selected;
     }
 
-    public static List<String> orderedCaseIds(Map<String, ScriptSelfTest.Result> snapshot) {
+    public static List<String> orderedCaseIds(Map<String, SelfTestResult> snapshot) {
         List<String> failed = new ArrayList<>(), rest = new ArrayList<>();
         for (String id : CASES.keySet()) {
-            ScriptSelfTest.Result r = snapshot.get(id);
+            SelfTestResult r = snapshot.get(id);
             if (r != null && "failed".equals(r.status)) failed.add(id);
             else rest.add(id);
         }
@@ -116,7 +115,7 @@ public final class AdBlockSelfTest {
     private final android.content.pm.ApplicationInfo module;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(ReloadWorkers.named("Adblock-selftest"));
-    private final Map<String, ScriptSelfTest.Result> results = new LinkedHashMap<>();
+    private final Map<String, SelfTestResult> results = new LinkedHashMap<>();
     private final List<WeakReference<Runnable>> observers = new ArrayList<>();
     private final List<String> lastJsExceptions = new ArrayList<>();
     private String lastSessionDiag = "";
@@ -134,7 +133,7 @@ public final class AdBlockSelfTest {
         final List<String> jsExceptions = Collections.synchronizedList(new ArrayList<>());
         volatile boolean running = true;
         volatile AdBlockSession session;
-        volatile ScriptTestServer server;
+        volatile SelfTestServer server;
         AdBlockTestFixture fixture;
         AdBlockLists lists;
         volatile AdBlockEngine engine;
@@ -179,7 +178,7 @@ public final class AdBlockSelfTest {
     private void reset(EnumSet<Group> selected, boolean preserveOther) {
         if (!preserveOther) {
             results.clear();
-            CASES.keySet().forEach(id -> results.put(id, new ScriptSelfTest.Result("pending", "")));
+            CASES.keySet().forEach(id -> results.put(id, new SelfTestResult("pending", "")));
         }
         boolean wantOffline = selected.contains(Group.OFFLINE);
         boolean wantFilter = selected.contains(Group.WEB_FILTER);
@@ -187,12 +186,12 @@ public final class AdBlockSelfTest {
         boolean wantWeb = wantFilter || wantScriptlet;
         for (String id : CASES.keySet()) {
             if ("external".equals(id)) {
-                results.put(id, new ScriptSelfTest.Result("skipped",
+                results.put(id, new SelfTestResult("skipped",
                         "专用 Worker 的请求参数清理已有独立用例。其他 Worker 场景、WebSocket 握手、真实订阅服务器、不同网站、首次导航、BFCache、浏览器重启、其他 scriptlet 与弹窗需另行验证。"));
                 continue;
             }
             if ("cleanup".equals(id)) {
-                results.put(id, new ScriptSelfTest.Result("pending", ""));
+                results.put(id, new SelfTestResult("pending", ""));
                 continue;
             }
             boolean active = switch (CASE_GROUP.get(id)) {
@@ -202,9 +201,9 @@ public final class AdBlockSelfTest {
                 default -> true;
             };
             if (active) {
-                results.put(id, new ScriptSelfTest.Result("pending", ""));
+                results.put(id, new SelfTestResult("pending", ""));
             } else if (!preserveOther) {
-                results.put(id, new ScriptSelfTest.Result("skipped", "本次分组未包含此项"));
+                results.put(id, new SelfTestResult("skipped", "本次分组未包含此项"));
             }
         }
     }
@@ -214,7 +213,7 @@ public final class AdBlockSelfTest {
     public String summary(android.content.res.Resources strings) {
         return summary == null ? strings.getString(io.github.chromix.R.string.test_idle_ad) : DiagnosticMessages.display(strings, summary);
     }
-    public ScriptSelfTest.Result result(String id) { return results.get(id); }
+    public SelfTestResult result(String id) { return results.get(id); }
     public List<String> orderedCases() { return orderedCaseIds(results); }
     public boolean hasFailed() { return results.values().stream().anyMatch(r -> "failed".equals(r.status)); }
     public void observe(Runnable callback) { observers.add(new WeakReference<>(callback)); }
@@ -228,7 +227,7 @@ public final class AdBlockSelfTest {
     private void result(Run run, String id, boolean success, String detail, long durationMs) {
         main.post(() -> {
             if (current != run || !run.running) return;
-            results.put(id, new ScriptSelfTest.Result(success ? "passed" : "failed", clip(detail), durationMs));
+            results.put(id, new SelfTestResult(success ? "passed" : "failed", clip(detail), durationMs));
             changed();
         });
     }
@@ -317,7 +316,7 @@ public final class AdBlockSelfTest {
                     (nativeActive ? "原生 OOPIF 继承桥接已激活（" : "已降级到纯 CDP 路径（") + nativeState + "）", 0L);
 
             run.fixture = new AdBlockTestFixture(AdBlockEngine.resource("selftest.js"));
-            run.server = new ScriptTestServer(run.fixture);
+            run.server = new SelfTestServer(run.fixture);
             run.database = new File(context.getNoBackupFilesDir(), "adblock-test-" + UUID.randomUUID() + ".db");
             run.lists = new AdBlockLists(context, http(), run.database.getAbsolutePath());
             run.engine = new AdBlockEngine(module, new AdBlockListDirectives());
@@ -541,7 +540,7 @@ public final class AdBlockSelfTest {
             if (id.equals("web_worker_query")) ok &= run.fixture.hits("worker-query") == 1;
             if (!ok && detail.equals("通过")) detail = "网页结果与本机服务器请求记录不一致";
             if (!ok) detail += run.exceptionEvidence();
-            results.put(id, new ScriptSelfTest.Result(ok ? "passed" : "failed", clip(detail), durationMs));
+            results.put(id, new SelfTestResult(ok ? "passed" : "failed", clip(detail), durationMs));
         }
         if (run.wantWebFilter()) {
             AdBlockPageLog.Snapshot page = run.pageLog.snapshot();
@@ -550,7 +549,7 @@ public final class AdBlockSelfTest {
             // CDP acknowledgment can arrive just after the page promise. Poll until it has caught up.
             if (!recorded && result("web_block").status.equals("passed") && result("web_frame_network").status.equals("passed")
                     && run.tabCounts.blocked() < 4 && SystemClock.elapsedRealtime() - run.reportedAt < 2000) return;
-            results.put("records", new ScriptSelfTest.Result(recorded ? "passed" : "failed", records.detail(), -1L));
+            results.put("records", new SelfTestResult(recorded ? "passed" : "failed", records.detail(), -1L));
         }
         finish(run, "测试完成", false);
     }
@@ -572,7 +571,7 @@ public final class AdBlockSelfTest {
             activeSession.close();
         }
         for (String id : CASES.keySet()) if (!id.equals("cleanup") && result(id).status.equals("pending"))
-            results.put(id, new ScriptSelfTest.Result(cancelled ? "cancelled" : "failed", reason));
+            results.put(id, new SelfTestResult(cancelled ? "cancelled" : "failed", reason));
         summary = reason + "，正在清理临时资源…"; changed();
         worker.execute(() -> {
             long t0 = SystemClock.elapsedRealtime();
@@ -597,18 +596,14 @@ public final class AdBlockSelfTest {
             main.post(() -> {
                 cleanups--;
                 if (current != run) return;
-                results.put("cleanup", new ScriptSelfTest.Result(detail.isEmpty() ? "passed" : "failed",
+                results.put("cleanup", new SelfTestResult(detail.isEmpty() ? "passed" : "failed",
                         detail.isEmpty() ? "过滤连接、监听端口与临时数据库已释放。" : detail, cleanupMs));
                 summary = reason + " · " + count("passed") + " 项通过，" + count("failed") + " 项失败，"
                         + count("skipped") + " 项跳过" + (cancelled ? "，" + count("cancelled") + " 项停止" : "")
-                        + (lastTotalDurationMs >= 0 ? "（" + formatSeconds(lastTotalDurationMs) + "）" : "");
+                        + (lastTotalDurationMs >= 0 ? "（" + SelfTestReport.formatSeconds(lastTotalDurationMs) + "）" : "");
                 changed();
             });
         });
-    }
-
-    private static String formatSeconds(long ms) {
-        return ms < 1000 ? ms + " ms" : String.format(Locale.ROOT, "%.1f s", ms / 1000.0);
     }
 
     private long count(String state) { return results.values().stream().filter(r -> r.status.equals(state)).count(); }
@@ -621,59 +616,10 @@ public final class AdBlockSelfTest {
         String abi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
         Map<String, String> titles = new LinkedHashMap<>();
         CASE_TITLES.forEach((id, title) -> titles.put(id, strings == null ? CASES.get(id) : strings.getString(title)));
-        return formatReport(strings, strings == null ? "Chrome 广告拦截自动测试" : strings.getString(io.github.chromix.R.string.adblock_tests), BuildConfig.VERSION_NAME, browser, abi,
+        return SelfTestReport.formatReport(strings, strings == null ? "Chrome 广告拦截自动测试" : strings.getString(io.github.chromix.R.string.adblock_tests), BuildConfig.VERSION_NAME, browser, abi,
                 (strings == null ? (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") : strings.getString(
                         NativeDevToolsBridge.isActive() ? io.github.chromix.R.string.report_bridge_active : io.github.chromix.R.string.report_bridge_off)) + " (" + DiagnosticMessages.display(strings, NativeDevToolsBridge.status()) + ")",
                 startedAt, lastTotalDurationMs, strings == null ? summary() : summary(strings), titles, results, lastSessionDiag, lastJsExceptions, failuresOnly);
-    }
-
-    public static String formatReport(String title, String version, String browser, String abi, String bridge,
-                               long startedAt, long totalDurationMs, String summary,
-                               Map<String, String> cases, Map<String, ScriptSelfTest.Result> results,
-                               String sessionDiag, List<String> jsExceptions, boolean failuresOnly) {
-        return formatReport(null, title, version, browser, abi, bridge, startedAt, totalDurationMs, summary, cases, results, sessionDiag, jsExceptions, failuresOnly);
-    }
-
-    public static String formatReport(android.content.res.Resources strings, String title, String version, String browser, String abi, String bridge,
-                               long startedAt, long totalDurationMs, String summary,
-                               Map<String, String> cases, Map<String, ScriptSelfTest.Result> results,
-                               String sessionDiag, List<String> jsExceptions, boolean failuresOnly) {
-        StringBuilder text = new StringBuilder(title)
-                .append((strings == null ? "\n模块：" : "\n" + strings.getString(io.github.chromix.R.string.report_module) + ": ")).append(version)
-                .append("\nChrome：").append(DiagnosticMessages.display(strings, browser)).append(" (").append(abi).append(')')
-                .append((strings == null ? "\n原生桥接：" : "\n" + strings.getString(io.github.chromix.R.string.report_bridge) + ": ")).append(bridge)
-                .append((strings == null ? "\n时间：" : "\n" + strings.getString(io.github.chromix.R.string.report_time) + ": ")).append(startedAt == 0 ? (strings == null ? "尚未运行" : strings.getString(io.github.chromix.R.string.report_never))
-                        : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date(startedAt)));
-        if (totalDurationMs >= 0) text.append((strings == null ? "\n耗时：" : "\n" + strings.getString(io.github.chromix.R.string.report_duration) + ": ")).append(formatSeconds(totalDurationMs));
-        text.append('\n').append(summary).append('\n');
-
-        List<String> ordered = new ArrayList<>();
-        List<String> failed = new ArrayList<>(), others = new ArrayList<>();
-        for (String id : cases.keySet()) {
-            ScriptSelfTest.Result r = results.get(id);
-            if (r != null && "failed".equals(r.status)) failed.add(id);
-            else others.add(id);
-        }
-        ordered.addAll(failed);
-        if (!failuresOnly) ordered.addAll(others);
-        if (failuresOnly && failed.isEmpty()) {
-            text.append((strings == null ? "\n（无失败项）" : "\n" + strings.getString(io.github.chromix.R.string.no_failures)));
-        } else {
-            for (String id : ordered) {
-                ScriptSelfTest.Result r = results.get(id);
-                if (r == null) continue;
-                text.append('\n').append(strings == null ? r.labelWithDuration() : r.labelWithDuration(strings)).append(" · ").append(cases.get(id));
-                if (!r.detail.isEmpty()) text.append("\n  ").append(DiagnosticMessages.display(strings, r.detail));
-            }
-        }
-        if ((sessionDiag != null && !sessionDiag.isEmpty()) || (jsExceptions != null && !jsExceptions.isEmpty())) {
-            text.append((strings == null ? "\n\n诊断快照：" : "\n\n" + strings.getString(io.github.chromix.R.string.report_diag) + ": "));
-            if (sessionDiag != null && !sessionDiag.isEmpty()) text.append("\n  ").append(DiagnosticMessages.display(strings, sessionDiag));
-            if (jsExceptions != null && !jsExceptions.isEmpty()) {
-                for (String ex : jsExceptions) text.append((strings == null ? "\n  JS异常：" : "\n  " + strings.getString(io.github.chromix.R.string.report_exception) + ": ")).append(ex);
-            }
-        }
-        return text.toString();
     }
 
     void awaitClosed() {

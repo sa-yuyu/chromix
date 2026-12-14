@@ -2,8 +2,6 @@ package io.github.chromix.script;
 
 import io.github.chromix.core.RemoteUrls;
 
-
-
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HostReflection;
@@ -984,33 +982,13 @@ public final class ScriptEngine {
                     try {
                         JSONArray list = base.getJSONArray("scripts");
                         for (JSONObject item : collected) {
-                            if (item != null) mergeSnapshot(list, item);
+                            if (item != null) ScriptSnapshot.merge(list, item);
                         }
                         callback.accept(base);
                     } catch (Exception ignored) { callback.accept(null); }
                 }
             });
         }
-    }
-
-    private static void mergeSnapshot(JSONArray list, JSONObject incoming) throws Exception {
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject previous = list.getJSONObject(i);
-            if (!incoming.getString("id").equals(previous.optString("id"))) continue;
-            if (previous.optInt("instances") == 0) { list.put(i, incoming); return; }
-            previous.put("instances", previous.optInt("instances") + incoming.optInt("instances"));
-            previous.put("runnable", previous.optBoolean("runnable") || incoming.optBoolean("runnable"));
-            // An error in any frame stays visible; do not hide it behind another successful instance.
-            if ("error".equals(incoming.optString("status"))) {
-                previous.put("status", "error").put("error", incoming.optString("error"));
-            } else if (!"error".equals(previous.optString("status")) && "injected".equals(incoming.optString("status"))) {
-                previous.put("status", "injected");
-            }
-            JSONArray menus = incoming.getJSONArray("menus"), destination = previous.getJSONArray("menus");
-            for (int j = 0; j < menus.length(); j++) destination.put(menus.get(j));
-            return;
-        }
-        list.put(incoming);
     }
 
     private void snapshotOne(Instance instance, Consumer<JSONObject> callback) {
@@ -1060,32 +1038,13 @@ public final class ScriptEngine {
         try {
             assets = store.assets(entry);
             if (assets == null) {
-                assets = ScriptDependencies.load(entry.script, cancellation);
+                assets = ScriptDependencies.load(entry.script, entry.sourceUrl, cancellation);
                 store.cacheAssets(entry, assets);
             }
         } catch (Exception failure) {
             assets = new JSONObject().put("error", "依赖加载失败：" + failure.getMessage());
         }
-        return staticConfiguration(entry, assets).put("values", store.values(entry.id));
-    }
-
-    static JSONObject staticConfiguration(ScriptStore.Entry entry, JSONObject assets) throws Exception {
-        UserScript script = entry.script;
-        JSONObject config = new JSONObject().put("id", entry.id).put("source", script.source)
-                .put("runAt", script.runAt).put("topLevelAwait", script.topLevelAwait())
-                .put("grants", new JSONArray(script.values("grant")));
-        if (assets.has("error")) config.put("error", assets.getString("error"));
-        else {
-            config.put("requires", assets.getJSONArray("requires")).put("resources", assets.getJSONObject("resources"));
-        }
-        config.put("uuid", entry.id).put("updatedAt", entry.updatedAt);
-        String update = script.values("updateURL").isEmpty() ? entry.sourceUrl : script.values("updateURL").get(0);
-        if (!update.isEmpty() && !update.equalsIgnoreCase("none")) {
-            try { config.put("updateUrl", ScriptRemote.url(update)); } catch (IllegalArgumentException ignored) { }
-        }
-        int metaStart = Math.max(0, script.source.indexOf("// ==UserScript=="));
-        return config.put("info", new JSONObject(script.info()))
-                .put("meta", script.source.substring(metaStart, script.source.indexOf("// ==/UserScript==") + 18));
+        return ScriptConfiguration.build(entry, assets).put("values", store.values(entry.id));
     }
 
     boolean attachEarly(Object contents, ScriptEarlyRuntime.Handle handle) {

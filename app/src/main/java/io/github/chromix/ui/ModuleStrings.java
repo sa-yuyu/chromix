@@ -9,6 +9,11 @@ import io.github.chromix.BuildConfig;
 final class ModuleStrings {
     private ModuleStrings() {}
 
+    static java.util.Locale locale(Context host) {
+        var locales = host.getResources().getConfiguration().getLocales();
+        return locales.isEmpty() ? java.util.Locale.getDefault() : locales.get(0);
+    }
+
     static String string(Context host, int id) {
         return forHost(host).getString(id);
     }

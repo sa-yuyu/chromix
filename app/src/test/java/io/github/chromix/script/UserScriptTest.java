@@ -127,10 +127,39 @@ public class UserScriptTest {
         assertFalse(UserScript.GRANTS.contains("GM_futureApi"));
         assertTrue(UserScript.GRANTS.contains("GM.xmlhttpRequest"));
     }
+    @Test public void translationsAreDisplayOnlyAndUseLanguageFallback() {
+        UserScript s = parse("// @match https://example.test/*\n// @name:zh-CN 简体\n// @name:ZH 中文\n"
+                + "// @description Original\n// @description:zh-cn 本地说明\n// @name:en   \n"
+                + "// @name:en English\n// @grant:en GM_getValue\n// @antifeature ads\n// @compatible chrome");
+        assertEquals("简体", s.displayName(java.util.Locale.CHINA));
+        assertEquals("简体", s.displayName(java.util.Locale.forLanguageTag("zh-Hans-CN")));
+        assertEquals("中文", s.displayName(java.util.Locale.TAIWAN));
+        assertEquals("English", s.displayName(java.util.Locale.US));
+        assertEquals("Test", s.displayName(java.util.Locale.FRANCE));
+        assertEquals("本地说明", s.displayDescription(java.util.Locale.CHINA));
+        assertEquals("Original", s.displayDescription(java.util.Locale.TAIWAN));
+        assertEquals("Test", s.info().get("name"));
+        assertEquals("简体", s.info().get("name:zh-cn"));
+        assertEquals(java.util.List.of("ads"), s.info().get("antifeature"));
+        assertEquals(java.util.List.of("chrome"), s.info().get("compatible"));
+        assertTrue(s.values("grant").isEmpty());
+    }
     @Test public void parsesBomCrLfAndRepeatedRules() {
         UserScript s = UserScript.parse("\ufeff// ==UserScript==\r\n// @name 示例\r\n// @match https://a.test/*\r\n// @match https://b.test/*\r\n// ==/UserScript==");
         assertEquals("示例", s.name); assertEquals(2, s.values("match").size());
-        assertEquals("document-idle", s.runAt);
+        assertEquals("document-end", s.runAt);
+    }
+    @Test public void defaultRunAtDoesNotChangeGrantsOrRealm() {
+        UserScript script = parse("// @match https://example.test/*");
+        assertEquals("document-end", script.info().get("runAt"));
+        assertEquals("document-end", script.info().get("run-at"));
+        assertTrue(script.values("grant").isEmpty());
+        assertFalse(script.earlyRuntime());
+        assertFalse(script.pageWorld());
+        assertFalse(script.autoWorld());
+        UserScript idle = parse("// @match https://example.test/*\n// @run-at document-idle");
+        assertEquals("document-idle", idle.runAt);
+        assertEquals("document-idle", idle.info().get("runAt"));
     }
     @Test public void acceptsLeadingCommentsAndMatchHostWildcards() {
         UserScript s = UserScript.parse("/* globals jQuery, $, Vue */\n// eslint-disable\n// ==UserScript==\n"

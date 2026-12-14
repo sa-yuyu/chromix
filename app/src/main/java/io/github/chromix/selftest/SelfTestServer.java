@@ -1,9 +1,7 @@
-package io.github.chromix.script;
+package io.github.chromix.selftest;
 
 import io.github.chromix.core.SelfTestUrls;
 
-
-import io.github.chromix.adblock.AdBlockTestFixture;
 import io.github.chromix.core.ReloadWorkers;
 import java.io.*;
 import java.net.*;
@@ -13,9 +11,14 @@ import java.util.concurrent.*;
 import org.json.JSONObject;
 
 /** Ephemeral fixture server. It accepts no commands, file names or test results from HTTP. */
-public final class ScriptTestServer implements AutoCloseable {
+public final class SelfTestServer implements AutoCloseable {
     private final ServerSocket listener;
-    private final AdBlockTestFixture adblock;
+    public record Reply(int status, String type, String body, String headers) {}
+    public interface Routes {
+        void bind(String root);
+        Reply response(String route, String target, Map<String, String> headers);
+    }
+    private final Routes routes;
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(8), runnable -> {
@@ -25,14 +28,14 @@ public final class ScriptTestServer implements AutoCloseable {
     public volatile boolean ready;
     private volatile boolean closed;
 
-    public ScriptTestServer() throws IOException { this(null); }
+    public SelfTestServer() throws IOException { this(null); }
 
-    public ScriptTestServer(AdBlockTestFixture adblock) throws IOException {
-        this.adblock = adblock;
+    public SelfTestServer(Routes routes) throws IOException {
+        this.routes = routes;
         listener = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
         path = SelfTestUrls.PREFIX + UUID.randomUUID() + "/";
         origin = "http://127.0.0.1:" + listener.getLocalPort(); root = origin + path;
-        if (adblock != null) adblock.root = root;
+        if (routes != null) routes.bind(root);
         Thread thread = ReloadWorkers.thread(this::accept, "userscript-test-listen");
         thread.setDaemon(true); thread.start();
     }
@@ -92,9 +95,9 @@ public final class ScriptTestServer implements AutoCloseable {
             while (offset < length) { int count = input.read(body, offset, length - offset); if (count < 0) return; offset += count; }
             if (!target.startsWith(path)) { reply(socket, 404, "text/plain", "Not found"); return; }
             String route = target.substring(path.length());
-            if (adblock != null) {
+            if (routes != null) {
                 if (!request[0].equals("GET") || length != 0) { reply(socket, 405, "text/plain", "Method rejected"); return; }
-                AdBlockTestFixture.Reply result = adblock.response(route, request[1], headers);
+                Reply result = routes.response(route, request[1], headers);
                 reply(socket, result.status(), result.type(), result.body(),
                         (route.equals("scriptlet-frame") || route.equals("filter-frame") || route.equals("churn-frame")),
                         false, result.headers());

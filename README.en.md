@@ -9,7 +9,9 @@ chromix is an LSPosed module that adds userscripts, Rust-based ad blocking, exte
 ### 1. Userscripts
 
 - Open a `.user.js` link on a site such as Greasy Fork to preview and install the script. You can also import local files, edit scripts with syntax highlighting, enable them per site, and add custom exclusions.
-- The runtime follows Violentmonkey conventions for common `GM_*` and `GM.*` APIs, including storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus, and cookies. It supports `document-start`, `document-body`, and `document-end`, page and isolated worlds, and same-origin and cross-origin iframes.
+- The runtime follows Violentmonkey conventions for common `GM_*` and `GM.*` APIs, including storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus, and cookies. It supports `document-start`, `document-body`, `document-end`, and `document-idle`, page and isolated worlds, and same-origin and cross-origin iframes.
+- Scripts without `@run-at` now default to `document-end`. Set `@run-at document-idle` to keep the previous asynchronous scheduling. Sandboxed scripts can use `unsafeWindow` without changing the execution world. See the [compatibility matrix (Chinese)](VIOLENTMONKEY_COMPATIBILITY.md).
+- Script names and descriptions follow the interface language without changing script identity. Relative `@require` and `@resource` URLs resolve against the saved installation URL. Without one, use absolute HTTP(S) URLs or `data:` URLs. The last declaration of a resource name wins.
 
 ### 2. Ad blocking
 

@@ -43,9 +43,9 @@ final class ScriptStartupCache {
                 File file = new File(dir, UUID.nameUUIDFromBytes(key) + ".bin");
                 String prefix = read(file, key, remaining);
                 if (prefix == null) {
-                    JSONObject assets = deps ? ScriptAssetCache.decodeAssets(payload) : ScriptDependencies.load(entry.script, null);
+                    JSONObject assets = deps ? ScriptAssetCache.decodeAssets(payload) : ScriptDependencies.load(entry.script, entry.sourceUrl, new ScriptNetwork.Cancellation());
                     if (assets == null) continue;
-                    prefix = compile(ScriptEngine.staticConfiguration(entry, assets));
+                    prefix = compile(ScriptConfiguration.build(entry, assets));
                     if (prefix.length() > remaining) continue;
                     if (expired) return;
                     write(file, key, prefix);
@@ -75,7 +75,7 @@ final class ScriptStartupCache {
     static byte[] key(ScriptStore.Entry entry, String payload) throws Exception {
         MessageDigest hash = MessageDigest.getInstance("SHA-256");
         for (String part : List.of(BuildConfig.VERSION_NAME, String.valueOf(ScriptDependencies.CACHE_FORMAT),
-                entry.id, entry.sourceUrl, String.valueOf(entry.updatedAt), entry.script.source, payload)) {
+                entry.id, entry.sourceUrl, String.valueOf(entry.updatedAt), entry.script.runAt, entry.script.source, payload)) {
             byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
             for (int shift = 24; shift >= 0; shift -= 8) hash.update((byte)(bytes.length >>> shift));
             hash.update(bytes);

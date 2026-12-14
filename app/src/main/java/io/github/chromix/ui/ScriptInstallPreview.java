@@ -58,7 +58,7 @@ final class ScriptInstallPreview {
         LinearLayout heroCopy = new LinearLayout(ctx);
         heroCopy.setOrientation(LinearLayout.VERTICAL);
         TextView nameView = new TextView(ctx);
-        nameView.setText(parsed.name);
+        nameView.setText(parsed.displayName(ModuleStrings.locale(activity)));
         nameView.setTextSize(UiMetrics.INPUT);
         nameView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         nameView.setTextColor(NativeUi.color(ctx, android.R.attr.textColorPrimary));
@@ -86,9 +86,9 @@ final class ScriptInstallPreview {
         heroTop.addView(heroCopy, new LinearLayout.LayoutParams(0, -2, 1));
         hero.addView(heroTop, new LinearLayout.LayoutParams(-1, -2));
 
-        if (!parsed.description.isEmpty()) {
+        if (!parsed.displayDescription(ModuleStrings.locale(activity)).isEmpty()) {
             TextView desc = new TextView(ctx);
-            desc.setText(parsed.description);
+            desc.setText(parsed.displayDescription(ModuleStrings.locale(activity)));
             desc.setTextSize(UiMetrics.SUPPORTING);
             desc.setLineSpacing(0f, 1.35f);
             desc.setTextColor(NativeUi.color(ctx, android.R.attr.textColorSecondary));

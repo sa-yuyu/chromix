@@ -1,12 +1,9 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.selftest.SelfTestResult;
 import io.github.chromix.core.DiagnosticMessages;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
-
-
-
-
 
 import io.github.chromix.BuildConfig;
 import io.github.chromix.script.ScriptSelfTest;
@@ -135,7 +132,7 @@ final class AdBlockSettingsPage {
             prefs.summary(status, test.summary(ModuleStrings.forHost(activity)));
             List<String> failedNames = new ArrayList<>();
             rows.forEach((id, row) -> {
-                ScriptSelfTest.Result result = test.result(id);
+                SelfTestResult result = test.result(id);
                 if ("failed".equals(result.status)) failedNames.add(string(activity, AdBlockSelfTest.CASE_TITLES.get(id)));
                 prefs.summary(row, result.labelWithDuration(ModuleStrings.forHost(activity)) + (result.detail.isEmpty() ? "" : " · " + DiagnosticMessages.display(ModuleStrings.forHost(activity), result.detail)));
             });

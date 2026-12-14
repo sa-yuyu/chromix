@@ -1,10 +1,10 @@
 package io.github.chromix.core;
 
+import io.github.chromix.selftest.SelfTestResult;
+import io.github.chromix.selftest.SelfTestReport;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.test.AndroidTestCase;
-import io.github.chromix.adblock.AdBlockSelfTest;
-import io.github.chromix.script.ScriptSelfTest;
 
 import java.util.List;
 import java.util.Locale;
@@ -20,11 +20,11 @@ public final class DiagnosticMessagesDeviceTest extends AndroidTestCase {
     public void testSameFailureReportInBothLocales() {
         String reason = "测试准备失败：订阅缓存不完整";
         String evidence = "Error: 用户脚本 {0} @ demo.js:42";
-        var results = Map.of("failed", new ScriptSelfTest.Result("failed", reason, 27),
-                "passed", new ScriptSelfTest.Result("passed", "通过", 2));
+        var results = Map.of("failed", new SelfTestResult("failed", reason, 27),
+                "passed", new SelfTestResult("passed", "通过", 2));
         for (Locale locale : List.of(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
             Resources resources = strings(locale);
-            String report = AdBlockSelfTest.formatReport(resources, "chromix", "test", "158", "arm64",
+            String report = SelfTestReport.formatReport(resources, "chromix", "test", "158", "arm64",
                     "CDP", 0, 29, "", Map.of("failed", "A", "passed", "B"), results,
                     "桥接=原生已激活(installed)；目标=2；句柄=3", List.of(evidence), true);
             boolean english = locale.equals(Locale.ENGLISH);

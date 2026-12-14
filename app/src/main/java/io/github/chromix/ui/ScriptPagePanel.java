@@ -216,7 +216,7 @@ final class ScriptPagePanel {
                     iconParams.gravity = Gravity.CENTER_VERTICAL; iconParams.topMargin = 0;
                     iconParams.setMarginEnd(NativeScriptUi.dp(context, 8));
                     ui.icons.bind(icon, e.script, e.sourceUrl);
-                    TextView name = ui.text(trigger, e.script.name, 15);
+                    TextView name = ui.text(trigger, e.script.displayName(ModuleStrings.locale(activity)), 15);
                     name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                     name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
                     name.setPadding(0, 0, NativeScriptUi.dp(context, 8), 0);
@@ -233,7 +233,7 @@ final class ScriptPagePanel {
                     disclosureParams.setMarginStart(NativeScriptUi.dp(context, 4));
                     disclosureParams.setMarginEnd(NativeScriptUi.dp(context, 8));
                     trigger.addView(disclosure, disclosureParams);
-                    ui.panelSwitch(row, string(activity, R.string.enable_script) + e.script.name, e.enabled, enabled -> {
+                    ui.panelSwitch(row, string(activity, R.string.enable_script) + e.script.displayName(ModuleStrings.locale(activity)), e.enabled, enabled -> {
                         ui.store.enable(e.id, enabled); changed.run();
                     });
                     LinearLayout rules = new LinearLayout(context); rules.setOrientation(LinearLayout.VERTICAL);
@@ -283,7 +283,7 @@ final class ScriptPagePanel {
                     }
                     if (commandCount == 0) ui.secondary(commands, runnable && sameSource && state != null
                             ? string(activity, R.string.no_commands_registered) : string(activity, R.string.no_available_commands));
-                    String description = e.script.name + "，" + status + "，" + commandCount + string(activity, R.string.commands);
+                    String description = e.script.displayName(ModuleStrings.locale(activity)) + "，" + status + "，" + commandCount + string(activity, R.string.commands);
                     Runnable showCommands = () -> {
                         boolean open = expanded.contains(e.id);
                         commands.setVisibility(open ? View.VISIBLE : View.GONE);

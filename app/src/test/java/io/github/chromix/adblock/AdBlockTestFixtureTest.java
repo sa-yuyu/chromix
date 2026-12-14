@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.selftest.SelfTestServer;
+
 import io.github.chromix.core.SelfTestUrls;
 
-import io.github.chromix.script.ScriptTestServer;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -11,7 +12,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockTestFixtureTest {
-    private String request(ScriptTestServer server, String route, String method, String extra) throws Exception {
+    private String request(SelfTestServer server, String route, String method, String extra) throws Exception {
         URI root = URI.create(server.root);
         try (Socket socket = new Socket(root.getHost(), root.getPort())) {
             socket.setSoTimeout(4000);
@@ -22,7 +23,7 @@ public final class AdBlockTestFixtureTest {
     }
     @Test public void parent304DoesNotFreezeChildContentAndValidatorsAreRecorded() throws Exception {
         AdBlockTestFixture fixture = new AdBlockTestFixture("// test");
-        try (ScriptTestServer server = new ScriptTestServer(fixture)) {
+        try (SelfTestServer server = new SelfTestServer(fixture)) {
             String first = request(server, "rules/root.txt", "GET", "");
             assertTrue(first.contains("ETag: \"parent-v1\""));
             assertTrue(first.contains("!#if env_mobile"));
@@ -37,7 +38,7 @@ public final class AdBlockTestFixtureTest {
     }
     @Test public void invalidFixtureModesExerciseDistinctRejectionPaths() throws Exception {
         AdBlockTestFixture fixture = new AdBlockTestFixture("");
-        try (ScriptTestServer server = new ScriptTestServer(fixture)) {
+        try (SelfTestServer server = new SelfTestServer(fixture)) {
             fixture.mode = AdBlockTestFixture.Mode.FAILURE;
             assertTrue(request(server, "rules/child.txt", "GET", "").startsWith("HTTP/1.1 503"));
             fixture.mode = AdBlockTestFixture.Mode.HTML;
@@ -54,7 +55,7 @@ public final class AdBlockTestFixtureTest {
     }
     @Test public void readinessAndResultsCannotBeChangedViaHttp() throws Exception {
         AdBlockTestFixture fixture = new AdBlockTestFixture("// unique driver");
-        try (ScriptTestServer server = new ScriptTestServer(fixture)) {
+        try (SelfTestServer server = new SelfTestServer(fixture)) {
             assertTrue(SelfTestUrls.reserved(server.root + "page"));
             assertTrue(request(server, "state", "GET", "").endsWith("{\"ready\":false}"));
             assertTrue(request(server, "report?passed=true", "GET", "").startsWith("HTTP/1.1 404"));
@@ -68,7 +69,7 @@ public final class AdBlockTestFixtureTest {
     }
     @Test public void serverEvidenceDistinguishesQueryRewriteAndOriginalScriptExecution() throws Exception {
         AdBlockTestFixture fixture = new AdBlockTestFixture("");
-        try (ScriptTestServer server = new ScriptTestServer(fixture)) {
+        try (SelfTestServer server = new SelfTestServer(fixture)) {
             assertTrue(request(server, "rewrite?track=1&keep=2", "GET", "").endsWith("track=1&keep=2"));
             assertTrue(request(server, "rewrite?keep=2", "GET", "").endsWith("keep=2"));
             assertEquals(2, fixture.hits("rewrite"));

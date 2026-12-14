@@ -2,11 +2,6 @@ package io.github.chromix.ui;
 
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
-import io.github.chromix.BuildConfig;
-import io.github.chromix.ScriptEditorActivity;
-import io.github.chromix.script.ScriptDraft;
-import io.github.chromix.script.ScriptEditorBridge;
-import io.github.chromix.script.ScriptEditorBuffer;
 import io.github.chromix.script.ScriptRemote;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.ScriptUpdateController;
@@ -39,27 +34,20 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /** Userscript management list, URL/file import flows, and script editor bridge. */
 final class ScriptManagerPage {
     static final int EDIT_SCRIPT = 28744;
 
-    private record EditRequest(ScriptDraft draft, ScriptStore.Entry original, android.os.Binder bridge) {}
-
     private final NativeScriptUi ui;
     private final ScriptStore store;
     private final ScriptUpdateController updater;
     private final BackupTransferController transfers;
-    private final ScriptRemote remote;
-    private final ExecutorService network;
     private final ModuleLog log;
-    private final Map<Activity, EditRequest> pendingEdits = new WeakHashMap<>();
-    private final Map<Activity, Dialog> onlineInstalls = new WeakHashMap<>();
+    private final ScriptEditorController editor;
+    private final ScriptInstallController installs;
 
     ScriptManagerPage(NativeScriptUi ui, ScriptStore store, ScriptUpdateController updater,
             BackupTransferController transfers, ScriptRemote remote, ExecutorService network, ModuleLog log) {
@@ -67,19 +55,14 @@ final class ScriptManagerPage {
         this.store = store;
         this.updater = updater;
         this.transfers = transfers;
-        this.remote = remote;
-        this.network = network;
         this.log = log;
+        editor = new ScriptEditorController(ui, store, log);
+        installs = new ScriptInstallController(ui, store, updater, remote, network, log);
     }
 
     void destroy(Activity activity) {
-        onlineInstalls.remove(activity);
-        pendingEdits.remove(activity);
-    }
-
-    private void scriptFailure(ScriptStore.Entry entry, String stage, Exception failure) {
-        log.failure(ModuleLog.Source.SCRIPT, entry == null ? "" : entry.id, stage,
-                entry == null ? "" : ModuleLog.scriptName(entry.script.name), failure);
+        installs.destroy(activity);
+        editor.destroy(activity);
     }
 
     private void menuButton(LinearLayout row, Icon glyph, int label, Consumer<View> show) {
@@ -239,7 +222,8 @@ final class ScriptManagerPage {
                 if (filterMode[0] == 2 && !hasUpd) continue;
                 if (!query.isEmpty()) {
                     String author = String.join(" ", e.script.values("author")).toLowerCase(Locale.ROOT);
-                    if (!e.script.name.toLowerCase(Locale.ROOT).contains(query) && !author.contains(query)) continue;
+                    if (!e.script.displayName(ModuleStrings.locale(activity)).toLowerCase(Locale.ROOT).contains(query)
+                            && !e.script.name.toLowerCase(Locale.ROOT).contains(query) && !author.contains(query)) continue;
                 }
                 visible.add(e);
             }
@@ -247,7 +231,7 @@ final class ScriptManagerPage {
             switch (page.args.getInt("script_sort")) {
                 case 1 -> {
                     java.text.Collator collator = java.text.Collator.getInstance(strings.getConfiguration().getLocales().get(0));
-                    visible.sort((a, b) -> collator.compare(a.script.name, b.script.name));
+                    visible.sort((a, b) -> collator.compare(a.script.displayName(ModuleStrings.locale(activity)), b.script.displayName(ModuleStrings.locale(activity))));
                 }
                 case 2 -> visible.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
             }
@@ -350,7 +334,7 @@ final class ScriptManagerPage {
                     icon.setVisibility(VISIBLE);
                 }
                 titleView.setMaxLines(e.id.equals(expandedId) ? Integer.MAX_VALUE : 1);
-                titleView.setText(script.name);
+                titleView.setText(script.displayName(ModuleStrings.locale(activity)));
                 String authorStr = script.values("author").isEmpty() ? "" : " · " + script.values("author").get(0);
                 String version = "v" + ui.version(activity, script);
                 String metaText = version + (e.sourceUrl.isEmpty() ? " · " + string(activity, R.string.script_local) : authorStr);
@@ -368,10 +352,10 @@ final class ScriptManagerPage {
                 toggle.setOnCheckedChangeListener(null);
                 toggle.setChecked(e.enabled);
                 toggle.jumpDrawablesToCurrentState();
-                toggle.setContentDescription(string(activity, R.string.enable_script) + script.name);
+                toggle.setContentDescription(string(activity, R.string.enable_script) + script.displayName(ModuleStrings.locale(activity)));
                 toggle.setOnCheckedChangeListener((v, value) -> ui.attempt(context, () -> {
                     store.enable(e.id, value);
-                    NativeUi.snackbar(view.root, (value ? string(activity, R.string.enabled) : string(activity, R.string.disabled_label)) + "「" + script.name + string(activity, R.string.reload_the_page_to_apply_label), null, null);
+                    NativeUi.snackbar(view.root, (value ? string(activity, R.string.enabled) : string(activity, R.string.disabled_label)) + "「" + script.displayName(ModuleStrings.locale(activity)) + string(activity, R.string.reload_the_page_to_apply_label), null, null);
                 }));
                 if (item.getChildCount() > 1) item.removeViewAt(1);
                 if (e.id.equals(expandedId)) {
@@ -402,8 +386,8 @@ final class ScriptManagerPage {
             divLp.bottomMargin = NativeScriptUi.dp(context, 10);
             drawer.addView(insetDivider, divLp);
 
-            if (!script.description.isEmpty()) {
-                TextView desc = ui.secondary(drawer, script.description);
+            if (!script.displayDescription(ModuleStrings.locale(activity)).isEmpty()) {
+                TextView desc = ui.secondary(drawer, script.displayDescription(ModuleStrings.locale(activity)));
                 desc.setTextSize(UiMetrics.SUPPORTING);
                 desc.setLineSpacing(0f, 1.35f);
                 desc.setMaxLines(3); desc.setEllipsize(TextUtils.TruncateAt.END);
@@ -455,17 +439,17 @@ final class ScriptManagerPage {
             UserScript script = e.script;
             var strings = ModuleStrings.forHost(activity);
             ui.confirmDanger(activity, string(activity, R.string.delete_script_label),
-                    script.name + string(activity, R.string.reload_open_pages_to_stop_the_running_script), string(activity, R.string.delete), strings.getString(R.string.cancel), () -> {
+                    script.displayName(ModuleStrings.locale(activity)) + string(activity, R.string.reload_open_pages_to_stop_the_running_script), string(activity, R.string.delete), strings.getString(R.string.cancel), () -> {
                         final String deletedId = e.id;
                         final String deletedSource = script.source;
                         final boolean wasEnabled = e.enabled;
                         store.delete(deletedId); updater.forgetUpdate(deletedId);
                         if (deletedId.equals(expandedId)) expandedId = "";
                         page.refresh.run();
-                        NativeUi.snackbar(view.root, string(activity, R.string.deleted_label) + script.name + "」", string(activity, R.string.undo), () -> ui.attempt(context, () -> {
+                        NativeUi.snackbar(view.root, string(activity, R.string.deleted_label) + script.displayName(ModuleStrings.locale(activity)) + "」", string(activity, R.string.undo), () -> ui.attempt(context, () -> {
                             store.save(deletedId, deletedSource, wasEnabled);
                             updater.updateSummary(); page.refresh.run();
-                            NativeUi.snackbar(view.root, string(activity, R.string.restored) + script.name + "」", null, null);
+                            NativeUi.snackbar(view.root, string(activity, R.string.restored) + script.displayName(ModuleStrings.locale(activity)) + "」", null, null);
                         }));
                     });
         }
@@ -623,239 +607,18 @@ final class ScriptManagerPage {
 
     /** New URL imports retain an M3 install preview, separate from one-tap updates. */
     void downloadOnline(Activity activity, String address) {
-        Dialog existing = onlineInstalls.get(activity);
-        if (existing != null && existing.isShowing()) return;
-        Dialog progress = ui.dialog(activity, string(activity, R.string.download_script), false);
-        progress.setCanceledOnTouchOutside(false);
-        Context pCtx = progress.getContext();
-        LinearLayout pLayout = NativeUi.dialogContainer(pCtx);
-
-        LinearLayout header = new LinearLayout(pCtx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        android.widget.ProgressBar spinner = new android.widget.ProgressBar(pCtx);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(NativeUi.accent(pCtx)));
-        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(
-                NativeScriptUi.dp(pCtx, 28), NativeScriptUi.dp(pCtx, 28));
-        spinLp.setMarginEnd(NativeScriptUi.dp(pCtx, 16));
-        header.addView(spinner, spinLp);
-
-        LinearLayout headerCopy = new LinearLayout(pCtx);
-        headerCopy.setOrientation(LinearLayout.VERTICAL);
-        headerCopy.addView(NativeUi.dialogTitle(pCtx, string(activity, R.string.downloading_script), false),
-                new LinearLayout.LayoutParams(-1, -2));
-        String host = java.net.URI.create(address).getHost();
-        TextView hostView = NativeUi.dialogBody(pCtx, host == null ? address : host, false);
-        hostView.setMaxLines(1);
-        hostView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(-1, -2);
-        hostLp.topMargin = NativeScriptUi.dp(pCtx, 2);
-        headerCopy.addView(hostView, hostLp);
-        header.addView(headerCopy, new LinearLayout.LayoutParams(0, -2, 1));
-        pLayout.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout pActions = ui.actions(pLayout);
-        pActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) pActions.getLayoutParams()).topMargin = NativeScriptUi.dp(pCtx, 20);
-        Button cancelDownload = ui.material.tonalButton(pCtx);
-        cancelDownload.setText(string(activity, R.string.cancel));
-        cancelDownload.setOnClickListener(v -> progress.dismiss());
-        pActions.addView(cancelDownload, new LinearLayout.LayoutParams(-2, -2));
-        NativeUi.presentDialog(activity, progress, pLayout, NativeUi.DIALOG_COMPACT);
-
-        Future<?> task = network.submit(() -> {
-            try {
-                UserScript parsed = remote.download(address);
-                ui.main.post(() -> {
-                    if (!progress.isShowing() || !ui.alive(activity)) return;
-                    progress.dismiss();
-                    ScriptStore.Entry previous = store.duplicate(parsed, null);
-                    Dialog preview = showInstallPreview(activity, parsed, previous, address);
-                    if (preview != null) {
-                        onlineInstalls.put(activity, preview);
-                        preview.setOnDismissListener(ignored -> onlineInstalls.remove(activity, preview));
-                    }
-                });
-            } catch (Exception failure) {
-                ui.main.post(() -> {
-                    if (!progress.isShowing() || !ui.alive(activity)) return;
-                    log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, R.string.could_not_download_online_script), address, failure);
-                    progress.dismiss(); ui.fileError(activity, string(activity, R.string.download_failed), ScriptUpdateController.networkError(failure));
-                });
-            }
-        });
-        onlineInstalls.put(activity, progress);
-        progress.setOnDismissListener(dialog -> {
-            task.cancel(true); onlineInstalls.remove(activity, progress);
-        });
-    }
-
-    private Dialog showInstallPreview(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address) {
-        return new ScriptInstallPreview(ui).show(activity, parsed, previous, address, () -> {
-            String id;
-            try {
-                id = store.installOnline(previous, parsed.source, address);
-            } catch (Exception failure) {
-                log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, R.string.could_not_install_online_script), address, failure);
-                ui.fileError(activity, string(activity, R.string.installation_failed), failure.getMessage());
-                return;
-            }
-            updater.forget(id);
-            ui.notifyUpdates();
-            ui.toast(activity, string(activity, R.string.saved_reload_the_page_to_apply));
-        });
+        installs.downloadOnline(activity, address);
     }
 
     void openEditor(Activity activity, ScriptStore.Entry original, String source) {
-        try {
-            ScriptDraft draft = ScriptDraft.create(activity, source);
-            android.os.Binder bridge = ScriptEditorBridge.create(activity, draft.contentFile());
-            Bundle bridgeBundle = new Bundle();
-            bridgeBundle.putBinder(ScriptEditorActivity.EXTRA_BRIDGE_KEY, bridge);
-            Intent intent = new Intent()
-                    .setClassName(BuildConfig.APPLICATION_ID, ScriptEditorActivity.class.getName())
-                    .putExtra(ScriptEditorActivity.EXTRA_BRIDGE_BUNDLE, bridgeBundle)
-                    .putExtra(ScriptEditorActivity.EXTRA_TOKEN, draft.token)
-                    .putExtra(ScriptEditorActivity.EXTRA_TITLE, original != null ? original.script.name : ModuleStrings.forHost(activity).getString(io.github.chromix.R.string.install_script))
-                    .putExtra(ScriptEditorActivity.EXTRA_LOCALES, activity.getResources().getConfiguration().getLocales().toLanguageTags())
-                    .putExtra(ScriptEditorActivity.EXTRA_DARK, NativeUi.dark(activity));
-            pendingEdits.put(activity, new EditRequest(draft, original, bridge));
-            try {
-                activity.startActivityForResult(intent, EDIT_SCRIPT);
-                return;
-            } catch (RuntimeException unavailable) {
-                pendingEdits.remove(activity);
-                // Fall back seamlessly to the in-process editor if the standalone Activity cannot start.
-            }
-            Bundle args = ChromeSettingsPages.args("editor");
-            args.putString("draft", draft.token);
-            if (original != null) args.putString("scriptId", original.id);
-            ui.pages.open(activity, args);
-        } catch (Exception failure) {
-            scriptFailure(original, string(activity, R.string.could_not_launch_script_editor), failure);
-            ui.fileError(activity, string(activity, R.string.could_not_open_editor), failure.getMessage());
-        }
+        editor.openEditor(activity, original, source);
     }
 
     boolean handleEditResult(Activity activity, int request, int result, Intent data) {
-        if (request != EDIT_SCRIPT) return false;
-        EditRequest pending = pendingEdits.remove(activity);
-        if (pending == null) return false;
-        if (result != Activity.RESULT_OK) {
-            pending.draft.delete();
-            return true;
-        }
-        if (data == null || !pending.draft.token.equals(data.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN))) {
-            pending.draft.delete();
-            ui.fileError(activity, string(activity, R.string.could_not_save), string(activity, R.string.could_not_verify_editor_response));
-            return true;
-        }
-        try {
-            String inline = data.getStringExtra(ScriptEditorActivity.RESULT_SAVED_INLINE);
-            String content = inline != null ? inline : pending.draft.read();
-            commitEditedScript(activity, pending.original, content, () -> {
-                pending.draft.delete();
-                ui.toast(activity, string(activity, R.string.saved_reload_the_page_to_apply));
-                ui.notifyUpdates();
-            }, message -> {
-                pending.draft.delete();
-                ui.fileError(activity, string(activity, R.string.could_not_save), message);
-            });
-        } catch (Exception failure) {
-            pending.draft.delete();
-            scriptFailure(pending.original, string(activity, R.string.could_not_read_saved_script), failure);
-            ui.fileError(activity, string(activity, R.string.could_not_save), failure.getMessage());
-        }
-        return true;
-    }
-
-    private void commitEditedScript(Activity activity, ScriptStore.Entry original, String content,
-            Runnable onSaved, Consumer<String> onError) {
-        try {
-            UserScript parsed = UserScript.parse(content);
-            ScriptStore.Entry duplicate = store.duplicate(parsed, original == null ? null : original.id);
-            Runnable save = () -> {
-                try {
-                    String id = original == null ? (duplicate == null ? null : duplicate.id) : original.id;
-                    boolean enabled = original != null ? original.enabled : duplicate == null || duplicate.enabled;
-                    store.save(id, content, enabled);
-                } catch (Exception failure) {
-                    scriptFailure(original == null ? duplicate : original, string(activity, R.string.could_not_save_script), failure);
-                    onError.accept(failure.getMessage());
-                    return;
-                }
-                onSaved.run();
-            };
-            if (original != null && duplicate != null) throw new IllegalArgumentException(string(activity, R.string.choose_a_different_name_or_namespace_a_script));
-            String warning = duplicate == null ? "" : string(activity, R.string.this_will_update) + duplicate.script.name + "」。\n"
-                    + string(activity, R.string.version_label_text) + ui.version(activity, duplicate.script) + " → " + ui.version(activity, parsed) + "\n"
-                    + string(activity, R.string.keeps_the_current_enabled_state_and_site_settings);
-            if (!parsed.limitations.isEmpty()) warning += string(activity, R.string.the_script_will_not_run_with_these_unsupported) + String.join("、", parsed.limitations);
-            if (!warning.isEmpty()) ui.confirm(activity, string(activity, R.string.save_script), warning, string(activity, R.string.save), string(activity, R.string.cancel), save);
-            else save.run();
-        } catch (Exception failure) {
-            scriptFailure(original, string(activity, R.string.script_validation_failed), failure);
-            onError.accept(failure.getMessage());
-        }
+        return editor.handleEditResult(activity, request, result, data);
     }
 
     View buildFallbackEditor(ChromeSettingsPages.Page page) throws Exception {
-        Activity activity = page.activity;
-        ScriptStore.Entry original = page.args.containsKey("scriptId") ? store.find(page.args.getString("scriptId")) : null;
-        if (page.args.containsKey("scriptId") && original == null) throw new IllegalStateException(string(activity, R.string.script_no_longer_exists_return_to_the_list));
-        ScriptDraft draft = new ScriptDraft(activity, page.args.getString("draft"));
-        String source = draft.original();
-        LinearLayout layout = ui.pageLayout(activity); Context context = layout.getContext();
-        ui.text(layout, string(activity, R.string.supports_match_include_exclude_and_run_at_including), 13);
-        ScriptEditorBuffer buffer = new ScriptEditorBuffer(draft.read());
-        int[] part = {Math.max(0, Math.min(page.args.getInt("part", 0), buffer.count() - 1))};
-        EditText code = ui.material.input(context); code.setText(buffer.page(part[0])); code.setHint(string(activity, R.string.paste_the_complete_user_js_source_including_metadata));
-        // Source is already retained in ScriptDraft; never also parcel the full Editable.
-        code.setSaveEnabled(false); code.setFreezesText(false);
-        code.setGravity(Gravity.TOP | Gravity.START); code.setTypeface(Typeface.MONOSPACE); code.setTextSize(UiMetrics.SUPPORTING);
-        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        if (buffer.count() > 1) {
-            TextView position = ui.secondary(layout, "");
-            LinearLayout navigation = ui.actions(layout);
-            Runnable retain = () -> buffer.replace(part[0], code.getText().toString());
-            Runnable show = () -> {
-                code.setText(buffer.page(part[0])); code.setSelection(0);
-                position.setText(string(activity, R.string.source_section) + (part[0] + 1) + " / " + buffer.count() + string(activity, R.string.saves_the_entire_script));
-            };
-            ui.button(navigation, string(activity, R.string.previous_section), () -> { if (part[0] > 0) { retain.run(); part[0]--; show.run(); } });
-            ui.button(navigation, string(activity, R.string.next_section), () -> { if (part[0] + 1 < buffer.count()) { retain.run(); part[0]++; show.run(); } });
-            show.run();
-        }
-        layout.addView(code, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView error = ui.text(layout, "", 13);
-        int cursor = Math.min(page.args.getInt("cursor", 0), code.length());
-        code.setSelection(cursor);
-        page.saveState = () -> {
-            if (page.leaving) return;
-            try {
-                buffer.replace(part[0], code.getText().toString()); draft.write(buffer.source());
-                page.args.putInt("part", part[0]); page.args.putInt("cursor", code.getSelectionStart());
-            } catch (Exception failure) {
-                scriptFailure(original, string(activity, R.string.could_not_save_script_draft), failure);
-                error.setText(string(activity, R.string.could_not_save_draft) + failure.getMessage());
-            }
-        };
-        LinearLayout editorActions = ui.actions(layout);
-        ui.button(editorActions, string(activity, R.string.save), true, () -> {
-            buffer.replace(part[0], code.getText().toString());
-            commitEditedScript(activity, original, buffer.source(), () -> {
-                draft.delete(); page.finish(); ui.toast(context, string(activity, R.string.saved_reload_the_page_to_apply));
-            }, error::setText);
-        });
-        page.close = () -> {
-            buffer.replace(part[0], code.getText().toString());
-            if (buffer.source().equals(source)) { draft.delete(); page.finish(); return; }
-            ui.confirmDanger(activity, string(activity, R.string.discard_prompt), "", string(activity, R.string.discard), string(activity, R.string.keep_editing), () -> { draft.delete(); page.finish(); });
-        };
-        ui.button(editorActions, string(activity, R.string.cancel), () -> page.close.run());
-        return layout;
+        return editor.buildFallbackEditor(page);
     }
 }

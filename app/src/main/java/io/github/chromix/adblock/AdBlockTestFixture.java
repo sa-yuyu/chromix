@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.selftest.SelfTestServer;
+import io.github.chromix.selftest.SelfTestServer.Reply;
+
 import java.util.Map;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Read-only HTTP fixtures; only native test code can change phases or readiness. */
-public final class AdBlockTestFixture {
+public final class AdBlockTestFixture implements SelfTestServer.Routes {
     enum Mode { NORMAL, UPDATED, FAILURE, CYCLE, TRAVERSAL, REDIRECT, DEPTH, HTML }
-    public record Reply(int status, String type, String body, String headers) {}
+    @Override public void bind(String root) { this.root = root; }
     public volatile String root;
     volatile Mode mode = Mode.NORMAL;
     public volatile boolean ready;
@@ -22,7 +25,7 @@ public final class AdBlockTestFixture {
     int hits(String route) { AtomicInteger value = hits.get(route); return value == null ? 0 : value.get(); }
     String validator(String route) { return validators.getOrDefault(route, ""); }
     private Reply plain(int code, String body) { return new Reply(code, "text/plain; charset=utf-8", body, ""); }
-    public Reply response(String route, String target, Map<String, String> headers) {
+    @Override public Reply response(String route, String target, Map<String, String> headers) {
         hits.computeIfAbsent(route, ignored -> new AtomicInteger()).incrementAndGet();
         validators.put(route, headers.getOrDefault("if-none-match", ""));
         Mode selected = mode;

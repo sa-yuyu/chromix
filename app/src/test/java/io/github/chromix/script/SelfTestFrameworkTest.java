@@ -1,5 +1,7 @@
 package io.github.chromix.script;
 
+import io.github.chromix.selftest.SelfTestResult;
+import io.github.chromix.selftest.SelfTestReport;
 import io.github.chromix.core.CdpErrors;
 
 import io.github.chromix.adblock.AdBlockPageLog;
@@ -32,18 +34,18 @@ public final class SelfTestFrameworkTest {
         cases.put("a", "用例 A");
         cases.put("b", "用例 B");
         cases.put("c", "用例 C");
-        Map<String, ScriptSelfTest.Result> results = new LinkedHashMap<>();
-        results.put("a", new ScriptSelfTest.Result("passed", "通过", 42));
-        results.put("b", new ScriptSelfTest.Result("failed", "拦截失效", 125));
-        results.put("c", new ScriptSelfTest.Result("skipped", "本次未包含"));
+        Map<String, SelfTestResult> results = new LinkedHashMap<>();
+        results.put("a", new SelfTestResult("passed", "通过", 42));
+        results.put("b", new SelfTestResult("failed", "拦截失效", 125));
+        results.put("c", new SelfTestResult("skipped", "本次未包含"));
 
-        String full = AdBlockSelfTest.formatReport("测试标题", "0.4.104", "158.0", "arm64-v8a", "已激活",
+        String full = SelfTestReport.formatReport("测试标题", "0.4.104", "158.0", "arm64-v8a", "已激活",
                 0L, 1600L, "摘要", cases, results, "桥接=原生已激活", List.of("TypeError: boom"), false);
         assertTrue(full.contains("耗时：1.6 s"));
         assertTrue(full.indexOf("失败 (125 ms) · 用例 B") < full.indexOf("通过 (42 ms) · 用例 A"));
         assertTrue(full.contains("JS异常：TypeError: boom"));
 
-        String onlyFail = AdBlockSelfTest.formatReport("测试标题", "0.4.104", "158.0", "arm64-v8a", "已激活",
+        String onlyFail = SelfTestReport.formatReport("测试标题", "0.4.104", "158.0", "arm64-v8a", "已激活",
                 0L, 1600L, "摘要", cases, results, "桥接=原生已激活", List.of("TypeError: boom"), true);
         assertTrue(onlyFail.contains("失败 (125 ms) · 用例 B"));
         assertFalse(onlyFail.contains("用例 A"));
@@ -64,10 +66,10 @@ public final class SelfTestFrameworkTest {
     }
 
     @Test public void resultLabelIncludesDurationOnlyForCompletedStatuses() {
-        assertEquals("通过 (15 ms)", new ScriptSelfTest.Result("passed", "ok", 15).labelWithDuration());
-        assertEquals("失败 (80 ms)", new ScriptSelfTest.Result("failed", "err", 80).labelWithDuration());
-        assertEquals("未覆盖", new ScriptSelfTest.Result("skipped", "skip", 10).labelWithDuration());
-        assertEquals("通过", new ScriptSelfTest.Result("passed", "ok").labelWithDuration());
+        assertEquals("通过 (15 ms)", new SelfTestResult("passed", "ok", 15).labelWithDuration());
+        assertEquals("失败 (80 ms)", new SelfTestResult("failed", "err", 80).labelWithDuration());
+        assertEquals("未覆盖", new SelfTestResult("skipped", "skip", 10).labelWithDuration());
+        assertEquals("通过", new SelfTestResult("passed", "ok").labelWithDuration());
     }
 
     @Test public void adBlockRecordsAcceptsCompactCanonicalXhrAndDetailedXmlHttpRequest() {

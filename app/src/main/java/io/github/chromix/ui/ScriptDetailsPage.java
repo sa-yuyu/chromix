@@ -150,7 +150,7 @@ final class ScriptDetailsPage {
             permissionHint.setText(ui.store.optedIn(ScriptStore.COOKIE_HTTP_ONLY)
                     ? string(page.activity, R.string.allow_reading_and_creating_httponly_cookies_on_matching)
                     : string(page.activity, R.string.enable_httponly_cookie_access_under_module_settings_script));
-            name.setText(script.name);
+            name.setText(script.displayName(ModuleStrings.locale(activity)));
             ui.icons.bind(icon, script, entry.sourceUrl);
             links.removeAllViews();
             ui.scriptLinks(links, entry);
@@ -158,7 +158,7 @@ final class ScriptDetailsPage {
             String author = String.join("、", script.values("author"));
             authorName.setText(author);
             authorName.setVisibility(author.isEmpty() ? View.GONE : View.VISIBLE);
-            description.setText(script.description);
+            description.setText(script.displayDescription(ModuleStrings.locale(activity)));
             description.setVisibility(description.length() == 0 ? View.GONE : View.VISIBLE);
             versionRow.setText(ui.version(activity, script));
             size.setText(ScriptDetails.size(script));

@@ -141,7 +141,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
   ctx.self = ctx;
   doc.defaultView = ctx;
 
-  function runScript(early = true, { runAt = 'document-start', grants = ['none'],
+  function runScript(early = true, { runAt = 'document-start', grants = ['none'], realm = 'content', waitForDom = true, resources = {}, declarations = [],
       source = 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");' } = {}) {
     const token = 'vm-token';
     const script = {
@@ -150,12 +150,12 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       runAt,
       grants,
       meta: `// @name DS\n// @run-at ${runAt}`,
-      info: { name: 'DS', version: '1.0' },
+      info: { name: 'DS', version: '1.0', resources: declarations }, resources,
       requires: [],
       source,
       values: {},
     };
-    const cfg = `"k", "${token}", ${JSON.stringify([script])}, "0.4.108", "android", { __proto__: null, realm: "content", early: ${early}, waitForDom: true, wake: () => {} }`;
+    const cfg = `"k", "${token}", ${JSON.stringify([script])}, "0.4.108", "android", { __proto__: null, realm: ${JSON.stringify(realm)}, early: ${early}, waitForDom: ${waitForDom}, wake: () => {} }`;
     const rt = vm.runInContext(buildRuntime(cfg), ctx);
     return {
       snapshot: () => rt.snapshot(token).scripts[0],
@@ -366,7 +366,89 @@ async function runVmTests() {
     assert.equal(hRootless.counts().appendedCount, 0);
   }
 
-  console.log('PASS vm document-start/document-body/appendElement timing tests (11/11 scenarios)');
+  for (const runAt of ['document-end', 'document-idle']) {
+    const h = createHarness();
+    const res = h.runScript(false, { runAt, grants: [] });
+    assert.equal(h.counts().runCount, 0);
+    h.setReadyState('interactive');
+    h.fireDOMContentLoaded();
+    assert.equal(h.counts().runCount, runAt === 'document-end' ? 1 : 0);
+    await sleep(0);
+    assert.equal(res.snapshot().error, '');
+    assert.equal(h.counts().runCount, 1);
+  }
+
+  // Deferred registration still requests DOM readiness. Also cover the no-wait control.
+  for (const readyState of ['interactive', 'complete']) {
+    for (const runAt of ['document-end', 'document-idle']) {
+      for (const waitForDom of [true, false]) {
+        const h = createHarness({ readyState });
+        const res = h.runScript(false, { runAt, waitForDom, grants: [] });
+        assert.equal(h.counts().runCount, runAt === 'document-end' ? 1 : 0);
+        h.fireDOMContentLoaded();
+        await sleep(0);
+        assert.equal(res.snapshot().error, '');
+        assert.equal(h.counts().runCount, 1);
+      }
+    }
+  }
+  for (const realm of ['content', 'page']) {
+    for (const grants of [[], ['GM_getValue'], ['unsafeWindow'], ['none']]) {
+      const h = createHarness({ readyState: 'complete' });
+      const res = h.runScript(realm === 'page', {
+        runAt: 'document-end', realm, grants,
+        source: `__onScriptRun([GM_info.injectInto, typeof unsafeWindow === 'undefined' ? 'none'
+          : unsafeWindow === globalThis ? 'wrapped' : unsafeWindow.document === document ? 'realm' : 'wrong',
+          typeof GM_getValue, typeof GM_setValue].join(':'));`,
+      });
+      assert.equal(res.snapshot().error, '');
+      const expected = grants.includes('none') ? 'none' : 'realm';
+      const getter = grants.includes('GM_getValue') ? 'function' : 'undefined';
+      assert.equal(h.counts().lastSeenTag, `${realm}:${expected}:${getter}:undefined`);
+    }
+  }
+  // Compare the synchronous and asynchronous API spellings used by VM scripts.
+  {
+    const h = createHarness({ readyState: 'complete' });
+    const res = h.runScript(false, {
+      runAt: 'document-end', grants: ['GM_getValue', 'GM.getValue', 'GM.getValues',
+        'GM.addValueChangeListener', 'GM.removeValueChangeListener',
+        'GM.registerMenuCommand', 'GM.unregisterMenuCommand'],
+      source: `
+        const id = GM.addValueChangeListener('x', () => {});
+        if (typeof id !== 'string' || GM.removeValueChangeListener(id) !== undefined) throw Error('listener');
+        const caption = GM.registerMenuCommand('item', () => {});
+        if (caption !== 'item' || GM.registerMenuCommand('item', () => {}) !== caption) throw Error('menu');
+        GM.unregisterMenuCommand(caption);
+        const value = GM.getValue('missing', 4);
+        if (GM_getValue('missing', 3) !== 3 || typeof value.then !== 'function') throw Error('storage');
+        Promise.all([value, GM.getValues({ missing: 5 })]).then(([a, b]) => __onScriptRun(a + b.missing));
+      `,
+    });
+    await sleep(0);
+    assert.equal(res.snapshot().error, '');
+    assert.equal(h.counts().lastSeenTag, 9);
+    assert.equal(res.snapshot().menus.length, 0);
+  }
+  {
+    const h = createHarness({ readyState: 'complete' });
+    const url = 'data:text/plain,hello';
+    const res = h.runScript(false, {
+      runAt: 'document-end', grants: ['GM_getResourceURL', 'GM.getResourceUrl', 'GM.getResourceURL', 'GM.getResourceText'],
+      declarations: [{ name: 'inline', url }],
+      resources: { inline: { text: 'hello', url: 'data:text/plain;base64,aGVsbG8=', inline: true } },
+      source: `
+        const sync = GM_getResourceURL('inline');
+        if (GM.getResourceText('inline') !== 'hello' || GM.getResourceURL('inline', false) !== sync ||
+            GM_getResourceURL('unknown') !== undefined) throw Error('resource');
+        GM.getResourceUrl('inline').then(value => __onScriptRun(value === sync ? value : 'wrong'));
+      `,
+    });
+    await sleep(0);
+    assert.equal(res.snapshot().error, '');
+    assert.equal(h.counts().lastSeenTag, url);
+  }
+  console.log('PASS vm timing, unsafeWindow, GM storage, menus and resource aliases');
 }
 
 class CDPClient {
@@ -534,6 +616,23 @@ async function runChromeTests() {
       source: `globalThis.__chromixBodyRt = ${buildRuntime(bodyCfg)};`
     }, sessionId);
 
+    const phases = ['document-end', 'document-idle'].map(runAt => ({
+      ...orderScript, id: runAt, uuid: runAt, grants: [], runAt, meta: '// @name ' + runAt,
+      source: 'unsafeWindow.__phases.push(' + JSON.stringify(runAt) + ');',
+    }));
+    const phaseCfg = `"kp", "phases", ${JSON.stringify(phases)}, "0.4.108", "android", { realm: "page", early: true, waitForDom: true }`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `globalThis.__phases = []; globalThis.__phaseRuntime = ${buildRuntime(phaseCfg)};
+        addEventListener('DOMContentLoaded', () => globalThis.__phases.push('ready'), { once: true });`,
+    }, sessionId);
+
+    // Negative control: a late page-world compile can be rejected by CSP.
+    const late = { ...phases[0], id: 'late', source: 'unsafeWindow.__lateRuns++;' };
+    const lateCfg = `"kl", "late", ${JSON.stringify([late])}, "0.4.108", "android", { realm: "page", early: false, waitForDom: true }`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `globalThis.__lateRuns = 0; globalThis.__lateRuntime = ${buildRuntime(lateCfg)};`,
+    }, sessionId);
+
     for (const p of ['/bare.html', '/external.html', '/csp.html', '/svg.html', '/empty.html', '/plain.txt']) {
       cdp.drainEvents('Page.loadEventFired', sessionId);
       cdp.drainEvents('Runtime.exceptionThrown', sessionId);
@@ -541,11 +640,14 @@ async function runChromeTests() {
       await cdp.waitForEvent('Page.loadEventFired', sessionId);
       await sleep(80);
       const evalRes = await cdp.send('Runtime.evaluate', {
-        expression: `JSON.stringify({ order: window.__order || [], bodyRan: window.__bodyRan || 0, snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0], bodySnap: globalThis.__chromixBodyRt.snapshot("${bodyToken}").scripts[0] })`,
+        expression: `JSON.stringify({ late: __lateRuntime.snapshot("late").scripts[0].status, lateRuns: window.__lateRuns, phases: window.__phases, order: window.__order || [], bodyRan: window.__bodyRan || 0, snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0], bodySnap: globalThis.__chromixBodyRt.snapshot("${bodyToken}").scripts[0] })`,
         returnByValue: true
       }, sessionId);
       const exceptions = cdp.drainEvents('Runtime.exceptionThrown', sessionId);
       const parsed = JSON.parse(evalRes.result.value);
+      assert.deepEqual(parsed.phases, ['document-end', 'ready', 'document-idle'], p);
+      assert.equal(parsed.late, p === '/csp.html' ? 'error' : 'injected', p);
+      assert.equal(parsed.lateRuns, p === '/csp.html' ? 0 : 1, p);
       assert.equal(parsed.snap.status, 'injected', `${p}: ${JSON.stringify(parsed)}`);
       assert.equal(parsed.snap.error, '', `${p}: ${JSON.stringify(parsed)}`);
       assert.equal(exceptions.length, 0, `${p}: unexpected exceptions`);
@@ -559,7 +661,7 @@ async function runChromeTests() {
         assert.equal(parsed.bodyRan, 1, `${p} bodyRan`);
       }
     }
-    console.log('PASS headless Chrome document-start/document-body tests (6/6 pages)');
+    console.log('PASS headless Chrome start/body/end/idle and sandbox tests (6/6 pages)');
   } finally {
     try { cdp.close(); } catch {}
     chrome.kill('SIGKILL');

@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 /** Pure metadata and URL policy; never defaults to running on every website. */
 public final class UserScript {
     public static final int MAX_BYTES = 16 * 1024 * 1024;
-    private static final Pattern META = Pattern.compile("^\\s*//\\s*@([\\w-]+)(?:\\s+(.*))?$");
+    private static final Pattern META = Pattern.compile("^\\s*//\\s*@([\\w-]+(?::[a-zA-Z0-9]+(?:-[a-zA-Z0-9]++)*+)?)(?:\\s+(.*))?$");
     private static final Pattern MATCH = Pattern.compile("^(\\*|https?)://([^/]+)(/.*)$");
     public static final Set<String> GRANTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("none", "unsafeWindow", "GM_info", "GM.info",
             "GM_addStyle", "GM.addStyle", "GM_registerMenuCommand", "GM.registerMenuCommand",
@@ -53,7 +53,7 @@ public final class UserScript {
         namespace = one("namespace", "");
         version = one("version", "");
         description = one("description", "");
-        runAt = one("run-at", "document-idle");
+        runAt = one("run-at", "document-end");
         if (name.trim().isEmpty()) throw new IllegalArgumentException("缺少 @name");
         if (name.length() > 200 || namespace.length() > 500) {
             throw new IllegalArgumentException("脚本名称或命名空间过长");
@@ -159,7 +159,14 @@ public final class UserScript {
             Matcher match = META.matcher(line);
             if (match.matches()) {
                 String value = match.group(2) == null ? "" : match.group(2).trim();
-                metadata.computeIfAbsent(match.group(1), ignored -> new ArrayList<>()).add(value);
+                String key = match.group(1);
+                int colon = key.indexOf(':');
+                if (colon >= 0) {
+                    String base = key.substring(0, colon);
+                    if (!base.equals("name") && !base.equals("description")) continue;
+                    key = base + key.substring(colon).toLowerCase(Locale.ROOT);
+                }
+                metadata.computeIfAbsent(key, ignored -> new ArrayList<>()).add(value);
             }
         }
         if (!ended) throw new IllegalArgumentException("缺少完整的 UserScript 元数据块");
@@ -169,6 +176,40 @@ public final class UserScript {
 
     public List<String> values(String key) { return metadata.getOrDefault(key, Collections.emptyList()); }
     Map<String, int[][]> regexPrograms() { return new LinkedHashMap<>(regexPrograms); }
+
+    // Display translations never participate in installation or update identity.
+    public String displayName(Locale locale) { return localized("name", locale, name); }
+    public String displayDescription(Locale locale) { return localized("description", locale, description); }
+
+    private String localized(String key, Locale locale, String fallback) {
+        String language = locale.getLanguage().toLowerCase(Locale.ROOT);
+        if (language.isEmpty()) return fallback;
+        var candidates = new java.util.LinkedHashSet<String>();
+        candidates.add(locale.stripExtensions().toLanguageTag().toLowerCase(Locale.ROOT));
+        if (!locale.getCountry().isEmpty()) candidates.add(language + "-" + locale.getCountry().toLowerCase(Locale.ROOT));
+        if (!locale.getScript().isEmpty()) candidates.add(language + "-" + locale.getScript().toLowerCase(Locale.ROOT));
+        candidates.add(language);
+        for (String tag : candidates) {
+            for (String translation : values(key + ":" + tag)) {
+                if (!translation.isEmpty()) return translation;
+            }
+        }
+        return fallback;
+    }
+
+    /** Preserve declaration order, with the final address winning for a repeated name. */
+    Map<String, String> resources(boolean strict) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (String declaration : values("resource")) {
+            String[] parts = declaration.split("\\s+", 2);
+            if (parts.length != 2) {
+                if (strict) throw new IllegalArgumentException("无效的 @resource / Invalid @resource");
+                continue;
+            }
+            result.put(parts[0], parts[1]);
+        }
+        return result;
+    }
 
     public Map<String, Object> info() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -185,15 +226,17 @@ public final class UserScript {
         result.put("excludes", values("exclude")); result.put("excludeMatches", values("exclude-match"));
         result.put("excludeMatch", values("exclude-match"));
         result.put("grant", values("grant")); result.put("grants", values("grant"));
-        for (String key : Arrays.asList("match", "include", "exclude", "exclude-match", "require", "connect", "tag")) {
+        for (String key : Arrays.asList("match", "include", "exclude", "exclude-match", "require", "connect", "tag", "antifeature", "compatible")) {
             result.put(key, values(key));
         }
         List<Map<String, String>> resources = new ArrayList<>();
-        for (String declaration : values("resource")) {
-            String[] parts = declaration.split("\\s+", 2);
-            if (parts.length == 2) resources.add(Map.of("name", parts[0], "url", parts[1]));
-        }
+        resources(false).forEach((name, url) -> resources.add(Map.of("name", name, "url", url)));
         result.put("resources", resources);
+        metadata.forEach((key, values) -> {
+            if (key.startsWith("name:") || key.startsWith("description:")) {
+                for (String value : values) if (!value.isEmpty()) { result.put(key, value); break; }
+            }
+        });
         return result;
     }
 

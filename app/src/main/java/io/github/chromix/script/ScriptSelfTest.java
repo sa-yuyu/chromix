@@ -1,5 +1,8 @@
 package io.github.chromix.script;
 
+import io.github.chromix.selftest.SelfTestServer;
+import io.github.chromix.selftest.SelfTestResult;
+import io.github.chromix.selftest.SelfTestReport;
 import io.github.chromix.core.SelfTestUrls;
 
 
@@ -7,7 +10,6 @@ import io.github.chromix.core.SelfTestUrls;
 
 import io.github.chromix.core.DiagnosticMessages;
 import io.github.chromix.BuildConfig;
-import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.ModuleLog;
@@ -139,10 +141,10 @@ public final class ScriptSelfTest {
         return selected.isEmpty() ? EnumSet.of(Group.CORE, Group.FRAMES, Group.STORAGE_NET, Group.LIFECYCLE) : selected;
     }
 
-    static List<String> orderedCaseIds(Map<String, Result> snapshot) {
+    static List<String> orderedCaseIds(Map<String, SelfTestResult> snapshot) {
         List<String> failed = new ArrayList<>(), rest = new ArrayList<>();
         for (String id : CASES.keySet()) {
-            Result r = snapshot.get(id);
+            SelfTestResult r = snapshot.get(id);
             if (r != null && "failed".equals(r.status)) failed.add(id);
             else rest.add(id);
         }
@@ -150,41 +152,11 @@ public final class ScriptSelfTest {
         return failed;
     }
 
-    public static final class Result {
-        public final String status, detail;
-        public final long durationMs;
-        public Result(String status, String detail) { this(status, detail, -1L); }
-        public Result(String status, String detail, long durationMs) {
-            this.status = status; this.detail = detail; this.durationMs = durationMs;
-        }
-        public String label() {
-            return switch (status) {
-                case "passed" -> "通过"; case "failed" -> "失败"; case "skipped" -> "未覆盖";
-                case "cancelled" -> "已停止"; default -> "待运行";
-            };
-        }
-        public String labelWithDuration(android.content.res.Resources strings) {
-            String label = strings.getString(switch (status) {
-                case "passed" -> io.github.chromix.R.string.test_pass;
-                case "failed" -> io.github.chromix.R.string.test_fail;
-                case "cancelled" -> io.github.chromix.R.string.test_stop;
-                case "skipped" -> io.github.chromix.R.string.test_skip;
-                default -> io.github.chromix.R.string.test_pending;
-            });
-            return withDuration(label);
-        }
-        public String labelWithDuration() { return withDuration(label()); }
-        private String withDuration(String label) {
-            if (durationMs < 0 || !("passed".equals(status) || "failed".equals(status))) return label;
-            return label + " (" + durationMs + " ms)";
-        }
-    }
-
     private final Application application;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService preparation = Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-selftest"));
     private final List<WeakReference<Runnable>> observers = new ArrayList<>();
-    private final Map<String, Result> results = new LinkedHashMap<>();
+    private final Map<String, SelfTestResult> results = new LinkedHashMap<>();
     private final List<String> lastJsExceptions = new ArrayList<>();
     private String lastDiagSummary = "";
     private long lastTotalDurationMs = -1L;
@@ -210,7 +182,7 @@ public final class ScriptSelfTest {
         long completedAt, historyStartedAt;
         ScriptStore store;
         ScriptEngine engine;
-        ScriptTestServer server;
+        SelfTestServer server;
         String scriptId, contentId, pageId, autoId, frameId, noframesId;
         final ScriptFrameTestStage frameStage = new ScriptFrameTestStage();
         final Map<String, String> frameMenusSent = new HashMap<>();
@@ -258,27 +230,27 @@ public final class ScriptSelfTest {
     private void reset(EnumSet<Group> selected, boolean preserveOther) {
         if (!preserveOther) {
             results.clear();
-            for (String id : CASES.keySet()) results.put(id, new Result("pending", ""));
+            for (String id : CASES.keySet()) results.put(id, new SelfTestResult("pending", ""));
         }
         for (String id : CASES.keySet()) {
             if (UNCOVERED.containsKey(id)) {
-                results.put(id, new Result("skipped", UNCOVERED.get(id)));
+                results.put(id, new SelfTestResult("skipped", UNCOVERED.get(id)));
                 continue;
             }
             Group group = CASE_GROUP.get(id);
             boolean inGroup = group == Group.ALL || selected.contains(group) || "native_bridge".equals(id) || "inject".equals(id);
             if (!inGroup) {
-                if (!preserveOther) results.put(id, new Result("skipped", "本次分组未包含此项"));
+                if (!preserveOther) results.put(id, new SelfTestResult("skipped", "本次分组未包含此项"));
                 continue;
             }
             if (SYSTEM_CASES.contains(id) && !includeSystem) {
-                results.put(id, new Result("skipped", "开启“包含系统交互”后运行；通知需授权并手动点击，剪贴板会临时写入测试内容。"));
+                results.put(id, new SelfTestResult("skipped", "开启“包含系统交互”后运行；通知需授权并手动点击，剪贴板会临时写入测试内容。"));
             } else if (("download_saveas".equals(id) || "download_saveas_cancel".equals(id)) && !includeSavePicker) {
-                results.put(id, new Result("skipped", "开启“包含保存位置选择”后运行；需要手动操作文件选择器。"));
+                results.put(id, new SelfTestResult("skipped", "开启“包含保存位置选择”后运行；需要手动操作文件选择器。"));
             } else if (HEAVY_CASES.contains(id) && !includeHeavy) {
-                results.put(id, new Result("skipped", "开启“包含大容量压测”后运行；默认跳过以加快日常回归。"));
+                results.put(id, new SelfTestResult("skipped", "开启“包含大容量压测”后运行；默认跳过以加快日常回归。"));
             } else {
-                results.put(id, new Result("pending", ""));
+                results.put(id, new SelfTestResult("pending", ""));
             }
         }
     }
@@ -307,7 +279,7 @@ public final class ScriptSelfTest {
     public String summary(android.content.res.Resources strings) {
         return summary == null ? strings.getString(io.github.chromix.R.string.test_idle_script) : DiagnosticMessages.display(strings, summary);
     }
-    public Result result(String id) { return results.get(id); }
+    public SelfTestResult result(String id) { return results.get(id); }
     public List<String> orderedCases() { return orderedCaseIds(results); }
     public boolean hasFailed() { return results.values().stream().anyMatch(r -> "failed".equals(r.status)); }
     public void observe(Runnable observer) { observers.add(new WeakReference<>(observer)); }
@@ -323,7 +295,7 @@ public final class ScriptSelfTest {
     }
     private void result(String id, boolean success, String detail, long durationMs) {
         if (CASES.containsKey(id) && !UNCOVERED.containsKey(id)) results.put(id,
-                new Result(success ? "passed" : "failed",
+                new SelfTestResult(success ? "passed" : "failed",
                         detail == null ? "" : detail.substring(0, Math.min(500, detail.length())), durationMs));
     }
 
@@ -359,9 +331,9 @@ public final class ScriptSelfTest {
                 includeSystem && selected.contains(Group.STORAGE_NET),
                 includeHeavy && selected.contains(Group.STORAGE_NET));
         current = run;
-        if (run.system) for (String id : SYSTEM_CASES) results.put(id, new Result("pending", "本轮包含通知和剪贴板测试。"));
+        if (run.system) for (String id : SYSTEM_CASES) results.put(id, new SelfTestResult("pending", "本轮包含通知和剪贴板测试。"));
         if (run.savePicker) for (String id : new String[]{"download_saveas", "download_saveas_cancel"})
-            results.put(id, new Result("pending", "本轮需要手动操作文件选择器。"));
+            results.put(id, new SelfTestResult("pending", "本轮需要手动操作文件选择器。"));
         result("native_bridge", true,
                 (NativeDevToolsBridge.isActive() ? "原生 OOPIF 继承桥接已激活（" : "已降级到纯 CDP 路径（")
                         + NativeDevToolsBridge.status() + "）", 0L);
@@ -376,7 +348,7 @@ public final class ScriptSelfTest {
     }
 
     private void prepare(Run run, WeakReference<Activity> owner) {
-        ScriptStore isolated = null; ScriptTestServer server = null; ScriptEngine engine = null;
+        ScriptStore isolated = null; SelfTestServer server = null; ScriptEngine engine = null;
         try {
             isolated = new ScriptStore(application, null);
             String nativeCheckFailure = null;
@@ -386,7 +358,7 @@ public final class ScriptSelfTest {
                 catch (Exception failure) { nativeCheckFailure = failure.getMessage(); }
             }
             long nativeMs = SystemClock.elapsedRealtime() - nativeStart;
-            server = new ScriptTestServer();
+            server = new SelfTestServer();
             String include = "/^" + server.root.replace(".", "\\.").replace("/", "\\/") + "suite(?:\\?.*)?(?:#.*)?$/";
             String source = resource("selftest.user.js").replace("__ROOT__", JSONObject.quote(server.root))
                     .replace("__INCLUDE__", include).replace("__SAVE_PICKER__", Boolean.toString(run.savePicker))
@@ -436,7 +408,7 @@ public final class ScriptSelfTest {
             ModuleLog diagnosticLog = new ModuleLog();
             engine = new ScriptEngine(application, isolated, diagnosticLog);
             engine.setDiagnosticListener(run::recordException);
-            ScriptStore preparedStore = isolated; ScriptTestServer preparedServer = server; ScriptEngine preparedEngine = engine;
+            ScriptStore preparedStore = isolated; SelfTestServer preparedServer = server; ScriptEngine preparedEngine = engine;
             String fContentId = contentId, fPageId = pageId, fAutoId = autoId, fFrameId = frameId, fNoframesId = noframesId;
             String fNativeErr = nativeCheckFailure;
             main.post(() -> {
@@ -519,7 +491,7 @@ public final class ScriptSelfTest {
                     if (row != null && row.opt("ok") instanceof Boolean) {
                         long dur = row.optLong("durationMs", -1L);
                         if (id.equals("bfcache") && row.optBoolean("skipped"))
-                            results.put(id, new Result("skipped", row.optString("message"), dur));
+                            results.put(id, new SelfTestResult("skipped", row.optString("message"), dur));
                         else result(id, row.getBoolean("ok"), row.optString("message"), dur);
                     }
                 }
@@ -607,11 +579,11 @@ public final class ScriptSelfTest {
                 new JSONObject().put("value", generation).toString()), null);
     }
 
-    static Map<String, Result> frameResults(JSONObject values, JSONObject noframes) throws Exception {
+    static Map<String, SelfTestResult> frameResults(JSONObject values, JSONObject noframes) throws Exception {
         return frameResults(values, noframes, "");
     }
-    static Map<String, Result> frameResults(JSONObject values, JSONObject noframes, String generation) throws Exception {
-        Map<String, Result> rows = new LinkedHashMap<>();
+    static Map<String, SelfTestResult> frameResults(JSONObject values, JSONObject noframes, String generation) throws Exception {
+        Map<String, SelfTestResult> rows = new LinkedHashMap<>();
         List<String> missingFrames = new ArrayList<>(), missingMenus = new ArrayList<>();
         for (String name : new String[]{"same", "cross", "nested"}) {
             Object value = decoded(values, "__frame_" + name);
@@ -619,23 +591,23 @@ public final class ScriptSelfTest {
             if (row != null && !generation.isEmpty() && !generation.equals(row.optString("generation"))) row = null;
             boolean reported = row != null && row.opt("ok") instanceof Boolean;
             boolean passed = reported && row.getBoolean("ok");
-            rows.put("iframe_" + name, new Result(reported ? passed ? "passed" : "failed" : "pending",
+            rows.put("iframe_" + name, new SelfTestResult(reported ? passed ? "passed" : "failed" : "pending",
                     reported ? row.optString("message") : "未收到 " + name + " 框架注入结果"));
             if (!passed) missingFrames.add(name);
             String document = row == null ? "" : row.optString("document");
             // A pre-refresh acknowledgement cannot satisfy a newly created frame instance.
             if (document.isEmpty() || !document.equals(decoded(values, "__menu_" + name))) missingMenus.add(name);
         }
-        Result noframesResult;
+        SelfTestResult noframesResult;
         if (Boolean.TRUE.equals(decoded(noframes, "__child")))
-            noframesResult = new Result("failed", "@noframes 脚本在子框架中执行");
+            noframesResult = new SelfTestResult("failed", "@noframes 脚本在子框架中执行");
         else if (!(generation.isEmpty() ? Boolean.TRUE.equals(decoded(noframes, "__top")) : generation.equals(decoded(noframes, "__top"))))
-            noframesResult = new Result("pending", "未收到 @noframes 主文档执行结果");
+            noframesResult = new SelfTestResult("pending", "未收到 @noframes 主文档执行结果");
         else if (!missingFrames.isEmpty())
-            noframesResult = new Result("pending", "子框架对照尚未通过：" + String.join("、", missingFrames));
-        else noframesResult = new Result("passed", "主文档执行，三个子框架均未执行");
+            noframesResult = new SelfTestResult("pending", "子框架对照尚未通过：" + String.join("、", missingFrames));
+        else noframesResult = new SelfTestResult("passed", "主文档执行，三个子框架均未执行");
         rows.put("iframe_noframes", noframesResult);
-        rows.put("iframe_menu", new Result(missingMenus.isEmpty() ? "passed" : "pending", missingMenus.isEmpty()
+        rows.put("iframe_menu", new SelfTestResult(missingMenus.isEmpty() ? "passed" : "pending", missingMenus.isEmpty()
                 ? "同一脚本的三个同 ID 菜单分别回到对应框架" : "未收到菜单回调：" + String.join("、", missingMenus)));
         return rows;
     }
@@ -703,7 +675,7 @@ public final class ScriptSelfTest {
             run.engine.setDiagnosticListener(null);
         }
         for (String id : CASES.keySet()) if (pending(id)) results.put(id,
-                new Result(cancelled ? "cancelled" : "failed", reason + run.exceptionEvidence()));
+                new SelfTestResult(cancelled ? "cancelled" : "failed", reason + run.exceptionEvidence()));
         if (run.browser != null) try { run.browser.close(); } catch (Exception ignored) { }
         if (run.server != null) run.server.close();
         if (run.engine != null) run.engine.close();
@@ -728,7 +700,7 @@ public final class ScriptSelfTest {
         String abi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
         Map<String, String> titles = new LinkedHashMap<>();
         CASE_TITLES.forEach((id, title) -> titles.put(id, strings == null ? CASES.get(id) : strings.getString(title)));
-        return AdBlockSelfTest.formatReport(strings, strings == null ? "chromix 用户脚本自动测试" : strings.getString(io.github.chromix.R.string.script_tests), BuildConfig.VERSION_NAME, browser, abi,
+        return SelfTestReport.formatReport(strings, strings == null ? "chromix 用户脚本自动测试" : strings.getString(io.github.chromix.R.string.script_tests), BuildConfig.VERSION_NAME, browser, abi,
                 (strings == null ? (NativeDevToolsBridge.isActive() ? "已激活" : "降级/未激活") : strings.getString(
                         NativeDevToolsBridge.isActive() ? io.github.chromix.R.string.report_bridge_active : io.github.chromix.R.string.report_bridge_off)) + " (" + DiagnosticMessages.display(strings, NativeDevToolsBridge.status()) + ")",
                 startedAt, lastTotalDurationMs, strings == null ? summary() : summary(strings), titles, results, lastDiagSummary, lastJsExceptions, failuresOnly);

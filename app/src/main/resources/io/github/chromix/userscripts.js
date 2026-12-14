@@ -325,7 +325,8 @@
     });
     record.commands = tables.commands;
     const local = makeApiWrapper(script.grants, tables, { __proto__: null, id: script.id, info,
-      unsafeWindow: grants.has('unsafeWindow') ? globalThis : undefined,
+      // Expose only the current realm's global to sandboxed scripts.
+      unsafeWindow: grants.has('none') ? undefined : S.global,
       close: () => { backend.request('closeSelf', { __proto__: null }, reply => { if (reply.error) record.fail(reply.error); }); },
       focus: () => { backend.request('focusSelf', { __proto__: null }, reply => { if (reply.error) record.fail(reply.error); }); },
     });

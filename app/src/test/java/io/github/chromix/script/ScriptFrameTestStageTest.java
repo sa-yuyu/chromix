@@ -1,16 +1,17 @@
 package io.github.chromix.script;
 
+import io.github.chromix.selftest.SelfTestResult;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptFrameTestStageTest {
-    private Map<String, ScriptSelfTest.Result> rows(boolean menu) {
-        Map<String, ScriptSelfTest.Result> result = new LinkedHashMap<>();
+    private Map<String, SelfTestResult> rows(boolean menu) {
+        Map<String, SelfTestResult> result = new LinkedHashMap<>();
         for (String id : ScriptFrameTestStage.CASES)
-            result.put(id, new ScriptSelfTest.Result("passed", "received"));
-        if (!menu) result.put("iframe_menu", new ScriptSelfTest.Result("pending", "未收到菜单回调：cross"));
+            result.put(id, new SelfTestResult("passed", "received"));
+        if (!menu) result.put("iframe_menu", new SelfTestResult("pending", "未收到菜单回调：cross"));
         return result;
     }
     @Test public void acceptedMenuCommandDoesNotReleaseTheNavigationBarrier() {

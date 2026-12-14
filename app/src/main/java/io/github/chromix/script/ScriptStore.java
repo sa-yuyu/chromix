@@ -4,17 +4,11 @@ import io.github.chromix.script.ScriptBackupReader.Backup;
 
 import io.github.chromix.core.RemoteUrls;
 
-
-
-
-
-import io.github.chromix.BuildConfig;
 import io.github.chromix.adblock.AdBlockConfig;
-import io.github.chromix.adblock.AdBlockConfigStore;
 import io.github.chromix.adblock.AdBlockPresets;
+import io.github.chromix.adblock.AdBlockConfigStore;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.core.BackupArchive;
-import io.github.chromix.core.DownloadRequest;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
@@ -28,7 +22,6 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.EnumSet;
-import java.util.EnumMap;
 import java.util.Set;
 import java.io.InputStream;
 import java.io.IOException;
@@ -40,19 +33,15 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public static final int MAX_BACKUP_BYTES = BackupArchive.MAX_BACKUP_BYTES;
     private volatile long valuesRevision;
     private final java.util.concurrent.atomic.AtomicLong scriptRevision = new java.util.concurrent.atomic.AtomicLong();
-    private final java.util.concurrent.atomic.AtomicLong adBlockRevision = new java.util.concurrent.atomic.AtomicLong();
+    private final ModuleSettings settings = new ModuleSettings(this);
+    private final ModuleBackup backups = new ModuleBackup(this, settings);
     private final java.util.concurrent.ConcurrentHashMap<String, Integer> policyCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private volatile AdBlockConfig cachedAdBlockConfig;
-    private volatile Boolean cachedWebRtcBlocked;
-    private volatile Boolean cachedQuicDisabled;
-    private volatile String cachedExternalDownloader;
-    private volatile Boolean cachedExternalDownloaderEnabled;
     private volatile List<Entry> cachedEntries;
     private volatile java.util.Map<String, Entry> cachedById;
     long configurationRevision() { return scriptRevision.get() + valuesRevision; }
     long scriptConfigurationRevision() { return scriptRevision.get(); }
     @Override
-    public long adBlockRevision() { return adBlockRevision.get(); }
+    public long adBlockRevision() { return settings.adBlockRevision(); }
     private void invalidateEntries() { cachedEntries = null; cachedById = null; }
 
     List<String> disabledSites(String id) {
@@ -82,10 +71,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     @Override public synchronized void close() {
         valuesCache.evictAll();
-        cachedWebRtcBlocked = null;
-        cachedQuicDisabled = null;
-        cachedExternalDownloader = null;
-        cachedExternalDownloaderEnabled = null;
+        settings.invalidateChrome();
         super.close();
     }
 
@@ -135,12 +121,12 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE scripts (id TEXT PRIMARY KEY, source TEXT NOT NULL, enabled INTEGER NOT NULL, source_url TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE policy (key TEXT PRIMARY KEY, enabled INTEGER NOT NULL)");
-        createModuleSettings(db);
+        ModuleSettings.createModuleSettings(db);
         createValues(db);
         createRules(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db, int before, int after) {
-        if (before < 2) createModuleSettings(db);
+        if (before < 2) ModuleSettings.createModuleSettings(db);
         if (before < 3) db.execSQL("ALTER TABLE scripts ADD COLUMN source_url TEXT NOT NULL DEFAULT ''");
         if (before < 4) db.execSQL("ALTER TABLE scripts ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
         if (before < 5) createValues(db);
@@ -153,7 +139,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                     JSONArray defaults = new JSONArray();
                     AdBlockPresets.addMissing(defaults, AdBlockPresets.systemCountry());
                     config.put("subscriptions", defaults).put("version", 2);
-                    writeAdBlockInTx(db, AdBlockConfig.parse(config));
+                    ModuleSettings.writeAdBlockInTx(db, AdBlockConfig.parse(config));
                 }
             } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
         }
@@ -341,99 +327,54 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         ScriptAssetCache.replace(getWritableDatabase(), entry, assets);
     }
 
-    private static void createModuleSettings(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE module_settings (section TEXT PRIMARY KEY, payload TEXT NOT NULL)");
-    }
-
     @Override public boolean webRtcBlocked() {
-        Boolean cached = cachedWebRtcBlocked;
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"disableWebRtc"}, null, null, null)) {
-            boolean blocked = c.moveToFirst() && "true".equals(c.getString(0));
-            cachedWebRtcBlocked = blocked;
-            return blocked;
-        }
-    }
-
-    private static void writeModuleSettingInTx(SQLiteDatabase db, String section, String payload) {
-        ContentValues row = new ContentValues();
-        row.put("section", section);
-        row.put("payload", payload);
-        db.replaceOrThrow("module_settings", null, row);
+        return settings.webRtcBlocked();
     }
 
     public synchronized void setWebRtcBlocked(boolean blocked) {
-        writeModuleSettingInTx(getWritableDatabase(), "disableWebRtc", Boolean.toString(blocked));
-        cachedWebRtcBlocked = blocked;
+        settings.setWebRtcBlocked(blocked);
     }
 
     @Override public boolean quicDisabled() {
-        Boolean cached = cachedQuicDisabled;
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"disableQuic"}, null, null, null)) {
-            boolean disabled = c.moveToFirst() && "true".equals(c.getString(0));
-            cachedQuicDisabled = disabled;
-            return disabled;
-        }
+        return settings.quicDisabled();
     }
 
     public synchronized void setQuicDisabled(boolean disabled) {
-        writeModuleSettingInTx(getWritableDatabase(), "disableQuic", Boolean.toString(disabled));
-        cachedQuicDisabled = disabled;
+        settings.setQuicDisabled(disabled);
     }
 
     public String externalDownloader() {
-        String cached = cachedExternalDownloader;
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"externalDownloader"}, null, null, null)) {
-            String value = c.moveToFirst() ? DownloadRequest.packageName(c.getString(0)) : "";
-            cachedExternalDownloader = value;
-            return value;
-        }
-    }
-    synchronized void setExternalDownloader(String target) {
-        String normalized = DownloadRequest.packageName(target);
-        writeModuleSettingInTx(getWritableDatabase(), "externalDownloader", normalized);
-        cachedExternalDownloader = normalized;
-    }
-    public boolean externalDownloaderEnabled() {
-        Boolean cached = cachedExternalDownloaderEnabled;
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"externalDownloaderEnabled"}, null, null, null)) {
-            // Before the independent switch, selecting an application enabled forwarding.
-            boolean enabled = c.moveToFirst() ? "true".equals(c.getString(0)) : !externalDownloader().isEmpty();
-            cachedExternalDownloaderEnabled = enabled;
-            return enabled;
-        }
-    }
-    synchronized void setExternalDownloaderEnabled(boolean enabled) {
-        writeModuleSettingInTx(getWritableDatabase(), "externalDownloaderEnabled", Boolean.toString(enabled));
-        cachedExternalDownloaderEnabled = enabled;
-    }
-    public synchronized void selectDownloader(String target, boolean enabled) {
-        String normalized = DownloadRequest.packageName(target);
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        boolean committed = false;
-        try {
-            writeModuleSettingInTx(db, "externalDownloader", normalized);
-            writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(enabled));
-            db.setTransactionSuccessful();
-            committed = true;
-        } finally {
-            db.endTransaction();
-            if (committed) {
-                cachedExternalDownloader = normalized;
-                cachedExternalDownloaderEnabled = enabled;
-            }
-        }
+        return settings.externalDownloader();
     }
 
-    private JSONObject chromeBackup() throws JSONException {
+    synchronized void setExternalDownloader(String target) {
+        settings.setExternalDownloader(target);
+    }
+
+    public boolean externalDownloaderEnabled() {
+        return settings.externalDownloaderEnabled();
+    }
+
+    synchronized void setExternalDownloaderEnabled(boolean enabled) {
+        settings.setExternalDownloaderEnabled(enabled);
+    }
+
+    public synchronized void selectDownloader(String target, boolean enabled) {
+        settings.selectDownloader(target, enabled);
+    }
+
+    public synchronized AdBlockConfig adBlockConfig() throws JSONException {
+        return settings.adBlockConfig();
+    }
+
+    public synchronized void saveAdBlockConfig(AdBlockConfig config) throws JSONException {
+        settings.saveAdBlockConfig(config);
+    }
+
+    public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
+        settings.updateAdBlockField(field, value, expected, active);
+    }
+    JSONObject chromeBackup() throws JSONException {
         return new JSONObject()
                 .put("disableWebRtc", webRtcBlocked())
                 .put("disableQuic", quicDisabled())
@@ -464,64 +405,6 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             sites = disabled == null ? 0 : disabled.length();
         } catch (Exception ignored) { }
         return new DataOverview(entries.size(), bytes, subs, rules, sites);
-    }
-
-    @Override
-    public synchronized AdBlockConfig adBlockConfig() throws JSONException {
-        AdBlockConfig cached = cachedAdBlockConfig;
-        if (cached != null) return cached;
-        SQLiteDatabase db = getReadableDatabase();
-        String payload = readLargeText(db, "module_settings", "payload",
-                "section", "adblock", AdBlockConfig.MAX_BYTES);
-        if (payload == null) {
-            JSONObject initial = AdBlockConfig.defaults().toJson();
-            AdBlockPresets.addMissing(initial.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
-            db = getWritableDatabase();
-            db.execSQL("INSERT OR IGNORE INTO module_settings(section, payload) VALUES('adblock', ?)",
-                    new Object[]{initial.toString()});
-            payload = readLargeText(db, "module_settings", "payload", "section", "adblock", AdBlockConfig.MAX_BYTES);
-        }
-        AdBlockConfig loaded = AdBlockConfig.parse(new JSONObject(payload));
-        cachedAdBlockConfig = loaded;
-        return loaded;
-    }
-
-    private static void writeAdBlockInTx(SQLiteDatabase db, AdBlockConfig config) throws JSONException {
-        ContentValues row = new ContentValues();
-        row.put("section", "adblock"); row.put("payload", config.toJson().toString());
-        if (db.insertWithOnConflict("module_settings", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
-            throw new IllegalStateException("广告拦截配置保存失败");
-        }
-    }
-
-    public synchronized void saveAdBlockConfig(AdBlockConfig config) throws JSONException {
-        writeAdBlockInTx(getWritableDatabase(), config);
-        cachedAdBlockConfig = config;
-        adBlockRevision.incrementAndGet();
-    }
-
-    /** Compare and update under the same SQLite transaction as backup restoration. */
-    @Override
-    public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
-        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
-        AdBlockConfig next = null;
-        try {
-            cachedAdBlockConfig = null;
-            JSONObject latest = adBlockConfig().toJson();
-            if (expected != null && !expected.equals(latest.toString())) throw new IllegalStateException("广告配置已变化，请重新保存");
-            if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-            next = AdBlockConfig.parse(latest.put(field, value));
-            writeAdBlockInTx(db, next);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-            if (next != null) {
-                cachedAdBlockConfig = next;
-                adBlockRevision.incrementAndGet();
-            } else {
-                cachedAdBlockConfig = null;
-            }
-        }
     }
 
     public synchronized List<Entry> all() {
@@ -734,7 +617,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         }
     }
 
-    private static void writePolicyInTx(SQLiteDatabase db, String key, boolean enabled) {
+    static void writePolicyInTx(SQLiteDatabase db, String key, boolean enabled) {
         ContentValues row = new ContentValues(); row.put("key", key); row.put("enabled", enabled ? 1 : 0);
         if (db.insertWithOnConflict("policy", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
             throw new IllegalStateException("设置保存失败");
@@ -754,59 +637,14 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 && !excluded(entry.id, url);
     }
 
-    public synchronized String backup() throws JSONException {
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            String json = new JSONObject().put("format", "chrome-enhancements").put("version", 2)
-                    .put("userscripts", scriptBackup()).put("adblock", adBlockConfig().toBackupJson())
-                    .put("chrome", chromeBackup()).toString(2);
-            ScriptBackupReader.checkBackupSize(json);
-            db.setTransactionSuccessful();
-            return json;
-        } finally { db.endTransaction(); }
-    }
+    public synchronized String backup() throws JSONException { return backups.backup(); }
 
     public synchronized byte[] backup(Set<BackupArchive.Part> selected) throws JSONException, IOException {
-        java.util.Map<BackupArchive.Part, String> sections = collectBackupSections(selected);
-        return BackupArchive.write(sections, buildManifest());
+        return backups.backup(selected);
     }
 
     public synchronized void backupToFile(Set<BackupArchive.Part> selected, java.io.File target) throws JSONException, IOException {
-        java.util.Map<BackupArchive.Part, String> sections = collectBackupSections(selected);
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
-            BackupArchive.write(out, sections, buildManifest());
-        }
-    }
-
-    private java.util.Map<BackupArchive.Part, String> collectBackupSections(Set<BackupArchive.Part> selected) throws JSONException {
-        requireSelection(selected);
-        java.util.Map<BackupArchive.Part, String> sections = new EnumMap<>(BackupArchive.Part.class);
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            for (BackupArchive.Part part : selected) {
-                JSONObject data = switch (part) {
-                    case USERSCRIPTS -> scriptBackup();
-                    case ADBLOCK -> adBlockConfig().toBackupJson();
-                    case CHROME -> chromeBackup();
-                };
-                sections.put(part, new JSONObject().put("format", "chrome-enhancements-section")
-                        .put("version", 1).put("section", part.key).put("data", data).toString());
-            }
-            db.setTransactionSuccessful();
-        } finally { db.endTransaction(); }
-        return sections;
-    }
-
-    private static String buildManifest() throws JSONException {
-        return new JSONObject()
-                .put("format", "chromix-backup-manifest")
-                .put("version", 1)
-                .put("exportedAt", System.currentTimeMillis())
-                .put("moduleVersion", BuildConfig.VERSION_NAME)
-                .put("moduleCode", BuildConfig.VERSION_CODE)
-                .toString();
+        backups.backupToFile(selected, target);
     }
 
     private static boolean isScriptPolicyKey(String key) {
@@ -818,7 +656,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         if (selected.isEmpty()) throw new IllegalArgumentException("请至少勾选一项备份内容");
     }
 
-    private JSONObject scriptBackup() throws JSONException {
+    JSONObject scriptBackup() throws JSONException {
         JSONObject root = new JSONObject();
         JSONArray scripts = new JSONArray();
         for (Entry e : all()) scripts.put(new JSONObject().put("id", e.id)
@@ -932,89 +770,43 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     public synchronized int restore(BackupPreview preview, Set<BackupArchive.Part> chosenParts, RestoreMode mode) throws JSONException {
-        requireSelection(chosenParts);
-        Backup backup = preview.backup;
-        boolean doScripts = backup.includesScripts && chosenParts.contains(BackupArchive.Part.USERSCRIPTS);
-        boolean doAdblock = backup.adblock != null && chosenParts.contains(BackupArchive.Part.ADBLOCK);
-        boolean doChrome = backup.disableWebRtc != null && chosenParts.contains(BackupArchive.Part.CHROME);
-        if (!doScripts && !doAdblock && !doChrome) {
-            throw new IllegalArgumentException("备份中没有所选的可恢复内容");
-        }
-        boolean merge = mode == RestoreMode.MERGE;
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        boolean committed = false;
-        AdBlockConfig nextAdblock = null;
-        try {
-            if (doScripts) {
-                if (merge) {
-                    mergeScriptsInTx(db, backup);
-                } else {
-                    db.delete("scripts", null, null);
-                    // Preserve Chrome UI shortcut policies (ui:*) owned by the Chrome settings section.
-                    db.delete("policy", "key NOT LIKE 'ui:%'", null);
-                    db.delete("script_values", null, null);
-                    db.delete("script_assets", null, null);
-                    db.delete("script_rules", null, null);
-                    for (Entry entry : backup.scripts) {
-                        ContentValues row = new ContentValues(); row.put("id", entry.id);
-                        row.put("source", entry.script.source); row.put("enabled", entry.enabled ? 1 : 0);
-                        row.put("source_url", entry.sourceUrl);
-                        row.put("updated_at", entry.updatedAt);
-                        db.insertOrThrow("scripts", null, row);
-                        writeValues(db, entry.id, backup.values.get(entry.id));
-                        writeExclusions(db, entry.id, backup.exclusions.get(entry.id));
-                    }
-                    for (java.util.Map.Entry<String, Boolean> policy : backup.policies.entrySet()) {
-                        writePolicyInTx(db, policy.getKey(), policy.getValue());
-                    }
-                }
+        return backups.restore(preview.backup, chosenParts, mode);
+    }
+
+    void restoreScriptsInTx(SQLiteDatabase db, Backup backup, boolean merge) throws JSONException {
+        if (merge) {
+            mergeScriptsInTx(db, backup);
+        } else {
+            db.delete("scripts", null, null);
+            // Preserve Chrome UI shortcut policies (ui:*) owned by the Chrome settings section.
+            db.delete("policy", "key NOT LIKE 'ui:%'", null);
+            db.delete("script_values", null, null);
+            db.delete("script_assets", null, null);
+            db.delete("script_rules", null, null);
+            for (Entry entry : backup.scripts) {
+                ContentValues row = new ContentValues(); row.put("id", entry.id);
+                row.put("source", entry.script.source); row.put("enabled", entry.enabled ? 1 : 0);
+                row.put("source_url", entry.sourceUrl);
+                row.put("updated_at", entry.updatedAt);
+                db.insertOrThrow("scripts", null, row);
+                writeValues(db, entry.id, backup.values.get(entry.id));
+                writeExclusions(db, entry.id, backup.exclusions.get(entry.id));
             }
-            if (doAdblock) {
-                nextAdblock = merge
-                        ? AdBlockConfig.merge(adBlockConfig(), backup.adblock)
-                        : AdBlockConfig.replaceUserData(adBlockConfig(), backup.adblock);
-                writeAdBlockInTx(db, nextAdblock);
-            }
-            if (doChrome) {
-                writeModuleSettingInTx(db, "disableWebRtc", Boolean.toString(backup.disableWebRtc));
-                if (backup.disableQuic != null) {
-                    writeModuleSettingInTx(db, "disableQuic", Boolean.toString(backup.disableQuic));
-                }
-                if (backup.externalDownloader != null) {
-                    writeModuleSettingInTx(db, "externalDownloader", DownloadRequest.packageName(backup.externalDownloader));
-                }
-                if (backup.externalDownloaderEnabled != null) {
-                    writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(backup.externalDownloaderEnabled));
-                }
-                if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
-                if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
-                if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
-                if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
-            }
-            db.setTransactionSuccessful();
-            committed = true;
-        } finally {
-            db.endTransaction();
-            if (committed) {
-                if (doAdblock) {
-                    cachedAdBlockConfig = nextAdblock;
-                    adBlockRevision.incrementAndGet();
-                }
-                if (doScripts) {
-                    parsed.evictAll(); exclusions.clear(); valuesCache.evictAll(); invalidateEntries(); policyCache.clear();
-                    valuesRevision++; scriptRevision.incrementAndGet();
-                }
-                if (doChrome) {
-                    policyCache.clear();
-                    cachedWebRtcBlocked = null;
-                    cachedQuicDisabled = null;
-                    cachedExternalDownloader = null;
-                    cachedExternalDownloaderEnabled = null;
-                }
+            for (java.util.Map.Entry<String, Boolean> policy : backup.policies.entrySet()) {
+                writePolicyInTx(db, policy.getKey(), policy.getValue());
             }
         }
-        return doScripts ? backup.scripts.size() : 0;
+    }
+
+    void restoredPolicies(boolean doScripts, boolean doChrome) {
+        if (doScripts) {
+            parsed.evictAll(); exclusions.clear(); valuesCache.evictAll(); invalidateEntries(); policyCache.clear();
+            valuesRevision++; scriptRevision.incrementAndGet();
+        }
+        if (doChrome) {
+            policyCache.clear();
+            settings.invalidateChrome();
+        }
     }
 
     private void mergeScriptsInTx(SQLiteDatabase db, Backup backup) throws JSONException {
