@@ -22,11 +22,18 @@ struct Inheritance {
     uint32_t observer_force_slot = 0x08, observer_attached_slot = 0x18;
 };
 
+struct PageRestore {
+    Signature cookie, allocation_site, copy_site, allocate, copy, copy_entry;
+    uint64_t allocation_tag;
+    std::string_view enabled_key;
+};
+
 // Empty fields disable a feature for this build. A download needs both functions.
 struct Build {
     std::string_view id;
     Signature restore{}, download{}, release{};
     Inheritance inheritance{};
+    PageRestore page{};
 };
 
 }  // namespace chromix::verified

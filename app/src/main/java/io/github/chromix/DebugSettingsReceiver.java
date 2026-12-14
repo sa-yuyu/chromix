@@ -158,6 +158,8 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
         return switch (op) {
             case "selftest_start" -> {
                 if (isScripts) scripts.startDebug(ScriptSelfTest.parseGroup(group), heavy);
+                else if (group != null && group.startsWith("frame_trial_"))
+                    service.selfTest.startFrameTrial(group.substring("frame_trial_".length()));
                 else service.selfTest.startDebug(AdBlockSelfTest.parseGroup(group));
                 yield new JSONObject().put("started", true);
             }

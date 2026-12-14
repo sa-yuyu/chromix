@@ -15,15 +15,16 @@ ws.addEventListener('message', ({data}) => {
   const {method, params} = JSON.parse(data);
   if (method === 'Target.targetDestroyed') frames.delete(params.targetId);
   const info = params?.targetInfo;
-  if (!info || info.type !== 'iframe') return;
+  if (!info || info.type !== 'iframe' || !info.targetId) return;
   frames.delete(info.targetId);
   if (!URL.canParse(info.url)) return;
   const url = new URL(info.url);
-  if (url.port !== sitePort || !url.pathname.endsWith('/scriptlet-frame')) return;
+  if (url.protocol !== 'http:' || url.port !== sitePort || !url.pathname.endsWith('/scriptlet-frame')) return;
   const kind = url.searchParams.get('case');
   if ((kind === 'cross' && url.hostname === 'localhost') ||
-      (kind === 'nested' && url.hostname === '127.0.0.1')) frames.set(info.targetId, kind);
-  if (new Set(frames.values()).size === 2) {
+      (kind === 'nested' && url.hostname === '127.0.0.1')) frames.set(info.targetId, {kind, path:url.pathname});
+  const live = [...frames.values()];
+  if (live.some(a => a.kind === 'cross' && live.some(b => b.kind === 'nested' && a.path === b.path))) {
     console.log('nested');
     ws.close();
   }

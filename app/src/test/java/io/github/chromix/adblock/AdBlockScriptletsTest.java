@@ -14,6 +14,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockScriptletsTest {
+    @Test public void pageRestoreRequiresProgramsAndOptInWithoutChangingOrdinaryAttach() {
+        int ordinary = NativeDevToolsBridge.FLAG_ENABLE_FETCH | NativeDevToolsBridge.FLAG_ATTACH_WORKERS;
+        assertEquals(ordinary, AdBlockSession.inheritanceFlags(false, true));
+        assertEquals(ordinary, AdBlockSession.inheritanceFlags(true, false));
+        assertEquals(ordinary | NativeDevToolsBridge.FLAG_PAGE_RESTORE, AdBlockSession.inheritanceFlags(true, true));
+    }
+
     @Test public void partialCleanupFailureStillAttemptsEveryRegistration() {
         List<String> ids = new ArrayList<>(List.of("main", "isolated")), attempted = new ArrayList<>();
         CompletableFuture<Void> result = AdBlockScriptlets.removeAll(ids, id -> {

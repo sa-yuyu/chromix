@@ -232,6 +232,7 @@ public final class NativeDevToolsBridge {
 
     public static final int FLAG_ENABLE_FETCH = 1;
     public static final int FLAG_ATTACH_WORKERS = 2;
+    public static final int FLAG_PAGE_RESTORE = 4;
 
     public static void updateRoot(String secret, List<ScriptSpec> scripts) {
         updateRoot(secret, scripts, 0);

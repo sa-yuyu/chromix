@@ -289,4 +289,31 @@ inline const char* resolveInheritance(const devtools::Image& image, uintptr_t ba
     return nullptr;
 }
 
+struct PageCapability {
+    const char* error = "unverified_build";
+    uintptr_t allocate = 0, copy = 0;
+    uint64_t allocation_tag = 0;
+    std::string_view enabled_key{};
+};
+
+// Optional extension of a verified session layout. Never scan for a substitute.
+inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
+                                  bool stable, const devtools::Located& loc, bool enabled) {
+    if (!enabled) return {"disabled"};
+    if (!stable) return {"non_stable"};
+    const auto* build = findBuild(id);
+    if (!build || !build->page.allocate.offset) return {};
+    if (const char* error = checkAbi(image, base)) return {error};
+    const auto& p = build->page;
+    if (loc.session_state_cookie_offset != 0x120 || loc.cookie_renderer_state_offset != 8
+            || p.enabled_key.empty() || p.enabled_key.size() > 22 || !p.allocation_tag)
+        return {"layout_mismatch"};
+    const auto allocate = match(image, base, p.allocate);
+    const auto copy = match(image, base, p.copy);
+    if (!allocate || !copy || !match(image, base, p.cookie) || !match(image, base, p.allocation_site)
+            || !match(image, base, p.copy_site) || !match(image, base, p.copy_entry))
+        return {"signature_mismatch"};
+    return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key};
+}
+
 }  // namespace chromix::verified

@@ -35,6 +35,11 @@ public final class AdBlockSession implements AutoCloseable {
     private final java.util.function.Predicate<String> testScope;
     private final String testRoot;
     private final boolean experiment;
+    private final String trial;
+    private volatile int trialAttached, trialInherited, trialHolds, trialDetached;
+    private volatile int trialSeeded;
+    private volatile String trialFallback = "";
+    // The native implementation is compiled only into opt-in Debug builds.
     private volatile ScriptletFrameWait frameWait;
     private volatile FrameTarget rootTarget;
     private final String inheritSecret = UUID.randomUUID().toString().replace("-", "");
@@ -87,11 +92,12 @@ public final class AdBlockSession implements AutoCloseable {
     AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
                    ModuleLog log, AdBlockCounts.Tab counts, AdBlockPageLog pageLog, AdBlockCosmetics.RuleSaver saver,
                    String testRoot) {
-        this(tabId, engine, configuration, log, counts, pageLog, saver, testRoot, false);
+        this(tabId, engine, configuration, log, counts, pageLog, saver, testRoot, false, "");
     }
     AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
                    ModuleLog log, AdBlockCounts.Tab counts, AdBlockPageLog pageLog, AdBlockCosmetics.RuleSaver saver,
-                   String testRoot, boolean experiment) {
+                   String testRoot, boolean experiment, String trial) {
+        this.trial = testRoot == null ? "" : trial;
         this.experiment = testRoot != null && experiment;
         this.testRoot = testRoot;
         this.testScope = testRoot == null ? null : url -> url.startsWith(testRoot)
@@ -114,8 +120,18 @@ public final class AdBlockSession implements AutoCloseable {
         return "/*cp:" + inheritSecret + "*/void 0";
     }
 
+    JSONObject frameTrialReport(JSONObject page, long pauses) {
+        boolean valid = page != null && trialAttached >= 2 && trialDetached >= 2
+                && (trial.equals("wait") ? frameWait != null && pauses >= 2 : frameWait == null && pauses == 0)
+                && (!trial.equals("plain") || trialInherited == 0)
+                && (!trial.equals("restore") || trialSeeded == trialAttached && trialHolds > 0);
+        return AdBlockCosmetics.object("mode", trial, "valid", valid, "pauses", pauses, "gate", frameWait != null,
+                "holds", trialHolds, "attached", trialAttached, "inherited", trialInherited,
+                "detached", trialDetached, "seeded", trialSeeded, "fallback", trialFallback, "page", page);
+    }
+
     private void syncNativeRoot() {
-        if (closed) return;
+        if (closed || trial.equals("plain")) return;
         JSONObject settings = configuration.get();
         if (settings == null || !settings.optBoolean("enabled") || engine.get() == null) {
             if (frameWait != null) frameWait.update(List.of());
@@ -130,8 +146,13 @@ public final class AdBlockSession implements AutoCloseable {
             if (frameWait != null) frameWait.update(current);
             specs.addAll(current);
         }
-        NativeDevToolsBridge.updateRoot(inheritSecret, specs,
-                NativeDevToolsBridge.FLAG_ENABLE_FETCH | NativeDevToolsBridge.FLAG_ATTACH_WORKERS);
+        NativeDevToolsBridge.updateRoot(inheritSecret, specs, inheritanceFlags(
+                specs.size() > 1, testRoot == null || trial.equals("restore")));
+    }
+
+    static int inheritanceFlags(boolean hasScriptlets, boolean allowRestore) {
+        int flags = NativeDevToolsBridge.FLAG_ENABLE_FETCH | NativeDevToolsBridge.FLAG_ATTACH_WORKERS;
+        return hasScriptlets && allowRestore ? flags | NativeDevToolsBridge.FLAG_PAGE_RESTORE : flags;
     }
 
     /** Unified lifecycle for both the main document target (session="") and OOPIF child targets. */
@@ -461,6 +482,17 @@ public final class AdBlockSession implements AutoCloseable {
                             if (parentFrames == null || frame.isEmpty()) return AdBlockFrameTargets.failed(new IllegalStateException("iframe parent unavailable"));
                             Map<String, String> inherited = NativeDevToolsBridge.takeInherited(session);
                             FrameTarget child = new FrameTarget(session, parentFrames, frame, inherited);
+                            if (!trial.isEmpty()) {
+                                trialAttached++;
+                                if (trial.equals("restore")) {
+                                    String result = inherited == null ? "absent"
+                                            : inherited.getOrDefault("__page_restore__", "unavailable");
+                                    if ("seeded".equals(result)) trialSeeded++;
+                                    else trialFallback = result;
+                                }
+                                if (child.adoptedScripts && child.scripts.hasFrameHost("localhost")
+                                        && child.scripts.hasFrameHost("127.0.0.1")) trialInherited++;
+                            }
                             children.put(session, child);
                             return child.prepareChild();
                         } catch (Exception error) { return AdBlockFrameTargets.failed(error); }
@@ -477,7 +509,10 @@ public final class AdBlockSession implements AutoCloseable {
                         WorkerChild worker = workers.remove(session);
                         if (worker != null) { worker.detached(); return; }
                         FrameTarget child = children.remove(session);
-                        if (child != null) child.detached();
+                        if (child != null) {
+                            if (!trial.isEmpty()) trialDetached++;
+                            child.detached();
+                        }
                     }
                 }, loop, 2500);
                 if (closed) { frameTargets.close().whenComplete((v, e) -> attached.complete(null)); return; }
@@ -727,6 +762,7 @@ public final class AdBlockSession implements AutoCloseable {
                             ? !local.scripts.matchesHost(reqHost)
                             : needsSubframePrep(root, local, item.frameId, reqHost);
                     if (needPrep) {
+                        if (!mainFrame && !trial.isEmpty()) trialHolds++;
                         java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                         Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
                         ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);

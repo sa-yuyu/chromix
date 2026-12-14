@@ -19,9 +19,12 @@ import org.json.JSONObject;
 
 /** Debug Scriptlet self-test only. Never change the filtering client's worker policy. */
 final class ScriptletFrameWait {
-    private static final Map<String, Object> IFRAME_ONLY = Map.of(
+    // Blink sets pause_child_workers_on_start_ before TargetHandler filters attachments.
+    // Keep dedicated workers visible solely to release them, including in nested frames.
+    private static final Map<String, Object> WAIT_TARGETS = Map.of(
             "autoAttach", true, "flatten", true, "waitForDebuggerOnStart", true,
-            "filter", List.of(Map.of("type", "iframe", "exclude", false), Map.of("exclude", true)));
+            "filter", List.of(Map.of("type", "iframe", "exclude", false),
+                    Map.of("type", "worker", "exclude", false), Map.of("exclude", true)));
     // A congested filtering queue must not block the fail-open timer.
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor(
             task -> ReloadWorkers.thread(task, "Adblock-test-wait"));
@@ -32,7 +35,7 @@ final class ScriptletFrameWait {
     static ScriptletFrameWait open(int tabId) throws Exception {
         ScriptletFrameWait wait = new ScriptletFrameWait(tabId);
         try {
-            wait.client.command("Target.setAutoAttach", new JSONObject(IFRAME_ONLY));
+            wait.client.command("Target.setAutoAttach", new JSONObject(WAIT_TARGETS));
             return wait;
         } catch (Exception e) { wait.close(); throw e; }
     }
@@ -68,7 +71,18 @@ final class ScriptletFrameWait {
         }
         if (!method.equals("Target.attachedToTarget")) return;
         CdpTargets.Attachment child = CdpTargets.attached(parent, params);
-        if (child == null || sessions.size() >= 48) { close(); return; }
+        if (child == null) { close(); return; }
+        if ("worker".equals(child.type())) {
+            if (child.paused()) {
+                client.commandAsync(child.session(), "Runtime.runIfWaitingForDebugger", new JSONObject(), 100, true)
+                        .whenComplete((v, error) -> {
+                            if (error == null) android.util.Log.i("ChromixFrameWait", "worker paused=true resumed=true");
+                            else if (!CdpErrors.isGoneTarget(error)) close();
+                        });
+            }
+            return;
+        }
+        if (sessions.size() >= 48) { close(); return; }
         if (sessions.putIfAbsent(child.session(), child) != null) return;
         if (!child.iframe() || child.targetId().isEmpty()) {
             android.util.Log.w("ChromixFrameWait", "unexpected target");
@@ -88,7 +102,7 @@ final class ScriptletFrameWait {
             }
         }
         CompletableFuture<Void> written = new CompletableFuture<>();
-        client.commandAsync(child.session(), "Target.setAutoAttach", new JSONObject(IFRAME_ONLY),
+        client.commandAsync(child.session(), "Target.setAutoAttach", new JSONObject(WAIT_TARGETS),
                 1000, false, () -> written.complete(null)).whenComplete((v, error) -> {
                     if (error != null) written.completeExceptionally(error);
                 });

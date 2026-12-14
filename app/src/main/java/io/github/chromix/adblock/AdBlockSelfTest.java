@@ -137,6 +137,8 @@ public final class AdBlockSelfTest {
     private long startedAt;
 
     private static final class Run {
+        String trial = "";
+        long initialPauses;
         final EnumSet<Group> groups;
         final long startedAtMs = SystemClock.elapsedRealtime();
         final long deadline = startedAtMs + 120000;
@@ -279,11 +281,22 @@ public final class AdBlockSelfTest {
     /** Starts built-in adblock self-tests without an Activity so Debug ADB tooling can open the tab. */
     public void startDebug(Group group) { start(null, group); }
 
+    private volatile JSONObject trialResult;
+
+    public void startFrameTrial(String mode) {
+        if (!Set.of("plain", "wait", "restore", "async").contains(mode))
+            throw new IllegalArgumentException("Unknown frame trial");
+        start(null, EnumSet.of(Group.SCRIPTLET_OOPIF), false, mode);
+    }
+
     public JSONObject debugStatus() {
         Run run = current;
         boolean running = run != null && run.running;
-        return SelfTestReport.formatDebugStatus(busy(), running, summary(), pendingLaunchUrl,
+        JSONObject status = SelfTestReport.formatDebugStatus(busy(), running, summary(), pendingLaunchUrl,
                 lastTotalDurationMs, orderedCases(), results);
+        try { if (trialResult != null) status.put("frameTrial", trialResult); }
+        catch (org.json.JSONException error) { throw new IllegalStateException(error); }
+        return status;
     }
 
     public boolean retryFailed(Activity activity) {
@@ -295,6 +308,10 @@ public final class AdBlockSelfTest {
     }
 
     void start(Activity activity, Set<Group> selectedGroups, boolean preserveOther) {
+        start(activity, selectedGroups, preserveOther, "");
+    }
+
+    private void start(Activity activity, Set<Group> selectedGroups, boolean preserveOther, String trial) {
         if (closed || busy()) throw new IllegalStateException("请等待当前测试或清理结束");
         EnumSet<Group> selected = selectedGroups == null || selectedGroups.isEmpty() || selectedGroups.contains(Group.ALL)
                 ? EnumSet.of(Group.OFFLINE, Group.WEB_FILTER, Group.SCRIPTLET_OOPIF)
@@ -305,7 +322,11 @@ public final class AdBlockSelfTest {
         lastJsExceptions.clear();
         lastSessionDiag = "";
         lastTotalDurationMs = -1L;
-        Run run = new Run(selected); current = run;
+        trialResult = null;
+        Run run = new Run(selected);
+        run.trial = trial;
+        run.initialPauses = io.github.chromix.core.CdpTargets.pausedFrameCount();
+        current = run;
         summary = selected.contains(Group.OFFLINE) ? "正在检查临时订阅…" : "正在准备测试规则…";
         changed();
         WeakReference<Activity> owner = activity == null ? null : new WeakReference<>(activity);
@@ -445,7 +466,7 @@ public final class AdBlockSelfTest {
                 public void close() { }
             }, ignored -> {});
             run.tabCounts = run.counts.new Tab();
-            String pageUrl = root + "page?groups=" + run.groupsQuery();
+            String pageUrl = root + "page?groups=" + run.groupsQuery() + (run.trial.isEmpty() ? "" : ",trial");
             main.post(() -> {
                 if (current != run || !run.running) return;
                 run.connectStartedAt = SystemClock.elapsedRealtime();
@@ -502,7 +523,7 @@ public final class AdBlockSelfTest {
                         denied.completeExceptionally(new IllegalStateException("测试不保存规则"));
                         return denied;
                     },
-                    run.server.root, run.wantScriptlet());
+                    run.server.root, run.wantScriptlet() && (run.trial.isEmpty() || run.trial.equals("wait")), run.trial);
             session.diagnosticListener = run::recordException;
             run.session = session;
             worker.execute(session::connect);
@@ -548,6 +569,10 @@ public final class AdBlockSelfTest {
     }
 
     private void webResults(Run run, JSONObject report) {
+        if (!run.trial.isEmpty()) {
+            long pauses = io.github.chromix.core.CdpTargets.pausedFrameCount() - run.initialPauses;
+            trialResult = run.session.frameTrialReport(report.optJSONObject("frameTrial"), pauses);
+        }
         if (run.reportedAt == 0) run.reportedAt = SystemClock.elapsedRealtime();
         JSONObject web = report.optJSONObject("results");
         List<String> expectedWeb = new ArrayList<>();
@@ -558,7 +583,10 @@ public final class AdBlockSelfTest {
             boolean ok = row != null && Boolean.TRUE.equals(row.opt("ok"));
             long durationMs = row == null ? -1L : row.optLong("durationMs", -1L);
             String detail = row == null ? report.optString("fatal", "未收到本项结果") : row.optString("message");
-            if (id.equals("web_scriptlet_frames")) ok &= run.fixture.hits("scriptlet-frame") == 3;
+            if (id.equals("web_scriptlet_frames")) {
+                ok &= run.fixture.hits("scriptlet-frame") == (run.trial.isEmpty() ? 3 : 6);
+                if (!run.trial.isEmpty()) ok &= trialResult.optBoolean("valid");
+            }
             if (id.equals("web_frame_network")) ok &= run.fixture.hits("filter-frame") == 3
                     && run.fixture.hits("frame-allowed") == 3 && run.fixture.hits("frame-exception") == 3
                     && run.fixture.hits("frame-blocked") == 0;

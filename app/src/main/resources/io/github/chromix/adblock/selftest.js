@@ -75,6 +75,43 @@
         }
         const deadline = Date.now() + 12000;
         while (reports.size < 3) { check(Date.now() < deadline, '未收到框架结果：' + Object.keys(paths).filter(k => !reports.has(k)).join(', ')); await delay(100); }
+        if (groupsParam.includes('trial')) {
+          const summarize = r => ({early:r.early, excepted:r.excepted, first:r.runs || 0, load:r.finalRuns || 0});
+          const trial = output.frameTrial = {retries:[]};
+          for (const [kind, report] of reports) trial[kind] = summarize(report);
+          removeEventListener('message', listener);
+          frames.forEach(frame => frame.remove());
+          // Recreate the outer frame without its nested child and never delay the first inline script.
+          for (let i = 0; i < 3; ++i) {
+            const frame = document.createElement('iframe');
+            frame.src = paths.cross.replace('case=cross', 'case=retry' + i);
+            const result = await new Promise(resolve => {
+              const finish = value => {
+                clearTimeout(timer); removeEventListener('message', receive); frame.remove(); resolve(value);
+              };
+              const receive = e => {
+                if (e.source === frame.contentWindow && e.origin === new URL(frame.src).origin && e.data?.url === frame.src)
+                  finish(summarize(e.data));
+              };
+              const timer = setTimeout(() => finish({timeout:true}), 2500);
+              addEventListener('message', receive);
+              document.body.append(frame);
+            });
+            trial.retries.push(result);
+          }
+        }
+        let worker, timer;
+        try {
+          worker = new Worker(root + 'scriptlet-worker.js');
+          const started = performance.now();
+          const reply = await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('Worker 响应超时 / Worker response timed out')), 2000);
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = () => reject(new Error('Worker 加载或执行失败 / Worker load or execution failed'));
+          });
+          check(reply === 42, 'Worker 回包错误 / Unexpected Worker response');
+          if (output.frameTrial) output.frameTrial.workerReplyMs = Math.round(performance.now() - started);
+        } finally { clearTimeout(timer); worker?.terminate(); }
         const missing = [], leaked = [];
         for (const [kind, report] of reports) {
           if (!report.early) missing.push(kind);
@@ -86,16 +123,8 @@
           missing.length && '首段脚本前未生效 / Not active before first script: ' + missing.join(', '),
           leaked.length && '例外规则未生效 / Exception ignored: ' + leaked.join(', '),
         ].filter(Boolean).join('; '));
-        let worker, timer;
-        try {
-          worker = new Worker(root + 'scriptlet-worker.js');
-          const replied = await new Promise(resolve => {
-            timer = setTimeout(() => resolve(false), 2000);
-            worker.onmessage = event => resolve(event.data === 42);
-            worker.onerror = () => resolve(false);
-          });
-          check(replied, 'Worker 未响应 / Worker did not respond');
-        } finally { clearTimeout(timer); worker?.terminate(); }
+        if (output.frameTrial) check(output.frameTrial.retries.every(r => r.early && r.excepted && r.first === 1 && r.load === 1),
+          '重建框架检查失败 / Recreated frame failed');
       } finally { removeEventListener('message', listener); frames.forEach(frame => frame.remove()); }
     });
     }

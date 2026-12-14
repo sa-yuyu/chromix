@@ -9,6 +9,8 @@ import org.json.JSONObject;
 
 /** Target identity is scoped to a single flattened CDP connection. */
 public final class CdpTargets {
+    private static final java.util.concurrent.atomic.AtomicLong pausedFrames = new java.util.concurrent.atomic.AtomicLong();
+    public static long pausedFrameCount() { return pausedFrames.get(); }
     private CdpTargets() {}
 
     public interface Link {
@@ -25,6 +27,8 @@ public final class CdpTargets {
         String session = params.optString("sessionId");
         if (session.isEmpty()) return null;
         JSONObject info = params.optJSONObject("targetInfo");
+        if (info != null && "iframe".equals(info.optString("type")) && params.optBoolean("waitingForDebugger"))
+            pausedFrames.incrementAndGet();
         // An unknown target can still need an immediate resume.
         return new Attachment(session, parent, info == null ? "" : info.optString("type"),
                 info == null ? "" : info.optString("targetId"), info == null ? "" : info.optString("url"),

@@ -24,6 +24,17 @@ inline constexpr Build chrome159[] = {
             .slots = 50, .attach_offset = 0x94,
             .root_session = 0x28, .session_id = 0x30, .state_cookie = 0x120, .script_stride = 0x58,
         },
+        .page = {
+            .cookie = {0x753412c, 0x140, {{0, 0xf940927b}, {0x38, 0xf9400768}, {0x13c, 0x9100e2b5}}},
+            .allocation_site = {0x7534294, 0x14, {{0, 0xd29e7ac1}, {4, 0x52800300}, {8, 0xf2a859c1},
+                                                   {12, 0xf2daaa61}, {16, 0xf2f94421}}},
+            .copy_site = {0x75342a8, 0x14, {{0, 0x97c419ea}, {0x10, 0x9404e079}}},
+            .allocate = {0x663aa50, 0x30, {{0, 0xd503233f}, {0x2c, 0xaa0103f3}}},
+            .copy = {0x766c49c, 0x6c, {{0, 0xd503233f}, {0x24, 0xf9400439}, {0x68, 0x97bf3953}}},
+            .copy_entry = {0x766c548, 0x64, {{0, 0x3940c109}, {0x10, 0xa9418d01}, {0x18, 0x97fea589},
+                                              {0x20, 0x9100e2f7}, {0x60, 0xf9000668}}},
+            .allocation_tag = 0xca21d55342cef3d6ULL, .enabled_key = "Page.2/",
+        },
     },
 };
 

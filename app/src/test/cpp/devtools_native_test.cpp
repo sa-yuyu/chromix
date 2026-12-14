@@ -5,6 +5,7 @@
 #include "../../main/cpp/download_decision.h"
 #include "../../main/cpp/inheritance_cache.h"
 #include "../../main/cpp/compat/chrome_resolver.h"
+#include "../../main/cpp/page_restore.h"
 
 #include <cassert>
 #include <cstdio>
@@ -82,6 +83,75 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
            && missingStr.restore_error && std::string_view(missingStr.restore_error) == "restore_not_found");
 }
 
+static void testPageRestore() {
+    using namespace chromix::page_restore;
+    assert(!isScriptlet("__anchor__") && !isScriptlet("adblock:frame:") && !isScriptlet("userscript"));
+    assert(isScriptlet("adblock:MAIN") && isScriptlet("adblock:ISOLATED") && isScriptlet("adblock:frame:a"));
+    uint8_t value = 0xf5;
+    Entry entries[2]{};
+    auto& page = entries[1];
+    std::memcpy(page.key, "Page.2/", 7);
+    page.key[23] = 7;
+    page.value = {&value, 1, 1};
+    page.present = 1;
+    VectorView map{reinterpret_cast<uint8_t*>(entries), 2, 2};
+    void* cookie[] = {nullptr, &map};
+    void* child[] = {nullptr, nullptr};
+    void* root[] = {cookie};
+    Located loc{};
+    loc.session_state_cookie_offset = 0;
+    loc.cookie_renderer_state_offset = 8;
+    chromix::verified::PageCapability cap{};
+    auto run = [&] { return seed(cap, loc, root, child); };
+    assert(run());
+    cap = {nullptr, reinterpret_cast<uintptr_t>(+[](size_t size, uint64_t tag) -> void* {
+        assert(size == sizeof(VectorView));
+        return tag ? new VectorView{} : nullptr;
+    }), reinterpret_cast<uintptr_t>(+[](void* state, const VectorView* single) {
+        assert(single->size == 1 && single->capacity == 1);
+        auto* copied = new Entry(*reinterpret_cast<const Entry*>(single->data));
+        copied->value.data = new uint8_t(*copied->value.data);
+        *static_cast<VectorView*>(state) = {reinterpret_cast<uint8_t*>(copied), 1, 1};
+    }), 0, "Page.2/"};
+    assert(std::string_view(run()) == "allocation_failed" && !child[1]);
+    cap.allocation_tag = 1;
+    assert(seed(cap, loc, root, cookie));
+    cookie[1] = nullptr;
+    assert(run());
+    cookie[1] = &map;
+    map.capacity = 1025;
+    assert(run());
+    map.capacity = 1;
+    assert(run());
+    map.capacity = 2;
+    map.size = 1;
+    assert(run());
+    map.size = 2;
+    entries[0] = page;
+    assert(run());
+    entries[0] = {};
+    value = 0xf4;
+    assert(run());
+    value = 0xf5;
+    page.present = 0;
+    assert(run());
+    page.present = 1;
+    page.value.size = 2;
+    assert(run() && !child[1]);
+    page.value.size = 1;
+    assert(!run());
+    auto* copied = static_cast<VectorView*>(child[1]);
+    assert(copied && run() && copied == child[1] && cookie[1] == &map);
+    value = 0;
+    page = {};
+    auto* item = reinterpret_cast<const Entry*>(copied->data);
+    assert(*item->value.data == 0xf5 && !std::memcmp(item->key, "Page.2/", 7));
+    delete item->value.data;
+    delete item;
+    delete copied;
+    std::puts("PASS Page restore: selection, bounds, ownership and fallback");
+}
+
 static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
@@ -123,6 +193,31 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(ok.download && ok.release);
     Located scan{};
     assert(!resolveInheritance(image, base, id, true, loc));
+    using chromix::verified::resolvePage;
+    const auto& page = chromix::verified::findBuild(id)->page;
+    assert(resolvePage(image, base, id, false, loc, true).error);
+    assert(resolvePage(image, base, "unknown", true, loc, true).error);
+    assert(resolvePage(image, base, id, true, loc, false).error);
+    const auto capability = resolvePage(image, base, id, true, loc, true);
+    if (page.allocate.offset) {
+        assert(!capability.error && capability.allocate && capability.copy);
+        auto bad = loc;
+        bad.cookie_renderer_state_offset = 16;
+        assert(resolvePage(image, base, id, true, bad, true).error);
+        for (const auto& sig : {page.allocate, page.copy, page.allocation_site, page.copy_site,
+                                page.cookie, page.copy_entry}) {
+            for (const auto& word : sig.words) {
+                if (!word.expected) continue;
+                auto* byte = reinterpret_cast<uint8_t*>(base + sig.offset + word.at);
+                *byte ^= 1;
+                const auto failed = resolvePage(image, base, id, true, loc, true);
+                assert(failed.error && !failed.allocate && !failed.copy);
+                Located unaffected{};
+                assert(!resolveInheritance(image, base, id, true, unaffected));
+                *byte ^= 1;
+            }
+        }
+    } else assert(capability.error && !capability.allocate && !capability.copy);
     assert(image.locate(scan) == LocateStatus::Found);
     assert(loc.handle_command == scan.handle_command && loc.add_observer == scan.add_observer);
     assert(loc.rfh_vtable == scan.rfh_vtable && loc.rfh_vtable_slots == scan.rfh_vtable_slots);
@@ -494,6 +589,7 @@ int main() {
     testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();
+    testPageRestore();
     testCookieScriptIdExtraction();
     testCbor();
     if (const char* stable = std::getenv("CHROME_VERIFIED_LIBRARY"); stable && stable[0]) {

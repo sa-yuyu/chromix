@@ -76,6 +76,8 @@ android {
 
 tasks.register('buildNativeDevToolsLib', Exec) {
     def cppDir = file('src/main/cpp')
+    def pageRestore = providers.gradleProperty('chromixPageRestore').getOrElse('true') == 'true'
+    inputs.property('pageRestore', pageRestore)
     def outDir = layout.buildDirectory.dir('generated/devToolsJniLibs/arm64-v8a').get().asFile
     def outSo = new File(outDir, 'libchromix_devtools.so')
     inputs.files(fileTree(cppDir) { include '*.cpp', '**/*.h' })
@@ -94,6 +96,7 @@ tasks.register('buildNativeDevToolsLib', Exec) {
         commandLine(
                 clang.absolutePath,
                 '-std=c++20', '-O2', '-Wall', '-Wextra',
+                "-DCHROMIX_PAGE_RESTORE=${pageRestore ? 1 : 0}",
                 '-fno-exceptions', '-fno-rtti', '-fvisibility=hidden',
                 '-mbranch-protection=standard',
                 '-shared', '-fPIC', '-static-libstdc++',

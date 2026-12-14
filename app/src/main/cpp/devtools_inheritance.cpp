@@ -4,7 +4,7 @@
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
 #include "inheritance_cache.h"
-#include "compat/chrome_resolver.h"
+#include "page_restore.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -23,6 +23,10 @@ namespace {
 constexpr const char* kTag = "ChromixDevTools";
 
 using namespace chromix::devtools;
+
+verified::PageCapability g_page{};
+std::atomic<uint64_t> g_page_seeded{0}, g_page_skipped{0};
+std::atomic<const char*> g_page_last_skip{"none"};
 
 constexpr uint32_t kFlagEnableFetch = 1u;
 constexpr uint32_t kFlagAttachWorkers = 2u;
@@ -162,6 +166,7 @@ extern "C" bool attachSessionHook(void* host, void* session) {
                            if (!id.empty()) seen_ids.emplace_back(id);
                            return false;
                        });
+    bool has_scriptlet = false;
     for (const auto& item : spec.scripts) {
         if (item.key.empty()) continue;
         const int32_t call_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
@@ -178,10 +183,17 @@ extern "C" bool attachSessionHook(void* host, void* session) {
             continue;
         }
         seen_ids.push_back(assigned);
+        if (!item.source.empty() && page_restore::isScriptlet(item.key)) has_scriptlet = true;
         record.registrations.emplace_back(item.key, std::move(assigned));
     }
     if (!spec.scripts.empty() && record.registrations.empty()) return true;
 
+    if (has_scriptlet && spec.flags == (kFlagEnableFetch | kFlagAttachWorkers | page_restore::kFlagRestore)) {
+        const char* error = page_restore::seed(g_page, g_loc, root_session, child_cookie);
+        if (error) g_page_last_skip.store(error, std::memory_order_relaxed);
+        (error ? g_page_skipped : g_page_seeded).fetch_add(1, std::memory_order_relaxed);
+        record.registrations.emplace_back("__page_restore__", error ? error : "seeded");
+    }
     armChild(session, spec.flags, std::move(sid), std::move(record));
     return true;
 }
@@ -237,6 +249,7 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
         return unavailable(build_id, error);
     }
 
+    const auto page = verified::resolvePage(image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE);
     ShadowCallbacks cbs{};
     cbs.attach_session_hook = reinterpret_cast<uintptr_t>(&attachSessionHook);
     cbs.observer_seen = reinterpret_cast<uintptr_t>(&observerHostSeen);
@@ -263,6 +276,7 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
             return "prepared";
         }
         g_loc = loc;
+        g_page = page;
         g_shadow = shadow;
         g_lib_base = base;
         g_build_id = build_id;
@@ -388,17 +402,21 @@ jobjectArray takeInherited(JNIEnv* env, jstring jsid) {
 }
 
 std::string status() {
-    std::string st, bid;
+    std::string st, bid, page;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         st = g_status;
         bid = g_build_id;
+        page = g_page.error ? g_page.error : "ready";
     }
     std::string out = "status=" + st
             + " build=" + (bid.empty() ? "none" : bid)
             + " hosts=" + std::to_string(g_hosts_patched_count.load(std::memory_order_relaxed))
             + " inherited=" + std::to_string(g_children_inherited_count.load(std::memory_order_relaxed))
             + " nested=" + std::to_string(g_nested_armed_count.load(std::memory_order_relaxed));
+    out += " pageRestore=" + page + " pageSeeded=" + std::to_string(g_page_seeded.load(std::memory_order_relaxed))
+            + " pageSkipped=" + std::to_string(g_page_skipped.load(std::memory_order_relaxed))
+            + " pageLastSkip=" + g_page_last_skip.load(std::memory_order_relaxed);
     return out;
 }
 }  // namespace chromix::inheritance
