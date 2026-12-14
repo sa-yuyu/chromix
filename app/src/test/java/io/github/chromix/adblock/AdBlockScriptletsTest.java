@@ -96,6 +96,16 @@ public final class AdBlockScriptletsTest {
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "n()", "", sigA, 1));
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "m()", "", sigA, 0));
     }
+    @Test public void startupUnavailableGetsBoundedQuietRetriesOnlyBeforeConnection() {
+        assertEquals(100L, AdBlockService.quietStartupRetryMs(true, false, false, 900L));
+        assertEquals(500L, AdBlockService.quietStartupRetryMs(true, false, true, 1_999L));
+        assertEquals(-1L, AdBlockService.quietStartupRetryMs(true, false, true, 2_000L));
+        assertEquals(100L, AdBlockService.quietStartupRetryMs(true, false, false, 14_999L));
+        assertEquals(-1L, AdBlockService.quietStartupRetryMs(true, false, false, 15_000L));
+        assertEquals(-1L, AdBlockService.quietStartupRetryMs(true, true, false, 900L));
+        assertEquals(-1L, AdBlockService.quietStartupRetryMs(false, false, false, 900L));
+    }
+
     @Test public void reconnectBackoffStepsUpAndPreservesStartupFastPath() {
         assertEquals(500L, AdBlockService.reconnectDelayMs(1, 5_000L, true, false));
         assertEquals(500L, AdBlockService.reconnectDelayMs(3, 14_999L, true, false));

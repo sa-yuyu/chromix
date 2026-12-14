@@ -657,22 +657,19 @@ public final class AdBlockService {
                 if (session.ready || session.closed) main.post(() -> {
                     if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
                 });
-                if (session.startupServiceUnavailable) main.post(() -> retryStartupConnection(tab, session));
+                if (session.startupServiceUnavailable) main.post(() -> disconnected(tab, session));
             });
         } catch (Exception failure) {
             tab.retryAfter = android.os.SystemClock.elapsedRealtime() + 10000;
             tab.lastFailure = message(failure);
         }
     }
-    private void retryStartupConnection(Tab tab, AdBlockSession failed) {
-        if (closed || tab.session != failed || tab.retriedStartupConnection
-                || android.os.SystemClock.elapsedRealtime() - startedAt >= 15_000) return;
-        tab.retriedStartupConnection = true;
-        main.postDelayed(() -> {
-            if (closed || tab.session != failed || !tabs.contains(tab)) return;
-            tab.session = null;
-            connectIfReady(tab);
-        }, 100);
+    // Preserve the one fast startup retry. Only defer further warnings while Chrome
+    // is bringing up its local DevTools socket, never for an established connection.
+    static long quietStartupRetryMs(boolean serviceUnavailable, boolean established, boolean retried, long elapsedMs) {
+        if (!serviceUnavailable || established || elapsedMs >= 15_000L) return -1;
+        if (!retried) return 100L;
+        return elapsedMs < 2_000L ? 500L : -1;
     }
 
     private void removeDestroyedTab(Tab tab) {
@@ -708,18 +705,29 @@ public final class AdBlockService {
                 return;
             }
         }
+        long now = android.os.SystemClock.elapsedRealtime();
+        long connectedAt = failed.connectedAt();
+        long startupDelay = quietStartupRetryMs(failed.startupServiceUnavailable, connectedAt > 0,
+                tab.retriedStartupConnection, now - startedAt);
+        if (startupDelay >= 0 && tab.lastFailure == null) {
+            tab.retriedStartupConnection = true;
+            scheduleReconnect(tab, now, startupDelay);
+            return;
+        }
         String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
         if (tab.lastFailure == null) {
             log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
                     "标签页 " + tab.id + "：" + reason);
         }
         tab.lastFailure = reason;
-        tab.session = null;
-        long now = android.os.SystemClock.elapsedRealtime();
-        long connectedAt = failed.connectedAt();
         tab.disconnectStreak = nextDisconnectStreak(tab.disconnectStreak, connectedAt, now);
         long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt,
                 failed.startupServiceUnavailable, connectedAt > 0);
+        scheduleReconnect(tab, now, delay);
+    }
+
+    private void scheduleReconnect(Tab tab, long now, long delay) {
+        tab.session = null;
         tab.retryAfter = now + delay;
         main.removeCallbacks(tab.reconnect);
         if (delay == 0) connectIfReady(tab);
