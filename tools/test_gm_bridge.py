@@ -154,7 +154,10 @@ SCRIPT = r'''// ==UserScript==
         document.dispatchEvent(new Event('probe-resumed'));
       } else if (began) {
         document.dispatchEvent(new Event('probe-recovered'));
-        report({stage:'recovered', began, at:Date.now(), x:GM_getValue('x')});
+        const recovery = {stage:'recovered', began, at:Date.now(), x:GM_getValue('x')};
+        // A queued callback can still run after the connection that sent it was closed.
+        GM.setValue('afterRecovery', true).then(() => report(recovery),
+          () => report({stage:'error', step:'post-recovery write'}));
       }
     });
     GM_addValueChangeListener('b', (_, old, value, remote) => events.push([value,remote]));

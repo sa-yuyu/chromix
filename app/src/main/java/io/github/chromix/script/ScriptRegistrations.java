@@ -101,12 +101,22 @@ final class ScriptRegistrations {
     }
 
     void removeRegistration(Target target, String key, ScriptDevTools cdp) throws Exception {
+        removeRegistration(target, key, cdp, false);
+    }
+
+    void removeRegistration(Target target, String key, ScriptDevTools cdp, boolean valuesOnly) throws Exception {
         String id = target.registrations.get(key);
         if (id == null || targets.get(target.session) != target) return;
         try {
-            cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument", new JSONObject().put("identifier", id));
+            cdp.commandAsync(target.session, "Page.removeScriptToEvaluateOnNewDocument",
+                    new JSONObject().put("identifier", id), 10000, target.session.isEmpty() && !valuesOnly)
+                    .get(11, TimeUnit.SECONDS);
         } catch (Exception error) {
             if (targets.get(target.session) != target) return;
+            // A busy renderer can also be handling a GM callback on this connection.
+            // Keep the identifier until refresh retries the removal or confirms it is gone.
+            if (valuesOnly && !cdp.isClosed() && (error instanceof TimeoutException
+                    || error.getCause() instanceof ScriptDevTools.CommandTimeoutException)) throw error;
             if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
                 evict.accept(target);
                 return;

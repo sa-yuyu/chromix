@@ -16,6 +16,10 @@ import java.util.function.Consumer;
 
 /** One persistent, process-authenticated CDP page connection. Never opens a TCP port. */
 public final class ScriptDevTools implements AutoCloseable {
+    public static final class CommandTimeoutException extends IOException {
+        CommandTimeoutException(String reason) { super(reason); }
+    }
+
     private static volatile boolean listedTabs;
     private static final Map<Integer, Object> staleProxies = new ConcurrentHashMap<>();
 
@@ -156,7 +160,7 @@ public final class ScriptDevTools implements AutoCloseable {
             if (!pending.remove(id, request) || result.isDone()) return;
             String reason = method + " 等待 Chrome 确认超时";
             if (closeOnTimeout) closeWithReason(reason);
-            result.completeExceptionally(new IOException(reason));
+            result.completeExceptionally(new CommandTimeoutException(reason));
         }, timeoutMs, TimeUnit.MILLISECONDS);
         result.whenComplete((value, failure) -> { deadline.cancel(false); pending.remove(id, request); });
         try {

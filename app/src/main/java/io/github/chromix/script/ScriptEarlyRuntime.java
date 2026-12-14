@@ -588,7 +588,7 @@ public final class ScriptEarlyRuntime {
                         for (Prepared old : new ArrayList<>(prepared.values())) {
                             if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
                                 purgeRetiredByScriptId(old.entry.id);
-                                remove(old);
+                                remove(old, false);
                             }
                         }
                         Set<Target> flushTargets = new LinkedHashSet<>();
@@ -601,7 +601,7 @@ public final class ScriptEarlyRuntime {
                                     if (old.entry.id.equals(item.entry.id)) {
                                         if (old.entry.sameContent(item.entry)) retiredPrepared.put(old.announce, old);
                                         else purgeRetiredByScriptId(old.entry.id);
-                                        remove(old);
+                                        remove(old, !configChanged && valuesChanged && old.entry.sameContent(item.entry));
                                     }
                                 }
                                 prepared.put(item.announce, item);
@@ -904,8 +904,10 @@ public final class ScriptEarlyRuntime {
         }
 
         // The writer preserves order. Keep successful identifiers even if another command fails.
-        private void remove(Prepared item) throws Exception {
-            for (Target target : new ArrayList<>(targets.values())) registrations.removeRegistration(target, item.announce, client);
+        private void remove(Prepared item, boolean valuesOnly) throws Exception {
+            for (Target target : new ArrayList<>(targets.values())) {
+                registrations.removeRegistration(target, item.announce, client, valuesOnly);
+            }
             prepared.remove(item.announce);
         }
 
