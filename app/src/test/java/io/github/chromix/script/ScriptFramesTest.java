@@ -12,6 +12,32 @@ public final class ScriptFramesTest {
         return frames;
     }
 
+    @Test public void lateParentSnapshotCannotReplaceCommittedNestedOopif() {
+        ScriptFrames frames = fixture();
+        frames.navigate("outer", "cross", "top", "c1", "https://cross.test/", false);
+        frames.navigate("inner", "nested", "cross", "n1", "https://top.test/nested", false);
+        frames.seedChild("outer", "nested", "cross", "blank", "about:blank");
+        frames.detached("outer", "nested", false);
+        frames.created("inner", 1, "nested");
+        ScriptFrames.Context ctx = frames.context("inner", 1);
+        assertTrue(frames.belongs(ctx, 10));
+        assertEquals("inner", ctx.document.session);
+        assertEquals("https://top.test/nested", ctx.document.url);
+        frames.seedChild("", "nested", "cross", "n1", "about:blank");
+        assertEquals("https://top.test/nested", ctx.document.url);
+        frames.navigate("inner", "nested", "cross", "n1", "https://top.test/nested", false);
+        assertTrue(frames.live(ctx));
+        frames.navigate("outer", "nested", "cross", "n2", "https://cross.test/back", false);
+        assertFalse(frames.live(ctx));
+    }
+
+    @Test public void parentSnapshotStillSeedsLocalChildren() {
+        ScriptFrames frames = fixture();
+        frames.seedChild("", "same", "top", "s1", "https://top.test/frame");
+        frames.created("", 2, "same");
+        assertTrue(frames.belongs(frames.context("", 2), 10));
+    }
+
     @Test public void contextIdsAreScopedToTargetsAndDocuments() {
         ScriptFrames frames = fixture();
         frames.attached("child", "top");

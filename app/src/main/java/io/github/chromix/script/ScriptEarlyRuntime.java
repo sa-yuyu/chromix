@@ -877,7 +877,7 @@ public final class ScriptEarlyRuntime {
                 wave2.add(primFuture);
             }
             // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
-            tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session, "");
+            tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session);
             // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> anchor -> flush.
             CompletableFuture<JSONObject> anchor = null, flush = null;
             if (target.session.isEmpty() && prepared.isEmpty() && target.anchorRegistration == null
@@ -909,8 +909,15 @@ public final class ScriptEarlyRuntime {
             prepared.remove(item.announce);
         }
 
-        private void tree(JSONObject tree, String session, String parent) {
-            CdpFrame.walk(tree, parent, frame -> frame(frame, session));
+        private void tree(JSONObject tree, String session) {
+            JSONObject root = tree.optJSONObject("frame");
+            if (root == null) return;
+            String targetId = root.optString("id");
+            CdpFrame.walk(tree, "", frame -> {
+                if (frame.id().equals(targetId)) frame(frame, session);
+                else frames.seedChild(session, frame.id(), frame.parent(), frame.loader(), frame.url());
+            });
+            flushPendingAnnouncements();
         }
 
         private void frame(CdpFrame frame, String session) {

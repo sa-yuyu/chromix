@@ -121,6 +121,14 @@ final class ScriptFrames {
         }
     }
 
+    // A parent target's getFrameTree reply can still contain a local about:blank
+    // after the child's own session has already committed its cross-site navigation.
+    synchronized void seedChild(String session, String id, String parent, String loader, String url) {
+        Document current = documents.get(id);
+        if (current != null && !current.session.isEmpty() && !current.session.equals(session)) return;
+        navigate(session, id, parent, loader, url, false);
+    }
+
     synchronized boolean navigate(String id, String parent, String loader, String url, boolean root) {
         return navigate("", id, parent, loader, url, root);
     }
