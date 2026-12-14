@@ -13,4 +13,5 @@ extras/
 node_modules/
 patch/
 docs/
+/VIOLENTMONKEY_COMPATIBILITY.md
 AGENTS.md

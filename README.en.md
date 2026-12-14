@@ -12,7 +12,7 @@ chromix is an LSPosed module that adds userscripts, Rust-based ad blocking, exte
 
 - Open a `.user.js` link on a site such as Greasy Fork to preview and install the script. You can also import local files, edit scripts with syntax highlighting, enable them per site, and add custom exclusions.
 - The runtime follows Violentmonkey conventions for common `GM_*` and `GM.*` APIs, including storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus, and cookies. It supports `document-start`, `document-body`, `document-end`, and `document-idle`, page and isolated worlds, and same-origin and cross-origin iframes.
-- Scripts without `@run-at` now default to `document-end`. Set `@run-at document-idle` to keep the previous asynchronous scheduling. Sandboxed scripts can use `unsafeWindow` without changing the execution world. See the [compatibility matrix (Chinese)](VIOLENTMONKEY_COMPATIBILITY.md).
+- Scripts without `@run-at` now default to `document-end`. Set `@run-at document-idle` to keep the previous asynchronous scheduling. Sandboxed scripts can use `unsafeWindow` without changing the execution world.
 - Script names and descriptions follow the interface language without changing script identity. Relative `@require` and `@resource` URLs resolve against the saved installation URL. Without one, use absolute HTTP(S) URLs or `data:` URLs. The last declaration of a resource name wins.
 
 ### 2. Ad blocking
@@ -26,6 +26,12 @@ Resetting built-in subscriptions restores your region's default lists and settin
 On Chrome 158.0.8127.107 for Android arm64, device tests confirmed that chromix can remove query parameters from HTTP requests made by dedicated Workers. On this version, WebSocket handshakes do not trigger a CDP Fetch pause event, so chromix cannot enforce `$websocket` rules during the handshake.
 
 ### 3. Chrome integration
+
+Set your homepage in Chrome under **⋮ → Settings → Homepage**, then choose the options below under **⋮ → Settings → chromix → Chrome settings**. Both startup and the **+** button use Chrome’s homepage, so you only need to enter the address once.
+
+- **Open homepage on startup**: When Chrome isn’t running, tapping its icon on the home screen opens your homepage. If Chrome’s homepage is off, the New Tab page opens instead. Links from other apps still open their target URLs.
+- **Keep previous tabs**: Only applies when **Open homepage on startup** is on. **Previous regular tabs won’t reopen by default.** Turn this on to keep them alongside your homepage. Turning it off doesn’t clear browsing history.
+- **Open homepage with the + button**: Tap **+** next to the address bar, at the top of the tab switcher, or in a tab group to open your homepage in a new tab. This works independently of the startup option and leaves Incognito tabs unchanged.
 
 - Forward web downloads to an external download manager such as ADM, 1DM, or Aria2. You can switch back to the system downloader at any time.
 - Block non-proxied WebRTC UDP to prevent IP address leaks, or disable QUIC to make Chrome fall back to TCP. These controls use native Chromium preferences and apply to regular and Incognito tabs independently of script injection.
