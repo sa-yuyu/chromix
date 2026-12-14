@@ -90,6 +90,9 @@
     <string name="menu_entry">Chrome menu shortcuts</string>
     <string name="menu_summary">Show shortcuts in the Chrome menu. Automatically enabled when site controls are unavailable or off.</string>
     <string name="omnibox">Address bar</string>
+    <string name="startup_group">Startup</string>
+    <string name="startup_new_tab">Open the New Tab page on startup</string>
+    <string name="startup_new_tab_summary">When Chrome is not running, open it from the home screen to see the New Tab page. Previous tabs stay open.</string>
     <string name="hide_history">Hide search history</string>
     <string name="hide_history_summary">Hide previous search terms the next time you type in or focus the address bar</string>
     <string name="unavailable">Unavailable in this Chrome version</string>

@@ -6,6 +6,8 @@ import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Field;
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
+import org.jf.dexlib2.iface.instruction.OneRegisterInstruction;
+import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction;
 import org.jf.dexlib2.iface.reference.FieldReference;
 import org.jf.dexlib2.iface.Method;
 import org.jf.dexlib2.iface.instruction.Instruction;
@@ -20,7 +22,8 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 22;
+    public static final int SCHEMA = 23;
+    static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
     static final String CONTENTS = "Lorg/chromium/content_public/browser/WebContents;";
@@ -34,6 +37,7 @@ public final class ChromeDexIndex {
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
     public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+            "startup_ntp", "startup_selector", "startup_private",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
@@ -104,6 +108,7 @@ public final class ChromeDexIndex {
         return index.discover();
     }
     private Result discover() {
+        discoverStartup();
         resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
                 method -> instance(method) && signature(method, "V", STRING)
                         && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
@@ -582,6 +587,44 @@ public final class ChromeDexIndex {
                 }
             }
         }
+    }
+    private void discoverStartup() {
+        try {
+            List<Method> activity = methods(TABBED);
+            Method init = unique(activity, method -> instance(method) && strings(method).containsAll(List.of(
+                    "ChromeTabbedActivity.initializeState", "NewTabPage.AsHomeSurface.ShownAtStartup")));
+            Method decision = unique(activity, method -> instance(method) && signature(method, "Z")
+                    && strings(method).contains("Chrome.StartSurface.LastVisibleTimeMs"));
+            if (Collections.frequency(references(init), decision) != 1) throw new IllegalStateException("Startup call");
+            // The first branch must check the selected tab model before any return-to-Chrome policy.
+            var code = decision.getImplementation().getInstructions().iterator();
+            Instruction load = code.next(), call = code.next();
+            if (load.getOpcode() != Opcode.IGET_OBJECT || !(load instanceof TwoRegisterInstruction registers)
+                    || !(((ReferenceInstruction) load).getReference() instanceof FieldReference selector)
+                    || !TABBED.equals(selector.getDefiningClass())
+                    || (call.getOpcode() != Opcode.INVOKE_INTERFACE && call.getOpcode() != Opcode.INVOKE_VIRTUAL)
+                    || !(call instanceof FiveRegisterInstruction invoke)
+                    || invoke.getRegisterCount() != 1 || invoke.getRegisterC() != registers.getRegisterA()
+                    || !(((ReferenceInstruction) call).getReference() instanceof MethodReference guard)
+                    || !selector.getType().equals(guard.getDefiningClass()) || !signature(guard, "Z")
+                    || !branchesOnResult(code))
+                throw new IllegalStateException("Startup private guard");
+            resolved.put("startup_ntp", Member.of(decision, false));
+            resolved.put("startup_selector", Member.of(selector, false));
+            resolved.put("startup_private", Member.of(guard, false));
+        } catch (RuntimeException unavailable) {
+            for (String key : List.of("startup_ntp", "startup_selector", "startup_private"))
+                failures.put(key, "Startup decision unavailable");
+        }
+    }
+    static boolean branchesOnResult(Iterator<? extends Instruction> code) {
+        if (!code.hasNext() || !(code.next() instanceof OneRegisterInstruction result)
+                || result.getOpcode() != Opcode.MOVE_RESULT || !code.hasNext()) return false;
+        Instruction next = code.next();
+        if (next.getOpcode() == Opcode.CONST_4 && next instanceof OneRegisterInstruction constant
+                && constant.getRegisterA() != result.getRegisterA() && code.hasNext()) next = code.next();
+        return next.getOpcode() == Opcode.IF_NEZ && next instanceof OneRegisterInstruction branch
+                && branch.getRegisterA() == result.getRegisterA();
     }
     private Method anchor(String text) { return unique(anchored(text), method -> true); }
     private Method named(String owner,String name,String result,String... parameters) {

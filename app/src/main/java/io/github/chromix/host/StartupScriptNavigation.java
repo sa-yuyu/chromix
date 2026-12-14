@@ -29,6 +29,7 @@ public final class StartupScriptNavigation {
         boolean filterReady(Object contents);
         boolean canWaitForFilter(Object contents, String url, boolean observed);
         void launcherStart(Activity activity);
+        default void coldLauncherStart(Activity activity) {}
         void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url);
     }
 
@@ -44,6 +45,7 @@ public final class StartupScriptNavigation {
     private HookHandle viewHook;
     private HookHandle loadHook;
     private Runnable unregisterLaunchCallback;
+    private boolean sawActivity;
 
     public StartupScriptNavigation(Delegate delegate) {
         this.delegate = delegate;
@@ -66,7 +68,7 @@ public final class StartupScriptNavigation {
         main.postAtTime(this::retireViewHook, expires);
         if (Build.VERSION.SDK_INT >= 29) {
             Application.ActivityLifecycleCallbacks listener = new Application.ActivityLifecycleCallbacks() {
-                @Override public void onActivityPreCreated(Activity activity, Bundle state) { onLaunch(activity); }
+                @Override public void onActivityPreCreated(Activity activity, Bundle state) { onLaunch(activity, state); }
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityStarted(Activity a) {}
                 @Override public void onActivityResumed(Activity a) {}
@@ -82,18 +84,21 @@ public final class StartupScriptNavigation {
         viewHook = HookInstaller.find(Instrumentation.class, "callActivityOnCreate", Activity.class, Bundle.class,
                 new HookInstaller.Callback("startup_view") {
                     @Override protected void beforeCall(HookInstaller.Call call) {
-                        onLaunch((Activity) call.args[0]);
+                        onLaunch((Activity) call.args[0], (Bundle) call.args[1]);
                     }
                 });
     }
 
-    private synchronized void onLaunch(Activity activity) {
+    private synchronized void onLaunch(Activity activity, Bundle state) {
         if (SystemClock.uptimeMillis() >= expires) return;
+        boolean cold = !sawActivity && state == null;
+        sawActivity = true;
         Intent intent = activity.getIntent();
         if (intent == null) return;
         if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             delegate.launcherStart(activity);
             retireViewHook();
+            if (cold) delegate.coldLauncherStart(activity);
             return;
         }
         if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;

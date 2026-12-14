@@ -163,6 +163,7 @@ public final class HookStatusTest {
         assertEquals("settings", HookStatusPage.bucket(HookStatus.entry("settings_main")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("loader")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("startup_view")));
+        assertEquals("init", HookStatusPage.bucket(HookStatus.entry("startup_new_tab")));
 
         assertEquals(io.github.chromix.R.string.ok_label, HookStatusPage.badgeFor(HookStatus.Health.OK));
         assertEquals(io.github.chromix.R.string.pending_label_text, HookStatusPage.badgeFor(HookStatus.Health.PENDING));

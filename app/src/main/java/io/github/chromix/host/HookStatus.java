@@ -6,7 +6,7 @@ import java.util.*;
 public final class HookStatus {
     public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
     public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, SETTINGS, INSTALL, DOWNLOAD, DOWNLOAD_HOME }
-    private enum Phase { WAITING, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED }
+    private enum Phase { WAITING, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
     public interface Check { void run() throws Throwable; }
     public static final class Target {
         public final String id, method;
@@ -79,6 +79,7 @@ public final class HookStatus {
         define("document_navigation", HookStatus.Group.PAGE, "主框架导航完成", io.github.chromix.R.string.hook_document_navigation);
         define("ui_intent", HookStatus.Group.SYSTEM, "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
         define("startup_view", HookStatus.Group.PAGE, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);
+        define("startup_new_tab", HookStatus.Group.PAGE, "启动时打开新标签页", io.github.chromix.R.string.startup_new_tab);
         define("startup_tab_load", HookStatus.Group.PAGE, "新标签页首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
         define("startup_tab_restore", HookStatus.Group.PAGE, "历史标签页恢复", io.github.chromix.R.string.hook_startup_tab_restore);
         define("menu_build", HookStatus.Group.MENU, "用户脚本菜单构建", io.github.chromix.R.string.hook_menu_build); define("menu_click", HookStatus.Group.MENU, "用户脚本菜单点击", io.github.chromix.R.string.hook_menu_click);
@@ -176,6 +177,7 @@ public final class HookStatus {
         }
     }
     public static synchronized void removed(String id) { get(id).phase = Phase.REMOVED; }
+    static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
     public static synchronized void unavailable(HookStatus.Group group, Throwable failure, boolean rollback) {
         for (Mutable value : entries.values()) if (value.group == group) {
             if (rollback && value.phase == Phase.ACTIVE) { value.phase = Phase.ROLLED_BACK; record(value, failure); }
@@ -185,6 +187,7 @@ public final class HookStatus {
     private static String state(Mutable value) {
         return switch (value.phase) {
             case WAITING -> "等待初始化";
+            case OFF -> "已关闭";
             case INSTALLING -> "正在初始化";
             case FAILED -> "入口不可用";
             case REMOVED -> "已结束（初始化完成）";
@@ -204,6 +207,7 @@ public final class HookStatus {
         return switch (value.phase) {
             case FAILED, ROLLED_BACK, BLOCKED -> Health.ERROR;
             case REMOVED -> Health.DONE;
+            case OFF -> Health.OFF;
             case WAITING, INSTALLING -> Health.PENDING;
             case ACTIVE -> {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()) || hasCallbackError(value))

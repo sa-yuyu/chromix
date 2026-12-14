@@ -219,6 +219,32 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertFalse(store.webRtcBlocked()); assertFalse(store.adBlockConfig().toJson().getBoolean("enabled"));
     }
 
+    public void testStartupNewTabBackupAndLegacyRestore() throws Exception {
+        String key = ScriptStore.STARTUP_NEW_TAB;
+        assertFalse(store.optedIn(key));
+        store.policy(key, true);
+        byte[] zip = store.backup(EnumSet.of(CHROME));
+        Map<BackupArchive.Part, String> sections = BackupArchive.read(new ByteArrayInputStream(zip)).sections();
+        JSONObject section = new JSONObject(sections.get(CHROME));
+        JSONObject data = section.getJSONObject("data");
+        assertTrue(data.getBoolean("startupNewTab"));
+        data.remove("startupNewTab");
+        sections.put(CHROME, section.toString());
+        byte[] legacy = BackupArchive.write(sections);
+        for (ScriptStore.RestoreMode mode : ScriptStore.RestoreMode.values()) {
+            store.policy(key, false);
+            store.restore(preview(zip, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.optedIn(key));
+            store.restore(preview(legacy, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.optedIn(key));
+        }
+        data.put("startupNewTab", "false");
+        sections.put(CHROME, section.toString());
+        try { preview(BackupArchive.write(sections), CHROME); fail("Invalid switch accepted"); }
+        catch (IllegalArgumentException expected) { }
+        assertTrue(store.optedIn(key));
+    }
+
     public void testDownloaderSelectionPersistsAndOnlyChromeBackupSelectionRestoresIt() throws Exception {
         assertFalse(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
         store.policy(ScriptStore.CONFIRM_DOWNLOAD, true);

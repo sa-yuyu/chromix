@@ -87,7 +87,10 @@ public final class HookStatusPage {
 
         coreItems.add(nativeBridge);
         for (HookStatus.Entry entry : hooks) {
-            Item item = new Item(string(context, entry.titleResource), diagnostic(entry.summary()), diagnostic(entry.details()),
+            boolean off = entry.health == HookStatus.Health.OFF;
+            Item item = new Item(string(context, entry.titleResource),
+                    off ? string(context, R.string.disabled) : diagnostic(entry.summary()),
+                    off ? string(context, R.string.disabled) : diagnostic(entry.details()),
                     entry.health, string(context, badgeFor(entry.health)));
             switch (bucket(entry)) {
                 case "init" -> initItems.add(item);
@@ -467,7 +470,7 @@ public final class HookStatusPage {
 
     public static String bucket(HookStatus.Entry entry) {
         return switch (entry.id) {
-            case "attach", "loader", "startup_view" -> "init";
+            case "attach", "loader", "startup_view", "startup_new_tab" -> "init";
             default -> switch (entry.group) {
                 case PAGE, MENU, PAGE_INFO, INSTALL -> "core";
                 default -> "settings";

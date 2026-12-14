@@ -36,6 +36,30 @@ public final class ChromeHostResolver {
         }
         return themeAttrs.getOrDefault(name, 0);
     }
+    private static List<File> hostApks(Context context) {
+        List<File> apks = new ArrayList<>();
+        var info = context.getApplicationInfo();
+        apks.add(new File(info.sourceDir));
+        if (info.splitSourceDirs != null) for (String split : info.splitSourceDirs) apks.add(new File(split));
+        apks.sort(Comparator.comparing(File::getAbsolutePath));
+        return apks;
+    }
+    private static AtomicFile hostCache(Context context) {
+        return new AtomicFile(new File(context.getCodeCacheDir(), "chromix-host-bindings.properties"));
+    }
+
+    // Activity creation can precede full binding. Never scan DEX or wait for the resolver here.
+    static StartupNewTab.Target startupTarget(Context context) throws Exception {
+        if (has("startup_ntp") && has("startup_selector") && has("startup_private"))
+            return new StartupNewTab.Target(require("startup_ntp"), requireField("startup_selector"), require("startup_private"));
+        CachedState state = read(hostCache(context), "fastFingerprint", fastFingerprint(hostApks(context)));
+        if (state == null) return null;
+        var members = state.dex().members();
+        if (!members.keySet().containsAll(List.of("startup_ntp", "startup_selector", "startup_private"))) return null;
+        ClassLoader loader = context.getClassLoader();
+        return new StartupNewTab.Target((Method) bind(members.get("startup_ntp"), loader),
+                (Field) bind(members.get("startup_selector"), loader), (Method) bind(members.get("startup_private"), loader));
+    }
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();
         ReloadWorkers.thread(() -> {
@@ -43,13 +67,9 @@ public final class ChromeHostResolver {
             Map<String, String> errors = new LinkedHashMap<>();
             Map<String, Integer> resolvedTheme = Map.of();
             try {
-                List<File> apks = new ArrayList<>();
-                var info = context.getApplicationInfo();
-                apks.add(new File(info.sourceDir));
-                if (info.splitSourceDirs != null) for (String split : info.splitSourceDirs) apks.add(new File(split));
-                apks.sort(Comparator.comparing(File::getAbsolutePath));
+                List<File> apks = hostApks(context);
                 String fastKey = fastFingerprint(apks);
-                AtomicFile cache = new AtomicFile(new File(context.getCodeCacheDir(), "chromix-host-bindings.properties"));
+                AtomicFile cache = hostCache(context);
                 CachedState cachedState = read(cache, "fastFingerprint", fastKey);
                 boolean cached = cachedState != null && valid(cachedState.dex(), loader);
                 if (!cached) cachedState = null;

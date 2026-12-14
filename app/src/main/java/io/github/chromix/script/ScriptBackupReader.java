@@ -43,6 +43,7 @@ final class ScriptBackupReader {
         Boolean confirmDownload;
         Boolean pageInfoEntry;
         Boolean hideSearchHistory;
+        Boolean startupNewTab;
         Boolean appMenuEntry;
         long exportedAt;
         String moduleVersion = "";
@@ -114,6 +115,11 @@ final class ScriptBackupReader {
                     if (!(data.get("hideSearchHistory") instanceof Boolean enabled))
                         throw new IllegalArgumentException("备份中的历史搜索设置无效");
                     backup.hideSearchHistory = enabled;
+                }
+                if (data.has("startupNewTab")) {
+                    if (!(data.get("startupNewTab") instanceof Boolean enabled))
+                        throw new IllegalArgumentException("备份中的启动新标签页设置无效");
+                    backup.startupNewTab = enabled;
                 }
                 if (data.has("appMenuEntry")) {
                     Object enabled = data.get("appMenuEntry");

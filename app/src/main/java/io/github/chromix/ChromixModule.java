@@ -16,6 +16,7 @@ import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.SplitStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
+import io.github.chromix.host.StartupNewTab;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ModuleLogStore;
@@ -119,6 +120,11 @@ public final class ChromixModule extends XposedModule {
                 return adblock.canWaitForFilter(contents, url, observed);
             }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
+            @Override public void coldLauncherStart(android.app.Activity activity) {
+                try {
+                    StartupNewTab.install(activity, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
+                } catch (Exception | LinkageError failure) { error("STARTUP_NEW_TAB", failure); }
+            }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url) {
                 if (early) userscripts.prepareNavigation(contents, tabId, deadline);
                 if (filter) adblock.observe(contents, tabId, url);

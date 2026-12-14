@@ -12,6 +12,11 @@ final class ChromeSettingsPage {
         var activity = page.activity;
         var strings = ModuleStrings.forHost(activity);
         ScriptStore store = ui.store;
+        Object startup = prefs.category(strings.getString(R.string.startup_group));
+        Object startupNewTab = prefs.toggle(startup, strings.getString(R.string.startup_new_tab),
+                strings.getString(R.string.startup_new_tab_summary),
+                () -> store.optedIn(ScriptStore.STARTUP_NEW_TAB),
+                value -> store.policy(ScriptStore.STARTUP_NEW_TAB, value));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                 ChromePageInfoHooks.isActive()
@@ -57,6 +62,7 @@ final class ChromeSettingsPage {
                     page.refresh.run();
                 });
         page.refresh = () -> {
+            prefs.checked(startupNewTab, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
             prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));
             choice.refresh();
