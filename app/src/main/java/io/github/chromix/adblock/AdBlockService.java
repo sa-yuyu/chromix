@@ -138,6 +138,7 @@ public final class AdBlockService {
         AdBlockSession session;
         long retryAfter;
         int disconnectStreak;
+        Runnable pendingCloseCheck;
         final Runnable reconnect = () -> {
             if (!closed && tabs.contains(this)) connectIfReady(this);
         };
@@ -630,6 +631,10 @@ public final class AdBlockService {
     }
     private void stop(Tab tab) {
         main.removeCallbacks(tab.reconnect);
+        if (tab.pendingCloseCheck != null) {
+            main.removeCallbacks(tab.pendingCloseCheck);
+            tab.pendingCloseCheck = null;
+        }
         if (tab.session != null) { tab.session.close(); tab.session = null; }
         tab.lastFailure = null;
         tab.retryAfter = 0;
@@ -670,10 +675,39 @@ public final class AdBlockService {
         }, 100);
     }
 
+    private void removeDestroyedTab(Tab tab) {
+        stop(tab);
+        tab.pageLog.navigate("", "");
+        tabs.remove(tab);
+    }
+
     // Both the socket notification and the watchdog arrive on the main thread. Only
     // the current owner can retire the session and arm the next attempt.
     private void disconnected(Tab tab, AdBlockSession failed) {
-        if (closed || tab.session != failed || !failed.closed || !tabs.contains(tab)) return;
+        disconnected(tab, failed, false);
+    }
+
+    private void disconnected(Tab tab, AdBlockSession failed, boolean rechecked) {
+        if (closed || tab.session != failed || !failed.closed || !tabs.contains(tab) || tab.pendingCloseCheck != null) return;
+        if (failed.targetClosed()) {
+            Object contents = tab.contents.get();
+            boolean destroyed;
+            try { destroyed = contents == null || ChromeHost.destroyed(contents); }
+            catch (RuntimeException unavailable) { destroyed = false; }
+            if (destroyed) {
+                removeDestroyedTab(tab);
+                return;
+            }
+            // Chrome can detach the root target just before WebContents reports destruction.
+            if (!rechecked) {
+                tab.pendingCloseCheck = () -> {
+                    tab.pendingCloseCheck = null;
+                    disconnected(tab, failed, true);
+                };
+                main.postDelayed(tab.pendingCloseCheck, 150);
+                return;
+            }
+        }
         String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
         if (tab.lastFailure == null) {
             log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
@@ -727,7 +761,7 @@ public final class AdBlockService {
             sessions.removeIf(AdBlockSession::terminated);
             for (Tab tab : new ArrayList<>(tabs)) {
                 Object contents = tab.contents.get();
-                if (contents == null || ChromeHost.destroyed(contents)) { stop(tab); tab.pageLog.navigate("", ""); tabs.remove(tab); continue; }
+                if (contents == null || ChromeHost.destroyed(contents)) { removeDestroyedTab(tab); continue; }
                 String frameUrl = safeFrameUrl(contents);
                 String activeUrl = frameUrl != null ? frameUrl : tab.pendingUrl;
                 if (!enabled || ChromeHost.incognito(contents) || activeUrl != null && SelfTestUrls.reserved(activeUrl)) {

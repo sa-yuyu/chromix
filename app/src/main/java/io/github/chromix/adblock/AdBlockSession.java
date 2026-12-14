@@ -409,6 +409,7 @@ public final class AdBlockSession implements AutoCloseable {
     void connect() { connect(null); }
 
     long connectedAt() { return fetchEnabledAt; }
+    boolean targetClosed() { return cdp != null && cdp.targetClosed(); }
 
     void connect(Runnable onDisconnected) {
         try {

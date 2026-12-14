@@ -42,6 +42,7 @@ public final class ScriptDevTools implements AutoCloseable {
     private final Consumer<JSONObject> events;
     private final Consumer<String> disconnected;
     private volatile String closeReason;
+    private volatile boolean targetClosed;
 
     ScriptDevTools(DevToolsWire wire) {
         this.wire = wire;
@@ -184,8 +185,11 @@ public final class ScriptDevTools implements AutoCloseable {
         return result;
     }
 
-    private void read() {
+    public boolean targetClosed() { return targetClosed; }
+
+    void read() {
         String reason = "Chrome 调试连接已关闭";
+        boolean closedByTarget = false;
         try {
             while (!closed) {
                 JSONObject message = new JSONObject(wire.receive());
@@ -204,6 +208,7 @@ public final class ScriptDevTools implements AutoCloseable {
                     reason = "Chrome 已分离此标签页的调试连接";
                     JSONObject params = message.optJSONObject("params");
                     String detail = params == null ? "" : params.optString("reason");
+                    closedByTarget = "target_closed".equals(detail);
                     if (!detail.isEmpty()) reason += "（" + detail + "）";
                     break;
                 } else events.accept(message);
@@ -215,7 +220,7 @@ public final class ScriptDevTools implements AutoCloseable {
         } catch (Exception failure) {
             reason = "调试消息处理失败（" + failure.getClass().getSimpleName() + "）";
         } finally {
-            closeWithReason(reason);
+            closeWithReason(reason, closedByTarget);
             disconnected.accept(closeReason);
         }
     }
@@ -237,9 +242,12 @@ public final class ScriptDevTools implements AutoCloseable {
         });
     }
 
-    private synchronized void closeWithReason(String reason) {
+    private void closeWithReason(String reason) { closeWithReason(reason, false); }
+
+    private synchronized void closeWithReason(String reason, boolean closedByTarget) {
         if (closed) return;
         closeReason = reason;
+        targetClosed = closedByTarget;
         closed = true; closeSocket(); writes.shutdownNow();
         for (Pending request : pending.values()) request.result().completeExceptionally(new IOException(reason));
         pending.clear();

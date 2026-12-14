@@ -1,6 +1,8 @@
 package io.github.chromix.core;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -9,6 +11,28 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptDevToolsTest {
+    @Test public void onlyRootTargetClosedMarksTheConnectionAsClosing() throws Exception {
+        for (String reason : new String[]{"target_closed", "target_closed_other", "replaced_with_devtools", ""}) {
+            for (boolean child : new boolean[]{false, true}) {
+                JSONObject event = new JSONObject().put("method", "Inspector.detached")
+                        .put("params", new JSONObject().put("reason", reason));
+                if (child) event.put("sessionId", "child");
+                byte[] payload = event.toString().getBytes(StandardCharsets.UTF_8);
+                assertTrue(payload.length < 126);
+                ByteArrayOutputStream frame = new ByteArrayOutputStream();
+                frame.write(0x81);
+                frame.write(payload.length);
+                frame.write(payload);
+                DevToolsWire wire = new DevToolsWire(new ByteArrayInputStream(frame.toByteArray()), null);
+                try (ScriptDevTools client = new ScriptDevTools(wire)) {
+                    client.read();
+                    client.close("target_closed");
+                    assertEquals(!child && reason.equals("target_closed"), client.targetClosed());
+                }
+            }
+        }
+    }
+
     @Test public void expiredCommandsNeverReachWireAndNextCommandStillWorks() throws Exception {
         for (String mode : new String[]{"cancel", "detach", "timeout"}) {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
