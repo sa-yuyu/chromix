@@ -33,6 +33,30 @@ public final class AdBlockFramesTest {
         frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://new.example/',loaderId:'l2'}}"));
         assertEquals("https://new.example/", request("top", "Script").getString("topURL"));
     }
+    @Test public void earlyScriptNeedsBothCommitAndMatchingNetworkLoader() throws Exception {
+        request("top", "Document");
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        assertFalse(frames.awaitingRootCommit("top", ""));
+        assertFalse(frames.awaitingRootCommit("child", "script"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'script',frameId:'top',loaderId:'l2',type:'Script'}"));
+        assertEquals("", frames.committedRootUrl("top", "script"));
+        frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://new.example/',loaderId:'l2'}}"));
+        assertFalse(frames.awaitingRootCommit("top", "script"));
+        assertEquals("https://new.example/", frames.committedRootUrl("top", "script"));
+        frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://later.example/',loaderId:'l3'}}"));
+        assertEquals("", frames.committedRootUrl("top", "script"));
+    }
+    @Test public void lateNetworkEventCannotBorrowAnUnrelatedDocument() throws Exception {
+        request("top", "Document");
+        frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://new.example/',loaderId:'l2'}}"));
+        assertEquals("", frames.committedRootUrl("top", "script"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'old',frameId:'top',loaderId:'l1',type:'Script'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'child',frameId:'child',loaderId:'l2',type:'Script'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'script',frameId:'top',loaderId:'l2',type:'Script'}"));
+        assertEquals("", frames.committedRootUrl("top", "old"));
+        assertEquals("", frames.committedRootUrl("top", "child"));
+        assertEquals("https://new.example/", frames.committedRootUrl("top", "script"));
+    }
     @Test public void testCancelledNavigationAllowsOriginalDocumentContextAgain() throws Exception {
         frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'r1',frameId:'top',loaderId:'l2',type:'Document'}"));
         frames.event("Network.loadingFailed", new JSONObject("{requestId:'r1'}"));

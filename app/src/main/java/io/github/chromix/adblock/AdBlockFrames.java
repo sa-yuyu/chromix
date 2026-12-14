@@ -123,6 +123,19 @@ final class AdBlockFrames {
     String documentUrl(String id) { return stable(id) ? url(id) : ""; }
     String topUrl() { return parent == null ? documentUrl(root)
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
+    boolean awaitingRootCommit(String frameId, String networkId) {
+        return parent == null && !networkId.isEmpty() && !root.isEmpty() && root.equals(frameId)
+                && navigating.contains(root);
+    }
+    // Fetch can precede both Network.requestWillBeSent and Page.frameNavigated.
+    // A later commit alone is not proof that a paused subresource belongs to it.
+    String committedRootUrl(String frameId, String networkId) {
+        if (parent != null || root.isEmpty() || !root.equals(frameId) || networkId.isEmpty()) return "";
+        JSONObject sent = network.get(networkId);
+        if (sent == null || !frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return "";
+        String loader = sent.optString("loaderId");
+        return !loader.isEmpty() && loader.equals(loader(root)) ? documentUrl(root) : "";
+    }
     private String attachmentOrigin(String id) {
         CdpFrame frame = frames.get(id);
         if (frame == null) return "";

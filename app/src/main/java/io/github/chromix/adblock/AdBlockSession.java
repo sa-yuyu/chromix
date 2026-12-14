@@ -26,6 +26,9 @@ public final class AdBlockSession implements AutoCloseable {
     });
     private final AdBlockFrames rootFrames = new AdBlockFrames();
     private final Map<RequestKey, Pending> pending = new HashMap<>();
+    private final Map<RequestKey, EarlyResource> earlyResources = new HashMap<>();
+    private record EarlyResource(String frameId, String networkId, JSONObject details, String origin,
+                                 ScheduledFuture<?> timeout) {}
     private final Supplier<AdBlockEngine> engine;
     private final Supplier<JSONObject> configuration;
     private final ModuleLog log;
@@ -608,6 +611,10 @@ public final class AdBlockSession implements AutoCloseable {
                     rootFrames.event(method, params);
                     syncPage();
                 }
+                if (session.isEmpty() && !earlyResources.isEmpty()
+                        && (method.equals("Page.frameNavigated") || method.equals("Network.requestWillBeSent"))) {
+                    resumeEarlyResources();
+                }
                 if ((method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument")))
                     for (FrameTarget nested : children.values()) if (nested != target && !nested.stopping) nested.styles.tick();
                 return;
@@ -645,9 +652,9 @@ public final class AdBlockSession implements AutoCloseable {
                 return;
             }
             RequestKey key = new RequestKey(session, id);
-            if (pending.containsKey(key)) return;
+            if (pending.containsKey(key) || earlyResources.containsKey(key)) return;
             // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
-            if (pending.size() >= 64) {
+            if (pending.size() + earlyResources.size() >= 64) {
                 failOpenRequests++;
                 release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
                 return;
@@ -667,11 +674,47 @@ public final class AdBlockSession implements AutoCloseable {
             }
             details.put("range", AdBlockRequestAction.responseControl(params.getJSONObject("request"), "Range"))
                     .put("ifRange", AdBlockRequestAction.responseControl(params.getJSONObject("request"), "If-Range"));
+            String frameId = params.optString("frameId");
+            boolean document = "Document".equals(params.optString("resourceType"));
+            String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
+            if (!document && session.isEmpty() && context.awaitingRootCommit(frameId, networkId)) {
+                // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
+                ScheduledFuture<?> timeout = loop.schedule(() -> {
+                    if (earlyResources.remove(key) == null || closed) return;
+                    failOpenRequests++;
+                    release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+                }, 150, TimeUnit.MILLISECONDS);
+                earlyResources.put(key, new EarlyResource(frameId, networkId, details, origin, timeout));
+                return;
+            }
+            match(key, context, networkId, frameId, document, details, origin);
+        } catch (Exception error) {
+            fail("请求上下文异常，已关闭拦截连接");
+        }
+    }
+
+    private void resumeEarlyResources() throws Exception {
+        var iterator = earlyResources.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            EarlyResource resource = entry.getValue();
+            String url = rootFrames.committedRootUrl(resource.frameId(), resource.networkId());
+            if (url.isEmpty()) continue;
+            RequestKey key = entry.getKey();
+            iterator.remove();
+            resource.timeout().cancel(false);
+            JSONObject details = resource.details().put("originURL", url).put("topURL", url);
+            match(key, rootFrames, resource.networkId(), resource.frameId(), false, details, resource.origin());
+        }
+    }
+
+    private void match(RequestKey key, AdBlockFrames context, String networkId, String frameId,
+                       boolean document, JSONObject details, String origin) {
+        try {
             long logId = log.begin(tabId, details.optString("url"), details.optString("originURL"),
                     details.optString("topURL"), details.optString("type"));
-            Pending item = new Pending(key, context, id, networkId, params.optString("frameId"),
-                    "Document".equals(params.optString("resourceType")), logId, details,
-                    AdBlockRequestAction.requestOrigin(params.getJSONObject("request")), rootFrames.documentId());
+            Pending item = new Pending(key, context, key.id(), networkId, frameId, document, logId,
+                    details, origin, rootFrames.documentId());
             pending.put(key, item);
             AdBlockEngine selected = engine.get();
             item.timeout = loop.schedule(() -> {
@@ -966,6 +1009,8 @@ public final class AdBlockSession implements AutoCloseable {
                 AdBlockLogDetails.complete(log, item.logId, item.decision, "unknown");
             }
             pending.clear();
+            for (EarlyResource resource : earlyResources.values()) resource.timeout().cancel(false);
+            earlyResources.clear();
             CompletableFuture<?> rootCleanup = root == null ? CompletableFuture.completedFuture(null) : root.closeTarget(client);
             CompletableFuture.allOf(rootCleanup, frameCleanup).whenComplete((value, error) -> {
                 if (client != null && !client.isClosed()) {
