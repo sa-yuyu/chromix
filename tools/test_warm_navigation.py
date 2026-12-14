@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import queue
 import re
+import subprocess
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -21,8 +22,13 @@ import debug_settings
 def run(rounds):
     helper = install_fixture()
     key = 'chromix-cold-' + uuid.uuid4().hex
+    prefix = '/' + key + '/'
+    warm = [f'match/{i}' for i in range(rounds)]
+    expected = ['match/cold', *warm, 'match/next-tab', 'match/next-tab/same-tab',
+                'match/burst-a', 'match/burst-b', 'unmatched']
     events = queue.Queue()
     hits = Counter()
+    lock = threading.Lock()
 
     class Site(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -30,12 +36,15 @@ def run(rounds):
 
         def do_GET(self):
             url = urlsplit(self.path)
-            if not url.path.startswith('/' + key + '/'):
+            name = url.path[len(prefix):].removesuffix('/report').removesuffix('/gm')
+            if not url.path.startswith(prefix) or name not in expected:
                 self.send_error(404)
                 return
-            hits[url.path] += 1
+            with lock:
+                hits[url.path] += 1
             if url.path.endswith('/report'):
-                events.put((url.path[:-7], {k: v[0] for k, v in parse_qs(url.query).items()}))
+                query = parse_qs(url.query)
+                events.put((name, {k: query[k][0] for k in ('first', 'count', 'gm', 'nav') if k in query}))
                 body = b'ok'
             elif url.path.endswith('/gm'):
                 body = b'ok'
@@ -93,49 +102,89 @@ else {
                 '--ez', 'create_new_tab', 'true', '-p', CHROME)
 
         rows = {}
+        started = set()
+        pending = set()
+        errors = []
 
-        def collect(count):
-            for _ in range(count):
-                path, event = events.get(timeout=12)
-                name = path[len(key) + 2:]
+        def collect(*names):
+            started.update(names)
+            pending.update(names)
+            # Keep the 12 s per-page budget. Duplicates cannot consume another
+            # page's slot or extend its timeout, even if burst reports arrive reversed.
+            deadline = time.monotonic() + 12
+            while pending:
+                name, event = events.get(timeout=max(0, deadline - time.monotonic()))
+                if name not in pending:
+                    errors.append('unexpected or duplicate report: ' + name)
+                    continue
+                pending.remove(name)
                 rows[name] = event
                 print(name, event, flush=True)
+                deadline = time.monotonic() + 12
 
-        launch('match/cold')
-        collect(1)
-        adblock_on = debug_settings.broadcast('get', key='adblock.enabled')['enabled']
-        pid = adb('shell', 'pidof', '-s', CHROME)
-        time.sleep(5.1)
-        warm = [f'match/{i}' for i in range(rounds)]
-        for name in warm:
-            launch(name)
-            collect(1)
-        launch('match/next-tab')
-        collect(2)
-        launch('match/burst-a')
-        launch('match/burst-b')
-        collect(2)
-        launch('unmatched')
-        collect(1)
-        if adb('shell', 'pidof', '-s', CHROME) != pid:
-            raise RuntimeError('Chrome restarted during the test')
-        logs = adb('shell', 'logcat', '-d', '--pid=' + pid, '-s', 'LSPosedFramework:I')
-        waits = re.findall(r'STARTUP_NAVIGATION ready=(true|false) waitMs=(\d+)', logs)
-        expected = set(warm + ['match/cold', 'match/next-tab', 'match/next-tab/same-tab',
-                               'match/burst-a', 'match/burst-b', 'unmatched'])
-        for name, row in rows.items():
-            path = '/' + key + '/' + name
+        pid = None
+        expected_waits = None
+        try:
+            launch('match/cold')
+            collect('match/cold')
+            adblock_on = debug_settings.broadcast('get', key='adblock.enabled')['enabled']
+            expected_waits = rounds + 5 if adblock_on else rounds + 4
+            pid = adb('shell', 'pidof', '-s', CHROME)
+            time.sleep(5.1)
+            for name in warm:
+                launch(name)
+                collect(name)
+            launch('match/next-tab')
+            collect('match/next-tab', 'match/next-tab/same-tab')
+            launch('match/burst-a')
+            launch('match/burst-b')
+            collect('match/burst-a', 'match/burst-b')
+            launch('unmatched')
+            collect('unmatched')
+        except queue.Empty:
+            errors.append('report timeout: ' + ', '.join(sorted(pending)))
+
+        with lock:
+            counts = hits.copy()
+        waits = []
+        current_pid = None
+        try:
+            current_pid = adb('shell', 'pidof', '-s', CHROME)
+            if pid and current_pid != pid:
+                errors.append('Chrome restarted during the test')
+            logs = adb('shell', 'logcat', '-d', '--pid=' + (pid or current_pid), '-s', 'LSPosedFramework:I')
+            waits = re.findall(r'STARTUP_NAVIGATION ready=(true|false) waitMs=(\d+)', logs)
+        except subprocess.SubprocessError as error:
+            errors.append('process/log check failed: ' + type(error).__name__)
+        if expected_waits is not None and len(waits) != expected_waits:
+            errors.append(f'expected {expected_waits} navigation waits, got {len(waits)}')
+        if any(v != 'true' for v, _ in waits):
+            errors.append('navigation ready=false')
+        for name in expected:
+            row = rows.setdefault(name, {})
+            path = prefix + name
             n = int(name != 'unmatched')
-            row.update(gets=hits[path], reports=hits[path + '/report'], requests=hits[path + '/gm'])
+            row.update(gets=counts[path], reports=counts[path + '/report'], requests=counts[path + '/gm'])
             row['passed'] = (row['gets'] == row['reports'] == 1 and row['requests'] == n
-                             and row['nav'] == 'navigate' and row['first'] == row['count'] == row['gm'] == str(n))
+                             and row.get('nav') == 'navigate' and row.get('first') == row.get('count') == row.get('gm') == str(n))
+            if name not in started:
+                row['status'] = 'not_run'
+            elif name in pending:
+                row['status'] = 'timeout'
+            else:
+                row['status'] = 'passed' if row['passed'] else 'failed'
+            if name in started and not row['passed']:
+                print(name, row, flush=True)
+        passed = not errors and all(row['passed'] for row in rows.values())
         output = ROOT / 'build/reports/warm-navigation' / (uuid.uuid4().hex + '.json')
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(dict(rows=rows, waits=waits), indent=2) + '\n')
+        report = dict(passed=passed, errors=errors, missing=sorted(pending), pid=pid, finalPid=current_pid,
+                      expectedWaits=expected_waits, waits=waits, rows=rows)
+        output.write_text(json.dumps(report, indent=2) + '\n')
+        for error in errors:
+            print(error, flush=True)
         print(output, waits)
-        expected_waits = rounds + 5 if adblock_on else rounds + 4
-        return (rows.keys() == expected and all(row['passed'] for row in rows.values())
-                and len(waits) == expected_waits and all(v == 'true' for v, _ in waits))
+        return passed
 
 
 if __name__ == '__main__':
