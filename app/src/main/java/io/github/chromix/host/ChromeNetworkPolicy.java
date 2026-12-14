@@ -123,7 +123,9 @@ public final class ChromeNetworkPolicy {
     private ChromeNetworkPolicy() { }
 
     public static State webRtcState() { return webRtcState; }
+    public static boolean webRtcApplied() { return webRtcApplied; }
     public static State quicState() { return quicState; }
+    public static boolean quicApplied() { return quicApplied; }
     public static boolean quicDisabledInSession() { return quicDisabledInSession; }
 
     public static String runtimeStatus() {

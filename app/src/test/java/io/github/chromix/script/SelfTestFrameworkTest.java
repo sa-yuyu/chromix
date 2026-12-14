@@ -114,4 +114,32 @@ public final class SelfTestFrameworkTest {
         assertFalse(wrongRuleCheck.passed());
         assertTrue(wrongRuleCheck.detail().contains("来源规则 3/4"));
     }
+
+    @Test public void parseGroupAndFormatDebugStatusSupportHeadlessRunner() {
+        assertEquals(ScriptSelfTest.Group.ALL, ScriptSelfTest.parseGroup(null));
+        assertEquals(ScriptSelfTest.Group.CORE, ScriptSelfTest.parseGroup("core"));
+        assertEquals(ScriptSelfTest.Group.STORAGE_NET, ScriptSelfTest.parseGroup("STORAGE_NET"));
+        assertThrows(IllegalArgumentException.class, () -> ScriptSelfTest.parseGroup("missing"));
+
+        assertEquals(AdBlockSelfTest.Group.ALL, AdBlockSelfTest.parseGroup(""));
+        assertEquals(AdBlockSelfTest.Group.OFFLINE, AdBlockSelfTest.parseGroup("offline"));
+        assertEquals(AdBlockSelfTest.Group.SCRIPTLET_OOPIF, AdBlockSelfTest.parseGroup("SCRIPTLET_OOPIF"));
+        assertThrows(IllegalArgumentException.class, () -> AdBlockSelfTest.parseGroup("missing"));
+
+        Map<String, SelfTestResult> snap = new LinkedHashMap<>();
+        snap.put("a", new SelfTestResult("passed", "ok\nline2", 12));
+        snap.put("b", new SelfTestResult("failed", "x".repeat(300), 45));
+        snap.put("c", new SelfTestResult("skipped", "skip"));
+        JSONObject status = SelfTestReport.formatDebugStatus(true, false, "waiting",
+                "http://127.0.0.1:9999/warmup", 57L, List.of("b", "a", "c"), snap);
+        assertTrue(status.optBoolean("busy"));
+        assertFalse(status.optBoolean("running"));
+        assertEquals("http://127.0.0.1:9999/warmup", status.optString("launchUrl"));
+        assertEquals(1L, status.optLong("passed"));
+        assertEquals(1L, status.optLong("failed"));
+        assertEquals(1L, status.optLong("skipped"));
+        assertEquals(3, status.optJSONArray("results").length());
+        assertEquals("ok line2", status.optJSONArray("results").optJSONObject(1).optString("detail"));
+        assertTrue(status.optJSONArray("results").optJSONObject(0).optString("detail").endsWith("..."));
+    }
 }

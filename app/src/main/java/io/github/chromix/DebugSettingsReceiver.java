@@ -10,9 +10,15 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import io.github.chromix.core.ReloadWorkers;
+import io.github.chromix.adblock.AdBlockHookStatus;
+import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.HookStatus;
+import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptStore;
+import io.github.chromix.ui.HookStatusPage;
 import java.util.List;
 import org.json.JSONArray;
 import java.util.UUID;
@@ -29,14 +35,16 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
     private final Context context;
     private final AdBlockService service;
     private final ScriptStore store;
+    private final ScriptSelfTest scripts;
     private final ExecutorService io = Executors.newSingleThreadExecutor(ReloadWorkers.named("Chromix-debug-settings"));
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean busy;
 
-    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store) {
+    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store, ScriptSelfTest scripts) {
         this.context = context;
         this.service = service;
         this.store = store;
+        this.scripts = scripts;
         IntentFilter filter = new IntentFilter(ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(this, filter, Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
@@ -65,6 +73,33 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                 setResult(Activity.RESULT_OK, service.debugStatus().put("instance", instance).toString(), null);
                 return;
             }
+            if ("status".equals(op) && "hooks.status".equals(key)) {
+                HookStatus.check();
+                JSONObject reply = buildHooksStatus(
+                        HookStatus.summary(),
+                        NativeDevToolsBridge.bridgeState(),
+                        NativeDevToolsBridge.isActive(),
+                        NativeDevToolsBridge.degradeReason(),
+                        NativeDevToolsBridge.status(),
+                        NativeDevToolsBridge.restoreStatus(),
+                        NativeDevToolsBridge.downloadStatus(),
+                        ChromeNetworkPolicy.webRtcState(),
+                        ChromeNetworkPolicy.webRtcApplied(),
+                        ChromeNetworkPolicy.quicState(),
+                        ChromeNetworkPolicy.quicApplied(),
+                        ChromeNetworkPolicy.quicDisabledInSession(),
+                        ChromeNetworkPolicy.runtimeStatus(),
+                        HookStatus.all(),
+                        service.hookStatus());
+                setResult(Activity.RESULT_OK, reply.put("instance", instance).toString(), null);
+                return;
+            }
+            if ("selftest_start".equals(op) || "selftest_status".equals(op) || "selftest_cancel".equals(op)) {
+                JSONObject reply = handleSelfTest(op, key, intent.getStringExtra("group"),
+                        intent.getBooleanExtra("heavy", false));
+                setResult(Activity.RESULT_OK, reply.put("instance", instance).put("key", key).toString(), null);
+                return;
+            }
             boolean write = "set".equals(op);
             if (key == null || !KEYS.contains(key) || (!write && !"get".equals(op)))
                 throw new IllegalArgumentException("unknown command");
@@ -88,8 +123,15 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                             }
                             if ("chrome.disableWebRtc".equals(key) || "chrome.disableQuic".equals(key)) {
                                 if (write) ChromeNetworkPolicy.sync(store);
-                                result.put("detail", "chrome.disableQuic".equals(key)
+                                boolean isQuic = "chrome.disableQuic".equals(key);
+                                ChromeNetworkPolicy.State policyState = isQuic
+                                        ? ChromeNetworkPolicy.quicState() : ChromeNetworkPolicy.webRtcState();
+                                boolean applied = isQuic
+                                        ? ChromeNetworkPolicy.quicApplied() : ChromeNetworkPolicy.webRtcApplied();
+                                result.put("detail", isQuic
                                         ? ChromeNetworkPolicy.quicSummary(enabled) : ChromeNetworkPolicy.webRtcSummary(enabled));
+                                result.put("policyState", policyState.name());
+                                result.put("applied", applied);
                             }
                             pending.setResult(Activity.RESULT_OK, result.toString(), null);
                         } catch (Exception error) {
@@ -107,6 +149,140 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
         } catch (Exception error) {
             setResult(Activity.RESULT_FIRST_USER, errorJson(error), null);
         }
+    }
+
+    private JSONObject handleSelfTest(String op, String key, String group, boolean heavy) throws org.json.JSONException {
+        boolean isScripts = "scripts".equals(key);
+        boolean isAdBlock = "adblock".equals(key);
+        if (!isScripts && !isAdBlock) throw new IllegalArgumentException("unknown selftest key");
+        return switch (op) {
+            case "selftest_start" -> {
+                if (isScripts) scripts.startDebug(ScriptSelfTest.parseGroup(group), heavy);
+                else service.selfTest.startDebug(AdBlockSelfTest.parseGroup(group));
+                yield new JSONObject().put("started", true);
+            }
+            case "selftest_status" -> isScripts ? scripts.debugStatus() : service.selfTest.debugStatus();
+            case "selftest_cancel" -> {
+                if (isScripts) scripts.cancel();
+                else service.selfTest.cancel();
+                yield new JSONObject().put("cancelled", true);
+            }
+            default -> throw new IllegalArgumentException("unknown selftest op");
+        };
+    }
+
+    static JSONObject buildHooksStatus(
+            String summary,
+            NativeDevToolsBridge.State bridgeState,
+            boolean bridgeActive,
+            NativeDevToolsBridge.DegradeReason degradeReason,
+            String bridgeStatus,
+            String restoreStatus,
+            String downloadStatus,
+            ChromeNetworkPolicy.State webRtcState,
+            boolean webRtcApplied,
+            ChromeNetworkPolicy.State quicState,
+            boolean quicApplied,
+            boolean quicDisabledInSession,
+            String networkRuntimeStatus,
+            List<HookStatus.Entry> hooks,
+            List<AdBlockHookStatus.Entry> adblockHooks) throws org.json.JSONException {
+        int[] counts = new int[7];
+        NativeDevToolsBridge.State resolvedBridgeState =
+                bridgeState != null ? bridgeState : NativeDevToolsBridge.State.UNINITIALIZED;
+        NativeDevToolsBridge.DegradeReason resolvedReason =
+                degradeReason != null ? degradeReason : NativeDevToolsBridge.DegradeReason.NONE;
+        HookStatus.Health bridgeHealth = HookStatusPage.nativeBridgeHealth(resolvedBridgeState, resolvedReason);
+        countHealth(counts, bridgeHealth);
+
+        JSONObject nativeBridgeObj = new JSONObject()
+                .put("state", resolvedBridgeState.name())
+                .put("active", bridgeActive)
+                .put("degradeReason", resolvedReason.name())
+                .put("health", bridgeHealth.name())
+                .put("status", singleLine(bridgeStatus, 240))
+                .put("restoreStatus", singleLine(restoreStatus, 160))
+                .put("downloadStatus", singleLine(downloadStatus, 160));
+
+        ChromeNetworkPolicy.State resolvedWebRtcState =
+                webRtcState != null ? webRtcState : ChromeNetworkPolicy.State.PREPARING;
+        ChromeNetworkPolicy.State resolvedQuicState =
+                quicState != null ? quicState : ChromeNetworkPolicy.State.PREPARING;
+        JSONObject policyObj = new JSONObject()
+                .put("webRtcState", resolvedWebRtcState.name())
+                .put("webRtcApplied", webRtcApplied)
+                .put("quicState", resolvedQuicState.name())
+                .put("quicApplied", quicApplied)
+                .put("quicDisabledInSession", quicDisabledInSession)
+                .put("runtimeStatus", singleLine(networkRuntimeStatus, 240));
+
+        JSONArray hooksArr = new JSONArray();
+        if (hooks != null) {
+            for (HookStatus.Entry entry : hooks) {
+                if (entry == null) continue;
+                HookStatus.Health h = entry.health != null ? entry.health : HookStatus.Health.PENDING;
+                countHealth(counts, h);
+                hooksArr.put(new JSONObject()
+                        .put("id", entry.id)
+                        .put("group", entry.group != null ? entry.group.name() : "")
+                        .put("health", h.name())
+                        .put("state", singleLine(entry.state, 160))
+                        .put("error", singleLine(entry.error, 160)));
+            }
+        }
+
+        JSONArray adHooksArr = new JSONArray();
+        if (adblockHooks != null) {
+            for (AdBlockHookStatus.Entry entry : adblockHooks) {
+                if (entry == null) continue;
+                HookStatus.Health h = entry.health() != null ? entry.health() : HookStatus.Health.PENDING;
+                countHealth(counts, h);
+                adHooksArr.put(new JSONObject()
+                        .put("id", entry.id())
+                        .put("health", h.name())
+                        .put("summary", singleLine(entry.summary(), 240)));
+            }
+        }
+
+        JSONObject countsObj = new JSONObject()
+                .put("ok", counts[0])
+                .put("pending", counts[1])
+                .put("degraded", counts[2])
+                .put("error", counts[3])
+                .put("done", counts[4])
+                .put("off", counts[5])
+                .put("noRules", counts[6]);
+
+        return new JSONObject()
+                .put("summary", singleLine(summary, 240))
+                .put("nativeBridge", nativeBridgeObj)
+                .put("networkPolicy", policyObj)
+                .put("counts", countsObj)
+                .put("hooks", hooksArr)
+                .put("adblockHooks", adHooksArr);
+    }
+
+    private static void countHealth(int[] counts, HookStatus.Health health) {
+        if (health == null) {
+            counts[1]++;
+            return;
+        }
+        switch (health) {
+            case OK -> counts[0]++;
+            case PENDING -> counts[1]++;
+            case DEGRADED -> counts[2]++;
+            case ERROR -> counts[3]++;
+            case DONE -> counts[4]++;
+            case OFF -> counts[5]++;
+            case NO_RULES -> counts[6]++;
+        }
+    }
+
+    private static String singleLine(String text, int maxLen) {
+        if (text == null || text.isEmpty()) return "";
+        String cleaned = text.replace('\r', ' ').replace('\n', ' ').trim();
+        if (cleaned.length() <= maxLen) return cleaned;
+        return cleaned.substring(0, maxLen - 3) + "...";
     }
 
     private static String errorJson(Exception error) {

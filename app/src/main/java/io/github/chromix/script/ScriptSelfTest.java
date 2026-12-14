@@ -5,9 +5,6 @@ import io.github.chromix.selftest.SelfTestResult;
 import io.github.chromix.selftest.SelfTestReport;
 import io.github.chromix.core.SelfTestUrls;
 
-
-
-
 import io.github.chromix.core.DiagnosticMessages;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.host.ChromeHost;
@@ -43,6 +40,15 @@ public final class ScriptSelfTest {
         public final String label;
         final String key;
         Group(int title, String label, String key) { this.title = title; this.label = label; this.key = key; }
+    }
+
+    public static Group parseGroup(String value) {
+        if (value == null || value.isEmpty()) return Group.ALL;
+        String needle = value.trim().toLowerCase(Locale.ROOT);
+        for (Group g : Group.values()) {
+            if (g.key.equals(needle) || g.name().toLowerCase(Locale.ROOT).equals(needle)) return g;
+        }
+        throw new IllegalArgumentException("Unknown script selftest group: " + value);
     }
 
     public static final Map<String, String> CASES;
@@ -163,6 +169,7 @@ public final class ScriptSelfTest {
     private Run current;
     private int preparations;
     private String summary;
+    private volatile String pendingLaunchUrl;
     private String browser = "未知";
     private long startedAt;
     private boolean includeSavePicker, includeSystem, includeHeavy;
@@ -308,6 +315,26 @@ public final class ScriptSelfTest {
         start(activity, set, false);
     }
 
+    /** Starts built-in script self-tests without an Activity so Debug ADB tooling can open the tab. */
+    public void startDebug(Group group) { startDebug(group, false); }
+
+    /** Starts built-in script self-tests without an Activity, overriding heavy checks for this run only. */
+    public void startDebug(Group group, boolean heavy) {
+        if (running()) throw new IllegalStateException("测试正在运行，请保持测试标签页在前台");
+        boolean previousHeavy = includeHeavy;
+        includeHeavy = heavy;
+        try {
+            start(null, group);
+        } finally {
+            includeHeavy = previousHeavy;
+        }
+    }
+
+    public JSONObject debugStatus() {
+        return SelfTestReport.formatDebugStatus(isBusy(), running(), summary(), pendingLaunchUrl,
+                lastTotalDurationMs, orderedCases(), results);
+    }
+
     public boolean retryFailed(Activity activity) {
         List<String> failedIds = new ArrayList<>();
         results.forEach((id, r) -> { if ("failed".equals(r.status)) failedIds.add(id); });
@@ -322,6 +349,7 @@ public final class ScriptSelfTest {
                 ? EnumSet.of(Group.CORE, Group.FRAMES, Group.STORAGE_NET, Group.LIFECYCLE)
                 : EnumSet.copyOf(selectedGroups);
         reset(selected, preserveOther);
+        pendingLaunchUrl = null;
         startedAt = System.currentTimeMillis();
         lastJsExceptions.clear();
         lastDiagSummary = "";
@@ -338,7 +366,7 @@ public final class ScriptSelfTest {
                 (NativeDevToolsBridge.isActive() ? "原生 OOPIF 继承桥接已激活（" : "已降级到纯 CDP 路径（")
                         + NativeDevToolsBridge.status() + "）", 0L);
         changed();
-        WeakReference<Activity> owner = new WeakReference<>(activity);
+        WeakReference<Activity> owner = activity == null ? null : new WeakReference<>(activity);
         preparations++;
         preparation.execute(() -> {
             try { prepare(run, owner); }
@@ -429,6 +457,12 @@ public final class ScriptSelfTest {
                     result("backup", fNativeErr == null, fNativeErr == null ? "备份恢复保留源码、排除和 GM 数据；无效备份未改变原数据。" : fNativeErr, nativeMs);
                 } else {
                     run.downloadsChecked = true;
+                }
+                if (owner == null) {
+                    pendingLaunchUrl = preparedServer.root + "warmup";
+                    summary = "等待调试端打开测试标签页…";
+                    changed();
+                    return;
                 }
                 Activity target = owner.get();
                 if (target == null || target.isFinishing() || target.isDestroyed()) { finish(run, "启动页面已关闭", true); return; }
@@ -664,6 +698,7 @@ public final class ScriptSelfTest {
     private void finish(Run run, String reason, boolean cancelled) {
         if (current != run || !run.running) return;
         run.running = false;
+        pendingLaunchUrl = null;
         lastTotalDurationMs = SystemClock.elapsedRealtime() - run.startedAtMs;
         synchronized (run.jsExceptions) {
             lastJsExceptions.clear();

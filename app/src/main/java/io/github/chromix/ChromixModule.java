@@ -135,8 +135,8 @@ public final class ChromixModule extends XposedModule {
         adblock.setSessionReadyListener(channelReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
-        if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store);
         selfTest = new ScriptSelfTest(app);
+        if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store, selfTest);
         ClassLoader loader = app.getClassLoader();
         Class<?> type = HostReflection.findClassIfExists(OBSERVER, loader);
         if (type == null) {

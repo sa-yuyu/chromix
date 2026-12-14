@@ -69,6 +69,8 @@ public final class ChromeNetworkPolicyTest {
         ChromeNetworkPolicy.applyOnUiThread(false, false);
         assertEquals(ChromeNetworkPolicy.State.ACTIVE, ChromeNetworkPolicy.webRtcState());
         assertEquals(ChromeNetworkPolicy.State.ACTIVE, ChromeNetworkPolicy.quicState());
+        assertFalse(ChromeNetworkPolicy.webRtcApplied());
+        assertFalse(ChromeNetworkPolicy.quicApplied());
         assertEquals(0, backend.setStringCalls);
         assertEquals(0, backend.setBooleanCalls);
         assertEquals(0, backend.clearCalls);
@@ -78,6 +80,8 @@ public final class ChromeNetworkPolicyTest {
         ChromeNetworkPolicy.applyOnUiThread(true, true);
         assertEquals(ChromeNetworkPolicy.State.ACTIVE, ChromeNetworkPolicy.webRtcState());
         assertEquals(ChromeNetworkPolicy.State.ACTIVE, ChromeNetworkPolicy.quicState());
+        assertTrue(ChromeNetworkPolicy.webRtcApplied());
+        assertTrue(ChromeNetworkPolicy.quicApplied());
         assertEquals(ChromeNetworkPolicy.WEBRTC_DISABLE_NON_PROXIED_UDP,
                 backend.strings.get(ChromeNetworkPolicy.WEBRTC_PREF_KEY));
         assertEquals(Boolean.FALSE, backend.booleans.get(ChromeNetworkPolicy.QUIC_PREF_KEY));
@@ -96,6 +100,8 @@ public final class ChromeNetworkPolicyTest {
 
         // Turn both off -> clears both prefs; QUIC summary notes restart required to re-enable.
         ChromeNetworkPolicy.applyOnUiThread(false, false);
+        assertFalse(ChromeNetworkPolicy.webRtcApplied());
+        assertFalse(ChromeNetworkPolicy.quicApplied());
         assertEquals(2, backend.clearCalls);
         assertFalse(backend.strings.containsKey(ChromeNetworkPolicy.WEBRTC_PREF_KEY));
         assertFalse(backend.booleans.containsKey(ChromeNetworkPolicy.QUIC_PREF_KEY));

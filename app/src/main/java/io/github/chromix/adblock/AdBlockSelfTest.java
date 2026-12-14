@@ -43,6 +43,15 @@ public final class AdBlockSelfTest {
         Group(int title, String label, String queryKey) { this.title = title; this.label = label; this.queryKey = queryKey; }
     }
 
+    public static Group parseGroup(String value) {
+        if (value == null || value.isEmpty()) return Group.ALL;
+        String needle = value.trim().toLowerCase(Locale.ROOT);
+        for (Group g : Group.values()) {
+            if (g.queryKey.equals(needle) || g.name().toLowerCase(Locale.ROOT).equals(needle)) return g;
+        }
+        throw new IllegalArgumentException("Unknown adblock selftest group: " + value);
+    }
+
     public static final Map<String, String> CASES;
     public static final Map<String, Integer> CASE_TITLES;
     public static final Map<String, Group> CASE_GROUP;
@@ -124,6 +133,7 @@ public final class AdBlockSelfTest {
     private boolean closed;
     private volatile int cleanups;
     private String summary, browser = "未知";
+    private volatile String pendingLaunchUrl;
     private long startedAt;
 
     private static final class Run {
@@ -266,6 +276,16 @@ public final class AdBlockSelfTest {
         start(activity, set, false);
     }
 
+    /** Starts built-in adblock self-tests without an Activity so Debug ADB tooling can open the tab. */
+    public void startDebug(Group group) { start(null, group); }
+
+    public JSONObject debugStatus() {
+        Run run = current;
+        boolean running = run != null && run.running;
+        return SelfTestReport.formatDebugStatus(busy(), running, summary(), pendingLaunchUrl,
+                lastTotalDurationMs, orderedCases(), results);
+    }
+
     public boolean retryFailed(Activity activity) {
         List<String> failedIds = new ArrayList<>();
         results.forEach((id, r) -> { if ("failed".equals(r.status)) failedIds.add(id); });
@@ -280,6 +300,7 @@ public final class AdBlockSelfTest {
                 ? EnumSet.of(Group.OFFLINE, Group.WEB_FILTER, Group.SCRIPTLET_OOPIF)
                 : EnumSet.copyOf(selectedGroups);
         reset(selected, preserveOther);
+        pendingLaunchUrl = null;
         startedAt = System.currentTimeMillis();
         lastJsExceptions.clear();
         lastSessionDiag = "";
@@ -287,7 +308,7 @@ public final class AdBlockSelfTest {
         Run run = new Run(selected); current = run;
         summary = selected.contains(Group.OFFLINE) ? "正在检查临时订阅…" : "正在准备测试规则…";
         changed();
-        WeakReference<Activity> owner = new WeakReference<>(activity);
+        WeakReference<Activity> owner = activity == null ? null : new WeakReference<>(activity);
         worker.execute(() -> prepare(run, owner));
         main.postDelayed(() -> poll(run), 300);
     }
@@ -427,10 +448,16 @@ public final class AdBlockSelfTest {
             String pageUrl = root + "page?groups=" + run.groupsQuery();
             main.post(() -> {
                 if (current != run || !run.running) return;
+                run.connectStartedAt = SystemClock.elapsedRealtime();
+                if (owner == null) {
+                    pendingLaunchUrl = pageUrl;
+                    summary = "等待调试端打开测试标签页…";
+                    changed();
+                    return;
+                }
                 Activity activity = owner.get();
                 if (activity == null || activity.isFinishing() || activity.isDestroyed()) { finish(run, "启动页面已关闭", true); return; }
                 try {
-                    run.connectStartedAt = SystemClock.elapsedRealtime();
                     activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl))
                             .setPackage(activity.getPackageName()).putExtra("create_new_tab", true));
                     summary = "正在检查 Chrome 网页，请保持测试标签页在前台。"; changed();
@@ -559,6 +586,7 @@ public final class AdBlockSelfTest {
     private void finish(Run run, String reason, boolean cancelled) {
         if (current != run || !run.running) return;
         cleanups++; run.running = false;
+        pendingLaunchUrl = null;
         lastTotalDurationMs = SystemClock.elapsedRealtime() - run.startedAtMs;
         synchronized (run.jsExceptions) {
             lastJsExceptions.clear();
