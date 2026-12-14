@@ -138,6 +138,9 @@ public final class AdBlockService {
         AdBlockSession session;
         long retryAfter;
         int disconnectStreak;
+        final Runnable reconnect = () -> {
+            if (!closed && tabs.contains(this)) connectIfReady(this);
+        };
         boolean retriedStartupConnection;
         String lastFailure;
         Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
@@ -610,7 +613,14 @@ public final class AdBlockService {
     static String message(Throwable failure) {
         return CdpErrors.message(failure);
     }
-    static long reconnectDelayMs(int disconnectStreak, long elapsedSinceStartMs, boolean startupServiceUnavailable) {
+    static int nextDisconnectStreak(int previous, long connectedAt, long now) {
+        // A brief successful Fetch.enable must not turn a flapping socket into a tight loop.
+        if (connectedAt > 0 && now - connectedAt >= 10_000L) return 1;
+        return Math.min(previous + 1, 3);
+    }
+    static long reconnectDelayMs(int disconnectStreak, long elapsedSinceStartMs, boolean startupServiceUnavailable,
+                                 boolean established) {
+        if (established && disconnectStreak == 1) return 0;
         if (elapsedSinceStartMs < 15_000L && startupServiceUnavailable) {
             return 500L;
         }
@@ -619,6 +629,7 @@ public final class AdBlockService {
         return 5000L;
     }
     private void stop(Tab tab) {
+        main.removeCallbacks(tab.reconnect);
         if (tab.session != null) { tab.session.close(); tab.session = null; }
         tab.lastFailure = null;
         tab.retryAfter = 0;
@@ -637,7 +648,7 @@ public final class AdBlockService {
             sessions.add(session);
             tab.session = session;
             connections.execute(() -> {
-                session.connect();
+                session.connect(() -> main.post(() -> disconnected(tab, session)));
                 if (session.ready || session.closed) main.post(() -> {
                     if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
                 });
@@ -657,6 +668,28 @@ public final class AdBlockService {
             tab.session = null;
             connectIfReady(tab);
         }, 100);
+    }
+
+    // Both the socket notification and the watchdog arrive on the main thread. Only
+    // the current owner can retire the session and arm the next attempt.
+    private void disconnected(Tab tab, AdBlockSession failed) {
+        if (closed || tab.session != failed || !failed.closed || !tabs.contains(tab)) return;
+        String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
+        if (tab.lastFailure == null) {
+            log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
+                    "标签页 " + tab.id + "：" + reason);
+        }
+        tab.lastFailure = reason;
+        tab.session = null;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long connectedAt = failed.connectedAt();
+        tab.disconnectStreak = nextDisconnectStreak(tab.disconnectStreak, connectedAt, now);
+        long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt,
+                failed.startupServiceUnavailable, connectedAt > 0);
+        tab.retryAfter = now + delay;
+        main.removeCallbacks(tab.reconnect);
+        if (delay == 0) connectIfReady(tab);
+        else main.postDelayed(tab.reconnect, delay);
     }
 
     private void tick() {
@@ -701,27 +734,11 @@ public final class AdBlockService {
                     stop(tab); continue;
                 }
                 if (tab.session != null && tab.session.closed) {
-                    String reason = tab.session.failure == null ? "请求连接已释放" : tab.session.failure;
-                    if (tab.lastFailure == null) {
-                        log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
-                                "标签页 " + tab.id + "：" + reason);
-                    }
-                    tab.lastFailure = reason;
-                    boolean startupServiceUnavailable = tab.session.startupServiceUnavailable;
-                    tab.session = null;
-                    tab.disconnectStreak++;
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt, startupServiceUnavailable);
-                    tab.retryAfter = now + delay;
-                    if (delay < 1000L) {
-                        main.postDelayed(() -> {
-                            if (!closed && tabs.contains(tab)) connectIfReady(tab);
-                        }, delay);
-                    }
+                    disconnected(tab, tab.session);
+                    continue;
                 }
                 if (tab.session != null) {
                     if (tab.session.ready) {
-                        tab.disconnectStreak = 0;
                         if (tab.lastFailure != null) {
                             tab.lastFailure = null;
                             log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);

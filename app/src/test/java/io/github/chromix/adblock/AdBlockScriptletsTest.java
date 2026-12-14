@@ -90,13 +90,22 @@ public final class AdBlockScriptletsTest {
         assertFalse(AdBlockScriptlets.canReuseRegistrations(true, "m()", "", sigA, "m()", "", sigA, 0));
     }
     @Test public void reconnectBackoffStepsUpAndPreservesStartupFastPath() {
-        assertEquals(500L, AdBlockService.reconnectDelayMs(1, 5_000L, true));
-        assertEquals(500L, AdBlockService.reconnectDelayMs(3, 14_999L, true));
-        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 15_000L, true));
-        assertEquals(300L, AdBlockService.reconnectDelayMs(1, 5_000L, false));
-        assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 5_000L, false));
-        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 5_000L, false));
-        assertEquals(5000L, AdBlockService.reconnectDelayMs(8, 20_000L, false));
+        assertEquals(500L, AdBlockService.reconnectDelayMs(1, 5_000L, true, false));
+        assertEquals(500L, AdBlockService.reconnectDelayMs(3, 14_999L, true, false));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 15_000L, true, false));
+        assertEquals(300L, AdBlockService.reconnectDelayMs(1, 5_000L, false, false));
+        assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 5_000L, false, false));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 5_000L, false, false));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(8, 20_000L, false, false));
+    }
+
+    @Test public void establishedConnectionRetriesOnceThenBacksOffUntilStable() {
+        assertEquals(0L, AdBlockService.reconnectDelayMs(1, 5_000L, false, true));
+        assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 5_000L, false, true));
+        assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 20_000L, false, true));
+        assertEquals(2, AdBlockService.nextDisconnectStreak(1, 1000, 10_999));
+        assertEquals(1, AdBlockService.nextDisconnectStreak(3, 1000, 11_000));
+        assertEquals(3, AdBlockService.nextDisconnectStreak(3, 0, 20_000));
     }
 
     @Test public void partialWorldsRequireRefreshButFrameOnlyRulesCanBeSynced() {

@@ -382,7 +382,11 @@ public final class AdBlockSession implements AutoCloseable {
         return ready && fetchEnabledAt > 0 && fetchEnabledAt <= navigationElapsedMs;
     }
 
-    void connect() {
+    void connect() { connect(null); }
+
+    long connectedAt() { return fetchEnabledAt; }
+
+    void connect(Runnable onDisconnected) {
         try {
             ScriptDevTools client = new ScriptDevTools(tabId, message -> {
                 String method = message.optString("method");
@@ -395,7 +399,12 @@ public final class AdBlockSession implements AutoCloseable {
                     if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接"); return; }
                     dispatch(() -> { queued.decrementAndGet(); event(message); });
                 }
-            }, this::fail);
+            }, reason -> {
+                // Startup failures and intentional shutdown have separate lifecycle paths.
+                boolean wasReady = ready;
+                fail(reason);
+                if (wasReady && onDisconnected != null) onDisconnected.run();
+            });
             cdp = client;
             if (closed) { client.close(); return; }
             CompletableFuture<JSONObject> pageEnabled = client.commandAsync("Page.enable", new JSONObject(), 5000, false);
