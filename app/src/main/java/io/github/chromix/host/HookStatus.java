@@ -80,6 +80,7 @@ public final class HookStatus {
         define("ui_intent", HookStatus.Group.SYSTEM, "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
         define("startup_view", HookStatus.Group.PAGE, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);
         define("startup_new_tab", HookStatus.Group.PAGE, "启动时打开新标签页", io.github.chromix.R.string.startup_new_tab);
+        define("plus_homepage", HookStatus.Group.PAGE, "点按加号打开主页", io.github.chromix.R.string.plus_homepage);
         define("startup_tab_load", HookStatus.Group.PAGE, "新标签页首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
         define("startup_tab_restore", HookStatus.Group.PAGE, "历史标签页恢复", io.github.chromix.R.string.hook_startup_tab_restore);
         define("menu_build", HookStatus.Group.MENU, "用户脚本菜单构建", io.github.chromix.R.string.hook_menu_build); define("menu_click", HookStatus.Group.MENU, "用户脚本菜单点击", io.github.chromix.R.string.hook_menu_click);

@@ -2,6 +2,7 @@ package io.github.chromix.ui;
 
 import io.github.chromix.R;
 import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.script.ScriptStore;
 
 final class ChromeSettingsPage {
@@ -25,6 +26,12 @@ final class ChromeSettingsPage {
                 () -> store.optedIn(ScriptStore.KEEP_STARTUP_TABS),
                 value -> store.policy(ScriptStore.KEEP_STARTUP_TABS, value));
         prefs.choiceVisible(keepStartupTabs, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
+        Object plusHomepage = prefs.toggle(startup, strings.getString(R.string.plus_homepage),
+                strings.getString(R.string.plus_homepage_summary),
+                () -> store.optedIn(ScriptStore.PLUS_HOMEPAGE), value -> {
+                    store.policy(ScriptStore.PLUS_HOMEPAGE, value);
+                    PlusHomepage.sync(store);
+                });
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                 ChromePageInfoHooks.isActive()
@@ -73,6 +80,7 @@ final class ChromeSettingsPage {
             boolean startupEnabled = store.optedIn(ScriptStore.STARTUP_NEW_TAB);
             prefs.checked(startupNewTab, startupEnabled);
             prefs.checked(keepStartupTabs, store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
+            prefs.checked(plusHomepage, store.optedIn(ScriptStore.PLUS_HOMEPAGE));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));

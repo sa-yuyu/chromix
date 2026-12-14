@@ -17,6 +17,7 @@ import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.BackupArchive;
@@ -234,7 +235,10 @@ final class BackupTransferController {
                                             store.restore(preview, chosenParts, mode);
                                             ui.main.post(() -> {
                                                 if (chosenParts.contains(BackupArchive.Part.ADBLOCK)) adblock.reload(true);
-                                                if (chosenParts.contains(BackupArchive.Part.CHROME)) ChromeNetworkPolicy.sync(store);
+                                                if (chosenParts.contains(BackupArchive.Part.CHROME)) {
+                                                    ChromeNetworkPolicy.sync(store);
+                                                    PlusHomepage.sync(store);
+                                                }
                                                 ui.notifyUpdates();
                                                 String verb = mode == ScriptStore.RestoreMode.MERGE ? string(activity, R.string.merged) : string(activity, R.string.resumed);
                                                 ui.toast(context, verb + "：" + chosenParts.stream().map(part -> BackupPage.partTitle(activity, part)).collect(java.util.stream.Collectors.joining(", ")) + string(activity, R.string.reload_pages_to_apply));

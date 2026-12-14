@@ -222,6 +222,9 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     public void testStartupNewTabBackupAndLegacyRestore() throws Exception {
         String key = ScriptStore.STARTUP_NEW_TAB;
         String keep = ScriptStore.KEEP_STARTUP_TABS;
+        String plus = ScriptStore.PLUS_HOMEPAGE;
+        assertFalse(store.optedIn(plus));
+        store.policy(plus, true);
         assertFalse(store.optedIn(keep));
         assertFalse(store.optedIn(key));
         store.policy(key, true);
@@ -232,28 +235,38 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         JSONObject data = section.getJSONObject("data");
         assertTrue(data.getBoolean("startupNewTab"));
         assertTrue(data.getBoolean("keepStartupTabs"));
+        assertTrue(data.getBoolean("plusHomepage"));
         assertFalse(data.has("startupHomepage"));
         data.put("startupHomepage", "https://example.org/old");
         sections.put(CHROME, section.toString());
         byte[] previous = BackupArchive.write(sections);
         data.remove("startupHomepage");
         data.remove("keepStartupTabs");
+        data.remove("plusHomepage");
         data.remove("startupNewTab");
         sections.put(CHROME, section.toString());
         byte[] legacy = BackupArchive.write(sections);
         for (ScriptStore.RestoreMode mode : ScriptStore.RestoreMode.values()) {
             store.policy(key, false);
             store.policy(keep, false);
+            store.policy(plus, false);
             store.restore(preview(previous, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.optedIn(plus));
             byte[] restored = store.backup(EnumSet.of(CHROME));
             assertFalse(new JSONObject(BackupArchive.read(new ByteArrayInputStream(restored)).sections().get(CHROME))
                     .getJSONObject("data").has("startupHomepage"));
             assertTrue(store.optedIn(key));
             assertTrue(store.optedIn(keep));
             store.restore(preview(legacy, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.optedIn(plus));
             assertTrue(store.optedIn(key));
             assertTrue(store.optedIn(keep));
         }
+        data.put("plusHomepage", "false");
+        sections.put(CHROME, section.toString());
+        try { preview(BackupArchive.write(sections), CHROME); fail("Invalid plus switch accepted"); }
+        catch (IllegalArgumentException expected) { }
+        data.remove("plusHomepage");
         data.put("keepStartupTabs", "false");
         sections.put(CHROME, section.toString());
         try { preview(BackupArchive.write(sections), CHROME); fail("Invalid retention switch accepted"); }

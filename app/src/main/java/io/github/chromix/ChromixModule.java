@@ -17,6 +17,7 @@ import io.github.chromix.host.SplitStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.chromix.host.StartupNewTab;
+import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ModuleLogStore;
@@ -233,6 +234,7 @@ public final class ChromixModule extends XposedModule {
         }
         ChromeHostResolver.prepare(application, loader, () -> {
             resolvedStep("STARTUP_READY", startupReload::onHostReady);
+            resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
             resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {

@@ -89,7 +89,9 @@
     <string name="menu_entry">右上角菜单入口</string>
     <string name="menu_summary">保留 ⋮ 网页菜单快捷项（网站控件不可用或关闭时自动生效）</string>
     <string name="omnibox">地址栏</string>
-    <string name="startup_group">启动</string>
+    <string name="startup_group">启动和新标签页</string>
+    <string name="plus_homepage">点按加号打开主页</string>
+    <string name="plus_homepage_summary">点按网址栏旁、标签页列表顶部或标签组内的「＋」时，在新标签页中打开 Chrome 主页。无痕标签页不受影响。</string>
     <string name="startup_new_tab">启动时打开主页</string>
     <string name="startup_new_tab_summary">Chrome 未运行时，从桌面启动会打开 Chrome 设置中的主页。主页关闭时打开新标签页。</string>
     <string name="keep_startup_tabs">保留上次的标签页</string>

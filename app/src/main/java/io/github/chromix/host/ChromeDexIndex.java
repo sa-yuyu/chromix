@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 28;
+    public static final int SCHEMA = 30;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -40,6 +40,7 @@ public final class ChromeDexIndex {
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
+            "plus_toolbar", "plus_address_bar", "plus_group_dialog", "plus_group_strip", "plus_ntp_url",
             "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
@@ -130,6 +131,7 @@ public final class ChromeDexIndex {
         resolve("tab_creator", () -> unique(activityMethods(), method -> instance(method)
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
                 && strings(method).contains("Attempting to access TabCreator before initialization")));
+        discoverPlusButtons();
         resolve("create_tab", () -> unique(methods(require("tab_creator").result()), method -> instance(method)
                 && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
         resolve("frame_id", () -> {
@@ -520,6 +522,8 @@ public final class ChromeDexIndex {
                 method -> instance(method) && signature(method, "V", STRING)));
     }
     private static final Set<String> ANCHORS = Set.of(
+            "MobileTopToolbarNewTabButton", "MobileTopToolbarOptionalButtonNewTab",
+            "MobileNewTabOpened.", "TabCreator.launchNtp",
             "Chrome.Homepage.UseNTP",
             "AutocompleteMediator.loadTypedOmniboxText",
             "PageContentProviderImpl.queryGetVisibleUrl",
@@ -592,6 +596,43 @@ public final class ChromeDexIndex {
             }
         }
     }
+    private static boolean plusClick(Method m) {
+        return instance(m) && m.getName().equals("onClick") && signature(m, "V", "Landroid/view/View;");
+    }
+
+    private void discoverPlusButtons() {
+        // The address-bar shortcut has a different click listener from the tab switcher.
+        resolve("plus_address_bar", () -> {
+            String creator = require("tab_creator").result();
+            return unique(anchored("MobileTopToolbarOptionalButtonNewTab"), m -> plusClick(m)
+                    && references(m).stream().anyMatch(r -> signature(r, creator, "Z"))
+                    && references(m).stream().anyMatch(r -> creator.equals(r.getDefiningClass())
+                            && signature(r, "V", "I")));
+        });
+        resolve("plus_toolbar", () -> unique(anchored("MobileTopToolbarNewTabButton"), m -> plusClick(m)
+                && strings(m).contains("MobileToolbarStackViewNewIncognitoTab")
+                && references(m).stream().anyMatch(r -> TABBED.equals(r.getDefiningClass())
+                        && signature(r, require("tab_creator").result(), "Z"))));
+        resolve("plus_ntp_url", () -> {
+            Method launch = anchor("TabCreator.launchNtp");
+            if (!strings(launch).contains("chrome-native://newtab/")) throw new IllegalStateException("Missing NTP URL");
+            List<MethodReference> urls = references(launch).stream().filter(r -> signature(r, STRING, STRING))
+                    .collect(java.util.stream.Collectors.toList());
+            if (urls.size() != 1) throw new IllegalStateException("Ambiguous NTP resolver");
+            MethodReference url = urls.get(0);
+            return unique(methods(url.getDefiningClass()), m -> m.equals(url) && instance(m)
+                    && m.getImplementation() != null && strings(m).contains("chrome://newtab/"));
+        });
+        for (boolean dialog : new boolean[]{true, false}) {
+            resolve(dialog ? "plus_group_dialog" : "plus_group_strip", () -> unique(anchored("MobileNewTabOpened."),
+                    m -> plusClick(m) && strings(m).contains("chrome-native://newtab/")
+                    && references(m).stream().anyMatch(r -> r.getDefiningClass().equals(require("plus_ntp_url").owner())
+                            && signature(r, STRING, STRING))
+                    && (dialog ? strings(m).contains("TabGridDialog.Exit") : references(m).stream().anyMatch(r ->
+                            TAB.equals(r.getDefiningClass()) && r.getName().equals("isIncognito") && signature(r, "Z")))));
+        }
+    }
+
     private void discoverStartup() {
         // Chrome inlines the public wrappers into getHomepageGurlInternal(incognito, forZeroTabs).
         resolve("homepage_url", () -> unique(anchored("Chrome.Homepage.UseNTP"), method -> instance(method)

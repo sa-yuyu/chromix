@@ -171,8 +171,12 @@ public final class StartupScriptNavigation {
                 Object warmup = newLoad.newInstance("javascript:void(0)", 0);
                 PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl,
                         address, early, filter, early ? WAIT_MS : FILTER_WAIT_MS);
+                PlusHomepage.onNavigationDeferred(tab, address, task.waitMs);
                 pending.put(tab, task);
-                main.post(task);
+                if (!main.post(task)) {
+                    pending.remove(tab);
+                    return;
+                }
                 call.args[0] = warmup;
             }
         });

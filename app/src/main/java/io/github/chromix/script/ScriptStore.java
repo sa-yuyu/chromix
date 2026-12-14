@@ -385,6 +385,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 .put("hideSearchHistory", optedIn(HIDE_SEARCH_HISTORY))
                 .put("startupNewTab", optedIn(STARTUP_NEW_TAB))
                 .put("keepStartupTabs", optedIn(KEEP_STARTUP_TABS))
+                .put("plusHomepage", optedIn(PLUS_HOMEPAGE))
                 .put("appMenuEntry", allowed(APP_MENU_ENTRY));
     }
 
@@ -597,6 +598,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public static final String HIDE_SEARCH_HISTORY = "ui:hide_search_history";
     public static final String STARTUP_NEW_TAB = "ui:startup_new_tab";
     public static final String KEEP_STARTUP_TABS = "ui:keep_startup_tabs";
+    public static final String PLUS_HOMEPAGE = "ui:plus_homepage";
     public static final String CONFIRM_DOWNLOAD = "ui:confirm_download";
     public static final String APP_MENU_ENTRY = "ui:app_menu_entry";
 

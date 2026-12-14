@@ -90,7 +90,9 @@
     <string name="menu_entry">Chrome menu shortcuts</string>
     <string name="menu_summary">Show shortcuts in the Chrome menu. Automatically enabled when site controls are unavailable or off.</string>
     <string name="omnibox">Address bar</string>
-    <string name="startup_group">Startup</string>
+    <string name="startup_group">Startup and new tabs</string>
+    <string name="plus_homepage">Open homepage with the + button</string>
+    <string name="plus_homepage_summary">Open Chrome’s homepage when you tap + next to the address bar, in the tab switcher, or in a tab group. Incognito tabs are unchanged.</string>
     <string name="startup_new_tab">Open homepage on startup</string>
     <string name="startup_new_tab_summary">When launching Chrome from the home screen after it stops, open the homepage set in Chrome or the New Tab page if the homepage is off.</string>
     <string name="keep_startup_tabs">Keep previous tabs</string>
