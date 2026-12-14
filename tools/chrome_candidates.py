@@ -10,6 +10,113 @@ import struct
 import subprocess
 
 
+def page_candidates(data, segments):
+    """Match the two known AttachToAgent clone shapes, never generic allocators alone."""
+    results = []
+    for offset, va, size, flags in segments:
+        if flags & 5 != 5:
+            continue
+        end = offset + size
+
+        def word(pos):
+            if not offset <= pos <= end - 4:
+                return 0
+            return struct.unpack_from('<I', data, pos)[0]
+
+        def target(pos):
+            call = word(pos)
+            if call >> 26 != 0x25:
+                return -1
+            return pos + (((call & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
+
+        # The allocation result is saved and the copy source passed on the stack.
+        anchor = struct.pack('<III', 0xd10123a1, 0xaa0003f5, 0xd10123b7)
+        pos = offset
+        while (pos := data.find(anchor, pos, end)) >= 0:
+            call = pos + len(anchor)
+            pos += 1
+            if (va + call - offset) % 4:
+                continue
+            allocate, copy = target(call - 16), target(call)
+            if (word(allocate) != 0xd503233f or word(copy) != 0xd503233f
+                    or word(copy + 0x24) != 0xf9400439):
+                continue
+            tag = 0
+            prologue = (word(allocate + 0x2c), word(allocate + 0x30))
+            if word(call - 20) == 0x52800300 and prologue == (0xaa0003f3, 0xf94002c8):
+                abi, site, inner = 'SizeOnly', call - 20, 0x58
+            elif word(call - 32) == 0x52800300 and prologue == (0xaa0103f3, 0xaa0003f4):
+                abi, site, inner = 'Tagged', call - 36, 0x68
+                # MOVZ/MOVK sequence for x1, interleaved with MOV w0, #24.
+                chunks = [word(site + delta) for delta in (0, 8, 12, 16)]
+                if [w & 0xffe0001f for w in chunks] != [0xd2800001, 0xf2a00001, 0xf2c00001, 0xf2e00001]:
+                    continue
+                tag = sum(((w >> 5) & 0xffff) << (16 * i) for i, w in enumerate(chunks))
+                if not tag:
+                    continue
+            else:
+                continue
+            entry = copy + inner + 0x44
+            if (target(copy + inner) != allocate or word(entry) != 0x3940c109
+                    or word(entry + 16) != 0xa9418d01 or word(entry + 32) != 0x9100e2f7
+                    or word(entry + 96) != 0xf9000668 or word(target(entry + 24)) != 0xd503233f):
+                continue
+            stride = site - 44
+            renderer = site - 304
+            if (word(stride) != 0x9100e2b5 or word(renderer) not in (0xf9400748, 0xf9400768)
+                    or word(renderer + 4) != 0xb40001a8):
+                continue
+            reg = (word(renderer) >> 5) & 31
+            # Track the session cookie load into the register used for renderer_state.
+            loads = [p for p in range(renderer - 0x600, renderer, 4)
+                     if word(p) & 0xffc003ff == (0xf9400000 | (19 << 5) | reg)
+                     and 0x80 <= ((word(p) >> 10) & 4095) * 8 <= 0x400
+                     and word(p + 4) & 0xff00001f == (0xb4000000 | reg)
+                     and word(p + 8) & 0xffffffe0 == (0xf9400000 | reg << 5)]
+            if len(loads) != 1:
+                continue
+            cookie = loads[0]
+            def address(p):
+                return hex(va + p - offset)
+            results.append(dict(cookie=address(cookie), renderer=address(renderer), stride=address(stride),
+                                state_cookie=hex(((word(cookie) >> 10) & 4095) * 8), cookie_renderer_state='0x8',
+                                allocation_site=address(site), copy_site=address(call - 16),
+                                allocate=address(allocate), copy=address(copy), copy_entry=address(entry),
+                                allocator=abi, allocation_tag=hex(tag)))
+    return results
+
+
+def page_initializer(candidates, signature):
+    if len(candidates) != 1:
+        raise ValueError(f'expected one Page clone candidate, found {len(candidates)}')
+    p = candidates[0]
+    def sig(name, *deltas):
+        return signature(int(p[name], 16), max(deltas) + 4, deltas)
+    cookie = int(p['cookie'], 16)
+    loads = [int(p[key], 16) - cookie for key in ('renderer', 'stride')]
+    alloc = (0,) if p['allocator'] == 'SizeOnly' else (0, 4, 8, 12, 16)
+    inner = int(p['copy_entry'], 16) - int(p['copy'], 16) - 0x44
+    return ['    .page = {',
+            f'        .cookie = {sig("cookie", 0, *loads)},',
+            f'        .allocation_site = {sig("allocation_site", *alloc)},',
+            f'        .copy_site = {sig("copy_site", 0, 16)},',
+            f'        .allocate = {sig("allocate", 0, 0x2c, 0x30)},',
+            f'        .copy = {sig("copy", 0, 0x24, inner)},',
+            f'        .copy_entry = {sig("copy_entry", 0, 16, 24, 32, 96)},',
+            f'        .state_cookie = {p["state_cookie"]}, .cookie_renderer_state = {p["cookie_renderer_state"]},',
+            f'        .allocator = PageAllocator::{p["allocator"]}, .allocation_tag = {p["allocation_tag"]}ULL,',
+            '        .enabled_key = {}, // Verify the Blink field independently before use.',
+            '    },']
+
+
+def page_diff(reference, current):
+    left, right = reference['page_candidates'], current['page_candidates']
+    result = {'reference_build_id': reference['build_id'], 'counts': [len(left), len(right)]}
+    if len(left) == len(right) == 1:
+        result['changes'] = {k: [v, right[0][k]] for k, v in left[0].items() if v != right[0][k]}
+    return result
+
+
 def inspect(path, features=()):
     with path.open('rb') as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data[:6] != b'\x7fELF\x02\x01' or data[18:20] != b'\xb7\x00':
@@ -72,7 +179,8 @@ def inspect(path, features=()):
         digest = hashlib.sha256(data).hexdigest()
         if not features:
             return {'build_id': ids[0], 'sha256': digest,
-                    'restore_candidates': restore, 'download_candidates': download}
+                    'restore_candidates': restore, 'download_candidates': download,
+                    'page_candidates': page_candidates(data, segments)}
 
         def signature(entry, length, offsets):
             for offset, va, size, flags in segments:
@@ -101,17 +209,22 @@ def inspect(path, features=()):
             release = int(download[0]['release'], 16)
             lines.append(f'    .download = {signature(entry, 0xec, (0, 0x1c, 0xdc, 0xe0, 0xe8))},')
             lines.append(f'    .release = {signature(release, 24, (0, 16))},')
+        if 'page' in features:
+            lines.extend(page_initializer(page_candidates(data, segments), signature))
         return '\n'.join(lines + ['},'])
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('libraries', type=Path, nargs='+')
-    parser.add_argument('--cpp', action='append', choices=('restore', 'download'),
+    parser.add_argument('--cpp', action='append', choices=('restore', 'download', 'page'),
                         help='emit a candidate Build initializer for this feature (repeatable)')
     args = parser.parse_args()
     try:
         records = [inspect(path, args.cpp) for path in args.libraries]
+        if not args.cpp and len(records) > 1:
+            for record in records[1:]:
+                record['page_diff'] = page_diff(records[0], record)
     except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     print('\n'.join(records) if args.cpp else json.dumps(records, indent=2))
