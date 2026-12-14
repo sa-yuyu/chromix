@@ -9,6 +9,7 @@ The test force-stops Chrome and opens local test tabs in the regular profile.
 import argparse
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -131,9 +132,26 @@ def run_case(phase, helper, report, require_no_reload=False):
             print(phase, "restore" if restore else "external", "PASS" if passed else "FAIL", flush=True)
 
 
-def install_fixture():
+def ensure_test_apk():
+    if not TEST_APK.is_file():
+        raise FileNotFoundError(f"Missing test APK: {TEST_APK} (build with :app:assembleDebugAndroidTest)")
+    want = hashlib.sha256(TEST_APK.read_bytes()).hexdigest()
+    try:
+        out = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test")
+        apk = out.splitlines()[0].removeprefix("package:").strip() if out else ""
+    except subprocess.CalledProcessError:
+        apk = ""
+    if apk:
+        got = adb("shell", "su", "-c", shlex.quote("sha256sum " + shlex.quote(apk) + " 2>/dev/null")).split()
+        if got and got[0] == want:
+            return apk
     adb("install", "-r", str(TEST_APK))
-    apk = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test").removeprefix("package:")
+    out = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test")
+    return out.splitlines()[0].removeprefix("package:").strip()
+
+
+def install_fixture():
+    apk = ensure_test_apk()
     uid = adb("shell", "su", "-c", shlex.quote("stat -c %u " + DB))
     if not uid.isdecimal():
         raise RuntimeError("Could not determine Chrome database owner")

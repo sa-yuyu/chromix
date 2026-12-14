@@ -9,7 +9,7 @@ import uuid
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from test_cold_start import CHROME, DB, ROOT, TEST_APK, adb, stop
+from test_cold_start import CHROME, DB, ROOT, adb, ensure_test_apk, stop
 
 
 CASES = ['implicit10', 'implicit11', 'keep', 'close', 'HEAD', 'POST', 'PUT', 'download',
@@ -160,8 +160,7 @@ def main():
 
         do_GET = do_HEAD = do_POST = do_PUT = handle_test
 
-    adb('install', '-r', str(TEST_APK))
-    apk = adb('shell', 'pm', 'path', 'io.github.sa_yuyu.chromix.test').removeprefix('package:')
+    apk = ensure_test_apk()
     uid = adb('shell', 'su', '-c', shlex.quote('stat -c %u ' + DB))
     if not uid.isdecimal():
         raise RuntimeError('Invalid Chrome UID')
