@@ -700,7 +700,7 @@ public final class AdBlockService {
 
     private void disconnected(Tab tab, AdBlockSession failed, boolean rechecked) {
         if (closed || tab.session != failed || !failed.closed || !tabs.contains(tab) || tab.pendingCloseCheck != null) return;
-        if (failed.targetClosed()) {
+        if (failed.needsTargetRecheck()) {
             Object contents = tab.contents.get();
             boolean destroyed;
             try { destroyed = contents == null || ChromeHost.destroyed(contents); }
@@ -709,7 +709,8 @@ public final class AdBlockService {
                 removeDestroyedTab(tab);
                 return;
             }
-            // Chrome can detach the root target just before WebContents reports destruction.
+            // A dismissed NTP can lose its renderer just before WebContents reports destruction.
+            // A surviving tab still needs the usual warning and reconnect.
             if (!rechecked) {
                 tab.pendingCloseCheck = () -> {
                     tab.pendingCloseCheck = null;

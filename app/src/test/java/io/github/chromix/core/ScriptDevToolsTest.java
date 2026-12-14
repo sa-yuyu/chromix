@@ -11,8 +11,10 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptDevToolsTest {
-    @Test public void onlyRootTargetClosedMarksTheConnectionAsClosing() throws Exception {
-        for (String reason : new String[]{"target_closed", "target_closed_other", "replaced_with_devtools", ""}) {
+    @Test public void onlyRootTargetOrRendererExitRequiresCheckingWebContents() throws Exception {
+        Set<String> recheck = Set.of("target_closed", "Render process gone.");
+        for (String reason : new String[]{"target_closed", "Render process gone.", "Render process gone",
+                "target_closed_other", "replaced_with_devtools", ""}) {
             for (boolean child : new boolean[]{false, true}) {
                 JSONObject event = new JSONObject().put("method", "Inspector.detached")
                         .put("params", new JSONObject().put("reason", reason));
@@ -27,7 +29,7 @@ public final class ScriptDevToolsTest {
                 try (ScriptDevTools client = new ScriptDevTools(wire)) {
                     client.read();
                     client.close("target_closed");
-                    assertEquals(!child && reason.equals("target_closed"), client.targetClosed());
+                    assertEquals(reason, !child && recheck.contains(reason), client.needsTargetRecheck());
                 }
             }
         }

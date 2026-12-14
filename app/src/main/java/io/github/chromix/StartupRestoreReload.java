@@ -125,7 +125,9 @@ final class StartupRestoreReload {
                     boolean forceSize = (boolean) call.args[0];
                     long start = armedAt;
                     boolean launch = active && contents == null && SystemClock.elapsedRealtime() < deadline;
-                    boolean thawed = !launch && wasFrozen && owner != null;
+                    // The NTP can list frozen tabs before a user resumes one inside the launch window.
+                    // markThawedTab already skips rebinding if no client has listed targets yet.
+                    boolean thawed = wasFrozen && owner != null;
                     long end = start + 1800L;
                     restoreTab = tab;
                     restoreOwner = owner;
