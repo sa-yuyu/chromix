@@ -127,7 +127,7 @@ tasks.register('buildRustFilter', Exec) {
     }
 }
 
-tasks.matching { it.name == 'preBuild' }.configureEach {
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('JniLibFolders') }.configureEach {
     dependsOn(tasks.named('buildRustFilter'))
     dependsOn(tasks.named('buildNativeDevToolsLib'))
 }
