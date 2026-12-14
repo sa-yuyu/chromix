@@ -84,12 +84,17 @@ public final class AdBlockTestFixture implements SelfTestServer.Routes {
                     + (cross ? "<iframe src='" + root + "filter-frame?case=nested'></iframe>" : "")
                     + "<script src=frame-filter.js></script></body></html>", "");
         }
+        if (route.equals("scriptlet-worker.js")) {
+            return new Reply(200, "application/javascript", "postMessage(42);", "");
+        }
         if (route.equals("scriptlet-frame")) {
             String kind = target.contains("case=cross") ? "cross" : target.contains("case=nested") ? "nested" : "same";
             return new Reply(200, "text/html; charset=utf-8", "<!doctype html><html><head><meta charset=utf-8>"
-                    + "<script>top.postMessage({adblockFrame:'" + kind + "',url:location.href,"
+                    + "<script>const first={adblockFrame:'" + kind + "',url:location.href,runs:window.__adblockTestRuns,"
                     + "early:window.__adblockEarly===true,excepted:window.__adblockExcepted===undefined,"
-                    + "storage:localStorage.getItem('ab-scriptlet-ready')==='true'},'" + java.net.URI.create(root).resolve("/").toString().replaceAll("/$", "") + "');"
+                    + "storage:localStorage.getItem('ab-scriptlet-ready')==='true'};"
+                    + "addEventListener('load',()=>top.postMessage({...first,finalRuns:window.__adblockTestRuns},'"
+                    + java.net.URI.create(root).resolve("/").toString().replaceAll("/$", "") + "'),{once:true});"
                     + "localStorage.removeItem('ab-scriptlet-ready');</script></head><body>"
                     + (kind.equals("cross") ? "<iframe src='" + root + "scriptlet-frame?case=nested'></iframe>" : "")
                     + "</body></html>", "");

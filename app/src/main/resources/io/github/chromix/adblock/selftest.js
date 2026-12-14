@@ -75,7 +75,27 @@
         }
         const deadline = Date.now() + 12000;
         while (reports.size < 3) { check(Date.now() < deadline, '未收到框架结果：' + Object.keys(paths).filter(k => !reports.has(k)).join(', ')); await delay(100); }
-        for (const [kind, report] of reports) check(report.early && report.excepted, kind + ' 的早期执行或例外不符');
+        const missing = [], leaked = [];
+        for (const [kind, report] of reports) {
+          if (!report.early) missing.push(kind);
+          if (!report.excepted) leaked.push(kind);
+          if (report.early) check(report.runs === 1 && report.finalRuns === 1,
+            kind + ' 执行次数不符 / Expected exactly one Scriptlet run');
+        }
+        check(!missing.length && !leaked.length, [
+          missing.length && '首段脚本前未生效 / Not active before first script: ' + missing.join(', '),
+          leaked.length && '例外规则未生效 / Exception ignored: ' + leaked.join(', '),
+        ].filter(Boolean).join('; '));
+        let worker, timer;
+        try {
+          worker = new Worker(root + 'scriptlet-worker.js');
+          const replied = await new Promise(resolve => {
+            timer = setTimeout(() => resolve(false), 2000);
+            worker.onmessage = event => resolve(event.data === 42);
+            worker.onerror = () => resolve(false);
+          });
+          check(replied, 'Worker 未响应 / Worker did not respond');
+        } finally { clearTimeout(timer); worker?.terminate(); }
       } finally { removeEventListener('message', listener); frames.forEach(frame => frame.remove()); }
     });
     }

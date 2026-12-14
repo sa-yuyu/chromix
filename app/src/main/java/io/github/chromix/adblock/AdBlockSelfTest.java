@@ -502,7 +502,7 @@ public final class AdBlockSelfTest {
                         denied.completeExceptionally(new IllegalStateException("测试不保存规则"));
                         return denied;
                     },
-                    run.server.root);
+                    run.server.root, run.wantScriptlet());
             session.diagnosticListener = run::recordException;
             run.session = session;
             worker.execute(session::connect);

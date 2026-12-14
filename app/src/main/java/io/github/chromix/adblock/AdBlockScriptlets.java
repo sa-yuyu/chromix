@@ -60,39 +60,99 @@ final class AdBlockScriptlets {
         bootstrap = AdBlockEngine.resource("scriptlet-bootstrap.js");
     }
 
+    static Map<String, NativeDevToolsBridge.ScriptSpec> filterInheritedSpecs(
+            Map<String, NativeDevToolsBridge.ScriptSpec> parentSpecs,
+            Map<String, String> inherited) {
+        Map<String, NativeDevToolsBridge.ScriptSpec> out = new LinkedHashMap<>();
+        if (parentSpecs == null || inherited == null) return out;
+        parentSpecs.forEach((name, spec) -> {
+            String id = inherited.get(name);
+            if (id != null && !id.isEmpty()) out.put(name, spec);
+        });
+        return out;
+    }
+
+    static Map<String, NativeDevToolsBridge.ScriptSpec> selectMissingFrameSpecs(
+            Map<String, NativeDevToolsBridge.ScriptSpec> parentFrameSpecs,
+            boolean mainMatchesReady,
+            String activeMainHost,
+            Set<String> existingFrameHosts,
+            int maxFramePrograms) {
+        Map<String, NativeDevToolsBridge.ScriptSpec> out = new LinkedHashMap<>();
+        if (parentFrameSpecs == null || parentFrameSpecs.isEmpty()) return out;
+        int currentCount = existingFrameHosts == null ? 0 : existingFrameHosts.size();
+        for (Map.Entry<String, NativeDevToolsBridge.ScriptSpec> entry : parentFrameSpecs.entrySet()) {
+            String name = entry.getKey();
+            if (name == null || !name.startsWith("adblock:frame:")) continue;
+            String host = normalizeHost(name.substring("adblock:frame:".length()));
+            if (host.isEmpty()) continue;
+            if (mainMatchesReady && host.equals(normalizeHost(activeMainHost))) continue;
+            if (existingFrameHosts != null && existingFrameHosts.contains(host)) continue;
+            if (currentCount + out.size() >= maxFramePrograms) break;
+            out.put(name, entry.getValue());
+        }
+        return out;
+    }
+
     List<NativeDevToolsBridge.ScriptSpec> currentSpecs() { return new ArrayList<>(activeSpecs.values()); }
+
+    Map<String, NativeDevToolsBridge.ScriptSpec> frameSpecsSnapshot() {
+        Map<String, NativeDevToolsBridge.ScriptSpec> out = new LinkedHashMap<>();
+        activeSpecs.forEach((name, spec) -> {
+            if (name.startsWith("adblock:frame:")) out.put(name, spec);
+        });
+        return out;
+    }
+
+    boolean hasFrameHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String normalized = normalizeHost(host);
+        return matchesHost(normalized) || (ready && !busy && previousEngine == engine.get()
+                && previousConfig == config.get() && frameRegistered(framePrograms.get(normalized),
+                activeSpecs.containsKey("adblock:frame:" + normalized)));
+    }
+
+    // A pending entry deduplicates registration, but cannot release a second navigation.
+    static boolean frameRegistered(CompletableFuture<Void> registration, boolean hasSpec) {
+        return hasSpec && registration != null && registration.isDone() && !registration.isCompletedExceptionally();
+    }
+
+    static boolean completeWorlds(Set<String> expected, Set<String> confirmed) {
+        for (String name : expected) {
+            if (!name.startsWith("adblock:frame:") && !confirmed.contains(name)) return false;
+        }
+        return true;
+    }
 
     boolean adoptInherited(Map<String, String> inherited, AdBlockScriptlets parent) {
         if (inherited == null || parent == null) return false;
-        AdBlockEngine selected = engine.get(); JSONObject settings = config.get();
-        if (selected != parent.previousEngine || settings != parent.previousConfig) return false;
-        boolean adopted = false;
-        for (String target : List.of("MAIN", "ISOLATED")) {
-            String id = inherited.get("adblock:" + target);
-            if (id != null && !id.isEmpty()) {
-                registrations.add(id);
-                adopted = true;
-            }
-        }
+        // Even rejected snapshots own registrations in this session. Remove those on refresh.
         inherited.forEach((name, id) -> {
-            if (name.startsWith("adblock:frame:") && !id.isEmpty()) {
-                registrations.add(id);
+            if (name.startsWith("adblock:") && id != null && !id.isEmpty()) registrations.add(id);
+        });
+        AdBlockEngine selected = engine.get(); JSONObject settings = config.get();
+        if (parent.stopped || !parent.ready || parent.busy || parent.key == null
+                || selected != parent.previousEngine || settings != parent.previousConfig) return false;
+        Map<String, NativeDevToolsBridge.ScriptSpec> confirmed = filterInheritedSpecs(parent.activeSpecs, inherited);
+        if (!completeWorlds(parent.activeSpecs.keySet(), confirmed.keySet())
+                || confirmed.size() != registrations.size()) return false;
+        for (String name : confirmed.keySet()) {
+            if (name.startsWith("adblock:frame:")) {
                 framePrograms.put(name.substring("adblock:frame:".length()), CompletableFuture.completedFuture(null));
             }
-        });
-        if (!adopted && parent.activeSpecs.isEmpty()) adopted = true;
-        if (!adopted) return false;
+        }
         previousEngine = selected;
         previousConfig = settings;
         activeHost = parent.activeHost; activeUrl = parent.activeUrl;
         hasRegisteredPrograms = parent.hasRegisteredPrograms;
+        registeredHost = parent.registeredHost;
         registeredMain = parent.registeredMain;
         registeredIsolated = parent.registeredIsolated;
         registeredConfigKey = parent.registeredConfigKey;
         key = parent.key;
         world = parent.world;
         activeSpecs.clear();
-        activeSpecs.putAll(parent.activeSpecs);
+        activeSpecs.putAll(confirmed);
         ready = true;
         failure = "";
         status = registrations.isEmpty() ? "没有适用的 Scriptlet 规则" : "已原生继承 · 等待新文档执行";
@@ -290,8 +350,73 @@ final class AdBlockScriptlets {
     }
     private String registeredHost = "";
 
+    private CompletableFuture<Void> installFrameScript(String name, String source,
+                                                       AdBlockEngine selected, JSONObject settings, String generation) {
+        return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", json("source", source), 3000, false)
+                .thenComposeAsync(reply -> {
+                    String id = reply.optString("identifier");
+                    if (id.isEmpty() || detached) return CompletableFuture.completedFuture(null);
+                    if (stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
+                        return cdp.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
+                                json("identifier", id), 3000, false).thenApply(v -> (Void) null);
+                    registrations.add(id);
+                    activeSpecs.put(name, new NativeDevToolsBridge.ScriptSpec(name, source, ""));
+                    if (onRefreshed != null) onRefreshed.run();
+                    return CompletableFuture.completedFuture(null);
+                }, loop);
+    }
+
+    // Copied sources already contain the parent's generation marker and site exclusions.
+    private boolean sharesGeneration(AdBlockScriptlets parent) {
+        return !stopped && !busy && ready && key != null && key.equals(parent.key)
+                && !parent.stopped && !parent.busy && parent.ready
+                && previousEngine == parent.previousEngine && previousEngine == engine.get()
+                && previousConfig == parent.previousConfig && previousConfig == config.get();
+    }
+
+    CompletableFuture<Void> prepareFrameFrom(AdBlockScriptlets parent, String url, String host) {
+        if (stopped) return CompletableFuture.completedFuture(null);
+        if (busy) return operation.thenComposeAsync(v -> prepareFrameFrom(parent, url, host), loop);
+        if (previousEngine != engine.get() || previousConfig != config.get()) {
+            return refreshForUrl(url);
+        }
+        return sharesGeneration(parent) && parent.activeSpecs.containsKey("adblock:frame:" + normalizeHost(host))
+                ? syncMissingFramesFrom(parent) : prepareFrame(url);
+    }
+
+    CompletableFuture<Void> syncMissingFramesFrom(AdBlockScriptlets parent) {
+        if (!sharesGeneration(parent)) return CompletableFuture.completedFuture(null);
+        AdBlockEngine selected = engine.get();
+        JSONObject settings = config.get();
+        String generation = key;
+        if (selected == null || settings == null || !settings.optBoolean("enabled"))
+            return CompletableFuture.completedFuture(null);
+        Map<String, NativeDevToolsBridge.ScriptSpec> parentFrames = parent.frameSpecsSnapshot();
+        if (parentFrames.isEmpty()) return CompletableFuture.completedFuture(null);
+        List<CompletableFuture<?>> pendingFutures = new ArrayList<>();
+        for (String name : parentFrames.keySet()) {
+            CompletableFuture<Void> existing = framePrograms.get(normalizeHost(name.substring("adblock:frame:".length())));
+            if (existing != null) pendingFutures.add(existing);
+        }
+        Map<String, NativeDevToolsBridge.ScriptSpec> missing = selectMissingFrameSpecs(
+                parentFrames, matchesHost(activeHost), activeHost, framePrograms.keySet(), 64);
+        for (Map.Entry<String, NativeDevToolsBridge.ScriptSpec> entry : missing.entrySet()) {
+            String name = entry.getKey();
+            String host = normalizeHost(name.substring("adblock:frame:".length()));
+            CompletableFuture<Void> added = installFrameScript(name, entry.getValue().source, selected, settings, generation);
+            framePrograms.put(host, added);
+            added.whenCompleteAsync((v, error) -> {
+                if (error != null || !activeSpecs.containsKey(name)) framePrograms.remove(host, added);
+            }, loop);
+            pendingFutures.add(added);
+        }
+        return pendingFutures.isEmpty()
+                ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.allOf(pendingFutures.toArray(new CompletableFuture<?>[0]));
+    }
+
     CompletableFuture<Void> prepareFrame(String url) {
-        String host = RemoteUrls.site(url);
+        String host = normalizeHost(RemoteUrls.site(url));
         if (stopped || host.isEmpty()) return CompletableFuture.completedFuture(null);
         if (busy) return operation.thenComposeAsync(v -> prepareFrame(url), loop);
         if (matchesHost(host)) return CompletableFuture.completedFuture(null);
@@ -300,7 +425,11 @@ final class AdBlockScriptlets {
         AdBlockEngine selected = engine.get();
         JSONObject settings = config.get();
         String generation = key;
-        if (selected == null || generation == null || settings == null || !settings.optBoolean("enabled")
+        if (generation == null) {
+            return selected != null && settings != null && settings.optBoolean("enabled")
+                    ? refreshForUrl(url) : CompletableFuture.completedFuture(null);
+        }
+        if (selected == null || settings == null || !settings.optBoolean("enabled")
                 || framePrograms.size() >= 64) return CompletableFuture.completedFuture(null);
         CompletableFuture<Void> added = selected.scriptletsForUrl(url).thenComposeAsync(programs -> {
             String program = programs.optString("MAIN");
@@ -308,18 +437,7 @@ final class AdBlockScriptlets {
                 return CompletableFuture.completedFuture(null);
             String source = wrap(program, settings, host);
             String name = "adblock:frame:" + host;
-            return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", json("source", source), 3000, false)
-                    .thenComposeAsync(reply -> {
-                        String id = reply.optString("identifier");
-                        if (id.isEmpty() || detached) return CompletableFuture.completedFuture(null);
-                        if (stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
-                            return cdp.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
-                                    json("identifier", id), 3000, false).thenApply(v -> (Void) null);
-                        registrations.add(id);
-                        activeSpecs.put(name, new NativeDevToolsBridge.ScriptSpec(name, source, ""));
-                        if (onRefreshed != null) onRefreshed.run();
-                        return CompletableFuture.completedFuture(null);
-                    }, loop);
+            return installFrameScript(name, source, selected, settings, generation);
         }, loop);
         framePrograms.put(host, added);
         added.whenCompleteAsync((v, error) -> {

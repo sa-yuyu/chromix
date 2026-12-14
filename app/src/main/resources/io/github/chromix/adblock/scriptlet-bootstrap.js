@@ -28,6 +28,9 @@
     // Site pause belongs to the top page, including all cross-origin descendants.
     if (config.disabledSites.some(host => host.toLowerCase() === top.hostname.toLowerCase())) return;
     if (globalThis[config.key]) return;
+    if (config.root && url.pathname.endsWith('/scriptlet-frame')) {
+      globalThis.__adblockTestRuns = (globalThis.__adblockTestRuns || 0) + 1;
+    }
     const report = { state: 'running', invoked: 0, errors: 0 };
     Object.defineProperty(globalThis, config.key, { value: report, configurable: true });
     const scriptletGlobals = { report, topOrigin, effectiveOrigin: url.origin };

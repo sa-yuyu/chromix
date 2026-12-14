@@ -34,6 +34,8 @@ public final class AdBlockSession implements AutoCloseable {
     private final AdBlockCosmetics.RuleSaver saver;
     private final java.util.function.Predicate<String> testScope;
     private final String testRoot;
+    private final boolean experiment;
+    private volatile ScriptletFrameWait frameWait;
     private volatile FrameTarget rootTarget;
     private final String inheritSecret = UUID.randomUUID().toString().replace("-", "");
     private final String strictBypassParam = "__cpab_allow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
@@ -60,16 +62,21 @@ public final class AdBlockSession implements AutoCloseable {
     private static final class Pending {
         final RequestKey key;
         final AdBlockFrames context;
-        final String id, networkId;
+        final String id, networkId, frameId;
+        final boolean isDocumentResource;
         final long logId;
         final JSONObject request;
         final String origin, document;
         ScheduledFuture<?> timeout;
         boolean decided;
         AdBlockDecision decision = AdBlockDecision.allow("disconnected");
-        Pending(RequestKey key, AdBlockFrames context, String id, String networkId, long logId, JSONObject request, String origin, String document) {
+        Pending(RequestKey key, AdBlockFrames context, String id, String networkId, String frameId,
+                boolean isDocumentResource, long logId, JSONObject request, String origin, String document) {
             this.key = key; this.context = context;
-            this.id = id; this.networkId = networkId == null ? "" : networkId; this.logId = logId; this.request = request; this.origin = origin; this.document = document;
+            this.id = id; this.networkId = networkId == null ? "" : networkId;
+            this.frameId = frameId == null ? "" : frameId;
+            this.isDocumentResource = isDocumentResource;
+            this.logId = logId; this.request = request; this.origin = origin; this.document = document;
         }
     }
     // Called on a setup thread. No request matching or CDP command waits on the reader.
@@ -80,6 +87,12 @@ public final class AdBlockSession implements AutoCloseable {
     AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
                    ModuleLog log, AdBlockCounts.Tab counts, AdBlockPageLog pageLog, AdBlockCosmetics.RuleSaver saver,
                    String testRoot) {
+        this(tabId, engine, configuration, log, counts, pageLog, saver, testRoot, false);
+    }
+    AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
+                   ModuleLog log, AdBlockCounts.Tab counts, AdBlockPageLog pageLog, AdBlockCosmetics.RuleSaver saver,
+                   String testRoot, boolean experiment) {
+        this.experiment = testRoot != null && experiment;
         this.testRoot = testRoot;
         this.testScope = testRoot == null ? null : url -> url.startsWith(testRoot)
                 || url.startsWith(testRoot.replace("://127.0.0.1:", "://localhost:"));
@@ -105,13 +118,18 @@ public final class AdBlockSession implements AutoCloseable {
         if (closed) return;
         JSONObject settings = configuration.get();
         if (settings == null || !settings.optBoolean("enabled") || engine.get() == null) {
+            if (frameWait != null) frameWait.update(List.of());
             NativeDevToolsBridge.removeRoot(inheritSecret);
             return;
         }
         List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
         specs.add(new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeAdblock-anchor"));
         FrameTarget root = rootTarget;
-        if (root != null) specs.addAll(root.scripts.currentSpecs());
+        if (root != null) {
+            List<NativeDevToolsBridge.ScriptSpec> current = root.scripts.currentSpecs();
+            if (frameWait != null) frameWait.update(current);
+            specs.addAll(current);
+        }
         NativeDevToolsBridge.updateRoot(inheritSecret, specs,
                 NativeDevToolsBridge.FLAG_ENABLE_FETCH | NativeDevToolsBridge.FLAG_ATTACH_WORKERS);
     }
@@ -168,7 +186,12 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         CompletableFuture<?> prepareChild() {
-            preparing = step("Page.enable", new JSONObject())
+            CompletableFuture<?> page = step("Page.enable", new JSONObject());
+            FrameTarget root = rootTarget;
+            CompletableFuture<?> syncInherited = adoptedScripts && root != null
+                    ? scripts.syncMissingFramesFrom(root.scripts)
+                    : CompletableFuture.completedFuture(null);
+            preparing = page
                     .thenComposeAsync(v -> {
                         if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
                         CompletableFuture<?> net = step("Network.enable", AdBlockCosmetics.object("maxTotalBufferSize", 1048576,
@@ -194,7 +217,7 @@ public final class AdBlockSession implements AutoCloseable {
                             if (childUrl.isEmpty()) childUrl = frames.topUrl();
                             regScripts = scripts.refreshForUrl(childUrl);
                         }
-                        return CompletableFuture.allOf(fetch, regScripts, installStylesAsync());
+                        return CompletableFuture.allOf(fetch, regScripts, installStylesAsync(), syncInherited);
                     }, AdBlockSession.this::dispatch);
             return preparing;
         }
@@ -453,6 +476,18 @@ public final class AdBlockSession implements AutoCloseable {
                 frameTargets.enable().whenComplete((v, e) -> attached.complete(null));
             });
             attached.get(5, TimeUnit.SECONDS);
+            if (experiment && !closed) {
+                ScriptletFrameWait wait = ScriptletFrameWait.open(tabId);
+                synchronized (this) {
+                    if (closed) { if (wait != null) wait.close(); return; }
+                    frameWait = wait;
+                }
+                if (wait != null) {
+                    CompletableFuture<Void> seededWait = new CompletableFuture<>();
+                    dispatch(() -> { wait.update(root.scripts.currentSpecs()); seededWait.complete(null); });
+                    seededWait.get(2, TimeUnit.SECONDS);
+                }
+            }
             try { cosmeticsReady.get(10, TimeUnit.SECONDS); }
             catch (Exception error) { root.styles.unavailable(error); }
             if (closed || engine.get() == null) { close(); return; }
@@ -590,7 +625,8 @@ public final class AdBlockSession implements AutoCloseable {
                     .put("ifRange", AdBlockRequestAction.responseControl(params.getJSONObject("request"), "If-Range"));
             long logId = log.begin(tabId, details.optString("url"), details.optString("originURL"),
                     details.optString("topURL"), details.optString("type"));
-            Pending item = new Pending(key, context, id, networkId, logId, details,
+            Pending item = new Pending(key, context, id, networkId, params.optString("frameId"),
+                    "Document".equals(params.optString("resourceType")), logId, details,
                     AdBlockRequestAction.requestOrigin(params.getJSONObject("request")), rootFrames.documentId());
             pending.put(key, item);
             AdBlockEngine selected = engine.get();
@@ -671,28 +707,69 @@ public final class AdBlockSession implements AutoCloseable {
             };
             AdBlockEngine selectedEngine = engine.get();
             FrameTarget root = rootTarget;
-            if (isDocument && action.decision.action() != AdBlockDecision.Action.BLOCK
+            if ((isDocument || item.isDocumentResource) && action.decision.action() != AdBlockDecision.Action.BLOCK
                     && root != null && selectedEngine != null) {
                 String reqUrl = item.request.optString("url");
                 String reqHost = RemoteUrls.site(reqUrl);
-                FrameTarget local = item.key.session().isEmpty() ? root : children.get(item.key.session());
-                if (!reqHost.isEmpty() && local != null && !local.scripts.matchesHost(reqHost)) {
-                    java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
-                    Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
-                    ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);
-                    CompletableFuture<Void> registration = mainFrame
-                            ? root.scripts.refreshForUrl(reqUrl, local == root ? dispatchOnce : null)
-                            : root.scripts.prepareFrame(reqUrl);
-                    if (!mainFrame && local != root) registration = CompletableFuture.allOf(registration, local.scripts.prepareFrame(reqUrl));
-                    registration.whenComplete((v, e) -> {
-                        guard.cancel(false);
-                        dispatchOnce.run();
-                    });
-                    return;
+                FrameTarget rawLocal = item.key.session().isEmpty() ? root : children.get(item.key.session());
+                FrameTarget local = rawLocal != null ? rawLocal : root;
+                if (!reqHost.isEmpty()) {
+                    boolean needPrep = mainFrame
+                            ? !local.scripts.matchesHost(reqHost)
+                            : needsSubframePrep(root, local, item.frameId, reqHost);
+                    if (needPrep) {
+                        java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
+                        Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) dispatch(sendAction); };
+                        ScheduledFuture<?> guard = loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS);
+                        CompletableFuture<Void> registration = mainFrame
+                                ? root.scripts.refreshForUrl(reqUrl, local == root ? dispatchOnce : null)
+                                : prepareSubframeScriptlets(root, local, item.frameId, reqUrl, reqHost);
+                        registration.whenComplete((v, e) -> {
+                            guard.cancel(false);
+                            dispatchOnce.run();
+                        });
+                        return;
+                    }
                 }
             }
             sendAction.run();
         } catch (Exception error) { fail("请求动作失败：" + AdBlockService.message(error)); }
+    }
+
+    private boolean needsSubframePrep(FrameTarget root, FrameTarget local, String frameId, String reqHost) {
+        if (!root.scripts.hasFrameHost(reqHost) || !local.scripts.hasFrameHost(reqHost)) return true;
+        if (!frameId.isEmpty()) {
+            for (FrameTarget child : children.values()) {
+                if (!child.stopping && !child.gone && frameId.equals(child.frames.attachedRoot())
+                        && !child.scripts.hasFrameHost(reqHost)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private CompletableFuture<Void> prepareSubframeScriptlets(FrameTarget root, FrameTarget local,
+                                                            String frameId, String reqUrl, String reqHost) {
+        return root.scripts.prepareFrame(reqUrl).thenComposeAsync(ignored -> {
+            if (closed || root != rootTarget) return CompletableFuture.completedFuture(null);
+            List<CompletableFuture<?>> pendingTargets = new ArrayList<>();
+            List<FrameTarget> targets = new ArrayList<>();
+            if (local != root && !local.stopping && !local.gone) targets.add(local);
+            for (FrameTarget child : children.values()) {
+                if (!child.stopping && !child.gone && child != local
+                        && (frameId.isEmpty() || frameId.equals(child.frames.attachedRoot()))) {
+                    targets.add(child);
+                }
+            }
+            for (FrameTarget target : targets) {
+                if (target.scripts.hasFrameHost(reqHost)) continue;
+                pendingTargets.add(target.scripts.prepareFrameFrom(root.scripts, reqUrl, reqHost));
+            }
+            return pendingTargets.isEmpty()
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.allOf(pendingTargets.toArray(new CompletableFuture<?>[0]));
+        }, AdBlockSession.this::dispatch);
     }
     private JSONObject cachedDisabledConfig;
     private Set<String> cachedDisabledSites = Set.of();
@@ -832,6 +909,7 @@ public final class AdBlockSession implements AutoCloseable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true; ready = false;
+        if (frameWait != null) frameWait.close();
         NativeDevToolsBridge.removeRoot(inheritSecret);
         FrameTarget root = rootTarget;
         if (root != null) root.styles.revokePicker();

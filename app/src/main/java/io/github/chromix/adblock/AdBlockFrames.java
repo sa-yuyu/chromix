@@ -19,6 +19,7 @@ final class AdBlockFrames {
     private long documentSequence;
     AdBlockFrames() { this(null, ""); }
     AdBlockFrames(AdBlockFrames parent, String attachedRoot) { this.parent = parent; this.attachedRoot = attachedRoot; }
+    String attachedRoot() { return attachedRoot; }
     String documentId() { return documentId; }
     private void updateDocumentId() {
         CdpFrame frame = frames.get(root);

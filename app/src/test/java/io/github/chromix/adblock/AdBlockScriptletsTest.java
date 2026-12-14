@@ -1,7 +1,11 @@
 package io.github.chromix.adblock;
 
+import io.github.chromix.host.NativeDevToolsBridge;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import org.json.JSONArray;
@@ -93,5 +97,55 @@ public final class AdBlockScriptletsTest {
         assertEquals(1500L, AdBlockService.reconnectDelayMs(2, 5_000L, false));
         assertEquals(5000L, AdBlockService.reconnectDelayMs(3, 5_000L, false));
         assertEquals(5000L, AdBlockService.reconnectDelayMs(8, 20_000L, false));
+    }
+
+    @Test public void partialWorldsRequireRefreshButFrameOnlyRulesCanBeSynced() {
+        Set<String> expected = Set.of("adblock:MAIN", "adblock:ISOLATED", "adblock:frame:b.test");
+        assertFalse(AdBlockScriptlets.completeWorlds(expected, Set.of("adblock:ISOLATED")));
+        assertFalse(AdBlockScriptlets.completeWorlds(expected, Set.of("adblock:MAIN", "adblock:frame:b.test")));
+        assertTrue(AdBlockScriptlets.completeWorlds(expected, Set.of("adblock:MAIN", "adblock:ISOLATED")));
+        assertTrue(AdBlockScriptlets.completeWorlds(Set.of("adblock:frame:b.test"), Set.of()));
+    }
+
+    @Test public void inheritedSpecsKeepOnlyNativeIdsAndSelectMissingFrameSpecsFindsNewHosts() {
+        Map<String, NativeDevToolsBridge.ScriptSpec> parentSpecs = new LinkedHashMap<>();
+        NativeDevToolsBridge.ScriptSpec mainSpec = new NativeDevToolsBridge.ScriptSpec("adblock:MAIN", "/*main*/", "");
+        NativeDevToolsBridge.ScriptSpec sameSpec = new NativeDevToolsBridge.ScriptSpec("adblock:frame:a.test", "/*a*/", "");
+        NativeDevToolsBridge.ScriptSpec crossSpec = new NativeDevToolsBridge.ScriptSpec("adblock:frame:localhost", "/*localhost*/", "");
+        parentSpecs.put(mainSpec.key, mainSpec);
+        parentSpecs.put(sameSpec.key, sameSpec);
+        parentSpecs.put(crossSpec.key, crossSpec);
+
+        Map<String, NativeDevToolsBridge.ScriptSpec> filtered = AdBlockScriptlets.filterInheritedSpecs(
+                parentSpecs, Map.of("adblock:MAIN", "id-1", "adblock:frame:localhost", ""));
+        assertEquals(Set.of("adblock:MAIN"), filtered.keySet());
+
+        // Missing frame specs skip activeMainHost when mainMatchesReady=true and skip already-known hosts.
+        Map<String, NativeDevToolsBridge.ScriptSpec> missing = AdBlockScriptlets.selectMissingFrameSpecs(
+                parentSpecs, true, "127.0.0.1", Set.of("a.test"), 64);
+        assertEquals(Set.of("adblock:frame:localhost"), missing.keySet());
+
+        // Frame spec matching activeMainHost is kept if the child's own main script is not ready for that host.
+        Map<String, NativeDevToolsBridge.ScriptSpec> unreadyMissing = AdBlockScriptlets.selectMissingFrameSpecs(
+                Map.of(crossSpec.key, crossSpec), false, "LocalHost", Set.of(), 64);
+        assertEquals(Set.of("adblock:frame:localhost"), unreadyMissing.keySet());
+
+        // Respects max frame registration cap.
+        Map<String, NativeDevToolsBridge.ScriptSpec> capped = AdBlockScriptlets.selectMissingFrameSpecs(
+                parentSpecs, true, "127.0.0.1", Set.of("other.test"), 1);
+        assertTrue(capped.isEmpty());
+    }
+
+    @Test
+    public void frameRequiresConfirmedRegistrationBeforeReleasingConcurrentNavigation() {
+        CompletableFuture<Void> pending = new CompletableFuture<>();
+        assertFalse(AdBlockScriptlets.frameRegistered(null, true));
+        assertFalse(AdBlockScriptlets.frameRegistered(pending, true));
+        pending.complete(null);
+        assertFalse(AdBlockScriptlets.frameRegistered(pending, false));
+        assertTrue(AdBlockScriptlets.frameRegistered(pending, true));
+        CompletableFuture<Void> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalStateException());
+        assertFalse(AdBlockScriptlets.frameRegistered(failed, true));
     }
 }
