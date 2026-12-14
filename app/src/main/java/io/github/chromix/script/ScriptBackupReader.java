@@ -45,7 +45,6 @@ final class ScriptBackupReader {
         Boolean hideSearchHistory;
         Boolean startupNewTab;
         Boolean keepStartupTabs;
-        String startupHomepage;
         Boolean appMenuEntry;
         long exportedAt;
         String moduleVersion = "";
@@ -122,11 +121,6 @@ final class ScriptBackupReader {
                     if (!(data.get("startupNewTab") instanceof Boolean enabled))
                         throw new IllegalArgumentException("备份中的启动新标签页设置无效");
                     backup.startupNewTab = enabled;
-                }
-                if (data.has("startupHomepage")) {
-                    if (!(data.get("startupHomepage") instanceof String url))
-                        throw new IllegalArgumentException("Invalid startup homepage");
-                    backup.startupHomepage = io.github.chromix.core.StartupHomepage.normalize(url);
                 }
                 if (data.has("keepStartupTabs")) {
                     if (!(data.get("keepStartupTabs") instanceof Boolean enabled))

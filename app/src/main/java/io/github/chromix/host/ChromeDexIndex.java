@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 27;
+    public static final int SCHEMA = 28;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -39,6 +39,7 @@ public final class ChromeDexIndex {
     public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
+            "homepage_manager", "homepage_url",
             "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
@@ -519,6 +520,7 @@ public final class ChromeDexIndex {
                 method -> instance(method) && signature(method, "V", STRING)));
     }
     private static final Set<String> ANCHORS = Set.of(
+            "Chrome.Homepage.UseNTP",
             "AutocompleteMediator.loadTypedOmniboxText",
             "PageContentProviderImpl.queryGetVisibleUrl",
             " did not call through to super.onResume()",
@@ -591,6 +593,16 @@ public final class ChromeDexIndex {
         }
     }
     private void discoverStartup() {
+        // Chrome inlines the public wrappers into getHomepageGurlInternal(incognito, forZeroTabs).
+        resolve("homepage_url", () -> unique(anchored("Chrome.Homepage.UseNTP"), method -> instance(method)
+                && signature(method, GURL, "Z", "Z") && strings(method).contains("homepage_partner_enabled")
+                && references(method).stream().anyMatch(ref -> ref.getDefiningClass().equals(method.getDefiningClass())
+                        && signature(ref, GURL))));
+        resolve("homepage_manager", () -> {
+            String manager = require("homepage_url").owner();
+            return unique(methods(manager), method -> !instance(method) && signature(method, manager)
+                    && fieldReferences(method, "sget-object").stream().anyMatch(f -> manager.equals(f.getType())));
+        });
         try {
             List<Method> activity = methods(TABBED);
             Method init = unique(activity, method -> instance(method) && strings(method).containsAll(List.of(

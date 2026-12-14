@@ -22,13 +22,6 @@ final class ModuleSettings {
 
     ModuleSettings(SQLiteOpenHelper database) { this.database = database; }
 
-    String startupHomepage() {
-        try (Cursor row = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{ScriptStore.STARTUP_HOMEPAGE}, null, null, null)) {
-            return row.moveToFirst() ? io.github.chromix.core.StartupHomepage.normalize(row.getString(0)) : "";
-        } catch (IllegalArgumentException invalid) { return ""; }
-    }
-
     long adBlockRevision() { return adBlockRevision.get(); }
 
     void invalidateChrome() {

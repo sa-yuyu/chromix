@@ -48,6 +48,35 @@ public final class ChromeHostResolver {
         return new AtomicFile(new File(context.getCodeCacheDir(), "chromix-host-bindings.properties"));
     }
 
+    static String homepage(Context context) {
+        try {
+            Method manager, getter;
+            Field spec;
+            if (has("homepage_manager") && has("homepage_url") && has("url_spec")) {
+                manager = require("homepage_manager");
+                getter = require("homepage_url");
+                spec = requireField("url_spec");
+            } else {
+                CachedState state = read(hostCache(context), "fastFingerprint", fastFingerprint(hostApks(context)));
+                if (state == null) return "";
+                var members = state.dex().members();
+                if (!members.keySet().containsAll(List.of("homepage_manager", "homepage_url", "url_spec"))) return "";
+                ClassLoader loader = context.getClassLoader();
+                manager = (Method) bind(members.get("homepage_manager"), loader);
+                getter = (Method) bind(members.get("homepage_url"), loader);
+                spec = (Field) bind(members.get("url_spec"), loader);
+            }
+            Object page = getter.invoke(manager.invoke(null), false, false);
+            if (page == null) return "";
+            String value = (String) spec.get(page);
+            if (value == null || !(value.startsWith("https://") || value.startsWith("http://"))) return "";
+            return io.github.chromix.core.StartupHomepage.normalize(value);
+        } catch (Exception | LinkageError failure) {
+            HookInstaller.log("STARTUP_HOMEPAGE skipped: " + failure.getClass().getSimpleName());
+            return "";
+        }
+    }
+
     // Activity creation can precede full binding. Never scan DEX or wait for the resolver here.
     static StartupNewTab.Target startupTarget(Context context, boolean keep, boolean reuse) throws Exception {
         String entry = keep ? "startup_ntp" : "startup_load_state";
