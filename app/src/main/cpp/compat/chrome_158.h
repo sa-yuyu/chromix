@@ -24,6 +24,18 @@ inline constexpr Build chrome158[] = {
             .slots = 50, .attach_offset = 0x94,
             .root_session = 0x28, .session_id = 0x30, .state_cookie = 0x130, .script_stride = 0x58,
         },
+        .page = {
+            .cookie = {0x72e47f4, 0x5b8, {{0, 0xf9409a7a}, {0x4b0, 0xf9400748}, {0x5b4, 0x9100e2b5}}},
+            .allocation_site = {0x72e4dd4, 0x4, {{0, 0x52800300}}},
+            .copy_site = {0x72e4dd8, 0x14, {{0, 0x97c22a86}, {0x10, 0x9408b45e}}},
+            .allocate = {0x636f7f0, 0x34, {{0, 0xd503233f}, {0x2c, 0xaa0003f3}, {0x30, 0xf94002c8}}},
+            .copy = {0x7511f60, 0x5c, {{0, 0xd503233f}, {0x24, 0xf9400439}, {0x58, 0x97b9760e}}},
+            .copy_entry = {0x7511ffc, 0x64, {{0, 0x3940c109}, {0x10, 0xa9418d01}, {0x18, 0x97fda5cf},
+                                              {0x20, 0x9100e2f7}, {0x60, 0xf9000668}}},
+            .state_cookie = 0x130, .cookie_renderer_state = 0x08,
+            .allocator = PageAllocator::SizeOnly, .allocation_tag = 0,
+            .enabled_key = "Page.2/",
+        },
     },
     { // 158.0.8127.107
         .id = "12bc2fc5eb8176410e9dff1799a0dc9304705c30",

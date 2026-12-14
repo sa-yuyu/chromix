@@ -85,6 +85,22 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
 
 static void testPageRestore() {
     using namespace chromix::page_restore;
+    using chromix::verified::PageAllocator;
+    using chromix::verified::validPageLayout;
+    auto layout = chromix::verified::chrome159[0].page;
+    Located other{};
+    other.session_state_cookie_offset = 0x130;
+    other.cookie_renderer_state_offset = 8;
+    assert(!validPageLayout(layout, other));
+    layout.state_cookie = 0x130;
+    layout.allocator = PageAllocator::SizeOnly;
+    assert(!validPageLayout(layout, other));
+    layout.allocation_tag = 0;
+    assert(validPageLayout(layout, other));
+    layout.allocator = PageAllocator::Tagged;
+    assert(!validPageLayout(layout, other));
+    layout.allocator = PageAllocator::None;
+    assert(!validPageLayout(layout, other));
     assert(!isScriptlet("__anchor__") && !isScriptlet("adblock:frame:") && !isScriptlet("userscript"));
     assert(isScriptlet("adblock:MAIN") && isScriptlet("adblock:ISOLATED") && isScriptlet("adblock:frame:a"));
     uint8_t value = 0xf5;
@@ -112,7 +128,9 @@ static void testPageRestore() {
         auto* copied = new Entry(*reinterpret_cast<const Entry*>(single->data));
         copied->value.data = new uint8_t(*copied->value.data);
         *static_cast<VectorView*>(state) = {reinterpret_cast<uint8_t*>(copied), 1, 1};
-    }), 0, "Page.2/"};
+    }), 0, "Page.2/", PageAllocator::None};
+    assert(std::string_view(run()) == "unsupported_allocator" && !child[1]);
+    cap.allocator = PageAllocator::Tagged;
     assert(std::string_view(run()) == "allocation_failed" && !child[1]);
     cap.allocation_tag = 1;
     assert(seed(cap, loc, root, cookie));
@@ -146,6 +164,23 @@ static void testPageRestore() {
     page = {};
     auto* item = reinterpret_cast<const Entry*>(copied->data);
     assert(*item->value.data == 0xf5 && !std::memcmp(item->key, "Page.2/", 7));
+    delete item->value.data;
+    delete item;
+    delete copied;
+    child[1] = nullptr;
+    value = 0xf5;
+    page = {{'P','a','g','e','.','2','/'}, {&value, 1, 1}, 1};
+    page.key[23] = 7;
+    cap.allocator = PageAllocator::SizeOnly;
+    cap.allocation_tag = 0;
+    cap.allocate = reinterpret_cast<uintptr_t>(+[](size_t size) -> void* {
+        assert(size == sizeof(VectorView));
+        return new VectorView{};
+    });
+    assert(!run());
+    copied = static_cast<VectorView*>(child[1]);
+    item = reinterpret_cast<const Entry*>(copied->data);
+    assert(item->value.data != &value && *item->value.data == value);
     delete item->value.data;
     delete item;
     delete copied;

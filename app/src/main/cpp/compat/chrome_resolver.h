@@ -294,7 +294,18 @@ struct PageCapability {
     uintptr_t allocate = 0, copy = 0;
     uint64_t allocation_tag = 0;
     std::string_view enabled_key{};
+    PageAllocator allocator = PageAllocator::None;
 };
+
+inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) {
+    // Compare the independently observed AttachToAgent loads with the inheritance layout.
+    if (!p.state_cookie || (p.state_cookie & 7u) || p.state_cookie != loc.session_state_cookie_offset
+            || !p.cookie_renderer_state || (p.cookie_renderer_state & 7u)
+            || p.cookie_renderer_state != loc.cookie_renderer_state_offset
+            || p.enabled_key.empty() || p.enabled_key.size() > 22) return false;
+    return (p.allocator == PageAllocator::SizeOnly && !p.allocation_tag)
+        || (p.allocator == PageAllocator::Tagged && p.allocation_tag);
+}
 
 // Optional extension of a verified session layout. Never scan for a substitute.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
@@ -305,15 +316,13 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
     if (!build || !build->page.allocate.offset) return {};
     if (const char* error = checkAbi(image, base)) return {error};
     const auto& p = build->page;
-    if (loc.session_state_cookie_offset != 0x120 || loc.cookie_renderer_state_offset != 8
-            || p.enabled_key.empty() || p.enabled_key.size() > 22 || !p.allocation_tag)
-        return {"layout_mismatch"};
+    if (!validPageLayout(p, loc)) return {"layout_mismatch"};
     const auto allocate = match(image, base, p.allocate);
     const auto copy = match(image, base, p.copy);
     if (!allocate || !copy || !match(image, base, p.cookie) || !match(image, base, p.allocation_site)
             || !match(image, base, p.copy_site) || !match(image, base, p.copy_entry))
         return {"signature_mismatch"};
-    return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key};
+    return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key, p.allocator};
 }
 
 }  // namespace chromix::verified

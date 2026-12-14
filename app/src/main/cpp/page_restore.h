@@ -71,10 +71,21 @@ inline const char* seed(const verified::PageCapability& cap, const devtools::Loc
 
     // Both calls are synchronous on the browser UI thread. Chrome deep-copies only
     // this entry; the child takes sole ownership, including the nested byte vector.
-    using Allocate = void* (*)(size_t, uint64_t);
+    using Allocate = void* (*)(size_t);
+    using AllocateTagged = void* (*)(size_t, uint64_t);
     using Copy = void (*)(void*, const VectorView*);
     const VectorView single{match, 1, 1};
-    void* state = reinterpret_cast<Allocate>(cap.allocate)(sizeof(VectorView), cap.allocation_tag);
+    void* state = nullptr;
+    switch (cap.allocator) {
+        case verified::PageAllocator::SizeOnly:
+            state = reinterpret_cast<Allocate>(cap.allocate)(sizeof(VectorView));
+            break;
+        case verified::PageAllocator::Tagged:
+            state = reinterpret_cast<AllocateTagged>(cap.allocate)(sizeof(VectorView), cap.allocation_tag);
+            break;
+        default:
+            return "unsupported_allocator";
+    }
     if (!state) return "allocation_failed";
     reinterpret_cast<Copy>(cap.copy)(state, &single);
     std::memcpy(slot, &state, sizeof(state));

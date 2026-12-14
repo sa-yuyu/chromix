@@ -22,8 +22,12 @@ struct Inheritance {
     uint32_t observer_force_slot = 0x08, observer_attached_slot = 0x18;
 };
 
+enum class PageAllocator : uint8_t { None, SizeOnly, Tagged };
+
 struct PageRestore {
     Signature cookie, allocation_site, copy_site, allocate, copy, copy_entry;
+    uint32_t state_cookie, cookie_renderer_state;
+    PageAllocator allocator;
     uint64_t allocation_tag;
     std::string_view enabled_key;
 };

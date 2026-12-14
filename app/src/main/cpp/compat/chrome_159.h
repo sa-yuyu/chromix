@@ -33,7 +33,9 @@ inline constexpr Build chrome159[] = {
             .copy = {0x766c49c, 0x6c, {{0, 0xd503233f}, {0x24, 0xf9400439}, {0x68, 0x97bf3953}}},
             .copy_entry = {0x766c548, 0x64, {{0, 0x3940c109}, {0x10, 0xa9418d01}, {0x18, 0x97fea589},
                                               {0x20, 0x9100e2f7}, {0x60, 0xf9000668}}},
-            .allocation_tag = 0xca21d55342cef3d6ULL, .enabled_key = "Page.2/",
+            .state_cookie = 0x120, .cookie_renderer_state = 0x08,
+            .allocator = PageAllocator::Tagged, .allocation_tag = 0xca21d55342cef3d6ULL,
+            .enabled_key = "Page.2/",
         },
     },
 };
