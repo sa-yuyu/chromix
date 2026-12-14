@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 25;
+    public static final int SCHEMA = 27;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -39,6 +39,7 @@ public final class ChromeDexIndex {
     public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
+            "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
@@ -664,6 +665,7 @@ public final class ChromeDexIndex {
                             && load.getDefiningClass().equals(definition(field.getType()).getSuperclass())) {
                         resolved.put("startup_orchestrator", Member.of(field, false));
                         resolved.put("startup_load_state", Member.of(load, false));
+                        discoverPendingTabs(method);
                         return;
                     }
                 }
@@ -675,6 +677,62 @@ public final class ChromeDexIndex {
             failures.put("startup_orchestrator", "Startup state unavailable");
         }
     }
+    private void discoverPendingTabs(Method loadState) {
+        try {
+            // The primary store is called directly. The optional secondary store has a null guard.
+            List<FieldReference> stores = new ArrayList<>();
+            Instruction previous = null;
+            for (Instruction ins : loadState.getImplementation().getInstructions()) {
+                if (ins.getOpcode() == Opcode.INVOKE_INTERFACE && ins instanceof FiveRegisterInstruction invoke
+                        && previous instanceof TwoRegisterInstruction read && previous.getOpcode() == Opcode.IGET_OBJECT
+                        && read.getRegisterA() == invoke.getRegisterC()
+                        && ((ReferenceInstruction) previous).getReference() instanceof FieldReference field
+                        && ((ReferenceInstruction) ins).getReference() instanceof MethodReference call
+                        && field.getType().equals(call.getDefiningClass()) && signature(call, "V", "Z", "Z")) stores.add(field);
+                previous = ins;
+            }
+            FieldReference store = uniqueField(stores, f -> true);
+            List<Method> candidates = new ArrayList<>();
+            for (ClassDef type : classes.values()) {
+                if (!type.getInterfaces().contains(store.getType())) continue;
+                for (Method m : type.getMethods()) if (instance(m) && signature(m, "V", "Z")
+                        && strings(m).contains("LoadFirstTabState")) candidates.add(m);
+            }
+            Method restore = unique(candidates, m -> references(m).stream().anyMatch(ref ->
+                    "Ljava/util/ArrayDeque;".equals(ref.getDefiningClass()) && "removeFirst".equals(ref.getName())));
+            FieldReference queue = uniqueField(fieldReferences(restore, "iget-object"), field ->
+                    "Ljava/util/ArrayDeque;".equals(field.getType()) && restore.getDefiningClass().equals(field.getDefiningClass()));
+            Method restoreTab = unique(methods(restore.getDefiningClass()), m -> instance(m)
+                    && m.getParameterTypes().size() == 3 && "Z".contentEquals(m.getParameterTypes().get(2))
+                    && strings(m).stream().anyMatch(text -> text.startsWith("Incognito state mismatch.")));
+            String details = restoreTab.getParameterTypes().get(0).toString();
+            if (references(restore).stream().noneMatch(ref -> signature(ref, "V", details, "Z")))
+                throw new IllegalStateException("Unknown first tab type");
+            FieldReference url = uniqueField(fields(details), f -> !staticField(f) && "Ljava/lang/String;".equals(f.getType()));
+            FieldReference merge = uniqueField(fields(details), f -> !staticField(f) && "Z".equals(f.getType()));
+            // Missing TabState: Chrome checks the incognito tri-state for NOT_SET before restoring.
+            List<FieldReference> guards = new ArrayList<>();
+            Instruction last = null;
+            for (Instruction ins : restoreTab.getImplementation().getInstructions()) {
+                if ((ins.getOpcode() == Opcode.IF_EQZ || ins.getOpcode() == Opcode.IF_NEZ)
+                        && last instanceof TwoRegisterInstruction read && last.getOpcode() == Opcode.IGET_BYTE
+                        && read.getRegisterA() == ((OneRegisterInstruction) ins).getRegisterA()
+                        && ((ReferenceInstruction) last).getReference() instanceof FieldReference f
+                        && details.equals(f.getDefiningClass()) && "B".equals(f.getType())) guards.add(f);
+                last = ins;
+            }
+            FieldReference privacy = uniqueField(guards, f -> true);
+            resolved.put("startup_store", Member.of(store, false));
+            resolved.put("startup_pending", Member.of(queue, false));
+            resolved.put("startup_url", Member.of(url, false));
+            resolved.put("startup_privacy", Member.of(privacy, false));
+            resolved.put("startup_merge", Member.of(merge, false));
+        } catch (RuntimeException unavailable) {
+            for (String key : List.of("startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge"))
+                failures.put(key, "Startup tab queue unavailable");
+        }
+    }
+
     private static MethodReference uniqueReference(List<MethodReference> calls) {
         MethodReference found = null;
         for (MethodReference call : calls) if (signature(call, "V", "Z", "Z", "Lorg/chromium/base/Callback;")) {

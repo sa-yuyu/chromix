@@ -115,6 +115,8 @@ final class ModuleBackup {
                 if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
                 if (backup.startupNewTab != null) writePolicyInTx(db, STARTUP_NEW_TAB, backup.startupNewTab);
                 if (backup.keepStartupTabs != null) writePolicyInTx(db, KEEP_STARTUP_TABS, backup.keepStartupTabs);
+                if (backup.startupHomepage != null)
+                    ModuleSettings.writeModuleSettingInTx(db, STARTUP_HOMEPAGE, backup.startupHomepage);
                 if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
                 if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
             }

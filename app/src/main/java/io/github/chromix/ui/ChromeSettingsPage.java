@@ -20,6 +20,9 @@ final class ChromeSettingsPage {
                     store.policy(ScriptStore.STARTUP_NEW_TAB, value);
                     page.refresh.run();
                 });
+        Object homepage = prefs.row(startup, strings.getString(R.string.startup_homepage),
+                homepageSummary(activity, store), () -> editHomepage(ui, page));
+        prefs.choiceVisible(homepage, store.optedIn(ScriptStore.STARTUP_NEW_TAB));
         Object keepStartupTabs = prefs.toggle(startup, strings.getString(R.string.keep_startup_tabs),
                 strings.getString(R.string.keep_startup_tabs_summary),
                 () -> store.optedIn(ScriptStore.KEEP_STARTUP_TABS),
@@ -72,6 +75,8 @@ final class ChromeSettingsPage {
         page.refresh = () -> {
             boolean startupEnabled = store.optedIn(ScriptStore.STARTUP_NEW_TAB);
             prefs.checked(startupNewTab, startupEnabled);
+            prefs.choiceVisible(homepage, startupEnabled);
+            prefs.summary(homepage, homepageSummary(activity, store));
             prefs.checked(keepStartupTabs, store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
@@ -84,5 +89,44 @@ final class ChromeSettingsPage {
             prefs.checked(quic, quicDisabled);
             prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
         };
+    }
+
+    private static String homepageSummary(android.app.Activity activity, ScriptStore store) {
+        String url = store.startupHomepage();
+        return url.isEmpty() ? ModuleStrings.forHost(activity).getString(R.string.startup_homepage_default)
+                : java.net.URI.create(url).getHost();
+    }
+
+    private static void editHomepage(NativeScriptUi ui, ChromeSettingsPages.Page page) {
+        var activity = page.activity;
+        var strings = ModuleStrings.forHost(activity);
+        var dialog = new android.app.Dialog(activity);
+        var content = NativeUi.dialogContainer(activity);
+        content.addView(NativeUi.dialogTitle(activity, strings.getString(R.string.startup_homepage), false));
+        var field = ui.material.outlinedField(activity, strings.getString(R.string.startup_homepage_url),
+                "https://example.com", strings.getString(R.string.startup_homepage_hint), true, null, null);
+        field.input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        field.input.setSingleLine(true);
+        field.input.setText(ui.store.startupHomepage());
+        content.addView(field.root);
+        var actions = NativeUi.dialogActions(activity, false);
+        var cancel = ui.material.textButton(activity);
+        cancel.setText(strings.getString(R.string.cancel));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        var save = ui.material.button(activity, true);
+        save.setText(strings.getString(R.string.save));
+        save.setOnClickListener(v -> {
+            try { ui.store.setStartupHomepage(field.input.getText().toString()); }
+            catch (IllegalArgumentException invalid) {
+                field.setError(strings.getString(R.string.startup_homepage_invalid));
+                return;
+            }
+            dialog.dismiss();
+            page.refresh.run();
+        });
+        actions.addView(cancel);
+        actions.addView(save);
+        content.addView(actions);
+        NativeUi.presentDialog(activity, dialog, content, 480);
     }
 }

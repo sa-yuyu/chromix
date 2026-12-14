@@ -9,39 +9,47 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-/** One cold-launch hook: either ask for the NTP or skip restoring this window's regular tabs. */
+/** One cold-launch hook for this window's startup page and regular tab restoration. */
 public final class StartupNewTab extends HookInstaller.Callback {
     static final String ID = "startup_new_tab";
-    record Target(Method entry, Field selector, Method privateSelected, Field orchestrator, Field lastActiveUrl) {}
+    record Target(Method entry, Field selector, Method privateSelected, Field orchestrator, Field lastActiveUrl,
+                  StartupTabQueue pending) {}
     private final WeakReference<Activity> owner;
     private final Target target;
+    private final boolean keep;
+    private final String homepage;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable expire = this::remove;
     private HookHandle hook;
+    private HookInstaller.Call loading;
+    private Intent launcher;
 
-    private StartupNewTab(Activity activity, Target target) {
+    private StartupNewTab(Activity activity, Target target, boolean keep, String homepage) {
         super(ID);
         this.owner = new WeakReference<>(activity);
         this.target = target;
+        this.keep = keep;
+        this.homepage = homepage;
     }
 
-    public static void install(Activity activity, boolean enabled, boolean keep) {
+    public static void install(Activity activity, boolean enabled, boolean keep, String homepage) {
         if (!enabled) {
             HookStatus.disabled(ID);
             return;
         }
         if (!eligible(activity)) return;
         try {
-            Target target = ChromeHostResolver.startupTarget(activity, keep);
+            boolean useNtpDecision = keep && homepage.isEmpty();
+            Target target = ChromeHostResolver.startupTarget(activity, useNtpDecision, keep && !homepage.isEmpty());
             if (target == null) {
                 HookInstaller.log("STARTUP_NEW_TAB skipped: no verified binding");
-                String key = keep ? "startup_ntp" : "startup_load_state";
+                String key = useNtpDecision ? "startup_ntp" : "startup_load_state";
                 if (ChromeHostResolver.ready() && !ChromeHostResolver.has(key))
                     HookStatus.failed(ID, new NoSuchMethodException(key));
                 return;
             }
             if (target.selector().getDeclaringClass() != activity.getClass()) return;
-            StartupNewTab callback = new StartupNewTab(activity, target);
+            StartupNewTab callback = new StartupNewTab(activity, target, keep, homepage);
             callback.hook = HookInstaller.method(target.entry(), callback);
             callback.main.postDelayed(callback.expire, 5000);
         } catch (Exception | LinkageError failure) {
@@ -73,13 +81,46 @@ public final class StartupNewTab extends HookInstaller.Callback {
     }
 
     @Override protected void beforeCall(HookInstaller.Call call) throws Throwable {
-        if (target.orchestrator() == null || !regularWindow(call)) return;
+        if (target.orchestrator() == null) return;
+        Activity activity = owner.get();
+        if (activity == null || !regularWindow(call)) return;
         // loadState(ignoreIncognitoFiles, ignoreRegularFiles, onStandardActiveIndexRead)
-        call.args[1] = true;
+        if (homepage.isEmpty()) {
+            if (!keep) call.args[1] = true;
+            return;
+        }
+        Intent intent = activity.getIntent();
+        if (intent.getType() != null || intent.getSelector() != null || intent.hasExtra("REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB")) return;
+        if (!keep) call.args[1] = true;
+        loading = call;
+        launcher = intent;
+    }
+
+    private void openHomepage(HookInstaller.Call call) throws IllegalAccessException {
+        if (call != loading) return;
+        Intent launch = launcher;
+        loading = null;
+        launcher = null;
+        if (call.hasThrowable() || !Intent.ACTION_MAIN.equals(launch.getAction())
+                || launch.getData() != null) return;
+        if (keep) {
+            if (target.pending() == null || Boolean.TRUE.equals(call.args[1])) return;
+            if (target.pending().preferSaved(call.thisObject, homepage)) return;
+        }
+        // initializeState handles the captured intent immediately after loadState, before restoring tabs.
+        android.net.Uri page = android.net.Uri.parse(homepage);
+        if (main.postAtFrontOfQueue(() -> {
+            if (Intent.ACTION_VIEW.equals(launch.getAction()) && page.equals(launch.getData()))
+                launch.setAction(Intent.ACTION_MAIN).setData(null);
+        })) launch.setAction(Intent.ACTION_VIEW).setData(page);
     }
 
     @Override protected void afterCall(HookInstaller.Call call) throws Throwable {
-        if (target.orchestrator() != null || !regularWindow(call) || call.hasThrowable()) return;
+        if (target.orchestrator() != null) {
+            openHomepage(call);
+            return;
+        }
+        if (!regularWindow(call) || call.hasThrowable()) return;
         if (Boolean.FALSE.equals(call.getResult())) call.setResult(true);
         // A missing active index leaves the URL null and Chrome restores a background tab instead.
         // Seed only the missing value before loadState; its callback still wins for any saved URL.

@@ -91,8 +91,13 @@
     <string name="menu_summary">Show shortcuts in the Chrome menu. Automatically enabled when site controls are unavailable or off.</string>
     <string name="omnibox">Address bar</string>
     <string name="startup_group">Startup</string>
-    <string name="startup_new_tab">Open the New Tab page on startup</string>
-    <string name="startup_new_tab_summary">Show the New Tab page when launching Chrome from the home screen after the app has stopped.</string>
+    <string name="startup_new_tab">Open homepage on startup</string>
+    <string name="startup_new_tab_summary">When Chrome isn’t running, open your homepage from the home screen.</string>
+    <string name="startup_homepage">Startup homepage</string>
+    <string name="startup_homepage_default">New Tab page</string>
+    <string name="startup_homepage_url">Web address</string>
+    <string name="startup_homepage_hint">Leave blank to use the New Tab page.</string>
+    <string name="startup_homepage_invalid">Enter a valid HTTP or HTTPS address without a username or password.</string>
     <string name="keep_startup_tabs">Keep previous tabs</string>
     <string name="keep_startup_tabs_summary">When off, previous regular tabs won’t reopen. Browsing history is not cleared.</string>
     <string name="hide_history">Hide search history</string>

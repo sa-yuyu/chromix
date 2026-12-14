@@ -49,12 +49,15 @@ public final class ChromeHostResolver {
     }
 
     // Activity creation can precede full binding. Never scan DEX or wait for the resolver here.
-    static StartupNewTab.Target startupTarget(Context context, boolean keep) throws Exception {
+    static StartupNewTab.Target startupTarget(Context context, boolean keep, boolean reuse) throws Exception {
         String entry = keep ? "startup_ntp" : "startup_load_state";
         if (has(entry) && has("startup_selector") && has("startup_private") && (keep || has("startup_orchestrator")))
             return new StartupNewTab.Target(require(entry), requireField("startup_selector"), require("startup_private"),
                     keep ? null : requireField("startup_orchestrator"),
-                    keep && has("startup_last_url") ? requireField("startup_last_url") : null);
+                    keep && has("startup_last_url") ? requireField("startup_last_url") : null,
+                    reuse && StartupTabQueue.KEYS.stream().allMatch(ChromeHostResolver::has)
+                            ? new StartupTabQueue(requireField("startup_store"), requireField("startup_pending"),
+                            requireField("startup_url"), requireField("startup_privacy"), requireField("startup_merge")) : null);
         CachedState state = read(hostCache(context), "fastFingerprint", fastFingerprint(hostApks(context)));
         if (state == null) return null;
         var members = state.dex().members();
@@ -64,7 +67,11 @@ public final class ChromeHostResolver {
         return new StartupNewTab.Target((Method) bind(members.get(entry), loader),
                 (Field) bind(members.get("startup_selector"), loader), (Method) bind(members.get("startup_private"), loader),
                 keep ? null : (Field) bind(members.get("startup_orchestrator"), loader),
-                keep && members.containsKey("startup_last_url") ? (Field) bind(members.get("startup_last_url"), loader) : null);
+                keep && members.containsKey("startup_last_url") ? (Field) bind(members.get("startup_last_url"), loader) : null,
+                reuse && members.keySet().containsAll(StartupTabQueue.KEYS)
+                        ? new StartupTabQueue((Field) bind(members.get("startup_store"), loader),
+                        (Field) bind(members.get("startup_pending"), loader), (Field) bind(members.get("startup_url"), loader),
+                        (Field) bind(members.get("startup_privacy"), loader), (Field) bind(members.get("startup_merge"), loader)) : null);
     }
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();

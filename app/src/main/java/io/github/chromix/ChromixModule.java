@@ -123,7 +123,8 @@ public final class ChromixModule extends XposedModule {
             @Override public void coldLauncherStart(android.app.Activity activity) {
                 try {
                     boolean enabled = store.optedIn(ScriptStore.STARTUP_NEW_TAB);
-                    StartupNewTab.install(activity, enabled, enabled && store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
+                    StartupNewTab.install(activity, enabled, enabled && store.optedIn(ScriptStore.KEEP_STARTUP_TABS),
+                            enabled ? store.startupHomepage() : "");
                 } catch (Exception | LinkageError failure) { error("STARTUP_NEW_TAB", failure); }
             }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url) {
