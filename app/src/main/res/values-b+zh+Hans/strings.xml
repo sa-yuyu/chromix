@@ -849,7 +849,7 @@
     <string name="license_adblock_rust">网络和页面规则匹配</string>
     <string name="license_mozilla_public_suffix_list">可注册域名与站点例外后缀数据</string>
     <string name="hook_attach">Application.attach</string>
-    <string name="hook_loader">Chrome 类加载监听</string>
+    <string name="hook_loader">Chrome 分包初始化</string>
     <string name="hook_webrtc_profile">Chrome 配置文件就绪</string>
     <string name="hook_document_dom">主文档加载完成</string>
     <string name="hook_document_page">主页面切换与恢复</string>

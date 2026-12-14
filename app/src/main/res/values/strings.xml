@@ -850,7 +850,7 @@
     <string name="license_adblock_rust">Network and cosmetic filter matching</string>
     <string name="license_mozilla_public_suffix_list">Registrable domains and site exceptions</string>
     <string name="hook_attach">Application.attach</string>
-    <string name="hook_loader">Chrome class loading</string>
+    <string name="hook_loader">Chrome split initialization</string>
     <string name="hook_webrtc_profile">Chrome profile ready</string>
     <string name="hook_document_dom">Main document loaded</string>
     <string name="hook_document_page">Main page changed or restored</string>

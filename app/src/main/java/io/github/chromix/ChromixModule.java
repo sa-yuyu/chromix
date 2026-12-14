@@ -13,7 +13,7 @@ import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
-import io.github.chromix.host.HostReflection;
+import io.github.chromix.host.SplitStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.chromix.core.ChromixPolicy;
@@ -43,9 +43,7 @@ public final class ChromixModule extends XposedModule {
     // Public RenderFrameHost::LifecycleState, not the internal C++ lifecycle enum.
     private static final int ACTIVE = 1;
     private final AtomicBoolean hookAttempted = new AtomicBoolean();
-    private final AtomicBoolean loaderRetired = new AtomicBoolean();
     private final AtomicInteger events = new AtomicInteger();
-    private final List<HookHandle> loaderHooks = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final java.util.Map<Object, ScriptEngine> engines = new WeakHashMap<>();
     private ScriptSelfTest selfTest;
     private ScriptStore store;
@@ -137,14 +135,7 @@ public final class ChromixModule extends XposedModule {
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         selfTest = new ScriptSelfTest(app);
         if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store, selfTest);
-        ClassLoader loader = app.getClassLoader();
-        Class<?> type = HostReflection.findClassIfExists(OBSERVER, loader);
-        if (type == null) {
-            watchClassLoading();
-            // Close the gap between the first lookup and registering the loader hooks.
-            type = HostReflection.findClassIfExists(OBSERVER, loader);
-        }
-        if (type != null) install(type);
+        SplitStartup.resolve(app, OBSERVER, this::install);
     }
 
     private static void logVersion(Context context) {
@@ -155,34 +146,6 @@ public final class ChromixModule extends XposedModule {
         } catch (Exception failure) {
             log("VERSION unavailable gate=disabled");
         }
-    }
-
-    private void retireLoaderHooks() {
-        synchronized (loaderHooks) {
-            for (HookHandle hook : loaderHooks) {
-                try { hook.unhook(); } catch (Throwable ignored) { }
-            }
-            loaderHooks.clear();
-        }
-        if (loaderRetired.compareAndSet(false, true)) HookStatus.removed("loader");
-    }
-
-    private void watchClassLoading() {
-        var added = HookInstaller.all(ClassLoader.class, "loadClass",
-                new HookInstaller.Callback("loader") {
-                    @Override protected void afterCall(HookInstaller.Call hook) {
-                        if (hookAttempted.get() || hook.hasThrowable() || hook.args.length == 0
-                                || !OBSERVER.equals(hook.args[0])) return;
-                        if (hook.getResult() instanceof Class<?>) install((Class<?>) hook.getResult());
-                    }
-                });
-        synchronized (loaderHooks) {
-            loaderHooks.addAll(added);
-        }
-        // A matching class can load while the overload hooks are being registered.
-        if (hookAttempted.get()) {
-            retireLoaderHooks();
-        } else log("WAITING_FOR_SPLIT_CLASS");
     }
 
     private synchronized void install(Class<?> type) {
@@ -251,9 +214,6 @@ public final class ChromixModule extends XposedModule {
             for (HookHandle hook : added) hook.unhook();
             HookStatus.unavailable(HookStatus.Group.PAGE, failure, true);
             error("HOOK_INSTALL", failure);
-        } finally {
-            // An incompatible host must not retry partial installation on every class lookup.
-            retireLoaderHooks();
         }
         // System callbacks must not wait for DEX discovery or any optional UI mapping.
         try {
