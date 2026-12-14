@@ -4,6 +4,8 @@
 
 chromix is an LSPosed module that adds userscripts, Rust-based ad blocking, external download managers, and network privacy controls to the official Google Chrome app for Android (`com.android.chrome`).
 
+**Current device-tested build: Chrome Stable `159.0.8154.80` for Android (`arm64-v8a`).** See [Chrome compatibility](#chrome-compatibility) for other versions.
+
 ## Features
 
 ### 1. Userscripts
@@ -37,13 +39,24 @@ Export userscripts, ad blocking, and Chrome settings to a ZIP archive with a man
 
 | Component | Requirement |
 | --- | --- |
-| Browser | Google Chrome (`com.android.chrome`) |
+| Browser | Google Chrome Stable (`com.android.chrome`) |
 | Device ABI | `arm64-v8a` |
 | Android | Android 9 or later (`minSdk 28`) |
 | Xposed framework | LSPosed (API 102) |
-| Last verified browser version | Chrome `158.0.8127.107` |
 
-On first launch, chromix inspects Chrome's DEX structure to locate its internal entry points. This avoids hard-coded obfuscated names and usually handles routine Chrome updates automatically.
+### Chrome compatibility
+
+New compatibility work targets only the latest stable Chrome release for Android. Previously verified builds retain existing support without feature backports. Beta and Dev are for development testing only.
+
+The current source includes device-tested records for the following builds. All three support cold-start tab restoration, download confirmation, and script inheritance in cross-process iframes.
+
+| Full Chrome version | Status | Page state restoration for ad-blocking scriptlets in cross-process iframes |
+| --- | --- | --- |
+| `159.0.8154.80` | Current | Supported |
+| `158.0.8127.125` | Legacy | Supported |
+| `158.0.8127.107` | Legacy | Disabled |
+
+**Compatibility is not guaranteed for unlisted versions, even if only the patch number differs.** chromix locates Java entry points automatically, but checks the Chrome native library's Build ID and internal structure for each native feature. If a check fails, only the affected feature falls back or is disabled. For example, without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page's first script.
 
 ## Getting started
 
