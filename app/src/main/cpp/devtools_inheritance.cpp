@@ -87,6 +87,8 @@ void armChild(void* session, uint32_t flags, std::string sid, InheritedRecord re
     if (g_loc.handle_command) {
         using HandleCommandFn = void (*)(void*, const uint8_t*, size_t);
         auto fn = reinterpret_cast<HandleCommandFn>(g_loc.handle_command);
+        // AttachSession has not finished wiring up the child. Page.enable can re-enter
+        // Chrome here and crash. Both CDP clients enable Page after attachedToTarget.
         const int32_t attach_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
         // Only script roots wait for Page.enable. Fetch and workers must not pause.
         const auto cbor_attach = chromix::cbor::encodeSetAutoAttach(
