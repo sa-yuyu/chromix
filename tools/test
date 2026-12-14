@@ -1,0 +1,1437 @@
+#!/usr/bin/env python3
+"""Unified fast/host/functional/device test runner for Chromix.
+
+Auto-discovers local JDK, Android SDK adb, Cargo, Node, and cached libchrome.so builds
+without reading local.properties or signing credentials.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack, contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = Path(__file__).resolve().parent
+CACHE_DIR = Path(os.environ.get("CHROMIX_CACHE_DIR", Path.home() / ".cache" / "chrome-probe-tools"))
+CHROME_PKG = "com.android.chrome"
+CHROME_DB = "/data/user/0/com.android.chrome/databases/chrome_userscripts.db"
+CHROME_FLAGS = "/data/local/tmp/chrome-command-line"
+MODULE_PKG = "io.github.sa_yuyu.chromix"
+TEST_PKG = "io.github.sa_yuyu.chromix.test"
+DEBUG_APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+RELEASE_APK = ROOT / "app/build/outputs/apk/release/app-release.apk"
+TEST_APK = ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+COMPAT_DIR = ROOT / "app/src/main/cpp/compat"
+UNIT_TEST_DIR = ROOT / "app/src/test/java"
+ANDROID_TEST_DIR = ROOT / "app/src/androidTest/java"
+PRINT_LOCK = threading.Lock()
+
+
+class StepResult:
+    def __init__(self, name: str, ok: bool, seconds: float, detail: str = "", output: str = ""):
+        self.name = name
+        self.ok = ok
+        self.seconds = seconds
+        self.detail = detail
+        self.output = output
+
+
+def redact(text: str) -> str:
+    text = re.sub(r'(?i)https?://[^\s"<>]+', '[url]', text)
+    return re.sub(r'(?i)(cookie|authorization|token)\s*[:=]\s*[^"\r\n]+', r'\1: [redacted]', text)
+
+
+def log(msg: str) -> None:
+    with PRINT_LOCK:
+        print(redact(msg), flush=True)
+
+
+def discover_java_home() -> str | None:
+    env = os.environ.get("JAVA_HOME")
+    if env and (Path(env) / "bin/java").is_file():
+        return env
+    java_bin = shutil.which("java")
+    if java_bin:
+        return str(Path(java_bin).resolve().parents[1])
+    return None
+
+
+def discover_adb() -> str:
+    explicit = os.environ.get("ADB")
+    if explicit:
+        if found := shutil.which(explicit):
+            return found
+        raise FileNotFoundError("ADB is not executable")
+    if found := shutil.which("adb"):
+        return found
+    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if sdk := os.environ.get(key):
+            if found := shutil.which(str(Path(sdk) / "platform-tools" / "adb")):
+                return found
+    raise FileNotFoundError("Could not locate adb (set ADB or install platform-tools)")
+
+
+def discover_cargo() -> str:
+    found = shutil.which("cargo")
+    if found:
+        return found
+    cand = Path.home() / ".cargo/bin/cargo"
+    if cand.is_file():
+        return str(cand)
+    raise FileNotFoundError("Could not locate cargo")
+
+
+def build_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    java_home = discover_java_home()
+    paths = []
+    if java_home:
+        env["JAVA_HOME"] = java_home
+        paths.append(str(Path(java_home) / "bin"))
+    cargo_bin = Path.home() / ".cargo/bin"
+    if cargo_bin.is_dir():
+        paths.append(str(cargo_bin))
+    if paths:
+        env["PATH"] = os.pathsep.join(paths + [env.get("PATH", "")])
+    if extra:
+        env.update(extra)
+    return env
+
+
+def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path = ROOT,
+            timeout: int = 300, dry_run: bool = False, stream: bool = False) -> tuple[int, str, float]:
+    t0 = time.monotonic()
+    if dry_run:
+        return 0, f"[dry-run] {shlex.join(cmd)}", 0.0
+    if stream:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lines: list[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line)
+            log(f"  {line.rstrip()}")
+        rc = proc.wait(timeout=timeout)
+        return rc, "".join(lines), time.monotonic() - t0
+    proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, timeout=timeout)
+    return proc.returncode, proc.stdout or "", time.monotonic() - t0
+
+
+def read_elf_build_id(path: Path) -> str | None:
+    try:
+        with path.open("rb") as f:
+            ehdr = f.read(64)
+            if len(ehdr) < 64 or ehdr[:4] != b"\x7fELF" or ehdr[4] != 2:
+                return None
+            e_phoff, = struct.unpack_from("<Q", ehdr, 32)
+            e_phentsize, e_phnum = struct.unpack_from("<HH", ehdr, 54)
+            if e_phentsize < 56 or e_phnum > 128:
+                return None
+            f.seek(e_phoff)
+            ph_data = f.read(e_phentsize * e_phnum)
+            for i in range(e_phnum):
+                off = i * e_phentsize
+                p_type, = struct.unpack_from("<I", ph_data, off)
+                if p_type != 4:  # PT_NOTE
+                    continue
+                p_offset, _, _, p_filesz = struct.unpack_from("<QQQQ", ph_data, off + 8)
+                if p_filesz > 4096:
+                    continue
+                f.seek(p_offset)
+                note = f.read(p_filesz)
+                pos = 0
+                while pos + 12 <= len(note):
+                    namesz, descsz, ntype = struct.unpack_from("<III", note, pos)
+                    name_off = pos + 12
+                    desc_off = name_off + ((namesz + 3) & ~3)
+                    next_off = desc_off + ((descsz + 3) & ~3)
+                    if next_off > len(note):
+                        break
+                    if ntype == 3 and namesz == 4 and note[name_off:name_off + 4] == b"GNU\x00":
+                        return note[desc_off:desc_off + descsz].hex()
+                    pos = next_off
+    except OSError:
+        return None
+    return None
+
+
+def verified_build_ids() -> set[str]:
+    ids: set[str] = set()
+    for p in COMPAT_DIR.glob("chrome_*.h"):
+        for bid in re.findall(r'"([0-9a-f]{40})"', p.read_text(encoding="utf-8", errors="ignore")):
+            ids.add(bid)
+    return ids
+
+
+def discover_libchrome_builds() -> list[tuple[str, Path, bool]]:
+    verified = verified_build_ids()
+    candidates: list[Path] = []
+    candidates.extend(sorted(CACHE_DIR.glob("chrome-*/libchrome.so")))
+    archive = ROOT / "chrome-apks/com.android.chrome"
+    if archive.is_dir():
+        candidates.extend(sorted(archive.glob("*/*/libchrome.so")))
+    seen_ids: set[str] = set()
+    out: list[tuple[str, Path, bool]] = []
+    for path in candidates:
+        bid = read_elf_build_id(path)
+        if not bid or bid in seen_ids:
+            continue
+        seen_ids.add(bid)
+        label = path.parent.name
+        out.append((label, path, bid in verified))
+    return out
+
+
+def step_cpp(include_all: bool, *, dry_run: bool, verbose: bool) -> list[StepResult]:
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="chromix-cpp-") as td:
+        exe = str(Path(td) / "devtools_native_test")
+        compile_cmd = [
+            "g++", "-std=c++20", "-O1", "-g", "-fsanitize=address,undefined", "-Wall", "-Wextra",
+            str(ROOT / "app/src/test/cpp/devtools_native_test.cpp"), "-o", exe,
+        ]
+        if dry_run:
+            res = [StepResult("cpp:standalone", True, 0.0, "dry-run", shlex.join(compile_cmd))]
+            if include_all:
+                for label, path, is_ver in discover_libchrome_builds():
+                    mode = "verified" if is_ver else "dynamic"
+                    res.append(StepResult(f"cpp:{label}", True, 0.0, f"dry-run ({mode})", str(path)))
+            return res
+
+        rc, out, dt = run_cmd(compile_cmd, stream=False)
+        if rc != 0:
+            return [StepResult("cpp:compile", False, dt, "g++ failed", out)]
+
+        results: list[StepResult] = []
+        rc_sa, out_sa, dt_sa = run_cmd([exe], stream=verbose)
+        results.append(StepResult("cpp:standalone", rc_sa == 0, dt + dt_sa,
+                                  "PASS" if rc_sa == 0 else f"exit={rc_sa}", out_sa))
+        if rc_sa != 0 or not include_all:
+            return results
+
+        libs = discover_libchrome_builds()
+        if not libs:
+            return results
+
+        def run_one(label: str, path: Path, is_verified: bool) -> StepResult:
+            env = os.environ.copy()
+            key = "CHROME_VERIFIED_LIBRARY" if is_verified else "CHROME_DYNAMIC_RESTORE_LIBRARY"
+            env[key] = str(path)
+            rc_l, out_l, dt_l = run_cmd([exe], env=env, timeout=180, stream=False)
+            tag = "verified" if is_verified else "dynamic"
+            if verbose and out_l:
+                log(f"[{label}] {out_l.strip().splitlines()[-1]}")
+            return StepResult(f"cpp:{label}", rc_l == 0, dt_l, tag if rc_l == 0 else f"exit={rc_l}", out_l)
+
+        with ThreadPoolExecutor(max_workers=min(4, len(libs))) as pool:
+            futs = [pool.submit(run_one, lbl, p, v) for lbl, p, v in libs]
+            lib_results = [f.result() for f in as_completed(futs)]
+        lib_results.sort(key=lambda r: r.name)
+        results.extend(lib_results)
+        return results
+
+
+def step_js(chrome: bool, *, dry_run: bool, verbose: bool) -> StepResult:
+    cmd = [shutil.which("node") or "node", str(ROOT / "tools/test_userscripts_timing.mjs")]
+    if chrome:
+        cmd.append("--chrome")
+    name = "js:vm+chrome" if chrome else "js:vm"
+    rc, out, dt = run_cmd(cmd, env=build_env(), timeout=120, dry_run=dry_run, stream=verbose)
+    return StepResult(name, rc == 0, dt, "PASS" if rc == 0 else f"exit={rc}", out)
+
+
+def step_rust(*, dry_run: bool, verbose: bool) -> StepResult:
+    cargo = discover_cargo() if not dry_run else "cargo"
+    cmd = [cargo, "test", "--locked", "--manifest-path", str(ROOT / "adblock-rust/Cargo.toml")]
+    rc, out, dt = run_cmd(cmd, env=build_env(), timeout=180, dry_run=dry_run, stream=verbose)
+    return StepResult("rust", rc == 0, dt, "PASS" if rc == 0 else f"exit={rc}", out)
+
+
+def parse_gradle_unit_counts() -> str:
+    xmls = sorted((ROOT / "app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+    if not xmls:
+        return "PASS"
+    import xml.etree.ElementTree as ET
+    total = fail = skip = 0
+    for f in xmls:
+        r = ET.parse(f).getroot()
+        total += int(r.attrib.get("tests", 0))
+        fail += int(r.attrib.get("failures", 0)) + int(r.attrib.get("errors", 0))
+        skip += int(r.attrib.get("skipped", 0))
+    return f"{len(xmls)} suites, {total} tests ({fail} fail, {skip} skip)"
+
+
+def step_jvm(filters: list[str] | None, lint: bool, *, use_daemon: bool,
+             dry_run: bool, verbose: bool) -> StepResult:
+    cmd = [str(ROOT / "gradlew"), "--build-cache", "--parallel"]
+    if not use_daemon:
+        cmd.append("--no-daemon")
+    else:
+        cmd.append("--daemon")
+    cmd.append(":app:testDebugUnitTest")
+    for flt in (filters or []):
+        cmd.extend(["--tests", flt])
+    if lint:
+        cmd.append(":app:lintDebug")
+    label = "jvm" + ("+lint" if lint else "")
+    if filters:
+        label += f"({len(filters)})"
+    rc, out, dt = run_cmd(cmd, env=build_env(), timeout=600, dry_run=dry_run, stream=verbose)
+    if dry_run:
+        return StepResult(label, True, 0.0, "dry-run", out)
+    detail = parse_gradle_unit_counts() if rc == 0 and not filters else ("PASS" if rc == 0 else f"exit={rc}")
+    return StepResult(label, rc == 0, dt, detail, out)
+
+
+def git_changed_files() -> list[str]:
+    rc, out, _ = run_cmd(["git", "status", "--porcelain"])
+    if rc != 0:
+        return []
+    files: list[str] = []
+    for line in out.splitlines():
+        if len(line) >= 4:
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            files.append(path)
+    return sorted(set(files))
+
+
+def map_java_tests(changed: list[str]) -> tuple[list[str], bool]:
+    all_tests = {p.stem: p for p in UNIT_TEST_DIR.rglob("*Test.java")}
+    filters: list[str] = []
+    for path in changed:
+        if path.startswith(("app/src/main/res/", "app/build.gradle", "app/src/main/AndroidManifest.xml")):
+            return [], True
+        if not path.endswith(".java"):
+            continue
+        p = Path(path)
+        stem = p.stem
+        if path.startswith("app/src/test/java/") and stem.endswith("Test"):
+            filters.append(f"*.{stem}")
+        elif stem + "Test" in all_tests:
+            filters.append(f"*.{stem}Test")
+        else:
+            matches = [t for t in all_tests if t.startswith(stem) and t.endswith("Test")]
+            if matches:
+                for m in matches:
+                    filters.append(f"*.{m}")
+            else:
+                return [], True
+    return sorted(set(filters)), False
+
+
+def adb_cmd(adb: str, *args: str, timeout: int = 45) -> str:
+    return subprocess.check_output([adb, *args], text=True, timeout=timeout).strip()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure_device_apk(adb: str, apk_path: Path, pkg: str, *, dry_run: bool) -> str:
+    if dry_run:
+        return f"[dry-run ensure {apk_path.name}]"
+    if not apk_path.is_file():
+        raise FileNotFoundError(f"Missing APK: {apk_path}")
+    want = sha256_file(apk_path)
+    try:
+        out = adb_cmd(adb, "shell", "pm", "path", pkg)
+        dev_apk = out.splitlines()[0].removeprefix("package:").strip() if out else ""
+    except subprocess.CalledProcessError:
+        dev_apk = ""
+    if dev_apk:
+        try:
+            got = adb_cmd(adb, "shell", "su", "-c", shlex.quote(f"sha256sum {shlex.quote(dev_apk)} 2>/dev/null")).split()
+            if got and got[0] == want:
+                return f"cached ({want[:8]})"
+        except subprocess.CalledProcessError:
+            pass
+    adb_cmd(adb, "install", "-r", str(apk_path), timeout=120)
+    if pkg == MODULE_PKG:
+        adb_cmd(adb, "shell", "am", "force-stop", CHROME_PKG)
+    return f"installed ({want[:8]})"
+
+
+def gradle_build_apk(tasks: list[str], *, use_daemon: bool, dry_run: bool, verbose: bool) -> StepResult:
+    cmd = [str(ROOT / "gradlew"), "--build-cache", "--parallel"]
+    cmd.append("--daemon" if use_daemon else "--no-daemon")
+    cmd.extend(tasks)
+    rc, out, dt = run_cmd(cmd, env=build_env(), timeout=600, dry_run=dry_run, stream=verbose)
+    return StepResult("build:" + "+".join(t.split(":")[-1] for t in tasks), rc == 0, dt,
+                      "PASS" if rc == 0 else f"exit={rc}", out)
+
+
+def ensure_chrome_debug_receiver(adb: str, timeout: float = 20.0) -> dict:
+    sys.path.insert(0, str(TOOLS_DIR))
+    import debug_settings
+    os.environ["ADB"] = adb
+    try:
+        return debug_settings.broadcast("list", timeout=5)
+    except BaseException:
+        pass
+    # If Chrome was already running with an older module APK or unready state, restart it cleanly.
+    if subprocess.run([adb, "shell", "pidof", "-s", CHROME_PKG], capture_output=True).returncode == 0:
+        adb_cmd(adb, "shell", "am", "force-stop", CHROME_PKG)
+    adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-p", CHROME_PKG)
+    deadline = time.monotonic() + timeout
+    last_err = None
+    while time.monotonic() < deadline:
+        try:
+            return debug_settings.broadcast("list", timeout=5)
+        except BaseException as err:
+            last_err = err
+            time.sleep(0.4)
+    raise RuntimeError(f"DebugSettingsReceiver unavailable in Chrome (ensure Debug module is installed/enabled): {last_err}")
+
+
+def broadcast_raw(adb: str, op: str, key: str, *, extra_group: str | None = None,
+                  extra_bool: str | None = None, extra_heavy: bool = False, timeout: int = 15) -> dict:
+    cmd = [adb, "shell", "am", "broadcast", "-p", CHROME_PKG, "-a", "io.github.chromix.DEBUG_SETTINGS",
+           "--es", "op", op, "--es", "key", key]
+    if extra_group:
+        cmd.extend(["--es", "group", extra_group])
+    if extra_bool is not None:
+        cmd.extend(["--ez", "value", extra_bool])
+    if extra_heavy:
+        cmd.extend(["--ez", "heavy", "true"])
+    output = subprocess.check_output(cmd, text=True, timeout=timeout)
+    match = re.search(r'^Broadcast completed: result=(-?\d+)(?:, data="(.*)")?$', output, re.M)
+    if not match:
+        raise RuntimeError(f"Unexpected am broadcast output: {output.strip()}")
+    code = int(match[1])
+    payload = json.loads(match[2] or "null") if match[2] else {}
+    if code != -1:
+        err_msg = payload.get("error") if isinstance(payload, dict) else output.strip()
+        raise RuntimeError(f"Broadcast {op}/{key} failed (result={code}): {err_msg}")
+    if not isinstance(payload, dict) or not payload.get("instance"):
+        raise RuntimeError(f"Missing module response for {op}/{key}")
+    return payload
+
+
+def run_chrome_selftest(adb: str, which: str, group: str | None, *,
+                        heavy: bool = False, dry_run: bool, verbose: bool, watcher=None) -> StepResult:
+    use_heavy = heavy and which == "scripts"
+    name = f"func:{which}" + (f":{group}" if group else "") + ("(heavy)" if use_heavy else "")
+    if dry_run:
+        return StepResult(name, True, 0.0, "dry-run", f"selftest {which} group={group or 'all'} heavy={use_heavy}")
+    t0 = time.monotonic()
+    try:
+        ensure_chrome_debug_receiver(adb)
+        # Cancel stale run if a previous interrupted run remained busy.
+        cur = broadcast_raw(adb, "selftest_status", which)
+        if cur.get("busy"):
+            broadcast_raw(adb, "selftest_cancel", which)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                cur = broadcast_raw(adb, "selftest_status", which)
+                if not cur.get("busy"):
+                    break
+                time.sleep(0.25)
+
+        broadcast_raw(adb, "selftest_start", which, extra_group=group, extra_heavy=use_heavy)
+        tab_launched = False
+        deadline = time.monotonic() + (480 if use_heavy else 180)
+        status = {}
+        while time.monotonic() < deadline:
+            status = broadcast_raw(adb, "selftest_status", which)
+            launch_url = status.get("launchUrl", "")
+            if launch_url and not tab_launched:
+                parsed = urlsplit(launch_url)
+                if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"} or not parsed.port:
+                    raise RuntimeError("Unexpected self-test origin")
+                if watcher is not None:
+                    watcher.stdin.write(str(parsed.port) + "\n")
+                    watcher.stdin.flush()
+                adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                        "-d", launch_url, "--ez", "create_new_tab", "true",
+                        "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
+                tab_launched = True
+            if not status.get("busy") and not status.get("running"):
+                break
+            time.sleep(0.4)
+        else:
+            broadcast_raw(adb, "selftest_cancel", which)
+            raise TimeoutError(f"Timed out waiting for {which} selftest: {status.get('summary')}")
+
+        report_dir = ROOT / "build/reports/functional"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        report_file = report_dir / f"{which}-{int(time.time())}.json"
+        report_file.write_text(redact(json.dumps({k: v for k, v in status.items() if k not in ("launchUrl", "instance")},
+                                                 indent=2, ensure_ascii=False)) + "\n", encoding="utf-8")
+
+        passed = status.get("passed", 0)
+        failed = status.get("failed", 0)
+        skipped = status.get("skipped", 0)
+        by_id = {row.get("id"): row for row in status.get("results", [])}
+        heavy_failures: list[str] = []
+        if use_heavy and group in (None, "all", "storage_net"):
+            for cid in ("storage_capacity", "capacity_restore", "download_capacity", "xhr_capacity"):
+                row = by_id.get(cid)
+                if not row or row.get("status") != "passed":
+                    st = row.get("status") if row else "missing"
+                    heavy_failures.append(f"{cid}={st}")
+
+        lines = [f"{which}: {passed} passed, {failed} failed, {skipped} skipped ({report_file})"]
+        for row in status.get("results", []):
+            if verbose or row.get("status") == "failed":
+                lines.append(f"  [{row.get('status')}] {row.get('id')} ({row.get('durationMs')}ms): {row.get('detail')}")
+        summary = f"{passed} passed, {failed} failed, {skipped} skipped"
+        ok = failed == 0 and passed > 0 and not heavy_failures
+        if heavy_failures:
+            summary += f"; heavy check failed: {', '.join(heavy_failures)}"
+        return StepResult(name, ok, time.monotonic() - t0, summary, "\n".join(lines))
+    except Exception as err:
+        try:
+            broadcast_raw(adb, "selftest_cancel", which)
+        except Exception:
+            pass
+        return StepResult(name, False, time.monotonic() - t0, str(err), str(err))
+
+
+def wait_network_policy_active(debug_settings_mod, key: str, expected_applied: bool, timeout: float = 5.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        reply = debug_settings_mod.broadcast("get", key=key)
+        state = reply.get("policyState")
+        if state not in ("PREPARING", "PENDING"):
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{key} policy stayed {state}: {reply.get('detail')}")
+        time.sleep(0.2)
+    if reply.get("policyState") != "ACTIVE" or bool(reply.get("applied")) != expected_applied:
+        raise AssertionError(
+            f"{key} policy mismatch: expected ACTIVE/applied={expected_applied}, "
+            f"got state={reply.get('policyState')} applied={reply.get('applied')} detail={reply.get('detail')}"
+        )
+    return reply
+
+
+def run_settings_roundtrip(adb: str, *, dry_run: bool) -> StepResult:
+    if dry_run:
+        return StepResult("func:settings", True, 0.0, "dry-run", "6 settings toggle & restore + policy verification")
+    sys.path.insert(0, str(TOOLS_DIR))
+    import debug_settings
+    os.environ["ADB"] = adb
+    t0 = time.monotonic()
+    baseline: dict[str, bool] = {}
+    keys = ["adblock.enabled", "userscripts.enabled", "chrome.hideSearchHistory",
+            "chrome.confirmDownload", "chrome.disableWebRtc", "chrome.disableQuic"]
+    policy_keys = {"chrome.disableWebRtc", "chrome.disableQuic"}
+    restore_errors: list[str] = []
+    main_ok = False
+    main_err = ""
+    try:
+        ensure_chrome_debug_receiver(adb)
+        for key in keys:
+            baseline[key] = bool(debug_settings.broadcast("get", key=key)["enabled"])
+        for key in keys:
+            target = not baseline[key]
+            reply = debug_settings.broadcast("set", value="true" if target else "false", key=key)
+            if key == "adblock.enabled":
+                debug_settings.wait_applied(reply, 20)
+            readback = bool(debug_settings.broadcast("get", key=key)["enabled"])
+            if readback != target:
+                raise AssertionError(f"Setting {key} toggle failed: expected {target}, got {readback}")
+            if key in policy_keys:
+                wait_network_policy_active(debug_settings, key, target)
+        main_ok = True
+    except Exception as err:
+        main_err = str(err)
+    finally:
+        for key, orig in baseline.items():
+            try:
+                reply = debug_settings.broadcast("set", value="true" if orig else "false", key=key)
+                if key == "adblock.enabled":
+                    debug_settings.wait_applied(reply, 20)
+                if key in policy_keys:
+                    wait_network_policy_active(debug_settings, key, orig)
+            except Exception as err:
+                restore_errors.append(f"{key}: {err}")
+    dt = time.monotonic() - t0
+    if main_ok and not restore_errors:
+        return StepResult("func:settings", True, dt, f"{len(keys)}/6 round-trip + policy ACTIVE PASS", "")
+    err_detail = main_err or f"Restore verification failed: {'; '.join(restore_errors)}"
+    if not main_ok and restore_errors:
+        err_detail += f" (restore: {'; '.join(restore_errors)})"
+    return StepResult("func:settings", False, dt, err_detail, err_detail)
+
+
+def wait_hooks_ready(adb: str, timeout: float = 12.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        status = broadcast_raw(adb, "status", "hooks.status")
+        bridge = status.get("nativeBridge", {})
+        policy = status.get("networkPolicy", {})
+        if (bridge.get("state") != "PREPARING"
+                and policy.get("webRtcState") not in ("PREPARING", "PENDING")
+                and policy.get("quicState") not in ("PREPARING", "PENDING")):
+            return status
+        if time.monotonic() >= deadline:
+            return status
+        time.sleep(0.25)
+
+
+def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> StepResult:
+    if dry_run:
+        return StepResult("func:hooks+webrtc", True, 0.0, "dry-run", "hooks.status + live WebRTC UDP ICE check")
+    sys.path.insert(0, str(TOOLS_DIR))
+    import debug_settings
+    os.environ["ADB"] = adb
+    t0 = time.monotonic()
+    required_core_hooks = (
+        "document_dom", "document_page", "document_navigation", "install_link",
+        "download_delegate", "omnibox_basic", "omnibox_publish", "omnibox_build",
+        "omnibox_show", "settings_main",
+    )
+    baseline_webrtc: bool | None = None
+    restored_webrtc = False
+    try:
+        ensure_chrome_debug_receiver(adb)
+        hooks_status = wait_hooks_ready(adb)
+        report_dir = ROOT / "build/reports/functional"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        report_file = report_dir / f"hooks-{int(time.time())}.json"
+        report_file.write_text(json.dumps(hooks_status, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+        counts = hooks_status.get("counts", {})
+        bridge = hooks_status.get("nativeBridge", {})
+        policy = hooks_status.get("networkPolicy", {})
+        hooks_map = {row.get("id"): row for row in hooks_status.get("hooks", [])}
+
+        if counts.get("error", -1) != 0:
+            err_rows = [r for r in hooks_status.get("hooks", []) if r.get("health") == "ERROR"]
+            raise AssertionError(f"hooks.status reported {counts.get('error')} errors: {err_rows}")
+        if bridge.get("health") not in ("OK", "DEGRADED"):
+            raise AssertionError(f"Unexpected nativeBridge health: {bridge}")
+        if policy.get("webRtcState") != "ACTIVE" or policy.get("quicState") != "ACTIVE":
+            raise AssertionError(f"Expected WebRTC/QUIC policy ACTIVE, got {policy}")
+        missing = [hid for hid in required_core_hooks if hid not in hooks_map]
+        if missing:
+            raise AssertionError(f"Missing required core hooks: {missing}")
+        errored = [hid for hid in required_core_hooks if hooks_map[hid].get("health") == "ERROR"]
+        if errored:
+            raise AssertionError(f"Core hooks errored: {errored}")
+
+        reports: queue.Queue[dict[str, str]] = queue.Queue()
+        webrtc_html = """<!doctype html><meta charset="utf-8"><title>Chromix WebRTC Probe</title><body><script>
+(async () => {
+  const params = new URLSearchParams(location.search);
+  const tag = params.get('tag') || 'unknown';
+  let udp = 0, tcp = 0, total = 0, sent = false;
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  pc.createDataChannel('chromix');
+  function report() {
+    if (sent) return;
+    sent = true;
+    try { pc.close(); } catch (_) {}
+    const q = new URLSearchParams({ tag, udp: String(udp), tcp: String(tcp), total: String(total), state: pc.iceGatheringState || '' });
+    fetch('/webrtc/report?' + q.toString(), { cache: 'no-store' }).catch(() => {});
+  }
+  pc.onicecandidate = (e) => {
+    if (!e || !e.candidate) { report(); return; }
+    total++;
+    const proto = (e.candidate.protocol || '').toLowerCase();
+    const raw = e.candidate.candidate || '';
+    if (proto === 'udp' || /\\s+udp\\s+/i.test(raw)) udp++;
+    else if (proto === 'tcp' || /\\s+tcp\\s+/i.test(raw)) tcp++;
+  };
+  pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') report(); };
+  setTimeout(report, 2500);
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+  } catch (_) {
+    report();
+  }
+})();
+</script></body>""".encode("utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                parsed = urlsplit(self.path)
+                if parsed.path == "/webrtc":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(webrtc_html)))
+                    self.end_headers()
+                    self.wfile.write(webrtc_html)
+                elif parsed.path == "/webrtc/report":
+                    reports.put({k: v[0] for k, v in parse_qs(parsed.query).items()})
+                    self.send_response(200)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+                else:
+                    self.send_error(404)
+
+        baseline_webrtc = bool(debug_settings.broadcast("get", key="chrome.disableWebRtc")["enabled"])
+        with ExitStack() as stack:
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            stack.callback(server.shutdown)
+            port = adb_cmd(adb, "reverse", "tcp:0", f"tcp:{server.server_port}")
+            stack.callback(adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
+
+            def probe(tag: str, disable_webrtc: bool) -> dict[str, str]:
+                debug_settings.broadcast("set", value="true" if disable_webrtc else "false", key="chrome.disableWebRtc")
+                wait_network_policy_active(debug_settings, "chrome.disableWebRtc", disable_webrtc)
+                while not reports.empty():
+                    reports.get_nowait()
+                url = f"http://127.0.0.1:{port}/webrtc?tag={tag}"
+                adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                        "-d", url, "--ez", "create_new_tab", "true",
+                        "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
+                end = time.monotonic() + 10
+                while time.monotonic() < end:
+                    try:
+                        row = reports.get(timeout=max(0.1, end - time.monotonic()))
+                        if row.get("tag") == tag:
+                            return row
+                    except queue.Empty:
+                        break
+                raise TimeoutError(f"Timed out waiting for WebRTC probe report ({tag})")
+
+            blocked_res = probe("blocked", True)
+            unblocked_res = probe("unblocked", False)
+
+        debug_settings.broadcast("set", value="true" if baseline_webrtc else "false", key="chrome.disableWebRtc")
+        wait_network_policy_active(debug_settings, "chrome.disableWebRtc", baseline_webrtc)
+        restored_webrtc = True
+
+        blocked_udp = int(blocked_res.get("udp", "-1"))
+        unblocked_udp = int(unblocked_res.get("udp", "0"))
+        if blocked_udp != 0:
+            raise AssertionError(f"WebRTC UDP leak when disabled: {blocked_res}")
+        if unblocked_udp <= 0:
+            raise AssertionError(f"WebRTC control probe gathered 0 UDP candidates: {unblocked_res}")
+
+        summary = (
+            f"ok={counts.get('ok')} pending={counts.get('pending')} degraded={counts.get('degraded')} "
+            f"error={counts.get('error')}, bridge={bridge.get('health')}, "
+            f"webrtc(blocked_udp={blocked_udp}, unblocked_udp={unblocked_udp})"
+        )
+        detail = "\n".join([
+            f"hooks report: {report_file}",
+            f"nativeBridge: {bridge}",
+            f"networkPolicy: {policy}",
+            f"webrtc blocked: {blocked_res}",
+            f"webrtc unblocked: {unblocked_res}",
+        ])
+        if verbose:
+            log(f"  {summary}")
+        return StepResult("func:hooks+webrtc", True, time.monotonic() - t0, summary, detail)
+    except Exception as err:
+        return StepResult("func:hooks+webrtc", False, time.monotonic() - t0, str(err), str(err))
+    finally:
+        if baseline_webrtc is not None and not restored_webrtc:
+            try:
+                debug_settings.broadcast("set", value="true" if baseline_webrtc else "false", key="chrome.disableWebRtc")
+                wait_network_policy_active(debug_settings, "chrome.disableWebRtc", baseline_webrtc)
+            except Exception:
+                pass
+
+
+def parse_bridge_counters(status_text: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for key in ("hosts", "inherited", "nested"):
+        m = re.search(rf"\b{key}=(\d+)", status_text or "")
+        out[key] = int(m[1]) if m else 0
+    return out
+
+
+@contextmanager
+def isolated_chrome(adb: str):
+    """Do not rewrite Chrome's persistent profile or take over another debug app."""
+    def shell(*args):
+        return adb_cmd(adb, "shell", *args)
+
+    debug = shell("settings", "get", "global", "debug_app")
+    wait = shell("settings", "get", "global", "wait_for_debugger")
+    if debug not in ("null", CHROME_PKG) or wait not in ("null", "0"):
+        raise RuntimeError("Refusing to override existing debugger settings")
+    shell("su", "-c", shlex.quote(f"test ! -e {CHROME_FLAGS} && test ! -e /data/local/chrome-command-line"))
+    with ExitStack() as cleanup:
+        shell("am", "force-stop", CHROME_PKG)
+        if debug == "null":
+            cleanup.callback(shell, "settings", "delete", "global", "debug_app")
+            if wait == "null":
+                cleanup.callback(shell, "settings", "delete", "global", "wait_for_debugger")
+            else:
+                cleanup.callback(shell, "settings", "put", "global", "wait_for_debugger", wait)
+            cleanup.callback(shell, "am", "clear-debug-app")
+            shell("am", "set-debug-app", "--persistent", CHROME_PKG)
+        shell("su", "-c", shlex.quote(f"set -C; echo chrome --site-per-process > {CHROME_FLAGS}"))
+        cleanup.callback(shell, "su", "-c", shlex.quote(f"rm -f {CHROME_FLAGS}"))
+        cleanup.callback(shell, "am", "force-stop", CHROME_PKG)
+        yield
+
+
+@contextmanager
+def watch_frames(adb: str):
+    port = adb_cmd(adb, "forward", "tcp:0", "localabstract:chrome_devtools_remote")
+    try:
+        with subprocess.Popen(["node", str(TOOLS_DIR / "watch_oopif.mjs"), port],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    finally:
+        adb_cmd(adb, "forward", "--remove", "tcp:" + port)
+
+
+def run_oopif_check(adb: str, *, dry_run: bool, verbose: bool) -> StepResult:
+    if dry_run:
+        return StepResult("func:oopif", True, 0.0, "dry-run", "enable-site-per-process 2-level OOPIF check")
+    t0 = time.monotonic()
+    stack = ExitStack()
+    sub_outputs: list[str] = []
+    try:
+        stack.enter_context(isolated_chrome(adb))
+        ensure_chrome_debug_receiver(adb)
+        hooks_before = wait_hooks_ready(adb)
+        bridge_before = hooks_before.get("nativeBridge", {})
+        native_active = bool(bridge_before.get("active"))
+        before = parse_bridge_counters(bridge_before.get("status", ""))
+
+        scripts_step = run_chrome_selftest(adb, "scripts", "frames", dry_run=False, verbose=verbose)
+        sub_outputs.append(scripts_step.output)
+        if not scripts_step.ok:
+            raise AssertionError(f"scripts:frames failed under OOPIF: {scripts_step.detail}")
+
+        hooks_mid = broadcast_raw(adb, "status", "hooks.status")
+        mid = parse_bridge_counters(hooks_mid.get("nativeBridge", {}).get("status", ""))
+        d_inherited_scripts = mid["inherited"] - before["inherited"]
+        d_nested_scripts = mid["nested"] - before["nested"]
+        if native_active and (d_inherited_scripts < 2 or d_nested_scripts < 2):
+            raise AssertionError(
+                f"Expected >=2 inherited & nested cross-process OOPIFs in scripts:frames, "
+                f"got before={before} mid={mid}"
+            )
+
+        with watch_frames(adb) as watcher:
+            adblock_step = run_chrome_selftest(adb, "adblock", "scriptlet_oopif", dry_run=False,
+                                              verbose=verbose, watcher=watcher)
+            try:
+                evidence, _ = watcher.communicate(timeout=3)
+                observed = watcher.returncode == 0 and evidence.strip() == "nested"
+            except subprocess.TimeoutExpired:
+                observed = False
+            sub_outputs.append(f"adblock: two distinct live cross-site iframe targets={observed}")
+        sub_outputs.append(adblock_step.output)
+        if not adblock_step.ok:
+            raise AssertionError(f"adblock:scriptlet_oopif failed under OOPIF: {adblock_step.detail}")
+        if not observed:
+            raise AssertionError("Two distinct live adblock iframe targets were not observed")
+
+        hooks_after = broadcast_raw(adb, "status", "hooks.status")
+        after = parse_bridge_counters(hooks_after.get("nativeBridge", {}).get("status", ""))
+        d_inherited_adblock = after["inherited"] - mid["inherited"]
+        if native_active and d_inherited_adblock < 2:
+            raise AssertionError(
+                f"Expected >=2 inherited OOPIFs in adblock:scriptlet_oopif, got mid={mid} after={after}"
+            )
+
+        summary = (
+            f"active={native_active}, scripts(+{d_inherited_scripts} inherited/+ {d_nested_scripts} nested), "
+            f"adblock(+{d_inherited_adblock} inherited)"
+        ).replace("+ ", "+")
+        return StepResult("func:oopif", True, time.monotonic() - t0, summary, "\n".join(sub_outputs))
+    except Exception as err:
+        sub_outputs.append(str(err))
+        return StepResult("func:oopif", False, time.monotonic() - t0, str(err), "\n".join(sub_outputs))
+    finally:
+        stack.close()
+
+
+def make_cold_fixture_helper(adb: str):
+    out = adb_cmd(adb, "shell", "pm", "path", TEST_PKG)
+    apk = out.splitlines()[0].removeprefix("package:").strip() if out else ""
+    if not apk:
+        raise RuntimeError(f"Missing device test package {TEST_PKG}")
+    uid = adb_cmd(adb, "shell", shlex.join(["su", "-c", f"stat -c %u {shlex.quote(CHROME_DB)}"])).strip()
+    if not uid.isdecimal():
+        raise RuntimeError(f"Could not determine Chrome DB owner: {uid}")
+
+    def helper(op: str, key: str, source: str | None = None) -> None:
+        command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", CHROME_DB, op, key])
+        subprocess.check_output(
+            [adb, "shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command)],
+            input=source, text=True, timeout=45,
+        )
+
+    return helper
+
+
+def run_off_state_check(adb: str, *, dry_run: bool, verbose: bool) -> StepResult:
+    if dry_run:
+        return StepResult("func:off-state", True, 0.0, "dry-run", "AdBlock OFF + Userscripts OFF behavioral checks")
+    sys.path.insert(0, str(TOOLS_DIR))
+    import debug_settings
+    os.environ["ADB"] = adb
+    t0 = time.monotonic()
+    baseline_adblock: bool | None = None
+    baseline_scripts: bool | None = None
+    adblock_restored = False
+    scripts_restored = False
+    try:
+        ensure_chrome_debug_receiver(adb)
+        baseline_adblock = bool(debug_settings.broadcast("get", key="adblock.enabled")["enabled"])
+        baseline_scripts = bool(debug_settings.broadcast("get", key="userscripts.enabled")["enabled"])
+
+        token = uuid.uuid4().hex
+        ab_reports: queue.Queue[dict[str, str]] = queue.Queue()
+        us_reports: queue.Queue[dict[str, str]] = queue.Queue()
+        hits = {"banner": 0, "ads": 0}
+        hit_lock = threading.Lock()
+
+        ab_page = """<!doctype html><meta charset="utf-8"><script src="/bannerads/off_probe.js"></script><script>
+(async () => {
+  let fetched = 0;
+  try {
+    const r = await fetch('/ads/off_probe.json', { cache: 'no-store' });
+    if (r.ok) { const j = await r.json(); if (j && j.ok === 1) fetched = 1; }
+  } catch (_) {}
+  await fetch('/adblock-off/report?' + new URLSearchParams({
+    script: String(window.__offScript || 0),
+    fetch: String(fetched)
+  }), { cache: 'no-store' }).catch(() => {});
+})();
+</script><body>AdBlock off probe</body>""".encode("utf-8")
+
+        us_page = f"""<!doctype html><meta charset="utf-8"><script>
+window.addEventListener('load', () => setTimeout(() => {{
+  const mode = new URLSearchParams(location.search).get('mode') || '';
+  fetch('/{token}/report?' + new URLSearchParams({{
+    mode,
+    start: String(window.__offStart || 0),
+    idle: String(window.__offIdle || 0)
+  }}), {{ cache: 'no-store' }}).catch(() => {{}});
+}}, 800));
+</script><body>Userscripts off probe</body>""".encode("utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                parsed = urlsplit(self.path)
+                qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                body = b""
+                ctype = "text/plain"
+                if parsed.path == "/adblock-off":
+                    body, ctype = ab_page, "text/html; charset=utf-8"
+                elif parsed.path == "/bannerads/off_probe.js":
+                    with hit_lock:
+                        hits["banner"] += 1
+                    body, ctype = b"window.__offScript = 1;", "application/javascript"
+                elif parsed.path == "/ads/off_probe.json":
+                    with hit_lock:
+                        hits["ads"] += 1
+                    body, ctype = b'{"ok":1}', "application/json"
+                elif parsed.path == "/adblock-off/report":
+                    ab_reports.put(qs)
+                    body = b"ok"
+                elif parsed.path == f"/{token}":
+                    body, ctype = us_page, "text/html; charset=utf-8"
+                elif parsed.path == f"/{token}/report":
+                    us_reports.put(qs)
+                    body = b"ok"
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ExitStack() as stack:
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            stack.callback(server.shutdown)
+            port = adb_cmd(adb, "reverse", "tcp:0", f"tcp:{server.server_port}")
+            stack.callback(adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
+
+            # Part A: AdBlock OFF-state verification
+            r_off = debug_settings.broadcast("set", value="false", key="adblock.enabled")
+            debug_settings.wait_applied(r_off, 20)
+            st_off = debug_settings.broadcast("status", key="adblock.status")
+            if st_off.get("enabled") is not False or st_off.get("pages") != [] or st_off.get("networkRules") != 0 or st_off.get("cosmeticRules") != 0:
+                raise AssertionError(f"AdBlock status not clean when disabled: {st_off}")
+            hooks_off = broadcast_raw(adb, "status", "hooks.status")
+            bad_ad_hooks = [row for row in hooks_off.get("adblockHooks", []) if row.get("health") != "OFF"]
+            if bad_ad_hooks or not hooks_off.get("adblockHooks"):
+                raise AssertionError(f"Expected all adblockHooks OFF when disabled: {hooks_off.get('adblockHooks')}")
+
+            adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                    "-d", f"http://127.0.0.1:{port}/adblock-off",
+                    "--ez", "create_new_tab", "true", "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
+            ab_rep = ab_reports.get(timeout=12)
+            if ab_rep.get("script") != "1" or ab_rep.get("fetch") != "1" or hits["banner"] < 1 or hits["ads"] < 1:
+                raise AssertionError(f"AdBlock OFF leaked block on probe: report={ab_rep}, hits={hits}")
+            st_after_nav = debug_settings.broadcast("status", key="adblock.status")
+            if st_after_nav.get("enabled") is not False or st_after_nav.get("pages") != []:
+                raise AssertionError(f"AdBlock attached session while OFF: {st_after_nav}")
+
+            r_rest = debug_settings.broadcast("set", value="true" if baseline_adblock else "false", key="adblock.enabled")
+            debug_settings.wait_applied(r_rest, 20)
+            adblock_restored = True
+
+            # Part B: Userscripts OFF-state verification (start + idle scripts)
+            adb_cmd(adb, "shell", "am", "force-stop", CHROME_PKG)
+            helper = make_cold_fixture_helper(adb)
+            key_start = "chromix-cold-" + uuid.uuid4().hex
+            key_idle = "chromix-cold-" + uuid.uuid4().hex
+            target_url = f"http://127.0.0.1:{port}/{token}"
+            src_start = (
+                f"// ==UserScript==\n// @name {key_start}\n// @include {target_url}*\n"
+                f"// @run-at document-start\n// @inject-into page\n// @grant unsafeWindow\n// ==/UserScript==\n"
+                f"unsafeWindow.__offStart = (unsafeWindow.__offStart || 0) + 1;\n"
+            )
+            src_idle = (
+                f"// ==UserScript==\n// @name {key_idle}\n// @include {target_url}*\n"
+                f"// @run-at document-idle\n// @inject-into page\n// @grant unsafeWindow\n// ==/UserScript==\n"
+                f"unsafeWindow.__offIdle = (unsafeWindow.__offIdle || 0) + 1;\n"
+            )
+            helper("install", key_start, src_start)
+            helper("install", key_idle, src_idle)
+            try:
+                ensure_chrome_debug_receiver(adb)
+                try:
+                    debug_settings.broadcast("set", value="true", key="userscripts.enabled")
+                    adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                            "-d", f"{target_url}?mode=on",
+                            "--ez", "create_new_tab", "true", "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
+                    rep_on = us_reports.get(timeout=15)
+                    if rep_on.get("mode") != "on" or rep_on.get("start") != "1" or rep_on.get("idle") != "1":
+                        raise AssertionError(f"Userscripts control ON failed: {rep_on}")
+
+                    debug_settings.broadcast("set", value="false", key="userscripts.enabled")
+                    adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                            "-d", f"{target_url}?mode=off",
+                            "--ez", "create_new_tab", "true", "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
+                    rep_off = us_reports.get(timeout=15)
+                    if rep_off.get("mode") != "off" or rep_off.get("start") != "0" or rep_off.get("idle") != "0":
+                        raise AssertionError(f"Userscripts OFF still injected scripts: {rep_off}")
+                finally:
+                    debug_settings.broadcast("set", value="true" if baseline_scripts else "false", key="userscripts.enabled")
+                    scripts_restored = True
+            finally:
+                adb_cmd(adb, "shell", "am", "force-stop", CHROME_PKG)
+                helper("remove", key_start)
+                helper("remove", key_idle)
+
+        summary = f"adblock(OFF: pages=0, script=1, fetch=1), scripts(on=1/1, off=0/0)"
+        if verbose:
+            log(f"  {summary}")
+        return StepResult("func:off-state", True, time.monotonic() - t0, summary, summary)
+    except Exception as err:
+        return StepResult("func:off-state", False, time.monotonic() - t0, str(err), str(err))
+    finally:
+        if (baseline_adblock is not None and not adblock_restored) or (baseline_scripts is not None and not scripts_restored):
+            try:
+                ensure_chrome_debug_receiver(adb)
+                if baseline_adblock is not None and not adblock_restored:
+                    r_rest = debug_settings.broadcast("set", value="true" if baseline_adblock else "false", key="adblock.enabled")
+                    debug_settings.wait_applied(r_rest, 20)
+                if baseline_scripts is not None and not scripts_restored:
+                    debug_settings.broadcast("set", value="true" if baseline_scripts else "false", key="userscripts.enabled")
+            except Exception:
+                pass
+
+
+def resolve_android_test_filter(flt: str | None) -> list[str]:
+    if not flt:
+        return []
+    if "#" in flt or "." in flt:
+        if "." in flt and not flt.startswith("io.github.chromix."):
+            return ["-e", "class", f"io.github.chromix.{flt}"]
+        return ["-e", "class" if "#" in flt or flt[0].isupper() or flt.split(".")[-1][0].isupper() else "package", flt]
+    matches = sorted(ANDROID_TEST_DIR.rglob(f"{flt}.java"))
+    if matches:
+        rel = matches[0].relative_to(ANDROID_TEST_DIR).with_suffix("")
+        return ["-e", "class", ".".join(rel.parts)]
+    if (ANDROID_TEST_DIR / "io/github/chromix" / flt).is_dir():
+        return ["-e", "package", f"io.github.chromix.{flt}"]
+    return ["-e", "class", flt]
+
+
+def run_android_instrument(adb: str, flt: str | None, *, no_install: bool,
+                           use_daemon: bool, dry_run: bool, verbose: bool) -> list[StepResult]:
+    out: list[StepResult] = []
+    if not no_install:
+        b = gradle_build_apk([":app:assembleDebug", ":app:assembleDebugAndroidTest"],
+                             use_daemon=use_daemon, dry_run=dry_run, verbose=verbose)
+        out.append(b)
+        if not b.ok:
+            return out
+        t0 = time.monotonic()
+        d_msg = ensure_device_apk(adb, DEBUG_APK, MODULE_PKG, dry_run=dry_run)
+        t_msg = ensure_device_apk(adb, TEST_APK, TEST_PKG, dry_run=dry_run)
+        out.append(StepResult("device:install", True, time.monotonic() - t0, f"debug={d_msg}, test={t_msg}"))
+    cmd = [adb, "shell", "am", "instrument", "-w"]
+    cmd.extend(resolve_android_test_filter(flt))
+    cmd.append(f"{TEST_PKG}/android.test.InstrumentationTestRunner")
+    rc, txt, dt = run_cmd(cmd, timeout=240, dry_run=dry_run, stream=verbose)
+    ok = dry_run or (rc == 0 and "OK (" in txt and "FAILURES!!!" not in txt)
+    m = re.search(r"OK \((\d+ tests?)\)", txt)
+    detail = "dry-run" if dry_run else (m[1] if ok and m else f"exit={rc}")
+    out.append(StepResult("androidTest", ok, dt, detail, txt))
+    return out
+
+
+def run_python_device_script(adb: str, script: str, extra_args: list[str], name: str,
+                             *, dry_run: bool, verbose: bool) -> StepResult:
+    cmd = [sys.executable, str(TOOLS_DIR / script), *extra_args]
+    rc, out, dt = run_cmd(cmd, env=build_env({"ADB": adb}), timeout=240, dry_run=dry_run, stream=verbose)
+    return StepResult(name, rc == 0, dt, "PASS" if rc == 0 else f"exit={rc}", out)
+
+
+def print_summary(results: list[StepResult], total_s: float) -> int:
+    print()
+    width = max([len(r.name) for r in results] + [12])
+    dwidth = max([len(r.detail) for r in results] + [10])
+    sep = "-" * min(100, width + dwidth + 18)
+    print(f"{'STEP':<{width}}  {'STATUS':<6}  {'TIME':>7}  DETAIL")
+    print(sep)
+    failed: list[StepResult] = []
+    for r in results:
+        status = "PASS" if r.ok else "FAIL"
+        print(f"{r.name:<{width}}  {status:<6}  {r.seconds:6.2f}s  {redact(r.detail)}")
+        if not r.ok:
+            failed.append(r)
+    print(sep)
+    all_ok = not failed
+    print(f"{'TOTAL':<{width}}  {'PASS' if all_ok else 'FAIL':<6}  {total_s:6.2f}s  {len(results) - len(failed)}/{len(results)} ok")
+    if failed:
+        print("\n=== FAILURE OUTPUT ===")
+        for r in failed:
+            print(f"\n--- {r.name} ---")
+            tail = "\n".join(r.output.splitlines()[-60:]) if r.output else r.detail
+            print(redact(tail))
+    return 0 if all_ok else 1
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--no-daemon", action="store_true", help="Disable Gradle daemon")
+    common.add_argument("--dry-run", action="store_true", help="Print planned actions without executing")
+    common.add_argument("-v", "--verbose", action="store_true", help="Stream detailed output")
+
+    parser = argparse.ArgumentParser(prog="tools/test", description=__doc__, parents=[common])
+    sub = parser.add_subparsers(dest="cmd")
+
+    for name in ("smart", "fast", "host"):
+        sub.add_parser(name, parents=[common])
+
+    p_cpp = sub.add_parser("cpp", parents=[common])
+    p_cpp.add_argument("--all", action="store_true", help="Test across all cached libchrome.so builds")
+
+    p_js = sub.add_parser("js", parents=[common])
+    p_js.add_argument("--chrome", action="store_true", help="Also run headless Chrome CDP checks")
+
+    sub.add_parser("rust", parents=[common])
+
+    p_jvm = sub.add_parser("jvm", parents=[common])
+    p_jvm.add_argument("--filter", action="append", default=[], help="Gradle --tests pattern")
+    p_jvm.add_argument("--lint", action="store_true", help="Also run :app:lintDebug")
+
+    p_at = sub.add_parser("android-test", parents=[common])
+    p_at.add_argument("--filter", help="Class/method or subpackage name")
+    p_at.add_argument("--no-install", action="store_true")
+
+    p_dev = sub.add_parser("device", parents=[common])
+    p_dev.add_argument("--release", action="store_true", help="Build/install Release APK instead of Debug")
+    p_dev.add_argument("--no-install", action="store_true")
+    p_dev.add_argument("--cold", action="store_true")
+    p_dev.add_argument("--gm", action="store_true")
+    p_dev.add_argument("--rounds", type=int, default=1)
+
+    p_func = sub.add_parser("func", parents=[common])
+    p_func.add_argument("--no-install", action="store_true")
+    p_func.add_argument("--restore-release", action="store_true", help="Restore the exact pre-test APKs, verified by SHA-256")
+    p_func.add_argument("--scripts", action="store_true")
+    p_func.add_argument("--heavy", action="store_true", help="Include heavy capacity cases in ScriptSelfTest")
+    p_func.add_argument("--adblock", action="store_true")
+    p_func.add_argument("--settings", action="store_true")
+    p_func.add_argument("--hooks", action="store_true", help="Verify hooks.status + live WebRTC UDP ICE enforcement")
+    p_func.add_argument("--oopif", action="store_true", help="Verify 2-level cross-process OOPIF with --site-per-process")
+    p_func.add_argument("--off-state", action="store_true", help="Verify AdBlock and Userscripts disabled behavior")
+    p_func.add_argument("--cold", action="store_true")
+    p_func.add_argument("--warm", action="store_true")
+    p_func.add_argument("--gm", action="store_true")
+    p_func.add_argument("--android-test", action="store_true")
+    p_func.add_argument("--all", action="store_true")
+    p_func.add_argument("--group", help="Group for ScriptSelfTest/AdBlockSelfTest")
+    p_func.add_argument("--filter", help="Filter for --android-test")
+    p_func.add_argument("--rounds", type=int, default=1)
+
+    p_full = sub.add_parser("full", parents=[common])
+    p_full.add_argument("--restore-release", action="store_true")
+    p_full.add_argument("--rounds", type=int, default=2)
+
+    args = parser.parse_args(argv)
+    # Subparser defaults must never cancel a global dry run.
+    args.dry_run = args.dry_run or "--dry-run" in argv
+    args.verbose = args.verbose or "--verbose" in argv or "-v" in argv
+    args.no_daemon = args.no_daemon or "--no-daemon" in argv
+    if getattr(args, "rounds", 1) < 1:
+        parser.error("--rounds must be positive")
+    if not args.cmd:
+        args.cmd = "smart"
+    return args
+
+
+def run_fast_parallel(*, all_cpp: bool, chrome_js: bool, lint: bool,
+                      jvm_filters: list[str] | None, use_daemon: bool,
+                      dry_run: bool, verbose: bool, run_cpp_flag: bool = True,
+                      run_js_flag: bool = True, run_rust_flag: bool = True,
+                      run_jvm_flag: bool = True) -> list[StepResult]:
+    results: list[StepResult] = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = []
+        if run_cpp_flag:
+            futs.append(pool.submit(step_cpp, all_cpp, dry_run=dry_run, verbose=verbose))
+        if run_js_flag:
+            futs.append(pool.submit(lambda: [step_js(chrome_js, dry_run=dry_run, verbose=verbose)]))
+        if run_rust_flag:
+            futs.append(pool.submit(lambda: [step_rust(dry_run=dry_run, verbose=verbose)]))
+        if run_jvm_flag:
+            futs.append(pool.submit(lambda: [step_jvm(jvm_filters, lint, use_daemon=use_daemon,
+                                                     dry_run=dry_run, verbose=verbose)]))
+        for f in futs:
+            results.extend(f.result())
+    return results
+
+
+def installed_digest(adb: str, pkg: str) -> tuple[str, str]:
+    paths = adb_cmd(adb, "shell", "pm", "path", pkg).splitlines()
+    if len(paths) != 1 or not paths[0].startswith("package:/"):
+        raise RuntimeError(f"Expected one installed APK for {pkg}")
+    path = paths[0].removeprefix("package:")
+    digest = adb_cmd(adb, "shell", "sha256sum", shlex.quote(path)).split()[0]
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise RuntimeError(f"Cannot verify {pkg}")
+    return path, digest
+
+
+@contextmanager
+def original_apk(adb: str, pkg: str):
+    source, expected = installed_digest(adb, pkg)
+    folder = Path(tempfile.mkdtemp(prefix="chromix-backup-"))
+    backup = folder / "base.apk"
+    restored = False
+    try:
+        adb_cmd(adb, "pull", source, str(backup))
+        if sha256_file(backup) != expected:
+            raise RuntimeError(f"Backup digest mismatch for {pkg}")
+        try:
+            yield
+        finally:
+            if installed_digest(adb, pkg)[1] != expected:
+                ensure_device_apk(adb, backup, pkg, dry_run=False)
+                if installed_digest(adb, pkg)[1] != expected:
+                    raise RuntimeError(f"Restore digest mismatch for {pkg}")
+            restored = True
+    finally:
+        if not restored and backup.is_file() and sha256_file(backup) == expected:
+            log(f"Restore incomplete. Retained original {pkg} APK at {backup}")
+        else:
+            shutil.rmtree(folder)
+
+
+def run_func_mode(adb: str, *, no_install: bool, restore_release: bool, scripts: bool,
+                  heavy: bool, adblock: bool, settings: bool, hooks: bool, oopif: bool,
+                  off_state: bool, cold: bool, warm: bool, gm: bool, android_test: bool,
+                  all_flag: bool, group: str | None, flt: str | None, rounds: int,
+                  use_daemon: bool, dry_run: bool, verbose: bool) -> list[StepResult]:
+    results: list[StepResult] = []
+    if heavy:
+        scripts = True
+    if all_flag:
+        hooks = settings = scripts = adblock = oopif = off_state = cold = warm = gm = True
+    if not any((hooks, settings, scripts, adblock, oopif, off_state, cold, warm, gm, android_test)):
+        scripts = adblock = cold = True
+    need_test_apk = off_state or cold or warm or gm or android_test
+
+    with ExitStack() as cleanup:
+        if restore_release and not dry_run:
+            if not no_install:
+                cleanup.enter_context(original_apk(adb, MODULE_PKG))
+            if need_test_apk:
+                cleanup.enter_context(original_apk(adb, TEST_PKG))
+        if not no_install:
+            tasks = [":app:assembleDebug"]
+            if need_test_apk:
+                tasks.append(":app:assembleDebugAndroidTest")
+            b = gradle_build_apk(tasks, use_daemon=use_daemon, dry_run=dry_run, verbose=verbose)
+            results.append(b)
+            if not b.ok:
+                return results
+            t0 = time.monotonic()
+            d_msg = ensure_device_apk(adb, DEBUG_APK, MODULE_PKG, dry_run=dry_run)
+            t_msg = ensure_device_apk(adb, TEST_APK, TEST_PKG, dry_run=dry_run) if need_test_apk else "skipped"
+            results.append(StepResult("device:install", True, time.monotonic() - t0, f"debug={d_msg}, test={t_msg}"))
+        elif need_test_apk and not dry_run:
+            t0 = time.monotonic()
+            t_msg = ensure_device_apk(adb, TEST_APK, TEST_PKG, dry_run=dry_run)
+            results.append(StepResult("device:test-apk", True, time.monotonic() - t0, t_msg))
+
+        if hooks:
+            results.append(run_hooks_and_webrtc_check(adb, dry_run=dry_run, verbose=verbose))
+        if settings:
+            results.append(run_settings_roundtrip(adb, dry_run=dry_run))
+        if scripts:
+            results.append(run_chrome_selftest(adb, "scripts", group, heavy=heavy, dry_run=dry_run, verbose=verbose))
+        if adblock:
+            results.append(run_chrome_selftest(adb, "adblock", group, dry_run=dry_run, verbose=verbose))
+        if oopif:
+            results.append(run_oopif_check(adb, dry_run=dry_run, verbose=verbose))
+        if off_state:
+            results.append(run_off_state_check(adb, dry_run=dry_run, verbose=verbose))
+        if cold:
+            results.append(run_python_device_script(
+                adb, "test_cold_start.py", ["--rounds", str(rounds), "--require-no-reload"],
+                f"func:cold({rounds}r)", dry_run=dry_run, verbose=verbose))
+        if warm:
+            results.append(run_python_device_script(
+                adb, "test_warm_navigation.py", ["--rounds", str(rounds)],
+                f"func:warm({rounds}r)", dry_run=dry_run, verbose=verbose))
+        if gm:
+            results.append(run_python_device_script(adb, "test_gm_bridge.py", [], "func:gm-bridge", dry_run=dry_run, verbose=verbose))
+            results.append(run_python_device_script(adb, "test_gm_connection.py", [], "func:gm-xhr", dry_run=dry_run, verbose=verbose))
+        if android_test:
+            results.extend(run_android_instrument(adb, flt, no_install=True, use_daemon=use_daemon,
+                                                  dry_run=dry_run, verbose=verbose))
+        return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    use_daemon = not args.no_daemon
+    t0 = time.monotonic()
+    results: list[StepResult] = []
+
+    if args.cmd == "fast":
+        results = run_fast_parallel(all_cpp=False, chrome_js=False, lint=False, jvm_filters=None,
+                                    use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+    elif args.cmd == "host":
+        results = run_fast_parallel(all_cpp=True, chrome_js=True, lint=True, jvm_filters=None,
+                                    use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+    elif args.cmd == "smart":
+        changed = git_changed_files()
+        if not changed:
+            log("smart: clean working tree -> running fast")
+            results = run_fast_parallel(all_cpp=False, chrome_js=False, lint=False, jvm_filters=None,
+                                        use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+        else:
+            need_cpp = any(f.startswith(("app/src/main/cpp/", "app/src/test/cpp/")) for f in changed)
+            all_cpp = any("compat/" in f or f.endswith("devtools_locator.h") for f in changed)
+            need_js = any(f.startswith("app/src/main/resources/") or f == "tools/test_userscripts_timing.mjs" for f in changed)
+            chrome_js = any(Path(f).name in ("userscripts.js", "sandbox-safe.js", "sandbox-global.js", "android-gm-page.js") for f in changed)
+            need_rust = any(f.startswith("adblock-rust/") for f in changed)
+            need_jvm = any(f.startswith(("app/src/main/java/", "app/src/test/java/", "app/src/main/res/", "app/build.gradle")) for f in changed)
+            filters, run_all_jvm = map_java_tests(changed)
+            jvm_filters = None if run_all_jvm else filters
+            if not any((need_cpp, need_js, need_rust, need_jvm)):
+                log("smart: only docs/tools changed -> running fast")
+                results = run_fast_parallel(all_cpp=False, chrome_js=False, lint=False, jvm_filters=None,
+                                            use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+            else:
+                results = run_fast_parallel(
+                    all_cpp=all_cpp, chrome_js=chrome_js, lint=False, jvm_filters=jvm_filters,
+                    use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose,
+                    run_cpp_flag=need_cpp, run_js_flag=need_js, run_rust_flag=need_rust, run_jvm_flag=need_jvm)
+    elif args.cmd == "cpp":
+        results = step_cpp(args.all, dry_run=args.dry_run, verbose=args.verbose)
+    elif args.cmd == "js":
+        results = [step_js(args.chrome, dry_run=args.dry_run, verbose=args.verbose)]
+    elif args.cmd == "rust":
+        results = [step_rust(dry_run=args.dry_run, verbose=args.verbose)]
+    elif args.cmd == "jvm":
+        results = [step_jvm(args.filter, args.lint, use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)]
+    elif args.cmd == "android-test":
+        adb = discover_adb() if not args.dry_run else "adb"
+        results = run_android_instrument(adb, args.filter, no_install=args.no_install,
+                                         use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+    elif args.cmd == "device":
+        adb = discover_adb() if not args.dry_run else "adb"
+        cold = args.cold or not args.gm
+        if not args.no_install:
+            apk_task = ":app:assembleRelease" if args.release else ":app:assembleDebug"
+            apk_file = RELEASE_APK if args.release else DEBUG_APK
+            b = gradle_build_apk([apk_task, ":app:assembleDebugAndroidTest"],
+                                 use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+            results.append(b)
+            if not b.ok:
+                return print_summary(results, time.monotonic() - t0)
+            ts = time.monotonic()
+            m_msg = ensure_device_apk(adb, apk_file, MODULE_PKG, dry_run=args.dry_run)
+            t_msg = ensure_device_apk(adb, TEST_APK, TEST_PKG, dry_run=args.dry_run)
+            results.append(StepResult("device:install", True, time.monotonic() - ts, f"mod={m_msg}, test={t_msg}"))
+        if cold:
+            results.append(run_python_device_script(
+                adb, "test_cold_start.py", ["--rounds", str(args.rounds), "--require-no-reload"],
+                f"device:cold({args.rounds}r)", dry_run=args.dry_run, verbose=args.verbose))
+        if args.gm:
+            results.append(run_python_device_script(adb, "test_gm_bridge.py", [], "device:gm-bridge", dry_run=args.dry_run, verbose=args.verbose))
+            results.append(run_python_device_script(adb, "test_gm_connection.py", [], "device:gm-xhr", dry_run=args.dry_run, verbose=args.verbose))
+    elif args.cmd == "func":
+        adb = discover_adb() if not args.dry_run else "adb"
+        results = run_func_mode(
+            adb, no_install=args.no_install, restore_release=args.restore_release,
+            scripts=args.scripts, heavy=args.heavy, adblock=args.adblock, settings=args.settings,
+            hooks=args.hooks, oopif=args.oopif, off_state=args.off_state,
+            cold=args.cold, warm=args.warm, gm=args.gm, android_test=args.android_test,
+            all_flag=args.all, group=args.group, flt=args.filter, rounds=args.rounds,
+            use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+    elif args.cmd == "full":
+        results = run_fast_parallel(all_cpp=True, chrome_js=True, lint=True, jvm_filters=None,
+                                    use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
+        if all(r.ok for r in results):
+            adb = discover_adb() if not args.dry_run else "adb"
+            results.extend(run_func_mode(
+                adb, no_install=False, restore_release=args.restore_release,
+                scripts=False, heavy=False, adblock=False, settings=False,
+                hooks=False, oopif=False, off_state=False,
+                cold=False, warm=False, gm=False,
+                android_test=True, all_flag=True, group=None, flt=None, rounds=args.rounds,
+                use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose))
+
+    return print_summary(results, time.monotonic() - t0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

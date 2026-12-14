@@ -1,0 +1,32 @@
+// Observe only the two frames on the current self-test server, never attach to them.
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+
+const port = process.argv[2];
+const base = 'http://127.0.0.1:' + port;
+const lines = createInterface({input: process.stdin});
+const [sitePort] = await once(lines, 'line');
+lines.close();
+const version = await (await fetch(base + '/json/version', {signal: AbortSignal.timeout(3000)})).json();
+const ws = new WebSocket('ws://127.0.0.1:' + port + new URL(version.webSocketDebuggerUrl).pathname);
+await once(ws, 'open');
+const frames = new Map();
+ws.addEventListener('message', ({data}) => {
+  const {method, params} = JSON.parse(data);
+  if (method === 'Target.targetDestroyed') frames.delete(params.targetId);
+  const info = params?.targetInfo;
+  if (!info || info.type !== 'iframe') return;
+  frames.delete(info.targetId);
+  if (!URL.canParse(info.url)) return;
+  const url = new URL(info.url);
+  if (url.port !== sitePort || !url.pathname.endsWith('/scriptlet-frame')) return;
+  const kind = url.searchParams.get('case');
+  if ((kind === 'cross' && url.hostname === 'localhost') ||
+      (kind === 'nested' && url.hostname === '127.0.0.1')) frames.set(info.targetId, kind);
+  if (new Set(frames.values()).size === 2) {
+    console.log('nested');
+    ws.close();
+  }
+});
+ws.send(JSON.stringify({id: 1, method: 'Target.setDiscoverTargets',
+  params: {discover: true, filter: [{type: 'iframe'}]}}));
