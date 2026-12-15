@@ -8,7 +8,7 @@ import android.view.ViewTreeObserver;
 import android.widget.TextView;
 import io.github.chromix.host.ChromeHostResolver;
 
-/** Suppress only the initial empty document label while the new homepage tab is being prepared. */
+/** Suppress only the initial empty document label while a new tab is being prepared. */
 public final class HomepagePlaceholder implements ViewTreeObserver.OnPreDrawListener, Runnable {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static HomepagePlaceholder active;
@@ -43,7 +43,9 @@ public final class HomepagePlaceholder implements ViewTreeObserver.OnPreDrawList
     }
 
     @Override public boolean onPreDraw() {
-        if (active != this || !bar.isAttachedToWindow() || bar.hasFocus() || !bar.hasWindowFocus()) {
+        // External intents can briefly take window focus during the first draw.
+        // Only editing the address bar itself should cancel suppression.
+        if (active != this || !bar.isAttachedToWindow() || bar.hasFocus()) {
             run();
         } else if ("about:blank".contentEquals(bar.getText())) {
             if (!isCurrentTab()) {

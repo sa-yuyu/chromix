@@ -15,7 +15,7 @@
 ### 1. 油猴用户脚本（Userscripts）
 - **一键安装与管理**：浏览 Greasy Fork 等脚本站时直接拦截 `.user.js` 链接预览安装；支持本地导入、内置语法高亮编辑器、按站点开关与自定义排除规则。
 - **脚本运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end` / `document-idle`、页面和隔离环境以及同源和跨源 iframe。
-- **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。沙箱脚本可直接使用当前环境的 `unsafeWindow`，不会因此切换到页面环境。
+- **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。省略 `@inject-into` 时默认使用 `auto`，优先在页面环境运行，页面环境不可用时按条件回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
 - **名称与依赖**：按界面语言显示脚本名称和描述，不改变脚本身份。相对的 `@require` 和 `@resource` 地址以保存的安装网址为准；没有安装网址时请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
 
 ### 2. 广告拦截
@@ -61,6 +61,7 @@ Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP �
 | Chrome 完整版本 | 维护状态 | 跨进程 iframe 广告脚本的 Page 状态恢复 |
 | :--- | :--- | :--- |
 | `159.0.8154.80` | 当前适配 | 支持 |
+| `159.0.8154.58` | 已验证 | 支持 |
 | `158.0.8127.125` | 历史适配 | 支持 |
 | `158.0.8127.107` | 历史适配 | 不启用 |
 

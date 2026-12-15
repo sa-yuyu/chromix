@@ -4,6 +4,7 @@
 // @version 1
 // @include __INCLUDE__
 // @run-at document-end
+// @inject-into content
 // @connect localhost
 // @require data:application/javascript,const%20selftestDependency%20%3D%2042%3B
 // @resource inline data:text/plain;charset=utf-8,%E4%B8%AD%E6%96%87+ok%20%F0%9F%98%80

@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import io.github.chromix.ui.HomepagePlaceholder;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 
 import java.lang.reflect.Constructor;
@@ -169,10 +170,23 @@ public final class StartupScriptNavigation {
                     }
                 }
 
-                // Start the empty document's renderer without committing a history entry.
-                Object warmup = newLoad.newInstance("javascript:void(0)", 0);
+                // A spare renderer can defer CDP enable until a document commits. Only create
+                // a real warmup document when the replay can replace its history entry.
+                Field replace = null;
+                if (early && ChromeHostResolver.ready()) {
+                    try { replace = ChromeHostResolver.requireField("replace_warmup_entry"); }
+                    catch (IllegalStateException ignored) { /* Use the non-committing warmup. */ }
+                }
+                Object warmup = newLoad.newInstance(replace == null ? "javascript:void(0)" : "about:blank", 0);
                 PendingLoad task = new PendingLoad(tab, contents, arguments, loadUrl, getUrl, visibleUrl,
-                        address, early, filter, early ? WAIT_MS : FILTER_WAIT_MS);
+                        address, early, filter, early ? WAIT_MS : FILTER_WAIT_MS, replace);
+                if (early) {
+                    try {
+                        HomepagePlaceholder.watch(ChromeHost.activity(contents), tab, task.waitMs);
+                    } catch (Exception | LinkageError ignored) {
+                        // Missing host UI must not interfere with script registration or navigation.
+                    }
+                }
                 PlusHomepage.onNavigationDeferred(tab, address, task.waitMs);
                 pending.put(tab, task);
                 if (!main.post(task)) {
@@ -203,7 +217,7 @@ public final class StartupScriptNavigation {
     private final class PendingLoad implements Runnable {
         final Object tab, contents, arguments;
         final Method loadUrl, getUrl;
-        final Field visibleUrl;
+        final Field visibleUrl, replace;
         final String address;
         final boolean early, filter;
         final long waitMs;
@@ -211,7 +225,8 @@ public final class StartupScriptNavigation {
         boolean preparing;
 
         PendingLoad(Object tab, Object contents, Object arguments, Method loadUrl, Method getUrl, Field visibleUrl,
-                    String address, boolean early, boolean filter, long waitMs) {
+                    String address, boolean early, boolean filter, long waitMs, Field replace) {
+            this.replace = replace;
             this.address = address;
             this.early = early;
             this.filter = filter;
@@ -260,7 +275,10 @@ public final class StartupScriptNavigation {
             HookInstaller.log("STARTUP_NAVIGATION ready=" + ready + " waitMs=" + (SystemClock.uptimeMillis() - start));
             PendingLoad previous = replaying;
             replaying = this;
-            try { loadUrl.invoke(tab, arguments); }
+            try {
+                if (replace != null) replace.setBoolean(arguments, true);
+                loadUrl.invoke(tab, arguments);
+            }
             catch (ReflectiveOperationException | RuntimeException failure) {
                 HookInstaller.log("STARTUP_LOAD " + failure.getClass().getSimpleName());
             } finally { replaying = previous; }

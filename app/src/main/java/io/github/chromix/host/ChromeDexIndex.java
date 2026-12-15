@@ -5,6 +5,7 @@ import org.jf.dexlib2.Opcodes;
 import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Field;
+import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction;
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction;
 import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction;
@@ -36,7 +37,7 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"resume_created_contents", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
@@ -113,6 +114,11 @@ public final class ChromeDexIndex {
     }
     private Result discover() {
         discoverStartup();
+        try {
+            resolved.put("replace_warmup_entry", Member.of(replaceWarmupEntry(), false));
+        } catch (RuntimeException unavailable) {
+            failures.put("replace_warmup_entry", "Navigation replacement flag unavailable");
+        }
         resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
                 method -> instance(method) && signature(method, "V", STRING)
                         && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
@@ -857,6 +863,64 @@ public final class ChromeDexIndex {
         for (String iface : def.getInterfaces()) if (implementsType(iface,target,seen)) return true;
         return implementsType(def.getSuperclass(),target,seen);
     }
+    // NavigationControllerImpl.loadUrl, Chromium 159: the JNI boolean tail is
+    // local resources, renderer initiated, replace entry, gesture, clear history, PDF, redirect.
+    // Reject changed layouts rather than ever writing a neighboring flag (notably clear history).
+    // ChromeTabCreator.createNewTab resumes the WebContents transferred via an Intent.
+    // Select the sole WebContents.()V call, never a version-specific obfuscated name.
+    private Method resumeCreatedContents() {
+        String creator = require("tab_creator").result();
+        List<Method> candidates = new ArrayList<>();
+        for (ClassDef type : classes.values()) {
+            if (!type.getInterfaces().contains(creator) && !creator.equals(type.getSuperclass())
+                    && !creator.equals(type.getType())) continue;
+            for (Method method : type.getMethods()) {
+                if (!instance(method) || !signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;",
+                        STRING, "I", TAB, "I", "Landroid/content/Intent;", "Z")) continue;
+                Set<String> markers = strings(method);
+                if (!markers.contains("ChromeTabCreator.createNewTab") || !markers.contains("com.android.chrome.parent_intent")) continue;
+                for (MethodReference ref : references(method)) {
+                    if (ref.getDefiningClass().equals(CONTENTS) && signature(ref, "V")) {
+                        candidates.add(unique(methods(CONTENTS), m -> instance(m) && m.getName().equals(ref.getName()) && signature(m, "V")));
+                    }
+                }
+            }
+        }
+        return unique(candidates, method -> true);
+    }
+
+    private FieldReference replaceWarmupEntry() {
+        String params = "Lorg/chromium/content_public/browser/LoadUrlParams;";
+        Method load = unique(methods("Lorg/chromium/content/browser/framehost/NavigationControllerImpl;"),
+                m -> instance(m) && signature(m, "Lorg/chromium/content_public/browser/NavigationResult;", params));
+        List<FieldReference> flags = fieldReferences(load, "iget-boolean").stream()
+                .filter(f -> params.equals(f.getDefiningClass())).collect(java.util.stream.Collectors.toList());
+        if (new HashSet<>(flags).size() != 6 || flags.size() != 6) throw new IllegalStateException();
+        Map<Integer, FieldReference> registers = new HashMap<>();
+        FieldReference candidate = null;
+        for (Instruction ins : load.getImplementation().getInstructions()) {
+            if (ins.getOpcode() == Opcode.INVOKE_STATIC_RANGE && ins instanceof RegisterRangeInstruction call
+                    && ins instanceof ReferenceInstruction ref && ref.getReference() instanceof MethodReference method
+                    && method.getDefiningClass().equals("LJ/N;") && method.getName().equals("OIIIIJJJOOOOOOOOOOZZZZZZZ")) {
+                int start = call.getStartRegister() + call.getRegisterCount() - flags.size();
+                if (candidate != null) throw new IllegalStateException();
+                for (int i = 0; i < flags.size(); i++) {
+                    if (!flags.get(i).equals(registers.get(start + i))) throw new IllegalStateException();
+                }
+                candidate = flags.get(1);
+            }
+            if (ins.getOpcode().setsRegister() && ins instanceof OneRegisterInstruction dest) {
+                FieldReference value = null;
+                if (ins.getOpcode() == Opcode.IGET_BOOLEAN && ins instanceof ReferenceInstruction ref
+                        && ref.getReference() instanceof FieldReference field) value = field;
+                else if (ins.getOpcode().name.startsWith("move") && ins instanceof TwoRegisterInstruction move)
+                    value = registers.get(move.getRegisterB());
+                registers.put(dest.getRegisterA(), value);
+            }
+        }
+        return Objects.requireNonNull(candidate);
+    }
+
     private static List<FieldReference> fieldReferences(Method method,String opcodePrefix) {
         List<FieldReference> result=new ArrayList<>();
         if (method.getImplementation()!=null) for (Instruction instruction : method.getImplementation().getInstructions())
@@ -896,29 +960,6 @@ public final class ChromeDexIndex {
             }
         });
         return found[0]==1;
-    }
-
-    // ChromeTabCreator.createNewTab resumes the WebContents transferred via an Intent.
-    // Select the sole WebContents.()V call, never a version-specific obfuscated name.
-    private Method resumeCreatedContents() {
-        String creator = require("tab_creator").result();
-        List<Method> candidates = new ArrayList<>();
-        for (ClassDef type : classes.values()) {
-            if (!type.getInterfaces().contains(creator) && !creator.equals(type.getSuperclass())
-                    && !creator.equals(type.getType())) continue;
-            for (Method method : type.getMethods()) {
-                if (!instance(method) || !signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;",
-                        STRING, "I", TAB, "I", "Landroid/content/Intent;", "Z")) continue;
-                Set<String> markers = strings(method);
-                if (!markers.contains("ChromeTabCreator.createNewTab") || !markers.contains("com.android.chrome.parent_intent")) continue;
-                for (MethodReference ref : references(method)) {
-                    if (ref.getDefiningClass().equals(CONTENTS) && signature(ref, "V")) {
-                        candidates.add(unique(methods(CONTENTS), m -> instance(m) && m.getName().equals(ref.getName()) && signature(m, "V")));
-                    }
-                }
-            }
-        }
-        return unique(candidates, method -> true);
     }
 
     private interface Discovery { Method find(); }

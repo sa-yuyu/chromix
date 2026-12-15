@@ -94,13 +94,14 @@ public final class UserScript {
         limitations = Collections.unmodifiableList(unsupported);
     }
 
-    public boolean pageWorld() {
-        String target = one("inject-into", "");
-        if (target.equals("content")) return false;
-        return target.equals("page") || values("grant").contains("unsafeWindow");
+    // Keep the declared metadata intact. Only the effective realm gets a default.
+    private String injectionTarget() {
+        if (metadata.containsKey("inject-into")) return one("inject-into", "");
+        return "DOM".equalsIgnoreCase(one("sandbox", "")) ? "content" : "auto";
     }
 
-    public boolean autoWorld() { return one("inject-into", "").equals("auto"); }
+    public boolean pageWorld() { return injectionTarget().equals("page"); }
+    public boolean autoWorld() { return injectionTarget().equals("auto"); }
 
     public boolean topLevelAwait() { return metadata.containsKey("top-level-await"); }
 

@@ -84,9 +84,9 @@ public class UserScriptTest {
         assertTrue(early.earlyRuntime()); assertFalse(early.pageWorld());
         UserScript page = parse("// @match *://*/*\n// @grant unsafeWindow\n// @grant GM_getValue");
         assertTrue(page.limitations.isEmpty());
-        assertTrue(page.earlyRuntime()); assertTrue(page.pageWorld());
+        assertTrue(page.earlyRuntime()); assertTrue(page.autoWorld());
         assertTrue(parse("// @match *://*/*\n// @inject-into page").pageWorld());
-        assertFalse(parse("// @match *://*/*\n// @grant none").earlyRuntime());
+        assertTrue(parse("// @match *://*/*\n// @grant none").autoWorld());
         assertFalse(parse("// @match *://*/*\n// @inject-into content").pageWorld());
         UserScript contentUnsafe = parse("// @match *://*/*\n// @inject-into content\n// @grant unsafeWindow");
         assertTrue(contentUnsafe.limitations.isEmpty());
@@ -95,6 +95,24 @@ public class UserScriptTest {
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").autoWorld());
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").earlyRuntime());
     }
+    @Test public void resolvesImplicitWorldWithoutChangingMetadataOrTiming() {
+        String match = "// @match https://example.test/*\n";
+        for (String grant : new String[]{"", "// @grant none", "// @grant GM_getValue", "// @grant unsafeWindow"}) {
+            UserScript script = parse(match + grant);
+            assertTrue(script.autoWorld());
+            assertTrue(script.earlyRuntime());
+            assertEquals("document-end", script.runAt);
+            assertEquals("", script.info().get("injectInto"));
+        }
+        UserScript dom = parse(match + "// @sandbox DOM\n// @grant none");
+        assertFalse(dom.earlyRuntime());
+        assertFalse(dom.autoWorld());
+        assertFalse(dom.pageWorld());
+        assertTrue(parse(match + "// @sandbox DOM\n// @inject-into page").pageWorld());
+        assertTrue(parse(match + "// @sandbox DOM\n// @inject-into auto").autoWorld());
+        assertFalse(parse(match + "// @inject-into content\n// @grant unsafeWindow").earlyRuntime());
+    }
+
     @Test public void acceptsBodyPhaseAndPresenceBasedTopLevelAwait() {
         UserScript body = parse("// @match *://*/*\n// @run-at document-body");
         assertTrue(body.limitations.isEmpty()); assertTrue(body.earlyRuntime());
@@ -105,7 +123,7 @@ public class UserScriptTest {
             UserScript script = parse("// @match *://*/*\n" + declaration);
             assertTrue(script.limitations.isEmpty()); assertTrue(script.topLevelAwait());
             assertEquals(true, script.info().get("topLevelAwait"));
-            assertFalse(script.earlyRuntime());
+            assertTrue(script.earlyRuntime());
         }
         assertFalse(parse("// @match *://*/*\n// @unwrap\n// @top-level-await").limitations.isEmpty());
     }
@@ -149,14 +167,14 @@ public class UserScriptTest {
         assertEquals("示例", s.name); assertEquals(2, s.values("match").size());
         assertEquals("document-end", s.runAt);
     }
-    @Test public void defaultRunAtDoesNotChangeGrantsOrRealm() {
+    @Test public void defaultAutoRegistersEarlyButRunsAtDocumentEnd() {
         UserScript script = parse("// @match https://example.test/*");
         assertEquals("document-end", script.info().get("runAt"));
         assertEquals("document-end", script.info().get("run-at"));
         assertTrue(script.values("grant").isEmpty());
-        assertFalse(script.earlyRuntime());
+        assertTrue(script.earlyRuntime());
         assertFalse(script.pageWorld());
-        assertFalse(script.autoWorld());
+        assertTrue(script.autoWorld());
         UserScript idle = parse("// @match https://example.test/*\n// @run-at document-idle");
         assertEquals("document-idle", idle.runAt);
         assertEquals("document-idle", idle.info().get("runAt"));
