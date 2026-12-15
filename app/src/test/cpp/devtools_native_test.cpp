@@ -567,6 +567,110 @@ static void testInheritanceCache() {
     std::puts("PASS testInheritanceCache");
 }
 
+// Synthetic mapped image, never executed. All addresses are offsets in the same page.
+static void testDynamicRestoreLookup() {
+    alignas(4096) uint8_t page[4096]{};
+    const uintptr_t base = reinterpret_cast<uintptr_t>(page);
+    auto put = [&](size_t offset, const auto& value) {
+        assert(offset + sizeof(value) <= sizeof(page));
+        std::memcpy(page + offset, &value, sizeof(value));
+    };
+    constexpr char symbol[] = "Java_J_N_VJ";
+    constexpr char marker[] = "Navigation.LoadIfNecessaryType";
+    put(0x40, marker);
+    put(0x81, symbol);
+    Elf64_Sym sym{};
+    sym.st_name = 1;
+    sym.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+    sym.st_shndx = 1;
+    sym.st_value = 0x400;
+    put(0x100 + 2 * sizeof(sym), sym);
+    // One bucket; skip an undefined symbol before the exported function.
+    const uint32_t hash[] = {1, 3, 1, 0, 2, 0};
+    put(0x180, hash);
+    Elf64_Dyn dynamic[6]{};
+    auto tag = [&](size_t i, int64_t type, uint64_t value) {
+        dynamic[i].d_tag = type;
+        dynamic[i].d_un.d_val = value;
+        put(0x200, dynamic);
+    };
+    tag(0, DT_STRTAB, 0x80);
+    tag(1, DT_STRSZ, sizeof(symbol) + 1);
+    tag(2, DT_SYMTAB, 0x100);
+    tag(3, DT_SYMENT, sizeof(sym));
+    tag(4, DT_HASH, 0x180);
+    const uint32_t eh[] = {0x3b031b01u, 0, 3, 0x100, 0x40, 0x200, 0x50, 0x300, 0x60};
+    put(0x300, eh);
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t at = 0x340 + 16 * i;
+        const uint32_t start = 0x400 + 0x100 * i;
+        const uint32_t fde[] = {12, 0, start - (at + 8), i == 0 ? 0x20u : 0x80u};
+        put(at, fde);
+    }
+    Elf64_Phdr phdrs[3]{};
+    phdrs[0].p_type = PT_LOAD;
+    phdrs[0].p_flags = PF_R | PF_X;
+    phdrs[0].p_memsz = phdrs[0].p_filesz = sizeof(page);
+    phdrs[1].p_type = PT_GNU_EH_FRAME;
+    phdrs[1].p_vaddr = 0x300;
+    phdrs[1].p_memsz = phdrs[1].p_filesz = sizeof(eh);
+    phdrs[2].p_type = PT_DYNAMIC;
+    phdrs[2].p_vaddr = 0x200;
+    phdrs[2].p_memsz = phdrs[2].p_filesz = sizeof(dynamic);
+    Image image;
+    assert(image.init(base, phdrs, 3));
+    assert(image.findDynamicSymbol(symbol) == base + 0x400);
+    assert(!image.findDynamicSymbol("Java_J_N_V"));
+    tag(4, DT_HASH, base + 0x180);
+    assert(image.findDynamicSymbol(symbol) == base + 0x400);
+    put(0x190, 1u); // cycle in the collision chain
+    assert(!image.findDynamicSymbol(symbol));
+    put(0x190, 3u); // first out-of-range index
+    assert(!image.findDynamicSymbol(symbol));
+    put(0x190, 2u);
+    tag(1, DT_STRSZ, sizeof(symbol)); // terminator outside the string table
+    assert(!image.findDynamicSymbol(symbol));
+    tag(1, DT_STRSZ, sizeof(symbol) + 1);
+    tag(3, DT_SYMENT, sizeof(sym) - 1);
+    assert(!image.findDynamicSymbol(symbol));
+    tag(3, DT_SYMENT, sizeof(sym));
+
+    auto tail = [&](uint32_t at, uint32_t target) {
+        const uint32_t words[] = {0xaa1303e0u, 0x910043ffu, 0xd50323bfu,
+                                  0x14000000u | ((target - at - 12) / 4)};
+        put(at, words);
+    };
+    // PACIASP, four NOPs, then ADRP/ADD referencing the marker at page + 0x40.
+    const uint32_t body[] = {0xd503233fu, 0xd503201fu, 0xd503201fu, 0xd503201fu,
+                             0xd503201fu, 0x90000008u, 0x91010108u};
+    put(0x500, body);
+    tail(0x400, 0x500);
+    tail(0x410, 0x500);
+    uintptr_t out = 0;
+    using chromix::verified::locateRestoreDynamic;
+    assert(!locateRestoreDynamic(image, out) && out == base + 0x500);
+    auto reject = [&](std::string_view expected) {
+        out = base + 0x500;
+        const char* reason = locateRestoreDynamic(image, out);
+        assert(reason && expected == reason && !out);
+    };
+    put(0x34c, 0u); // zero-length dispatch function
+    reject("restore_not_found");
+    put(0x34c, 0x20u);
+    put(0x500, 0u);
+    reject("restore_not_found");
+    tail(0x410, 0x600);
+    put(0x600, body);
+    reject("restore_ambiguous"); // A changed prologue must not hide the first match.
+    put(0x500, body);
+    reject("restore_ambiguous");
+    put(0x600, 0u);
+    reject("restore_ambiguous");
+    put(0x40 + sizeof(marker) - 1, 'x');
+    reject("restore_not_found");
+    std::puts("PASS testDynamicRestoreLookup");
+}
+
 static void testRestoreSinglePtrTailCall() {
     alignas(4096) uint8_t page[4096]{};
     const uintptr_t base = reinterpret_cast<uintptr_t>(page);
@@ -630,6 +734,7 @@ int main() {
     assert(writesArgReg1to7(0xacc00440u));  // ldp q0, q1, [x2], #0
     assert(!writesArgReg1to7(0xf90003e1u)); // str x1, [sp]
     assert(!writesArgReg1to7(0xf9400020u)); // ldr x0, [x1]
+    testDynamicRestoreLookup();
     testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();

@@ -59,6 +59,30 @@ class PageCandidatesTest(unittest.TestCase):
         self.assertEqual(diff['changes']['allocator'], ['SizeOnly', 'Tagged'])
         self.assertEqual(diff['changes']['state_cookie'], ['0x130', '0x120'])
 
+    def test_page_initializer_for_both_allocators(self):
+        for tagged, allocator, tag, state, inner in (
+                (False, 'SizeOnly', '0x0', '0x130', 0x58),
+                (True, 'Tagged', '0xca21d55342cef3d6', '0x120', 0x68)):
+            with self.subTest(allocator=allocator):
+                calls = []
+
+                def signature(address, size, offsets):
+                    self.assertEqual(size, max(offsets) + 4)
+                    calls.append((address, offsets))
+                    return hex(address)
+
+                lines = page_initializer(scan(sample(tagged)), signature)
+                self.assertEqual(len(calls), 6)
+                self.assertEqual(calls[1], (0x4900, (0, 4, 8, 12, 16) if tagged else (0,)))
+                self.assertEqual(calls[3], (0x4100, (0, 0x2c, 0x30)))
+                self.assertEqual(calls[4], (0x5200, (0, 0x24, inner)))
+                self.assertEqual(calls[5], (0x5200 + inner + 0x44, (0, 16, 24, 32, 96)))
+                text = '\n'.join(lines)
+                self.assertIn('.allocation_site = 0x4900,', text)
+                self.assertIn(f'.state_cookie = {state},', text)
+                self.assertIn(f'.allocator = PageAllocator::{allocator}, .allocation_tag = {tag}ULL,', text)
+                self.assertIn('.enabled_key = {},', text)
+
     def test_missing_evidence(self):
         data = sample(True)
         self.assertFalse(scan(data, 4))
