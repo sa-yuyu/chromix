@@ -14,6 +14,25 @@ runner = runpy.run_path(str(Path(__file__).with_name('test')))
 
 
 class RunnerSafety(unittest.TestCase):
+    def test_tab_pressure_flags_are_scoped_and_removed_on_failure(self):
+        isolated = runner['isolated_chrome']
+        for stress in (True, False):
+            commands = []
+
+            def adb(*args):
+                commands.append(' '.join(args))
+                return 'null' if 'settings get global' in commands[-1] else ''
+
+            with self.subTest(stress=stress), patch.dict(isolated.__wrapped__.__globals__, adb_cmd=adb):
+                with self.assertRaises(KeyboardInterrupt):
+                    with isolated('mock-device-adb', tab_stress=True) if stress else isolated('mock-device-adb'):
+                        raise KeyboardInterrupt
+                write, = [cmd for cmd in commands if 'echo chrome' in cmd]
+                self.assertIn('--site-per-process', write)
+                self.assertEqual('--renderer-process-limit=48' in write, stress)
+                self.assertTrue(any('rm -f ' + runner['CHROME_FLAGS'] in cmd for cmd in commands))
+                self.assertTrue(any('am clear-debug-app' in cmd for cmd in commands))
+
     def test_downgrade_is_only_requested_for_restore(self):
         install = runner['ensure_device_apk']
         apk = Path(__file__)

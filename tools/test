@@ -788,7 +788,7 @@ def parse_bridge_counters(status_text: str) -> dict[str, int]:
 
 
 @contextmanager
-def isolated_chrome(adb: str):
+def isolated_chrome(adb: str, *, tab_stress: bool = False):
     """Do not rewrite Chrome's persistent profile or take over another debug app."""
     def shell(*args):
         return adb_cmd(adb, "shell", *args)
@@ -808,7 +808,12 @@ def isolated_chrome(adb: str):
                 cleanup.callback(shell, "settings", "put", "global", "wait_for_debugger", wait)
             cleanup.callback(shell, "am", "clear-debug-app")
             shell("am", "set-debug-app", "--persistent", CHROME_PKG)
-        shell("su", "-c", shlex.quote(f"set -C; echo chrome --site-per-process > {CHROME_FLAGS}"))
+        # Reuse same-site renderers earlier during long tab runs. Keep the
+        # normal OOPIF regression on Chrome's default process policy.
+        flags = "chrome --site-per-process"
+        if tab_stress:
+            flags += " --renderer-process-limit=48"
+        shell("su", "-c", shlex.quote(f"set -C; echo {flags} > {CHROME_FLAGS}"))
         cleanup.callback(shell, "su", "-c", shlex.quote(f"rm -f {CHROME_FLAGS}"))
         cleanup.callback(shell, "am", "force-stop", CHROME_PKG)
         yield
