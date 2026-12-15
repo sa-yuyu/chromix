@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 30;
+    public static final int SCHEMA = 31;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -36,7 +36,7 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+    public static final String[] KEYS = {"resume_created_contents", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
@@ -132,6 +132,7 @@ public final class ChromeDexIndex {
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
                 && strings(method).contains("Attempting to access TabCreator before initialization")));
         discoverPlusButtons();
+        resolve("resume_created_contents", this::resumeCreatedContents);
         resolve("create_tab", () -> unique(methods(require("tab_creator").result()), method -> instance(method)
                 && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
         resolve("frame_id", () -> {
@@ -895,6 +896,29 @@ public final class ChromeDexIndex {
             }
         });
         return found[0]==1;
+    }
+
+    // ChromeTabCreator.createNewTab resumes the WebContents transferred via an Intent.
+    // Select the sole WebContents.()V call, never a version-specific obfuscated name.
+    private Method resumeCreatedContents() {
+        String creator = require("tab_creator").result();
+        List<Method> candidates = new ArrayList<>();
+        for (ClassDef type : classes.values()) {
+            if (!type.getInterfaces().contains(creator) && !creator.equals(type.getSuperclass())
+                    && !creator.equals(type.getType())) continue;
+            for (Method method : type.getMethods()) {
+                if (!instance(method) || !signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;",
+                        STRING, "I", TAB, "I", "Landroid/content/Intent;", "Z")) continue;
+                Set<String> markers = strings(method);
+                if (!markers.contains("ChromeTabCreator.createNewTab") || !markers.contains("com.android.chrome.parent_intent")) continue;
+                for (MethodReference ref : references(method)) {
+                    if (ref.getDefiningClass().equals(CONTENTS) && signature(ref, "V")) {
+                        candidates.add(unique(methods(CONTENTS), m -> instance(m) && m.getName().equals(ref.getName()) && signature(m, "V")));
+                    }
+                }
+            }
+        }
+        return unique(candidates, method -> true);
     }
 
     private interface Discovery { Method find(); }

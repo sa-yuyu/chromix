@@ -35,7 +35,7 @@ public final class StartupScriptNavigation {
 
     private final Delegate delegate;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private static final long WAIT_MS = 1800;
+    static final long WAIT_MS = 1800;
     private static final long FILTER_WAIT_MS = 600;
     private static final int LAUNCH_FROM_LONGPRESS_BACKGROUND = 5;
     // Main thread only. A second navigation supersedes just its own tab's wait.
@@ -182,6 +182,11 @@ public final class StartupScriptNavigation {
                 call.args[0] = warmup;
             }
         });
+        try {
+            new CreatedWindowNavigation(delegate, main, loadUrl, newLoad).install(loader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            HookInstaller.log("CREATED_WINDOW_UNAVAILABLE " + unavailable.getClass().getSimpleName());
+        }
     }
 
     public void onReady(Object contents) {

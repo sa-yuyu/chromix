@@ -864,6 +864,8 @@
     <string name="hook_document_navigation">Main-frame navigation complete</string>
     <string name="hook_ui_intent">Notification intent delivery</string>
     <string name="hook_startup_view">Cold launch from an external link</string>
+    <string name="hook_created_window">Web window script registration</string>
+    <string name="hook_created_window_resume">Web window navigation resume</string>
     <string name="hook_startup_tab_load">Preload scripts for new tabs</string>
     <string name="hook_startup_tab_restore">Restore previous tabs</string>
     <string name="download_decision_failed">Chrome could not confirm the download decision. Check Downloads before retrying.</string>
