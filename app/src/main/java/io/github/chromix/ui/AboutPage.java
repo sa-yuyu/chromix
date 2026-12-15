@@ -418,6 +418,17 @@ public final class AboutPage {
         return row;
     }
 
+    public static LinearLayout toggleRow(Context context, int glyph, String title, String summary,
+                                         int primary, int secondary, android.widget.CompoundButton toggle) {
+        LinearLayout row = actionRow(context, glyph, title, summary, primary, secondary, toggle, toggle::toggle);
+        row.setContentDescription(title + "\n" + summary);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            row.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        NativeUi.makeCheckable(row, toggle);
+        return row;
+    }
+
     /** Thin horizontal separator inside a grouped settings card. */
     public static void addDivider(LinearLayout parent, Context ctx, int color) {
         View line = new View(ctx);

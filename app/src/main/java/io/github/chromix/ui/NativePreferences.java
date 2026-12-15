@@ -319,16 +319,7 @@ final class NativePreferences {
     private Row choice(Object parent, String title, String summary, BooleanSupplier value,
             Consumer<Boolean> change, CompoundButton control) {
         Row row = (Row) row(parent, title, summary, control::toggle);
-        // The whole row is one accessible checkable target; the visual control shares it.
-        control.setFocusable(false); control.setClickable(false);
-        control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(control.getAccessibilityClassName());
-                info.setCheckable(true); info.setChecked(control.isChecked());
-            }
-        });
+        NativeUi.makeCheckable(row, control);
         bind(row, control, title, value, change);
         return row;
     }

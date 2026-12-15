@@ -567,6 +567,21 @@ public final class NativeUi {
         card.setClipToOutline(true);
         return card;
     }
+    // Single-action rows expose the current switch state without a second focus stop.
+    static void makeCheckable(View row, CompoundButton control) {
+        control.setFocusable(false);
+        control.setClickable(false);
+        control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(control.getAccessibilityClassName());
+                info.setCheckable(true);
+                info.setChecked(control.isChecked());
+            }
+        });
+    }
+
     public CompoundButton toggle(Context context) {
         context = settingsContext(context);
         Switch toggle = new Switch(context);

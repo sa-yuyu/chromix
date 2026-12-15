@@ -164,7 +164,6 @@ public final class MainActivity extends Activity {
         page.addView(settings, matchWrap());
 
         hideIconToggle = nativeUi.toggle(this);
-        hideIconToggle.setContentDescription(getString(R.string.hide_launcher_icon));
         hideIconToggle.setOnCheckedChangeListener((button, checked) -> {
             if (bindingHideIcon) return;
             boolean actual = setLauncherHidden(checked);
@@ -177,9 +176,9 @@ public final class MainActivity extends Activity {
         syncHideIconToggle();
 
         int dividerColor = NativeUi.divider(this);
-        settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_EYE_OFF,
+        settings.addView(AboutPage.toggleRow(this, AboutPage.GLYPH_EYE_OFF,
                 getString(R.string.hide_launcher_icon), getString(R.string.hide_launcher_icon_summary),
-                textPrimary, textSecondary, hideIconToggle, () -> hideIconToggle.toggle()), matchWrap());
+                textPrimary, textSecondary, hideIconToggle), matchWrap());
         AboutPage.addDivider(settings, this, dividerColor);
         settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_COPY,
                 getString(R.string.copy_environment), getString(R.string.copy_environment_summary),
