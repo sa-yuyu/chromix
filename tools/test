@@ -535,6 +535,29 @@ def selftest_complete(status: dict) -> bool:
                     for key in ('passed', 'skipped')))
 
 
+def restore_setting(key: str, original: bool) -> None:
+    import debug_settings
+    receipt = debug_settings.broadcast('set', value=str(original).lower(), key=key)
+    if key == 'adblock.enabled':
+        debug_settings.wait_applied(receipt, 20)
+    if key in ('chrome.disableWebRtc', 'chrome.disableQuic'):
+        wait_network_policy_active(debug_settings, key, original)
+    if debug_settings.broadcast('get', key=key)['enabled'] is not original:
+        raise RuntimeError('restored value mismatch')
+
+
+def restore_settings(baseline: dict[str, bool], *, reconnect_adb: str | None = None) -> list[str]:
+    errors = []
+    for key, original in baseline.items():
+        try:
+            if reconnect_adb is not None:
+                ensure_chrome_debug_receiver(reconnect_adb)
+            restore_setting(key, original)
+        except Exception as err:
+            errors.append(f'{key}: {err}')
+    return errors
+
+
 def run_settings_roundtrip(adb: str, *, dry_run: bool) -> StepResult:
     if dry_run:
         return StepResult("func:settings", True, 0.0, "dry-run", "6 settings toggle & restore + policy verification")
@@ -546,7 +569,6 @@ def run_settings_roundtrip(adb: str, *, dry_run: bool) -> StepResult:
     keys = ["adblock.enabled", "userscripts.enabled", "chrome.hideSearchHistory",
             "chrome.confirmDownload", "chrome.disableWebRtc", "chrome.disableQuic"]
     policy_keys = {"chrome.disableWebRtc", "chrome.disableQuic"}
-    restore_errors: list[str] = []
     main_ok = False
     main_err = ""
     try:
@@ -567,15 +589,7 @@ def run_settings_roundtrip(adb: str, *, dry_run: bool) -> StepResult:
     except Exception as err:
         main_err = str(err)
     finally:
-        for key, orig in baseline.items():
-            try:
-                reply = debug_settings.broadcast("set", value="true" if orig else "false", key=key)
-                if key == "adblock.enabled":
-                    debug_settings.wait_applied(reply, 20)
-                if key in policy_keys:
-                    wait_network_policy_active(debug_settings, key, orig)
-            except Exception as err:
-                restore_errors.append(f"{key}: {err}")
+        restore_errors = restore_settings(baseline)
     dt = time.monotonic() - t0
     if main_ok and not restore_errors:
         return StepResult("func:settings", True, dt, f"{len(keys)}/6 round-trip + policy ACTIVE PASS", "")
@@ -1041,8 +1055,7 @@ window.addEventListener('load', () => setTimeout(() => {{
             if st_after_nav.get("enabled") is not False or st_after_nav.get("pages") != []:
                 raise AssertionError(f"AdBlock attached session while OFF: {st_after_nav}")
 
-            r_rest = debug_settings.broadcast("set", value="true" if baseline_adblock else "false", key="adblock.enabled")
-            debug_settings.wait_applied(r_rest, 20)
+            restore_setting('adblock.enabled', baseline_adblock)
             adblock_restored = True
 
             # Part B: Userscripts OFF-state verification (start + idle scripts)
@@ -1085,7 +1098,7 @@ window.addEventListener('load', () => setTimeout(() => {{
                     if rep_off.get("mode") != "off" or rep_off.get("start") != "0" or rep_off.get("idle") != "0":
                         raise AssertionError(f"Userscripts OFF still injected scripts: {rep_off}")
                 finally:
-                    debug_settings.broadcast("set", value="true" if baseline_scripts else "false", key="userscripts.enabled")
+                    restore_setting('userscripts.enabled', baseline_scripts)
                     scripts_restored = True
 
         summary = f"adblock(OFF: pages=0, script=1, fetch=1), scripts(on=1/1, off=0/0)"
@@ -1095,23 +1108,14 @@ window.addEventListener('load', () => setTimeout(() => {{
     except Exception as err:
         return StepResult("func:off-state", False, time.monotonic() - t0, str(err), str(err))
     finally:
-        if (baseline_adblock is not None and not adblock_restored) or (baseline_scripts is not None and not scripts_restored):
-            errors = []
-            for key, baseline, restored in [('adblock.enabled', baseline_adblock, adblock_restored),
-                                             ('userscripts.enabled', baseline_scripts, scripts_restored)]:
-                if baseline is None or restored:
-                    continue
-                try:
-                    ensure_chrome_debug_receiver(adb)
-                    receipt = debug_settings.broadcast('set', value=str(baseline).lower(), key=key)
-                    if key == 'adblock.enabled':
-                        debug_settings.wait_applied(receipt, 20)
-                    if debug_settings.broadcast('get', key=key)['enabled'] != baseline:
-                        errors.append(key)
-                except Exception:
-                    errors.append(key)
-            if errors:
-                raise RuntimeError('Restore failed: ' + ', '.join(errors))
+        remaining = {}
+        if baseline_adblock is not None and not adblock_restored:
+            remaining['adblock.enabled'] = baseline_adblock
+        if baseline_scripts is not None and not scripts_restored:
+            remaining['userscripts.enabled'] = baseline_scripts
+        errors = restore_settings(remaining, reconnect_adb=adb)
+        if errors:
+            raise RuntimeError('Restore failed: ' + '; '.join(errors))
 
 
 def resolve_android_test_filter(flt: str | None) -> list[str]:

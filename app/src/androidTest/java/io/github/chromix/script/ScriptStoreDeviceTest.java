@@ -18,6 +18,33 @@ public final class ScriptStoreDeviceTest extends AndroidTestCase {
     @Override public void tearDown() throws Exception {
         store.close(); getContext().deleteDatabase("chrome_userscripts.db"); super.tearDown();
     }
+    public void testFailedAdBlockWriteDoesNotPublishConfigOrRevision() throws Exception {
+        var db = store.getWritableDatabase();
+        String original = store.adBlockConfig().toJson().toString();
+        long revision = store.adBlockRevision();
+        String rule = "||blocked.test^";
+        db.execSQL("CREATE TEMP TRIGGER reject_adblock BEFORE INSERT ON module_settings "
+                + "WHEN NEW.section='adblock' BEGIN SELECT RAISE(ABORT, 'test rollback'); END");
+        try {
+            store.updateAdBlockField("customRules", rule, original, () -> true);
+            fail("Expected write to abort");
+        } catch (android.database.sqlite.SQLiteConstraintException expected) {
+            assertTrue(expected.getMessage().contains("test rollback"));
+            assertFalse(db.inTransaction());
+        } finally {
+            db.execSQL("DROP TRIGGER reject_adblock");
+        }
+        assertEquals(revision, store.adBlockRevision());
+        assertEquals(original, store.adBlockConfig().toJson().toString());
+        try (var cursor = db.rawQuery("SELECT payload FROM module_settings WHERE section='adblock'", null)) {
+            assertTrue(cursor.moveToFirst());
+            assertEquals(original, cursor.getString(0));
+        }
+        store.updateAdBlockField("customRules", rule, original, () -> true);
+        assertEquals(revision + 1, store.adBlockRevision());
+        assertEquals(rule, store.adBlockConfig().toJson().getString("customRules"));
+    }
+
     public void testSaveUpdatePersistenceAndDuplicateIdentity() {
         String id = store.save(null, source("one"), true);
         store.close(); store = new ScriptStore(getContext());

@@ -7,11 +7,41 @@ import unittest
 from unittest.mock import patch
 
 import device_adb
+import debug_settings
 
 runner = runpy.run_path(str(Path(__file__).with_name('test')))
 
 
 class RunnerSafety(unittest.TestCase):
+    def test_restore_reports_all_failures_and_continues(self):
+        changed = []
+
+        def broadcast(op, value=None, key=None):
+            if op == 'set':
+                changed.append(key)
+                if key == 'userscripts.enabled':
+                    raise RuntimeError('broadcast failed')
+            return {'enabled': False}
+
+        baseline = {'chrome.hideSearchHistory': False, 'userscripts.enabled': False,
+                    'chrome.confirmDownload': True, 'adblock.enabled': False}
+        with patch.object(debug_settings, 'broadcast', side_effect=broadcast), \
+                patch.object(debug_settings, 'wait_applied') as wait:
+            errors = runner['restore_settings'](baseline)
+        self.assertEqual(list(baseline), changed)
+        wait.assert_called_once()
+        self.assertEqual(['userscripts.enabled: broadcast failed',
+                          'chrome.confirmDownload: restored value mismatch'], errors)
+
+    def test_failed_receiver_is_retried_for_next_setting(self):
+        restore = runner['restore_settings']
+        with patch.dict(restore.__globals__, ensure_chrome_debug_receiver=unittest.mock.Mock(
+                side_effect=[RuntimeError('receiver unavailable'), {}])), \
+                patch.object(debug_settings, 'broadcast', return_value={'enabled': True}) as broadcast:
+            errors = restore({'adblock.enabled': False, 'userscripts.enabled': True}, reconnect_adb='fixture')
+        self.assertEqual(['adblock.enabled: receiver unavailable'], errors)
+        broadcast.assert_called_with('get', key='userscripts.enabled')
+
     def test_standalone_and_nested_operations_recheck_before_binding(self):
         identity = {'ANDROID_SERIAL': 'fixture', 'CHROMIX_DEVICE_MODEL': 'lab',
                     'CHROMIX_DEVICE_SHA256': hashlib.sha256(b'fixture').hexdigest(),

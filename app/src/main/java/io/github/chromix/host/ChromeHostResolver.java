@@ -25,7 +25,7 @@ public final class ChromeHostResolver {
     private static volatile Map<String, Integer> themeAttrs = Map.of();
     private static volatile String hostPackage = "";
     private static final Set<String> reported = ConcurrentHashMap.newKeySet();
-    private record CachedState(ChromeDexIndex.Result dex, Map<String, Integer> themeAttrs) { }
+    record CachedState(ChromeDexIndex.Result dex, Map<String, Integer> themeAttrs) { }
     private ChromeHostResolver() { }
 
     public static boolean ready() { return ready; }
@@ -225,7 +225,7 @@ public final class ChromeHostResolver {
         for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
         return hex.toString();
     }
-    private static CachedState read(AtomicFile cache, String keyName, String expected) {
+    static CachedState read(AtomicFile cache, String keyName, String expected) {
         try (InputStream input = cache.openRead()) {
             Properties values = new Properties(); values.load(input);
             if (!expected.equals(values.getProperty(keyName))) return null;
@@ -250,7 +250,7 @@ public final class ChromeHostResolver {
             return new CachedState(new ChromeDexIndex.Result(Map.copyOf(members), Map.copyOf(errors)), Map.copyOf(theme));
         } catch (IOException | RuntimeException error) { return null; }
     }
-    private static void write(AtomicFile cache, String fastKey, String fingerprint, CachedState state) {
+    static void write(AtomicFile cache, String fastKey, String fingerprint, CachedState state) {
         FileOutputStream stream = null;
         try {
             Properties values = new Properties();

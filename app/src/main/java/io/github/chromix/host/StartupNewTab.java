@@ -13,7 +13,11 @@ import java.lang.reflect.Method;
 public final class StartupNewTab extends HookInstaller.Callback {
     static final String ID = "startup_new_tab";
     record Target(Method entry, Field selector, Method privateSelected, Field orchestrator, Field lastActiveUrl,
-                  StartupTabQueue pending) {}
+                  StartupTabQueue pending) {
+        boolean supports(boolean keep, String homepage) {
+            return !keep || homepage.isEmpty() || pending != null;
+        }
+    }
     private final WeakReference<Activity> owner;
     private final Target target;
     private final boolean keep;
@@ -51,7 +55,7 @@ public final class StartupNewTab extends HookInstaller.Callback {
         try {
             boolean useNtpDecision = keep && homepage.isEmpty();
             Target target = ChromeHostResolver.startupTarget(activity, useNtpDecision, keep && !homepage.isEmpty());
-            if (target == null || (keep && !homepage.isEmpty() && target.pending() == null)) {
+            if (target == null || !target.supports(keep, homepage)) {
                 HookInstaller.log("STARTUP_NEW_TAB skipped: no verified binding");
                 String key = useNtpDecision ? "startup_ntp" : "startup_load_state";
                 if (ChromeHostResolver.ready())
