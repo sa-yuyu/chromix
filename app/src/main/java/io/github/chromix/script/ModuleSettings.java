@@ -164,7 +164,7 @@ final class ModuleSettings {
     /** Compare and update under the same SQLite transaction as backup restoration. */
     void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
         SQLiteDatabase db = database.getWritableDatabase(); db.beginTransaction();
-        AdBlockConfig next = null;
+        AdBlockConfig next;
         try {
             cachedAdBlockConfig = null;
             JSONObject latest = adBlockConfig().toJson();
@@ -174,13 +174,10 @@ final class ModuleSettings {
             writeAdBlockInTx(db, next);
             db.setTransactionSuccessful();
         } finally {
+            cachedAdBlockConfig = null;
             db.endTransaction();
-            if (next != null) {
-                cachedAdBlockConfig = next;
-                adBlockRevision.incrementAndGet();
-            } else {
-                cachedAdBlockConfig = null;
-            }
         }
+        cachedAdBlockConfig = next;
+        adBlockRevision.incrementAndGet();
     }
 }

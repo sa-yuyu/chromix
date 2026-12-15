@@ -376,6 +376,7 @@ final class AdBlockPanels {
 
     static int pickerMessageRes(String message) {
         if (message == null) return R.string.element_action_failed_try_again;
+        if (message.startsWith("Error: ")) message = message.substring(7).split("\\n", 2)[0].trim();
         if (AdBlockCosmetics.PickerException.Reason.STYLE_UNAVAILABLE.name().equals(message)) {
             return pickerReasonRes(AdBlockCosmetics.PickerException.Reason.STYLE_UNAVAILABLE);
         }

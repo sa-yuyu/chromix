@@ -8,6 +8,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class AdBlockUiMappingTest {
+    @Test public void pickerMessageRecognizesRendererErrorStack() {
+        assertEquals(R.string.picker_style_unavailable,
+                AdBlockPanels.pickerMessageRes("Error: STYLE_UNAVAILABLE\n    at preview"));
+        assertEquals(R.string.element_action_failed_see_the_module_log_for,
+                AdBlockPanels.pickerMessageRes("Error: unrelated\n    at STYLE_UNAVAILABLE"));
+    }
     @Test public void pickerMessageUsesStructuredExceptionsAndEnglishJsCodesInsteadOfChineseText() {
         assertEquals(R.string.picker_style_unavailable, AdBlockPanels.pickerMessageRes(
                 new AdBlockCosmetics.PickerException(

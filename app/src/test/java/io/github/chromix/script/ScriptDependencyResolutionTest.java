@@ -6,6 +6,11 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ScriptDependencyResolutionTest {
+    @Test public void missingDependencyPathCannotResolveToScriptOrDirectory() {
+        for (String address : List.of("", "  ", "#", "#sha256=abc")) {
+            assertThrows(IllegalArgumentException.class, () -> ScriptDependencies.resolve(SOURCE, address));
+        }
+    }
     private static final String SOURCE = "https://example.test/scripts/a.user.js?rev=1";
 
     @Test public void relativeAddressesUseInstallationNotPageAndKeepIntegrity() {

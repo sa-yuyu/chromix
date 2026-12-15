@@ -26,14 +26,14 @@
         const current = observer;
         observer = null;
         if (current) S.disconnect(current);
-        S.off(S.global, 'DOMContentLoaded', onLoadEnd);
+        S.off(S.global, 'DOMContentLoaded', onLoadEnd, true);
       };
       observer = new MutationObserver(() => {
         const root = findRoot();
         if (root) { cleanup(); S.appendChild(root, element); }
       });
       S.observe(observer);
-      S.listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+      S.listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true, capture: true });
       const root = findRoot();
       if (root) { cleanup(); S.appendChild(root, element); }
       else if (document.readyState !== 'loading') cleanup();

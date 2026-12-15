@@ -1,4 +1,7 @@
 通过	Passed
+备份中的启动时打开主页设置无效	Invalid startup homepage setting in backup
+备份中的点按加号打开主页设置无效	Invalid plus button homepage setting in backup
+备份中的保留标签页设置无效	Invalid keep tabs setting in backup
 等待操作完成超时	Timed out waiting for the operation
 大容量存储刷新后内容变化	Large stored value changed after reload
 多键或长键读取失败	Could not read multiple keys or a long key

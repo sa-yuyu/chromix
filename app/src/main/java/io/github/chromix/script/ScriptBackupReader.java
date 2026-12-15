@@ -120,12 +120,12 @@ final class ScriptBackupReader {
                 }
                 if (data.has("startupNewTab")) {
                     if (!(data.get("startupNewTab") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的启动新标签页设置无效");
+                        throw new IllegalArgumentException("备份中的启动时打开主页设置无效");
                     backup.startupNewTab = enabled;
                 }
                 if (data.has("plusHomepage")) {
                     if (!(data.get("plusHomepage") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("Invalid plusHomepage");
+                        throw new IllegalArgumentException("备份中的点按加号打开主页设置无效");
                     backup.plusHomepage = enabled;
                 }
                 if (data.has("keepStartupTabs")) {

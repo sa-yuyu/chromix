@@ -32,7 +32,7 @@ final class SwitchThumbDrawable extends Drawable {
     }
     @Override public int getIntrinsicWidth() { return width; }
     @Override public int getIntrinsicHeight() { return height; }
-    @Override public boolean isStateful() { return colors.isStateful(); }
+    @Override public boolean isStateful() { return true; }
     @Override protected boolean onStateChange(int[] state) {
         boolean nextChecked = false;
         if (state != null) {

@@ -368,7 +368,7 @@
           const current = observer;
           observer = null;
           if (current) S.disconnect(current);
-          S.off(S.global, 'DOMContentLoaded', onLoadEnd);
+          S.off(S.global, 'DOMContentLoaded', onLoadEnd, true);
         };
         const whenRoot = () => {
           if (!document.documentElement) return false;
@@ -380,7 +380,7 @@
           if (!whenRoot() && readReadyState() === 'loading') {
             observer = new S.MutationObserver(whenRoot);
             S.observe(observer, false);
-            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true, capture: true });
             if (!whenRoot() && readReadyState() !== 'loading') cleanup();
           }
         } catch (error) {
@@ -403,7 +403,7 @@
           const current = observer;
           observer = null;
           if (current) S.disconnect(current);
-          S.off(S.global, 'DOMContentLoaded', onLoadEnd);
+          S.off(S.global, 'DOMContentLoaded', onLoadEnd, true);
         };
         const whenBody = () => {
           if (!S.findBody()) return false;
@@ -414,7 +414,7 @@
           if (!whenBody() && readReadyState() === 'loading') {
             observer = new S.MutationObserver(whenBody);
             S.observe(observer, true);
-            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true });
+            listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true, capture: true });
             if (!whenBody() && readReadyState() !== 'loading') cleanup();
           }
         } catch (error) {

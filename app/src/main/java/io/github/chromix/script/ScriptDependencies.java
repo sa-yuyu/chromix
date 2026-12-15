@@ -22,6 +22,9 @@ final class ScriptDependencies {
 
     // Resolve only against the saved installation URL, never against the active tab.
     static String resolve(String sourceUrl, String address) {
+        if (address == null || address.trim().isEmpty() || address.startsWith("#")) {
+            throw new IllegalArgumentException("依赖地址无效 / Invalid dependency URL");
+        }
         if (ScriptDataUrl.isData(address)) return address;
         URI uri;
         try {
