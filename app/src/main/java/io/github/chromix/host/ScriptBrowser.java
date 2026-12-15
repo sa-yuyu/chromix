@@ -23,6 +23,16 @@ public final class ScriptBrowser {
         manager.setPrimaryClip(clip);
     }
 
+    // When Chrome discards a batch of background renderers, retrying all of them
+    // can starve first navigation. Only defer retries for confirmed hidden owners.
+    public static boolean hiddenTab(Object contents) {
+        try {
+            return Boolean.TRUE.equals(HostReflection.callMethod(findTab(contents), "isHidden"));
+        } catch (Exception | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     public static Object findTab(Object contents) throws Exception {
         Activity owner = activity(contents);
         Object model = ChromeHost.model(owner);

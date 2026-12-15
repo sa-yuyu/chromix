@@ -526,6 +526,9 @@ public final class ScriptEarlyRuntime {
             }
             long nowMs = System.currentTimeMillis();
             if (nowMs < retryAfter) return;
+            if (!connected && connectionGeneration != 0 && connections.size() >= 32
+                    && android.os.SystemClock.uptimeMillis() >= startupDeadline
+                    && ScriptBrowser.hiddenTab(contents.get())) return;
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
             boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
             if (connected && !configChanged && valuesChanged) {
