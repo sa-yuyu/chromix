@@ -45,6 +45,7 @@ public final class StartupScriptNavigation {
     private final long expires = SystemClock.uptimeMillis() + 5000;
     private HookHandle viewHook;
     private HookHandle loadHook;
+    private CreatedWindowNavigation createdWindows;
     private Runnable unregisterLaunchCallback;
     private boolean sawActivity;
 
@@ -148,6 +149,7 @@ public final class StartupScriptNavigation {
                 Object tab = call.thisObject;
                 Object arguments = call.args[0];
                 if (replaying != null && replaying.tab == tab && replaying.arguments == arguments) return;
+                if (createdWindows != null) createdWindows.onLoad(tab, arguments);
                 PendingLoad old = pending.remove(tab);
                 if (old != null) main.removeCallbacks(old);
                 if (!"".equals(visibleUrl.get(getUrl.invoke(tab)))) return;
@@ -197,13 +199,37 @@ public final class StartupScriptNavigation {
             }
         });
         try {
-            new CreatedWindowNavigation(delegate, main, loadUrl, newLoad).install(loader);
+            createdWindows = new CreatedWindowNavigation(delegate, main, loadUrl, newLoad, getUrl, visibleUrl);
+            createdWindows.install(loader);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             HookInstaller.log("CREATED_WINDOW_UNAVAILABLE " + unavailable.getClass().getSimpleName());
         }
     }
 
+    static boolean markReplacement(Field field, Object arguments) {
+        if (field == null) return true;
+        try {
+            field.setBoolean(arguments, true);
+            return true;
+        } catch (IllegalAccessException | RuntimeException | LinkageError unavailable) {
+            // The original load must still run even when Chrome rejects the optional flag.
+            return false;
+        }
+    }
+
+    enum Readiness { READY, WAIT, PROCEED }
+
+    static Readiness readiness(Delegate delegate, Object contents, String address, boolean early,
+            boolean filter, boolean hiddenFilterOnly, boolean preparing) {
+        if (early && (!delegate.earlyReady(contents) || NativeDevToolsBridge.isPreparing())) return Readiness.WAIT;
+        if (!filter || delegate.filterReady(contents)) return Readiness.READY;
+        // A second auto-attacher during iframe creation can detach the script session.
+        if (hiddenFilterOnly || !delegate.canWaitForFilter(contents, address, preparing)) return Readiness.PROCEED;
+        return Readiness.WAIT;
+    }
+
     public void onReady(Object contents) {
+        if (createdWindows != null && contents != null) createdWindows.onReady(contents);
         if (pending.isEmpty()) return;
         for (PendingLoad task : new ArrayList<>(pending.values())) {
             if (task.contents == contents) task.run();
@@ -211,6 +237,7 @@ public final class StartupScriptNavigation {
     }
 
     public void onBridgePrepared() {
+        if (createdWindows != null) createdWindows.onReady(null);
         for (PendingLoad task : new ArrayList<>(pending.values())) task.run();
     }
 
@@ -259,14 +286,10 @@ public final class StartupScriptNavigation {
                     main.postAtTime(this, deadline);
                     delegate.prepareNavigation(contents, ChromeHost.tabId(tab), deadline, early, filter, address);
                 }
-                boolean earlyReady = !early || (delegate.earlyReady(contents) && !NativeDevToolsBridge.isPreparing());
-                boolean filterReady = !filter || delegate.filterReady(contents);
-                // Enabling a second auto-attacher during iframe creation can detach the script session.
-                ready = earlyReady && filterReady;
                 boolean hiddenFilterOnly = !early && (boolean) HostReflection.callMethod(tab, "isHidden");
-                boolean canFinish = earlyReady && (filterReady || hiddenFilterOnly
-                        || !delegate.canWaitForFilter(contents, address, preparing));
-                if (!canFinish && SystemClock.uptimeMillis() < deadline) return;
+                Readiness state = readiness(delegate, contents, address, early, filter, hiddenFilterOnly, preparing);
+                ready = state == Readiness.READY;
+                if (state == Readiness.WAIT && SystemClock.uptimeMillis() < deadline) return;
             } catch (Exception | LinkageError failure) {
                 HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
             }
@@ -276,7 +299,7 @@ public final class StartupScriptNavigation {
             PendingLoad previous = replaying;
             replaying = this;
             try {
-                if (replace != null) replace.setBoolean(arguments, true);
+                if (!markReplacement(replace, arguments)) HookInstaller.log("STARTUP_REPLACE_UNAVAILABLE");
                 loadUrl.invoke(tab, arguments);
             }
             catch (ReflectiveOperationException | RuntimeException failure) {

@@ -6,22 +6,31 @@ import android.os.SystemClock;
 
 import io.github.chromix.ui.HomepagePlaceholder;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.IdentityHashMap;
 
 /** Browser-created noopener windows skip TabImpl.loadUrl. Keep Chrome's own pending request. */
 final class CreatedWindowNavigation {
     private static final int NEW_FOREGROUND_TAB = 3;
+    private static final long RECHECK_MS = 50;
     private final StartupScriptNavigation.Delegate delegate;
     private final Handler main;
     private final Method load;
     private final Constructor<?> params;
+    private final Method getUrl;
+    private final Field visibleUrl;
+    private final IdentityHashMap<Object, Window> pending = new IdentityHashMap<>();
     private Window candidate;
 
-    CreatedWindowNavigation(StartupScriptNavigation.Delegate delegate, Handler main, Method load, Constructor<?> params) {
+    CreatedWindowNavigation(StartupScriptNavigation.Delegate delegate, Handler main, Method load,
+            Constructor<?> params, Method getUrl, Field visibleUrl) {
         this.delegate = delegate;
         this.main = main;
         this.load = load;
         this.params = params;
+        this.getUrl = getUrl;
+        this.visibleUrl = visibleUrl;
     }
 
     void install(ClassLoader loader) throws ReflectiveOperationException {
@@ -40,6 +49,8 @@ final class CreatedWindowNavigation {
                 candidate = null;
                 if (window == null || window.owner != call.thisObject || !Boolean.TRUE.equals(call.getResult())) return;
                 if (!main.post(window)) return;
+                Window old = pending.put(window.tab, window);
+                if (old != null) main.removeCallbacks(old);
                 call.setResult(false);
                 // A traversal may draw the new tab before the posted warmup runs.
                 // Arm the existing tab-scoped guard now, after Chrome accepts the window.
@@ -72,12 +83,32 @@ final class CreatedWindowNavigation {
         });
     }
 
+    // TabImpl.loadUrl is also the entry point for the user's replacement navigation.
+    // Only our own exact warmup request may pass without retiring a pending resume.
+    void onLoad(Object tab, Object arguments) {
+        Window window = pending.get(tab);
+        if (window != null && window.warmup != arguments) window.cancel();
+        if (candidate != null && candidate.tab == tab) candidate = null;
+    }
+
+    // A null contents means that the process-wide native bridge finished preparing.
+    void onReady(Object contents) {
+        for (Window window : pending.values()) {
+            if (!window.waiting || (contents != null && window.wc != contents)) continue;
+            // Coalesce signals and leave the notifying callback before resuming Chrome.
+            // Keep the scheduled recheck if the handler refuses the wakeup.
+            if (main.post(window)) window.waiting = false;
+        }
+    }
+
     private final class Window implements Runnable {
         final Object owner, tab, wc;
         final String address;
         final Method resume;
         final long deadline = SystemClock.uptimeMillis() + StartupScriptNavigation.WAIT_MS;
-        boolean started;
+        Object warmup;
+        boolean filter;
+        boolean waiting;
 
         Window(Object owner, Object tab, Object wc, String address, Method resume) {
             this.owner = owner;
@@ -87,24 +118,52 @@ final class CreatedWindowNavigation {
             this.resume = resume;
         }
 
+        void cancel() {
+            if (pending.get(tab) == this) pending.remove(tab);
+            main.removeCallbacks(this);
+        }
+
+        private boolean current() throws ReflectiveOperationException {
+            if (pending.get(tab) != this || ScriptBrowser.closed(tab) || ChromeHost.destroyed(wc)
+                    || HostReflection.callMethod(tab, "getWebContents") != wc) return false;
+            Object visible = visibleUrl.get(getUrl.invoke(tab));
+            return "".equals(visible) || "about:blank".equals(visible);
+        }
+
         @Override public void run() {
+            // A signal may have beaten the fallback timer. Ignore reentrant notifications
+            // until warmup and preparation have returned and we actually need to wait.
+            main.removeCallbacks(this);
+            waiting = false;
             try {
-                if (ChromeHost.destroyed(wc)) return;
-                if (HostReflection.callMethod(tab, "getWebContents") == wc && SystemClock.uptimeMillis() < deadline) {
-                    if (!started) {
-                        started = true;
-                        load.invoke(tab, params.newInstance("javascript:void(0)", 0));
-                        delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, true, delegate.needsFilter(address), address);
+                if (!current()) return;
+                try {
+                    if (SystemClock.uptimeMillis() < deadline) {
+                        if (warmup == null) {
+                            warmup = params.newInstance("javascript:void(0)", 0);
+                            load.invoke(tab, warmup);
+                            if (!current()) return;
+                            filter = delegate.needsFilter(address);
+                            delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, true, filter, address);
+                        }
+                        if (pending.get(tab) != this) return;
+                        if (StartupScriptNavigation.readiness(delegate, wc, address, true, filter, false, true)
+                                == StartupScriptNavigation.Readiness.WAIT) {
+                            waiting = main.postAtTime(this, Math.min(deadline, SystemClock.uptimeMillis() + RECHECK_MS));
+                            if (waiting) return;
+                        }
                     }
-                    if (!delegate.earlyReady(wc) && main.postDelayed(this, 10)) return;
+                } catch (Exception | LinkageError failure) {
+                    HookInstaller.log("CREATED_WINDOW_PREPARE " + failure.getClass().getSimpleName());
                 }
-            } catch (Exception | LinkageError failure) {
-                HookInstaller.log("CREATED_WINDOW_PREPARE " + failure.getClass().getSimpleName());
-            }
-            try {
-                if (!ChromeHost.destroyed(wc)) resume.invoke(wc);
+                // Preparation can synchronously trigger navigation or replace the contents.
+                if (!current()) return;
+                cancel();
+                resume.invoke(wc);
             } catch (Exception | LinkageError failure) {
                 HookInstaller.log("CREATED_WINDOW_RESUME " + failure.getClass().getSimpleName());
+            } finally {
+                if (!waiting) cancel();
             }
         }
     }
