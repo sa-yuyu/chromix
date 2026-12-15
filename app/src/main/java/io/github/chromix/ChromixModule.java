@@ -3,7 +3,6 @@ package io.github.chromix;
 import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
-import io.github.chromix.ui.ModuleStrings;
 import io.github.chromix.ui.NativeScriptUi;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptSelfTest;
@@ -109,10 +108,8 @@ public final class ChromixModule extends XposedModule {
         store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         userscripts.prepareStartupScripts();
-        var moduleInfo = getModuleApplicationInfo();
-        ModuleStrings.initialize(moduleInfo);
-        NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName());
-        adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
+        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo(), app.getPackageName());
+        adblock = new AdBlockService(app, store, moduleLog, getModuleApplicationInfo());
         startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
             @Override public boolean isWebUrl(String url) { return RemoteUrls.webUri(url) != null; }
