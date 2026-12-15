@@ -17,7 +17,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
@@ -82,8 +81,7 @@ public final class AboutPage {
         root.addView(hero, heroLp);
 
         ImageView iconView = new ImageView(activity);
-        Drawable appIcon = loadModuleIcon(activity);
-        if (appIcon != null) iconView.setImageDrawable(appIcon);
+        iconView.setImageResource(R.mipmap.ic_launcher);
         iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hero.addView(iconView, new LinearLayout.LayoutParams(dp(activity, 64), dp(activity, 64)));
@@ -434,14 +432,6 @@ public final class AboutPage {
         line.setBackgroundColor(color);
         parent.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.max(1, dp(ctx, 1) / 2)));
-    }
-
-    private static Drawable loadModuleIcon(Context context) {
-        try {
-            return context.getPackageManager().getApplicationIcon(BuildConfig.APPLICATION_ID);
-        } catch (Exception ignored) {
-            return null;
-        }
     }
 
     private static int blendColor(int base, int overlay, float ratio) {

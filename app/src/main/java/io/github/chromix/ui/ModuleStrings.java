@@ -30,7 +30,13 @@ public final class ModuleStrings {
         locales = null;
     }
 
-    static synchronized Resources forHost(Context host) {
+    static Resources forHost(Context host) {
+        // Standalone screens own their resources and never share the injected cache.
+        if (BuildConfig.APPLICATION_ID.equals(host.getPackageName())) return host.getResources();
+        return forInjectedHost(host);
+    }
+
+    private static synchronized Resources forInjectedHost(Context host) {
         var requested = host.getResources().getConfiguration().getLocales();
         if (resources != null && requested.equals(locales)) return resources;
         if (moduleInfo == null || !BuildConfig.APPLICATION_ID.equals(moduleInfo.packageName))

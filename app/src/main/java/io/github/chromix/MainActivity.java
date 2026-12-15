@@ -81,8 +81,7 @@ public final class MainActivity extends Activity {
         page.addView(titleBar, titleBarLp);
 
         ImageView brandIcon = new ImageView(this);
-        try { brandIcon.setImageDrawable(getPackageManager().getApplicationIcon(BuildConfig.APPLICATION_ID)); }
-        catch (Exception ignored) { }
+        brandIcon.setImageResource(R.mipmap.ic_launcher);
         brandIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         brandIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams brandIconLp = new LinearLayout.LayoutParams(dp(34), dp(34));

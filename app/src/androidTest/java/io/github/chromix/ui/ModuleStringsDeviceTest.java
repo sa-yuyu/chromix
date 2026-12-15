@@ -14,6 +14,10 @@ public final class ModuleStringsDeviceTest extends AndroidTestCase {
         Configuration configuration = new Configuration();
         configuration.setLocale(locale);
         return new ContextWrapper(getContext().createConfigurationContext(configuration)) {
+            @Override public String getPackageName() {
+                return "com.android.chrome";
+            }
+
             @Override public Context createPackageContext(String name, int flags) {
                 throw new AssertionError("Unexpected package lookup: " + name);
             }
@@ -23,6 +27,24 @@ public final class ModuleStringsDeviceTest extends AndroidTestCase {
     @Override protected void tearDown() throws Exception {
         ModuleStrings.initialize(null);
         super.tearDown();
+    }
+
+    public void testStandaloneClipboardMessageNeedsNoModuleInfo() {
+        ModuleStrings.initialize(null);
+        Context app = getContext();
+        assertSame(app.getResources(), ModuleStrings.forHost(app));
+        assertEquals(app.getString(R.string.clipboard_unavailable),
+                ModuleStrings.string(app, R.string.clipboard_unavailable));
+    }
+
+    public void testStandaloneResourcesBypassInjectedCacheForSameLocale() {
+        Context app = getContext();
+        ModuleStrings.initialize(app.getApplicationInfo());
+        Context host = hostWithoutPackageLookup(ModuleStrings.locale(app));
+        var injected = ModuleStrings.forHost(host);
+        assertNotSame(host.getResources(), injected);
+        assertSame(app.getResources(), ModuleStrings.forHost(app));
+        assertSame(injected, ModuleStrings.forHost(host));
     }
 
     public void testModuleInfoLoadsStringsWithoutPackageLookupAndFollowsHostLocale() {
