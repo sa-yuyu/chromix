@@ -140,7 +140,7 @@ public final class AdBlockService {
         int disconnectStreak;
         Runnable pendingCloseCheck;
         final Runnable reconnect = () -> {
-            if (!closed && tabs.contains(this)) connectIfReady(this);
+            if (!closed && tabs.contains(this) && session == null) reconnectWhenDue(this);
         };
         StartupRetry startupRetry = StartupRetry.AVAILABLE;
         String lastFailure;
@@ -653,6 +653,12 @@ public final class AdBlockService {
         tab.retryAfter = 0;
         tab.disconnectStreak = 0;
     }
+    private void reconnectWhenDue(Tab tab) {
+        long remaining = tab.retryAfter - android.os.SystemClock.elapsedRealtime();
+        if (remaining > 0) main.postDelayed(tab.reconnect, remaining);
+        else connectIfReady(tab);
+    }
+
     private void connectIfReady(Tab tab) {
         if (closed || tab.session != null || config == null || !config.optBoolean("enabled") || engine == null
                 || ruleCount() == 0 || engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
@@ -745,8 +751,11 @@ public final class AdBlockService {
         tab.session = null;
         tab.retryAfter = now + delay;
         main.removeCallbacks(tab.reconnect);
-        if (delay == 0) connectIfReady(tab);
-        else main.postDelayed(tab.reconnect, delay);
+        reconnectWhenDue(tab);
+        // The completion callback for the detached session can no longer notify this tab.
+        Object contents = tab.contents.get();
+        if (contents != null && tab.session == null && sessionReadyListener != null
+                && !tab.startupRetry.canWait(false, now - startedAt)) sessionReadyListener.accept(contents);
     }
 
     private void tick() {

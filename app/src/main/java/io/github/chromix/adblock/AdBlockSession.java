@@ -150,7 +150,8 @@ public final class AdBlockSession implements AutoCloseable {
             specs.addAll(current);
         }
         NativeDevToolsBridge.updateRoot(inheritSecret, specs, inheritanceFlags(
-                specs.size() > 1, testRoot == null || trial.equals("restore")));
+                specs.size() > 1, testRoot == null || trial.equals("restore")
+                        || (trial.isEmpty() && !io.github.chromix.BuildConfig.DEBUG)));
     }
 
     static int inheritanceFlags(boolean hasScriptlets, boolean allowRestore) {
@@ -411,7 +412,10 @@ public final class AdBlockSession implements AutoCloseable {
     long connectedAt() { return fetchEnabledAt; }
     boolean needsTargetRecheck() { return cdp != null && cdp.needsTargetRecheck(); }
 
+    private Runnable disconnectListener;
+
     void connect(Runnable onDisconnected) {
+        disconnectListener = onDisconnected;
         try {
             ScriptDevTools client = new ScriptDevTools(tabId, message -> {
                 String method = message.optString("method");
@@ -424,12 +428,7 @@ public final class AdBlockSession implements AutoCloseable {
                     if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接"); return; }
                     dispatch(() -> { queued.decrementAndGet(); event(message); });
                 }
-            }, reason -> {
-                // Startup failures and intentional shutdown have separate lifecycle paths.
-                boolean wasReady = ready;
-                fail(reason);
-                if (wasReady && onDisconnected != null) onDisconnected.run();
-            });
+            }, this::fail);
             cdp = client;
             if (closed) { client.close(); return; }
             CompletableFuture<JSONObject> pageEnabled = client.commandAsync("Page.enable", new JSONObject(), 5000, false);
@@ -553,8 +552,10 @@ public final class AdBlockSession implements AutoCloseable {
     }
     private synchronized void fail(String reason) {
         if (closed) return;
+        Runnable notify = ready ? disconnectListener : null;
         failure = reason;
         close();
+        if (notify != null) notify.run();
     }
     private void dispatch(Runnable action) {
         try { loop.execute(action); } catch (RejectedExecutionException ignored) { }
@@ -613,7 +614,8 @@ public final class AdBlockSession implements AutoCloseable {
                     syncPage();
                 }
                 if (session.isEmpty() && !earlyResources.isEmpty()
-                        && (method.equals("Page.frameNavigated") || method.equals("Network.requestWillBeSent"))) {
+                        && (method.equals("Page.frameNavigated") || method.equals("Network.requestWillBeSent")
+                        || (method.equals("Network.loadingFailed") && "Document".equals(params.optString("type"))))) {
                     resumeEarlyResources();
                 }
                 if ((method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument")))
@@ -998,6 +1000,7 @@ public final class AdBlockSession implements AutoCloseable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true; ready = false;
+        disconnectListener = null;
         if (frameWait != null) frameWait.close();
         NativeDevToolsBridge.removeRoot(inheritSecret);
         FrameTarget root = rootTarget;
