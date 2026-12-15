@@ -3,8 +3,9 @@ import json
 import os
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import device_adb
 import debug_settings
@@ -13,6 +14,46 @@ runner = runpy.run_path(str(Path(__file__).with_name('test')))
 
 
 class RunnerSafety(unittest.TestCase):
+    def test_downgrade_is_only_requested_for_restore(self):
+        install = runner['ensure_device_apk']
+        apk = Path(__file__)
+        for restoring, flags in ((False, []), (True, ['-d'])):
+            with self.subTest(restoring=restoring):
+                adb = Mock(side_effect=['package:/base.apk', '0' * 64, 'Success'])
+                with patch.dict(install.__globals__, adb_cmd=adb):
+                    install('adb', apk, 'fixture', dry_run=False, restoring=restoring)
+                adb.assert_called_with('adb', 'install', '-r', *flags, str(apk), timeout=120)
+
+    def test_interrupted_test_restores_apk_or_preserves_verified_backup(self):
+        original = runner['original_apk']
+        payload = b'original apk'
+        old = ('/base.apk', hashlib.sha256(payload).hexdigest())
+        changed = ('/base.apk', '0' * 64)
+
+        def pull(adb, operation, source, target):
+            self.assertEqual((operation, source), ('pull', old[0]))
+            Path(target).write_bytes(payload)
+
+        for restored in (True, False):
+            with self.subTest(restored=restored), tempfile.TemporaryDirectory() as folder:
+                digest = Mock(side_effect=[old, changed, old if restored else changed])
+                install = Mock()
+                log = Mock()
+                with patch.object(tempfile, 'mkdtemp', return_value=folder), \
+                        patch.dict(original.__wrapped__.__globals__, adb_cmd=pull, installed_digest=digest,
+                                   ensure_device_apk=install, log=log):
+                    expected = (KeyboardInterrupt, 'cancelled') if restored else (RuntimeError, 'Restore digest mismatch')
+                    with self.assertRaisesRegex(*expected), original('adb', 'fixture'):
+                        raise KeyboardInterrupt('cancelled')
+                backup = Path(folder) / 'base.apk'
+                install.assert_called_once_with('adb', backup, 'fixture', dry_run=False, restoring=True)
+                if restored:
+                    self.assertFalse(backup.exists())
+                    log.assert_not_called()
+                else:
+                    self.assertEqual(payload, backup.read_bytes())
+                    self.assertIn(str(backup), log.call_args.args[0])
+
     def test_restore_reports_all_failures_and_continues(self):
         changed = []
 
