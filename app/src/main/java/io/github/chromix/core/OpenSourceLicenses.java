@@ -1,7 +1,6 @@
 package io.github.chromix.core;
 
-import android.content.Context;
-import io.github.chromix.BuildConfig;
+import android.content.res.Resources;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -13,7 +12,7 @@ public final class OpenSourceLicenses {
     public static final String RELEASES_URL = "https://github.com/sa-yuyu/chromix/releases";
 
     public record Entry(String name, String author, String license, int description, String url, String assetFile) {
-        public String author(android.content.res.Resources strings) {
+        public String author(Resources strings) {
             return name.equals("Brave adblock-resources") || name.equals("uBlock Origin scriptlets")
                     ? strings.getString(io.github.chromix.R.string.contributors, author) : author;
         }
@@ -110,11 +109,11 @@ public final class OpenSourceLicenses {
 
     private OpenSourceLicenses() { }
 
-    public static String readLicenseText(Context context, android.content.res.Resources strings, Entry entry) {
+    public static String readLicenseText(Resources strings, Entry entry) {
         if (entry == null) return "";
         if (entry.assetFile() != null && !entry.assetFile().isEmpty()) {
             String assetPath = "licenses/" + entry.assetFile();
-            String loaded = readFromContextAssets(context, assetPath);
+            String loaded = readFromAssets(strings, assetPath);
             if (loaded != null && !loaded.isEmpty()) return loaded;
             loaded = readFromClassResource("/assets/" + assetPath);
             if (loaded != null && !loaded.isEmpty()) return loaded;
@@ -124,15 +123,9 @@ public final class OpenSourceLicenses {
                         strings.getString(entry.description()), entry.url());
     }
 
-    private static String readFromContextAssets(Context context, String assetPath) {
-        if (context == null) return null;
-        try {
-            Context source = BuildConfig.APPLICATION_ID.equals(context.getPackageName())
-                    ? context
-                    : context.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY);
-            try (InputStream in = source.getAssets().open(assetPath)) {
-                return readUtf8(in);
-            }
+    private static String readFromAssets(Resources resources, String assetPath) {
+        try (InputStream in = resources.getAssets().open(assetPath)) {
+            return readUtf8(in);
         } catch (Exception ignored) {
             return null;
         }
