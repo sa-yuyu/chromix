@@ -11,7 +11,7 @@ public final class HookStatus {
     public static final class Target {
         public final String id, method;
         Check check;
-        boolean checked, completed;
+        boolean checked, completed, alternative;
         volatile boolean steady;
         String checkError = "", callbackError = "";
         Target(String id, String method) { this.id = id; this.method = method; }
@@ -185,6 +185,17 @@ public final class HookStatus {
             else if (value.phase == Phase.WAITING) { value.phase = Phase.BLOCKED; record(value, failure); }
         }
     }
+    // A group can have multiple interchangeable buttons, but still require a shared URL callback.
+    private static boolean callbacksVerified(Mutable value) {
+        boolean alternatives = false, triggered = false;
+        for (Target point : value.targets) {
+            if (point.alternative) {
+                alternatives = true;
+                triggered |= point.completed;
+            } else if (!point.completed) return false;
+        }
+        return !value.targets.isEmpty() && (!alternatives || triggered);
+    }
     private static String state(Mutable value) {
         return switch (value.phase) {
             case WAITING -> "等待初始化";
@@ -198,7 +209,7 @@ public final class HookStatus {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty())) yield "入口检查失败";
                 if (hasCallbackError(value)) yield "回调异常";
                 if (value.targets.isEmpty() || value.targets.stream().anyMatch(point -> !point.checked)) yield "待检查";
-                if (value.targets.stream().allMatch(point -> point.completed)) yield "回调正常";
+                if (callbacksVerified(value)) yield "回调正常";
                 yield value.targets.stream().anyMatch(point -> point.completed)
                         ? "入口可用 · 部分重载待验证" : "入口可用 · 待触发验证";
             }
@@ -213,7 +224,7 @@ public final class HookStatus {
             case ACTIVE -> {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()) || hasCallbackError(value))
                     yield Health.ERROR;
-                if (value.targets.isEmpty() || value.targets.stream().anyMatch(point -> !point.checked || !point.completed))
+                if (!callbacksVerified(value) || value.targets.stream().anyMatch(point -> !point.checked))
                     yield Health.PENDING;
                 yield Health.OK;
             }
@@ -233,7 +244,7 @@ public final class HookStatus {
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.ACTIVE && (value.targets.isEmpty()
                 || value.targets.stream().anyMatch(point -> !point.checked)))) return "入口状态待检查";
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.ACTIVE
-                && value.targets.stream().anyMatch(point -> !point.completed))) return "部分入口待触发验证";
+                && !callbacksVerified(value))) return "部分入口待触发验证";
         return entries.values().stream().anyMatch(value -> value.phase == Phase.ACTIVE) ? "回调正常" : "当前无运行中的入口";
     }
     private static Mutable get(String id) {

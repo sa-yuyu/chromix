@@ -1,6 +1,9 @@
 package io.github.chromix.host;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.view.View;
 import android.os.Looper;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.ui.ChromeUiHooks;
@@ -15,6 +18,7 @@ public final class PlusHomepage {
     private static final List<HookHandle> hooks = new ArrayList<>();
     private static Activity click;
     private static String pendingHomepage;
+    private static Activity pendingOwner;
 
     private PlusHomepage() {}
 
@@ -23,7 +27,7 @@ public final class PlusHomepage {
         if (pendingHomepage == null || !pendingHomepage.equals(address)) return;
         pendingHomepage = null;
         try {
-            HomepagePlaceholder.watch(ChromeUiHooks.lastResumedActivity(), tab, waitMs);
+            if (pendingOwner != null) HomepagePlaceholder.watch(pendingOwner, tab, waitMs);
         } catch (RuntimeException | LinkageError error) {
             // A missing toolbar must never bypass first-request filtering.
             HookStatus.error(ID, error);
@@ -45,11 +49,13 @@ public final class PlusHomepage {
         try {
             for (String key : List.of("startup_selector", "startup_private", "homepage_manager", "homepage_url", "url_spec"))
                 if (!ChromeHostResolver.has(key)) throw new NoSuchMethodException(key);
-            hooks.add(HookInstaller.method(ChromeHostResolver.require("plus_ntp_url"), new NtpUrl()));
+            var methods = new java.util.LinkedHashMap<java.lang.reflect.Method, HookInstaller.Callback>();
+            methods.put(ChromeHostResolver.require("plus_ntp_url"), new NtpUrl());
             for (String key : List.of("plus_toolbar", "plus_address_bar", "plus_group_dialog", "plus_group_strip")) {
-                if (ChromeHostResolver.has(key)) hooks.add(HookInstaller.method(ChromeHostResolver.require(key), new Click()));
+                if (ChromeHostResolver.has(key)) methods.put(ChromeHostResolver.require(key), new Click());
             }
-            if (hooks.size() == 1) throw new NoSuchMethodException("plus buttons");
+            if (methods.size() == 1) throw new NoSuchMethodException("plus buttons");
+            hooks.addAll(HookInstaller.group(methods));
         } catch (Throwable error) {
             remove();
             HookStatus.failed(ID, error);
@@ -59,6 +65,7 @@ public final class PlusHomepage {
     private static void remove() {
         HomepagePlaceholder.cancel();
         click = null;
+        pendingOwner = null;
         pendingHomepage = null;
         for (HookHandle handle : hooks) {
             try { handle.unhook(); } catch (Throwable error) { HookStatus.error(ID, error); }
@@ -66,21 +73,34 @@ public final class PlusHomepage {
         hooks.clear();
     }
 
+    private static Activity owner(View view) {
+        Context context = view.getContext();
+        for (int depth = 0; depth < 16 && context instanceof ContextWrapper wrapper; depth++) {
+            if (context instanceof Activity activity) return activity;
+            context = wrapper.getBaseContext();
+        }
+        return null;
+    }
+
     private static final class Click extends HookInstaller.Callback {
+        @Override boolean alternativeEntry() { return true; }
         Click() { super(ID); }
 
         @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
             if (Looper.myLooper() != Looper.getMainLooper()) return;
-            Activity activity = ChromeUiHooks.lastResumedActivity();
-            if (activity == null || !"com.android.chrome".equals(activity.getPackageName())) return;
+            Activity activity = call.args.length == 1 && call.args[0] instanceof View view ? owner(view) : null;
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()
+                    || !"com.android.chrome".equals(activity.getPackageName())) return;
             var selector = ChromeHostResolver.requireField("startup_selector");
             if (selector.getDeclaringClass() != activity.getClass()) return;
             Object model = selector.get(activity);
             if (model == null || !Boolean.FALSE.equals(ChromeHostResolver.require("startup_private").invoke(model))) return;
             Activity previousClick = click;
+            Activity previousOwner = pendingOwner;
             String previousPage = pendingHomepage;
             call.cleanup = () -> {
                 click = previousClick;
+                pendingOwner = previousOwner;
                 pendingHomepage = previousPage;
             };
             click = activity;
@@ -100,6 +120,7 @@ public final class PlusHomepage {
             String page = ChromeHostResolver.homepage(activity);
             if (!page.isEmpty()) {
                 pendingHomepage = page;
+            pendingOwner = activity;
                 call.setResult(page);
             }
         }

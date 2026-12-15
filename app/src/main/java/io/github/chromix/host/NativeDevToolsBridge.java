@@ -137,7 +137,6 @@ public final class NativeDevToolsBridge {
             System.loadLibrary("chromix_devtools");
             return "loadLibrary:chromix_devtools";
         } catch (Throwable error) {
-            last = error;
             Log.w(TAG, "loadLibrary failed: " + error.getMessage());
         }
         String[] candidates = new String[]{
@@ -147,6 +146,13 @@ public final class NativeDevToolsBridge {
         for (String path : candidates) {
             if (path == null) continue;
             if (!path.contains("!/") && !new File(path).isFile()) continue;
+            if (path.contains("!/")) {
+                try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(info.sourceDir)) {
+                    if (apk.getEntry("lib/arm64-v8a/" + LIB_NAME) == null) continue;
+                } catch (java.io.IOException | SecurityException unavailable) {
+                    last = unavailable;
+                }
+            }
             try {
                 System.load(path);
                 return path;

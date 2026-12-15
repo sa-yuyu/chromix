@@ -74,13 +74,17 @@ inline bool hasValidRestorePrologue(const devtools::Image& image, const devtools
 inline bool writesArgReg1to7(uint32_t w) {
     if ((w & 0xfffff000u) == 0xd5032000u) return false;        // hint (bti / autiasp / paciasp / nop)
     if (((w >> 26) & 0x7u) == 0x5u) return true;               // disallow intermediate branches/calls
-    if ((w & 0x3ec00000u) == 0x38000000u) {                    // GPR str* (excludes ldr/ldrsw)
-        if ((w & 0x01200400u) == 0x00000400u) {                // pre/post-index writeback updates Rn
-            const unsigned rn = (w >> 5) & 31u;
-            return rn >= 1 && rn <= 7;
-        }
-        return false;
+    const unsigned base = (w >> 5) & 31u;
+    const bool argBase = base >= 1 && base <= 7;
+    if ((w & 0x3a000000u) == 0x38000000u) {                    // single register load/store
+        // Do not classify atomic operations or authenticated loads as simple stores.
+        if ((w & 0x01200000u) == 0x00200000u && (w & 0xc00u) != 0x800u) return true;
+        if (argBase && (w & 0x01200400u) == 0x00000400u) return true;
+        if (w & 0x04000000u) return false;                      // SIMD/FP data register
+        if ((w & 0x00c00000u) == 0) return false;               // GPR store
     }
+    if ((w & 0x3e000000u) == 0x2c000000u) return argBase && (w & 0x00800000u); // SIMD pair
+    if ((w & 0x0e800000u) == 0x0c800000u) return argBase;       // SIMD structure post-index
     if ((w & 0x3e400000u) == 0x28000000u) {                    // GPR stp/stnp
         if ((w & 0x00800000u) != 0u) {                         // pre/post-index writeback updates Rn
             const unsigned rn = (w >> 5) & 31u;
@@ -194,7 +198,6 @@ inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t&
             if (!detail::followSinglePtrThunk(image, cand, thunked)) continue;
             cand = thunked;
         }
-        if (!detail::hasValidRestorePrologue(image, cand)) continue;
         if (first && cand.start == first) continue;
         if (detail::referencesNulString(image, cand, "Navigation.LoadIfNecessaryType")) {
             if (!first) first = cand.start;
@@ -202,6 +205,9 @@ inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t&
         }
     }
     if (!first) return "restore_not_found";
+    devtools::Function unique{};
+    if (!image.function(first, unique, true) || !detail::hasValidRestorePrologue(image, unique))
+        return "restore_not_found";
     out = first;
     return nullptr;
 }

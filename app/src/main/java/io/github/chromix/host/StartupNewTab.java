@@ -21,6 +21,8 @@ public final class StartupNewTab extends HookInstaller.Callback {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable expire = this::remove;
     private HookHandle hook;
+    private static long generation;
+    private long installation;
     private HookInstaller.Call loading;
     private Intent launcher;
 
@@ -37,23 +39,32 @@ public final class StartupNewTab extends HookInstaller.Callback {
             HookStatus.disabled(ID);
             return;
         }
-        if (!eligible(activity)) return;
+        if (!eligible(activity)) {
+            HookStatus.removed(ID);
+            return;
+        }
         arm(activity, keep, "");
     }
 
     private static boolean arm(Activity activity, boolean keep, String homepage) {
+        long attempt = ++generation;
         try {
             boolean useNtpDecision = keep && homepage.isEmpty();
             Target target = ChromeHostResolver.startupTarget(activity, useNtpDecision, keep && !homepage.isEmpty());
-            if (target == null) {
+            if (target == null || (keep && !homepage.isEmpty() && target.pending() == null)) {
                 HookInstaller.log("STARTUP_NEW_TAB skipped: no verified binding");
                 String key = useNtpDecision ? "startup_ntp" : "startup_load_state";
-                if (ChromeHostResolver.ready() && !ChromeHostResolver.has(key))
-                    HookStatus.failed(ID, new NoSuchMethodException(key));
+                if (ChromeHostResolver.ready())
+                    HookStatus.failed(ID, new NoSuchMethodException(target == null ? key : "startup_store"));
+                else HookStatus.removed(ID);
                 return false;
             }
-            if (target.selector().getDeclaringClass() != activity.getClass()) return false;
+            if (target.selector().getDeclaringClass() != activity.getClass()) {
+                HookStatus.removed(ID);
+                return false;
+            }
             StartupNewTab callback = new StartupNewTab(activity, target, keep, homepage);
+            callback.installation = attempt;
             callback.hook = HookInstaller.method(target.entry(), callback);
             callback.main.postDelayed(callback.expire, 5000);
             return true;
@@ -147,8 +158,8 @@ public final class StartupNewTab extends HookInstaller.Callback {
         if (hook == null) return;
         try {
             hook.unhook();
-            HookStatus.removed(ID);
-        } catch (Throwable failure) { HookStatus.error(ID, failure); }
+            if (installation == generation) HookStatus.removed(ID);
+        } catch (Throwable failure) { if (installation == generation) HookStatus.error(ID, failure); }
         hook = null;
     }
 }

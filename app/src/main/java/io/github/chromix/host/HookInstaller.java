@@ -73,6 +73,7 @@ public final class HookInstaller {
             return false;
         }
         protected void beforeCall(Call call) throws Throwable { }
+        boolean alternativeEntry() { return false; }
         protected void afterCall(Call call) throws Throwable { }
         @Override public final Object intercept(XposedInterface.Chain chain) throws Throwable {
             return intercept(chain, null);
@@ -146,6 +147,24 @@ public final class HookInstaller {
             return register(executable, callback);
         });
     }
+    static Set<HookHandle> group(java.util.Map<Method, Callback> methods) {
+        Callback first = methods.values().iterator().next();
+        return install(first, methods.keySet().toString(), () -> {
+            Set<HookHandle> handles = new LinkedHashSet<>();
+            try {
+                methods.forEach((method, callback) -> {
+                    if (!first.id.equals(callback.id)) throw new IllegalArgumentException("Mixed hook group");
+                    handles.add(register(method, callback));
+                });
+                return handles;
+            } catch (RuntimeException | Error failure) {
+                for (HookHandle handle : handles) {
+                    try { handle.unhook(); } catch (Throwable rollback) { failure.addSuppressed(rollback); }
+                }
+                throw failure;
+            }
+        });
+    }
     public static Set<HookHandle> all(Class<?> type, String name, Callback callback) {
         return install(callback, type.getName() + "#" + name + "（全部重载）", () -> {
             Set<HookHandle> handles = new LinkedHashSet<>();
@@ -167,6 +186,7 @@ public final class HookInstaller {
         XposedInterface api = framework;
         if (api == null) throw new IllegalStateException("Module has not been loaded");
         HookStatus.Target point = HookStatus.target(callback.id, executable.toString());
+        point.alternative = callback.alternativeEntry();
         HookHandle handle = api.hook(executable).setId(callback.id)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> callback.intercept(chain, point));
         HookStatus.registered(point, () -> {

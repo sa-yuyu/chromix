@@ -94,6 +94,8 @@ public final class StartupScriptNavigation {
         boolean cold = !sawActivity && state == null;
         sawActivity = true;
         Intent intent = activity.getIntent();
+        if (cold && (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())
+                || !intent.hasCategory(Intent.CATEGORY_LAUNCHER))) delegate.coldLauncherStart(activity);
         if (intent == null) return;
         if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             delegate.launcherStart(activity);

@@ -621,6 +621,15 @@ static void testRestoreSinglePtrTailCall() {
 }
 
 int main() {
+    using chromix::verified::detail::writesArgReg1to7;
+    assert(writesArgReg1to7(0xf8200001u));  // ldadd x0, x1, [x0]
+    assert(writesArgReg1to7(0xf8208002u));  // swp x0, x2, [x0]
+    assert(writesArgReg1to7(0xf8200421u));  // authenticated load
+    assert(writesArgReg1to7(0xf8408420u));  // ldr x0, [x1], #8
+    assert(writesArgReg1to7(0xfc408420u));  // ldr d0, [x1], #8
+    assert(writesArgReg1to7(0xacc00440u));  // ldp q0, q1, [x2], #0
+    assert(!writesArgReg1to7(0xf90003e1u)); // str x1, [sp]
+    assert(!writesArgReg1to7(0xf9400020u)); // ldr x0, [x1]
     testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();

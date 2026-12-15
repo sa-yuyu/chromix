@@ -196,6 +196,8 @@ public final class ChromeDexIndex {
         });
         discoverExtended();
         discoverOmnibox();
+        // The disk cache requires an explicit result even for a skipped discovery group.
+        for (String key : KEYS) if (!resolved.containsKey(key)) failures.putIfAbsent(key, "Host entry unavailable");
         return new Result(Map.copyOf(resolved), Map.copyOf(failures));
     }
     private static final String MATCH = "Lorg/chromium/components/omnibox/AutocompleteMatch;";
@@ -740,6 +742,7 @@ public final class ChromeDexIndex {
                         && previous instanceof TwoRegisterInstruction read && previous.getOpcode() == Opcode.IGET_OBJECT
                         && read.getRegisterA() == invoke.getRegisterC()
                         && ((ReferenceInstruction) previous).getReference() instanceof FieldReference field
+                        && loadState.getDefiningClass().equals(field.getDefiningClass())
                         && ((ReferenceInstruction) ins).getReference() instanceof MethodReference call
                         && field.getType().equals(call.getDefiningClass()) && signature(call, "V", "Z", "Z")) stores.add(field);
                 previous = ins;
@@ -781,7 +784,7 @@ public final class ChromeDexIndex {
             resolved.put("startup_privacy", Member.of(privacy, false));
             resolved.put("startup_merge", Member.of(merge, false));
         } catch (RuntimeException unavailable) {
-            for (String key : List.of("startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge"))
+            for (String key : StartupTabQueue.KEYS)
                 failures.put(key, "Startup tab queue unavailable");
         }
     }

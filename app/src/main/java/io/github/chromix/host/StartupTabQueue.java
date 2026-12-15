@@ -10,6 +10,7 @@ record StartupTabQueue(Field store, Field pending, Field url, Field privacy, Fie
     private static final int REGULAR = 1; // Chromium TriState.FALSE
 
     boolean preferSaved(Object orchestrator, String homepage) throws IllegalAccessException {
+        if (!store.getDeclaringClass().isInstance(orchestrator)) return true;
         Object owner = store.get(orchestrator);
         if (!pending.getDeclaringClass().isInstance(owner) || !(pending.get(owner) instanceof ArrayDeque<?> queue))
             return true; // Unknown storage backend: leave Chrome's restore policy untouched.

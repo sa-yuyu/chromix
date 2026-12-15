@@ -71,6 +71,28 @@ public final class HookStatusTest {
         HookStatus.completed(point, failure);
         assertEquals("回调异常", HookStatus.entry("menu_click").state);
     }
+    @Test public void plusNeedsUrlAndOneButtonButChecksEveryButton() {
+        String id = "plus_homepage";
+        HookStatus.Target url = active(id, () -> {});
+        HookStatus.Target toolbar = HookStatus.target(id, "toolbar");
+        HookStatus.Target strip = HookStatus.target(id, "strip");
+        toolbar.alternative = strip.alternative = true;
+        HookStatus.registered(toolbar, () -> {});
+        HookStatus.completed(url, null);
+        HookStatus.check();
+        assertEquals(HookStatus.Health.PENDING, HookStatus.entry(id).health);
+        HookStatus.completed(toolbar, null);
+        assertEquals(HookStatus.Health.PENDING, HookStatus.entry(id).health);
+        HookStatus.registered(strip, () -> {});
+        HookStatus.check();
+        assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+        assertTrue(HookStatus.entry(id).details().contains("strip\n入口可用 · 待触发验证"));
+        HookStatus.completed(strip, new IllegalStateException("callback"));
+        assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
+        HookStatus.completed(strip, null);
+        assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+    }
+
     @Test public void everyOverloadNeedsItsOwnCallbackEvidence() {
         HookStatus.Target first = active("ui_intent", () -> {});
         HookStatus.Target second = HookStatus.target("ui_intent", "Host#event(int)");
