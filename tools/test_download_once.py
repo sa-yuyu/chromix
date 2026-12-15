@@ -1,12 +1,12 @@
 """Interactive Chrome download regression. Run with the Debug module active.
 
-ADB and ANDROID_SERIAL select the test phone. Use the default Download folder.
+Requires the approved device identity. Use the default Download folder.
 """
 
 from contextlib import ExitStack
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
+from device_adb import WRAPPER
 import secrets
 import subprocess
 import threading
@@ -16,7 +16,7 @@ import debug_settings
 
 
 def adb(*args):
-    return subprocess.check_output([os.environ.get('ADB', 'adb'), *args],
+    return subprocess.check_output([WRAPPER, *args],
                                    text=True, timeout=20).strip()
 
 

@@ -1,8 +1,8 @@
-"""Query a running Debug module with adb. Use ANDROID_SERIAL to select a device."""
+"""Query a running Debug module on the verified test device."""
 
 import argparse
 import json
-import os
+from device_adb import WRAPPER
 import re
 import subprocess
 import time
@@ -10,7 +10,7 @@ import time
 
 def broadcast(op, value=None, timeout=15, key=None):
     key = key or ("adblock.status" if op == "status" else "adblock.enabled")
-    command = [os.environ.get("ADB", "adb"), "shell", "am", "broadcast",
+    command = [WRAPPER, "shell", "am", "broadcast",
                "-p", "com.android.chrome", "-a", "io.github.chromix.DEBUG_SETTINGS",
                "--es", "op", op, "--es", "key", key]
     if value is not None:
@@ -18,10 +18,10 @@ def broadcast(op, value=None, timeout=15, key=None):
     output = subprocess.check_output(command, text=True, timeout=timeout)
     match = re.search(r'^Broadcast completed: result=(-?\d+)(?:, data="(.*)")?$', output, re.M)
     if not match or match[1] != "-1":
-        raise SystemExit(output.strip())
+        raise RuntimeError('Debug settings broadcast failed')
     reply = json.loads(match[2] or "null")
     if not isinstance(reply, dict) or not reply.get("instance"):
-        raise SystemExit("Missing module response")
+        raise RuntimeError("Missing module response")
     return reply
 
 
@@ -30,14 +30,14 @@ def wait_applied(receipt, timeout):
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise SystemExit("Timed out waiting for adblock settings to apply")
+            raise RuntimeError("Timed out waiting for adblock settings to apply")
         status = broadcast("status", timeout=min(15, remaining))
         if receipt["instance"] != status["instance"]:
-            raise SystemExit("Chrome module restarted while waiting")
+            raise RuntimeError("Chrome module restarted while waiting")
         if receipt["generation"] != status["targetGeneration"] or receipt["enabled"] != status["enabled"]:
-            raise SystemExit("Another configuration superseded this command")
+            raise RuntimeError("Another configuration superseded this command")
         if status["error"] and not status["preparing"]:
-            raise SystemExit(status["error"])
+            raise RuntimeError(status["error"])
         if (status["generation"] == receipt["generation"] and not status["preparing"]
                 and (status["ready"] or not status["enabled"])):
             return status
@@ -70,7 +70,7 @@ def main():
         reply = broadcast(args.op, value, key=key)
         if args.wait:
             reply = wait_applied(reply, args.timeout or 60)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(reply, ensure_ascii=False))
 

@@ -2,7 +2,7 @@
 
 Build with ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest and install
 the matching Debug module. Run python3 tools/test_cold_start.py with Chrome and
-userscripts enabled. ADB and ANDROID_SERIAL select the adb binary and device.
+userscripts enabled. Requires the approved device identity (see docs/DEVICE_TESTING.md).
 The test force-stops Chrome and opens local test tabs in the regular profile.
 """
 
@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
-import os
+from device_adb import WRAPPER
 from pathlib import Path
 import queue
 import re
@@ -30,7 +30,7 @@ TEST_APK = ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest
 
 
 def adb(*args, source=None):
-    return subprocess.check_output([os.environ.get("ADB", "adb"), *args],
+    return subprocess.check_output([WRAPPER, *args],
                                    input=source, text=True, timeout=45).strip()
 
 
@@ -143,7 +143,9 @@ def ensure_test_apk():
         apk = ""
     if apk:
         got = adb("shell", "su", "-c", shlex.quote("sha256sum " + shlex.quote(apk) + " 2>/dev/null")).split()
-        if got and got[0] == want:
+        if not got or len(got[0]) != 64:
+            raise RuntimeError('Could not verify test APK digest')
+        if got[0] == want:
             return apk
     adb("install", "-r", str(TEST_APK))
     out = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test")

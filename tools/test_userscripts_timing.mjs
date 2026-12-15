@@ -458,8 +458,17 @@ class CDPClient {
     this.pending = new Map();
     this.events = [];
     this.openPromise = new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', reject, { once: true });
+      const timer = setTimeout(() => reject(new Error('CDP connection timeout')), 8000);
+      this.ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      const disconnected = () => {
+        clearTimeout(timer);
+        const error = new Error('CDP connection closed');
+        reject(error);
+        for (const entry of this.pending.values()) entry.reject(error);
+        this.pending.clear();
+      };
+      this.ws.addEventListener('error', disconnected, { once: true });
+      this.ws.addEventListener('close', disconnected, { once: true });
     });
     this.ws.addEventListener('message', ev => {
       const msg = JSON.parse(String(ev.data));
@@ -479,8 +488,13 @@ class CDPClient {
   send(method, params = {}, sessionId = undefined) {
     const id = this.nextId++;
     const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
-    this.ws.send(JSON.stringify(payload));
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    if (this.ws.readyState !== WebSocket.OPEN) throw new Error('CDP unavailable');
+    let timer;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      timer = setTimeout(() => reject(new Error(`CDP timeout: ${method}`)), 10000);
+      this.ws.send(JSON.stringify(payload));
+    }).finally(() => { clearTimeout(timer); this.pending.delete(id); });
   }
   async waitForEvent(method, sessionId = undefined, timeoutMs = 8000) {
     const start = Date.now();
@@ -547,14 +561,19 @@ function startServer() {
     res.writeHead(404);
     res.end('not found');
   });
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
 }
 
 async function runChromeTests() {
   const server = await startServer();
+  let userDataDir, chrome, cdp;
+  try {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const userDataDir = fs.mkdtempSync('/tmp/chromix-timing-');
-  const chrome = spawn('/usr/bin/google-chrome', [
+  userDataDir = fs.mkdtempSync('/tmp/chromix-timing-');
+  chrome = spawn('/usr/bin/google-chrome', [
     '--headless=new',
     '--no-sandbox',
     '--disable-gpu',
@@ -566,6 +585,8 @@ async function runChromeTests() {
   let wsUrl;
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Chrome startup timeout')), 10000);
+    chrome.once('error', err => { clearTimeout(timer); reject(err); });
+    chrome.once('exit', () => { clearTimeout(timer); reject(new Error('Chrome exited')); });
     let buf = '';
     chrome.stderr.on('data', chunk => {
       buf += chunk.toString();
@@ -574,8 +595,7 @@ async function runChromeTests() {
     });
   });
 
-  const cdp = new CDPClient(wsUrl);
-  try {
+    cdp = new CDPClient(wsUrl);
     await cdp.connect();
     const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
@@ -663,10 +683,12 @@ async function runChromeTests() {
     }
     console.log('PASS headless Chrome start/body/end/idle and sandbox tests (6/6 pages)');
   } finally {
-    try { cdp.close(); } catch {}
-    chrome.kill('SIGKILL');
+    cdp?.close();
     server.close();
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+      await new Promise(resolve => { chrome.once('exit', resolve); chrome.kill('SIGKILL'); });
+    }
+    if (userDataDir) fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

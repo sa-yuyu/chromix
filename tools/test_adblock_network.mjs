@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Node 22.4+, running stable Chrome with Chromix enabled. No APK or settings changes.
-// ANDROID_SERIAL must explicitly select the test phone. Run from the repository root:
+// Requires the approved device identity (see docs/DEVICE_TESTING.md). Run from the repository root:
 // node tools/test_adblock_network.mjs [--groups 6] [--tabs 4] [--cycles 5] [--rest 800]
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -8,6 +8,7 @@ import {mkdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {setTimeout as wait} from 'node:timers/promises';
 import {parseArgs} from 'node:util';
+import {fileURLToPath} from 'node:url';
 
 const {values} = parseArgs({options: {
   groups: {type: 'string', default: '6'}, tabs: {type: 'string', default: '4'},
@@ -21,10 +22,10 @@ for (const [key, value] of Object.entries(values)) {
   }
   config[key] = +value;
 }
-const serial = process.env.ANDROID_SERIAL;
-if (!serial || !globalThis.WebSocket) throw Error('Set ANDROID_SERIAL and use Node 22.4+');
+const checkedAdb = fileURLToPath(new URL('./device_adb.py', import.meta.url));
+if (!globalThis.WebSocket) throw Error('Use Node 22.4+');
 function adb(...args) {
-  return execFileSync(process.env.ADB || 'adb', ['-s', serial, ...args], {
+  return execFileSync(checkedAdb, args, {
     encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
 }

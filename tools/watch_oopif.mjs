@@ -11,7 +11,9 @@ const version = await (await fetch(base + '/json/version', {signal: AbortSignal.
 const ws = new WebSocket('ws://127.0.0.1:' + port + new URL(version.webSocketDebuggerUrl).pathname);
 await once(ws, 'open');
 const frames = new Map();
+let observed = false;
 ws.addEventListener('message', ({data}) => {
+  if (observed) return;
   const {method, params} = JSON.parse(data);
   if (method === 'Target.targetDestroyed') frames.delete(params.targetId);
   const info = params?.targetInfo;
@@ -25,6 +27,7 @@ ws.addEventListener('message', ({data}) => {
       (kind === 'nested' && url.hostname === '127.0.0.1')) frames.set(info.targetId, {kind, path:url.pathname});
   const live = [...frames.values()];
   if (live.some(a => a.kind === 'cross' && live.some(b => b.kind === 'nested' && a.path === b.path))) {
+    observed = true;
     console.log('nested');
     ws.close();
   }
