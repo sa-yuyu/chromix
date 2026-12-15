@@ -202,7 +202,7 @@ public final class HookStatus {
             case OFF -> "已关闭";
             case INSTALLING -> "正在初始化";
             case FAILED -> "入口不可用";
-            case REMOVED -> "已结束（初始化完成）";
+            case REMOVED -> hasCallbackError(value) ? "回调异常" : "已结束（初始化完成）";
             case ROLLED_BACK -> "已回滚";
             case BLOCKED -> "不可用（前置失败）";
             case ACTIVE -> {
@@ -218,7 +218,7 @@ public final class HookStatus {
     private static Health health(Mutable value) {
         return switch (value.phase) {
             case FAILED, ROLLED_BACK, BLOCKED -> Health.ERROR;
-            case REMOVED -> Health.DONE;
+            case REMOVED -> hasCallbackError(value) ? Health.ERROR : Health.DONE;
             case OFF -> Health.OFF;
             case WAITING, INSTALLING -> Health.PENDING;
             case ACTIVE -> {

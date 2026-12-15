@@ -3,10 +3,9 @@ package io.github.chromix.host;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.view.View;
 import android.os.Looper;
+import android.view.View;
 import io.github.chromix.script.ScriptStore;
-import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.HomepagePlaceholder;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.util.ArrayList;
@@ -120,7 +119,7 @@ public final class PlusHomepage {
             String page = ChromeHostResolver.homepage(activity);
             if (!page.isEmpty()) {
                 pendingHomepage = page;
-            pendingOwner = activity;
+                pendingOwner = activity;
                 call.setResult(page);
             }
         }

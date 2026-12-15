@@ -263,7 +263,8 @@ def main():
                     raise TimeoutError(f'{tab}: received {[r["stage"] for r in rows]}, reader={timeline}') from None
                 rows.append(row)
                 print(row, flush=True)
-                if row['stage'] == 'error': raise RuntimeError(f'GM fixture failed after GETs: {gets}')
+                if row['stage'] == 'error':
+                    raise RuntimeError(f'{tab}: GM fixture failed: row={row}, reader={timeline}, GETs={gets}')
         assert uploads == [640*1024], uploads
         assert rows[0] == dict(stage='ready',rejected=True,after=42,status=200,
                                orders=8, documents=True, snapshotOK=True, asyncOK=True,

@@ -727,7 +727,7 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
                     reports.get_nowait()
                 url = f"http://127.0.0.1:{port}/webrtc?tag={tag}"
                 adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-                        "-d", url, "--ez", "create_new_tab", "true",
+                        "-d", shlex.quote(url), "--ez", "create_new_tab", "true",
                         "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
                 end = time.monotonic() + 10
                 while time.monotonic() < end:

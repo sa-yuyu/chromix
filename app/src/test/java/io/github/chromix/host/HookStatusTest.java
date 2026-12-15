@@ -122,6 +122,23 @@ public final class HookStatusTest {
         assertTrue(HookStatus.all().stream().anyMatch(entry -> entry.id.equals("settings_result_host")));
         assertEquals(HookStatus.all().size(), HookStatus.all().stream().map(entry -> entry.id).distinct().count());
     }
+    @Test public void removingOneShotHookPreservesOnlyCurrentCallbackFailure() {
+        String id = "startup_new_tab";
+        HookStatus.Target point = active(id, () -> {});
+        Exception failure = new IllegalStateException("boom");
+        HookStatus.error(point, failure);
+        HookStatus.completed(point, failure);
+        HookStatus.removed(id);
+        HookStatus.check();
+        assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
+        assertEquals("回调异常", HookStatus.entry(id).state);
+        assertTrue(HookStatus.entry(id).error.contains("IllegalStateException"));
+
+        HookStatus.Target next = active(id, () -> {});
+        HookStatus.completed(next, null);
+        HookStatus.removed(id);
+        assertEquals(HookStatus.Health.DONE, HookStatus.entry(id).health);
+    }
     @Test public void replacedCallbacksAndChecksCannotModifyNewEntry() {
         HookStatus.Target old = active("menu_click", () -> {
             active("menu_click", () -> {});

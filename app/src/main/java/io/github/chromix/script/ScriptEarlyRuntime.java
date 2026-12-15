@@ -605,6 +605,13 @@ public final class ScriptEarlyRuntime {
                                     }
                                 }
                                 prepared.put(item.announce, item);
+                                // Don't leave other scripts unregistered while a large value snapshot is sent.
+                                if (!configChanged && valuesChanged) {
+                                    for (Target target : new ArrayList<>(targets.values())) {
+                                        if (target.initialized && registrations.register(target, item, client)
+                                                && item.realm.equals("page")) flushTargets.add(target);
+                                    }
+                                }
                             } catch (Exception error) {
                                 if (client == null || client.isClosed()) throw error;
                                 lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);

@@ -6,6 +6,19 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class DiagnosticMessagesTest {
+    @Test public void homepageBackupErrorsUseTheSelectedLanguage() throws Exception {
+        try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
+            var messages = new DiagnosticMessages.Catalog(reader);
+            for (var error : java.util.Map.of(
+                    "备份中的启动时打开主页设置无效", "Invalid startup homepage setting in backup",
+                    "备份中的点按加号打开主页设置无效", "Invalid plus button homepage setting in backup",
+                    "备份中的保留标签页设置无效", "Invalid keep tabs setting in backup").entrySet()) {
+                assertEquals(error.getValue(), messages.render(error.getKey(), true));
+                assertEquals(error.getKey(), messages.render(error.getKey(), false));
+            }
+        }
+    }
+
     @Test public void hookFailuresAndInterruptedRequestsKeepEvidenceInBothLanguages() throws Exception {
         Path catalog = Path.of("src/main/res/raw/diagnostic_messages.tsv");
         try (var reader = Files.newBufferedReader(catalog)) {

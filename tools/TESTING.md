@@ -1,6 +1,8 @@
 # Chromix test runner
 
-Run from the repository root with Python 3.10 or newer. Use JAVA_HOME or Java on PATH for Gradle, Cargo on PATH or in ~/.cargo/bin for Rust, and Node.js 22+ with built-in WebSocket for browser target observation. Use ADB, PATH, ANDROID_HOME or ANDROID_SDK_ROOT to select adb. Set ANDROID_SERIAL when multiple phones are connected. CHROMIX_CACHE_DIR optionally selects the directory of cached native libraries.
+Run from the repository root with Python 3.10 or newer. Use JAVA_HOME or Java on PATH for Gradle, Cargo on PATH or in ~/.cargo/bin for Rust, and Node.js 22+ with built-in WebSocket for browser target observation. Use ADB, PATH, ANDROID_HOME or ANDROID_SDK_ROOT to select adb. CHROMIX_CACHE_DIR optionally selects the directory of cached native libraries.
+
+Even with one phone connected, device commands require `ANDROID_SERIAL`, `CHROMIX_DEVICE_MODEL` (the approved `model:` value without the prefix), and `CHROMIX_DEVICE_SHA256` (the lowercase SHA-256 of the approved serial without a trailing newline). Use a previously verified test device identity, not values inferred from the currently connected phone.
 
 ```sh
 python3 tools/test --help

@@ -20,12 +20,12 @@ public final class ScriptDevTools implements AutoCloseable {
         CommandTimeoutException(String reason) { super(reason); }
     }
 
-    private static volatile boolean listedTabs;
+    private static volatile boolean tabListingStarted;
     private static final Map<Integer, Object> staleProxies = new ConcurrentHashMap<>();
 
     /** Called only for a newly thawed tab. An earlier /json/list may have cached its empty proxy. */
     public static Runnable markThawedTab(int tabId) {
-        if (!listedTabs || tabId < 0) return null;
+        if (!tabListingStarted || tabId < 0) return null;
         Object token = new Object();
         staleProxies.put(tabId, token);
         return () -> staleProxies.remove(tabId, token);
@@ -58,8 +58,9 @@ public final class ScriptDevTools implements AutoCloseable {
         this.events = events; this.disconnected = disconnected;
         try {
             wire = connect();
+            // Chrome can cache a proxy before the first /json/list response reaches us.
+            tabListingStarted = true;
             JSONArray targets = new JSONArray(wire.targets());
-            listedTabs = true;
             boolean found = false;
             for (int i = 0; i < targets.length(); i++) {
                 JSONObject target = targets.getJSONObject(i);

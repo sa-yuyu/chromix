@@ -245,7 +245,9 @@ final class BackupTransferController {
                                             });
                                         } catch (Exception failure) {
                                             ui.main.post(() -> {
-                                                if (ui.alive(target)) ui.fileError(target, string(activity, R.string.restore_failed), string(activity, R.string.original_data_retained) + failure.getMessage());
+                                                if (ui.alive(target)) ui.fileError(target, string(target, R.string.restore_failed),
+                                                        string(target, R.string.original_data_retained)
+                                                                + DiagnosticMessages.display(ModuleStrings.forHost(target), failure.getMessage()));
                                             });
                                         }
                                     });
@@ -261,8 +263,9 @@ final class BackupTransferController {
                 ui.post(() -> {
                     if (request == IMPORT_SCRIPT) log.failure(ModuleLog.Source.SCRIPT, "", string(activity, R.string.script_import_failed), "", failure);
                     Activity target = owner.get();
-                    if (target != null && ui.alive(target)) ui.fileError(target, string(activity, R.string.file_operation_failed),
-                            (request != EXPORT ? string(activity, R.string.original_data_unchanged) : "") + failure.getMessage());
+                    if (target != null && ui.alive(target)) ui.fileError(target, string(target, R.string.file_operation_failed),
+                            (request != EXPORT ? string(target, R.string.original_data_unchanged) : "")
+                                    + DiagnosticMessages.display(ModuleStrings.forHost(target), failure.getMessage()));
                 });
             }
         });
