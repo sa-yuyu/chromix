@@ -24,7 +24,7 @@ def query_result(query, worker, filtering):
     return {'exact': query == expected, 'track': 'track' in parse_qs(query, keep_blank_values=True)}
 
 
-def validate(rows, hits, scripts, filtering, degraded=False):
+def validate(rows, hits, scripts, filtering, degraded=False, frame_workers=False):
     if set(rows) != set(ROLES) or any(len(rows[k]) != 1 for k in ROLES):
         raise Failure('missing or repeated frame report')
     docs = {role: rows[role][0].get('doc') for role in ROLES}
@@ -50,7 +50,7 @@ def validate(rows, hits, scripts, filtering, degraded=False):
                 ['error',0] if blocked else ['load',1]), 'leak' if blocked else name)
         check(row.get('rewrite') == {'exact':True,'track':not filtering}
               and hits[role,'rewrite'] == 1 and hits[role,'track'] == int(not filtering), 'rewrite')
-        if role == 'top':
+        if frame_workers or role == 'top':
             check(hits[role,'query-worker.js'] == 1 and hits[role,'worker'] == 1 and
                   hits[role,'worker_track'] == int(not filtering) and
                   row.get('worker') == {'exact':True,'track':not filtering}, 'worker rewrite')
@@ -58,7 +58,7 @@ def validate(rows, hits, scripts, filtering, degraded=False):
         raise Failure(', '.join(errors))
 
 
-def run(ctx, scripts, filtering, degraded=False):
+def run(ctx, scripts, filtering, degraded=False, frame_workers=False):
     from test_cold_start import adb, CHROME
     import debug_settings as ds
     nonce = uuid.uuid4().hex
@@ -96,7 +96,7 @@ def run(ctx, scripts, filtering, degraded=False):
                 body = (f'<!doctype html><script>{source}</script><body>'
                         f'<div id="static" class="cxStatic{nonce}">static</div>'
                         f'<div id="keep" class="cxKeep{nonce}">control</div>')
-            elif part == 'query-worker.js' and role == 'top':
+            elif part == 'query-worker.js' and (frame_workers or role == 'top'):
                 mime = 'application/javascript'
                 body = '''self.onmessage = async () => {
                   try {
@@ -106,7 +106,7 @@ def run(ctx, scripts, filtering, degraded=False):
                 };'''
             elif part == 'rewrite':
                 mime = 'application/json'
-                if role == 'top' and parse_qs(query).get('keep') == ['worker']:
+                if (frame_workers or role == 'top') and parse_qs(query).get('keep') == ['worker']:
                     part = 'worker'
                 result = query_result(query, part == 'worker', filtering)
                 body = json.dumps(result)
@@ -154,6 +154,8 @@ def run(ctx, scripts, filtering, degraded=False):
     port = adb('reverse','tcp:0','tcp:'+str(server.server_port))
     ctx.defer('reverse',adb,'reverse','--remove','tcp:'+port)
     address = 'http://127.0.0.1:'+port+path+'?case=top'
+    if frame_workers:
+        address += '&workers=1'
     meta = ''.join(f'// @include http://{host}:{port}{prefix}*\n' for host in ('127.0.0.1','localhost'))
     fixture = meta+'''// @run-at document-start
 // @grant unsafeWindow
@@ -190,7 +192,7 @@ unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
                       allow_get=hits[role,'allow'],rewrite_get=hits[role,'rewrite'],
                       rewrite_ok=row.get('rewrite') == {'exact':True,'track':not filtering},
                       worker_get=hits[role,'worker'],worker_track=hits[role,'worker_track'],
-                      worker_ok=row.get('worker') == {'exact':True,'track':not filtering} if role=='top' else None,
+                      worker_ok=row.get('worker') == {'exact':True,'track':not filtering} if frame_workers or role=='top' else None,
                       ad_executions=(row.get('blocked') or [None,None])[1],
                       hidden=row.get('elements'),mark=row.get('initial'),track=hits[role,'track'])
     legacy = runpy.run_path(str(ROOT/'tools/test'))
@@ -202,7 +204,7 @@ unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
     if len(targets()) != 1 or adb('shell','pidof','-s',CHROME) != pid:
         raise Failure('browser restarted or wrong tab')
     with changed:
-        validate(rows,hits,scripts,filtering,degraded)
-    if filtering and not scripts and not degraded:
+        validate(rows,hits,scripts,filtering,degraded,frame_workers)
+    if filtering and not scripts and not degraded and not frame_workers:
         for key in ('web_frame_network','web_frame_cosmetic','web_rewrite','web_worker_query','web_cosmetic'):
             ctx.event('execution',legacy=key,count=1,ok=True)

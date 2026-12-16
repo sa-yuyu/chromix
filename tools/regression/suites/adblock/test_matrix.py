@@ -3,7 +3,7 @@ from regression.plan import case
 
 
 @case(id='adblock.frames.filter', name='Isolated filtering matrix: filter',
-      tags=['phase3','filter_filter'], requires=['device','chrome','debug'], timeout=125,
+      tags=['external','external_filter','phase3','filter_filter'], requires=['device','chrome','debug'], timeout=125,
       paths=['tools/fixtures/filter-matrix.js','tools/regression/filter_matrix.py','tools/watch_oopif.mjs',
              'app/src/debug/java/io/github/chromix/adblock/DebugFilterRules.java',
              'app/src/main/java/io/github/chromix/adblock/AdBlock*.java'])

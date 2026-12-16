@@ -17,6 +17,16 @@ class FilterMatrixTest(unittest.TestCase):
         self.hits['top','worker'] = self.hits['top','query-worker.js'] = 1
         validate(self.rows, self.hits, False, True)
 
+    def test_worker_must_be_attributed_to_its_own_document(self):
+        for role in ROLES[1:]:
+            self.rows[role][0]['worker'] = {'exact':True,'track':False}
+            self.hits[role,'worker'] = self.hits[role,'query-worker.js'] = 1
+        validate(self.rows, self.hits, False, True, frame_workers=True)
+        self.hits['cross','worker'] = 2
+        self.hits['nested','worker'] = 0
+        with self.assertRaisesRegex(Failure, 'cross:worker rewrite.*nested:worker rewrite'):
+            validate(self.rows, self.hits, False, True, frame_workers=True)
+
     def test_worker_disagrees_with_page(self):
         self.hits['top','worker_track'] = 1
         with self.assertRaisesRegex(Failure, 'top:worker rewrite'):

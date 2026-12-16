@@ -34,10 +34,21 @@ def test_inventory(ctx):
             if suite == 'adblock' and c['coverage'] == 'device_checked' and (c['target'] not in catalog
                     or 'phase3' not in catalog[c['target']].tags or c['target'] == c['reference']):
                 raise Failure('missing independent filter replacement: '+c['id'])
+            if c['id'] == 'external':
+                tag = 'external_scripts' if suite == 'scripts' else 'external_filter'
+                selected = {key for key, spec in catalog.items() if tag in spec.tags}
+                related = c.get('related', [])
+                if not selected or selected != set(related) or len(selected) != len(related):
+                    raise Failure('incomplete external mapping: ' + suite)
+                if any('external' not in catalog[key].tags for key in selected):
+                    raise Failure('missing combined external tag: ' + suite)
+                if c.get('remaining') and (c['state'] == 'verified' or c['coverage'] == 'device_checked'):
+                    raise Failure('unfinished external scope marked complete: ' + suite)
             if any(x not in catalog or 'comparison' in catalog[x].tags for x in c.get('related', [])):
                 raise Failure('missing related comparison')
             audit.append(dict(suite=suite,id=c['id'],target=c['target'],registered=c['target'] in catalog,
-                              coverage=c['coverage'],state=c['state'],related=c.get('related', [])))
+                              coverage=c['coverage'],state=c['state'],related=c.get('related', []),
+                              remaining=c.get('remaining', [])))
             if c['state'] == 'verified' and (c['target'] not in catalog or
                     'comparison' in catalog[c['target']].tags or not c.get('evidence')):
                 raise Failure('unknown replacement')

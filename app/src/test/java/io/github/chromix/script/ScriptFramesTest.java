@@ -151,6 +151,39 @@ public final class ScriptFramesTest {
         assertFalse(frames.live(nested));
     }
 
+    @Test public void crossSiteForwardKeepsOutgoingContextsWhenIncomingIdsAreReplayedEarly() {
+        ScriptFrames frames = fixture();
+        frames.created("", 3, "top", "world-a");
+        ScriptFrames.Context a = frames.context("", 3);
+        frames.clearSession("");
+        assertFalse(frames.navigate("top", "", "t2", "https://other.test/", true));
+        frames.assignTopTimeOrigin(20);
+        frames.created("", 3, "top", "world-b");
+        ScriptFrames.Context b = frames.context("", 3);
+
+        // On a cross-process history traversal Chrome replays the incoming worlds
+        // between executionContextsCleared and frameNavigated on the same target.
+        frames.clearSession("");
+        frames.created("", 3, "top", "world-a");
+        frames.created("", 4, "top", "incoming-only");
+        assertNull(frames.observedContext("", 3));
+        assertNull(frames.observedContext("", 4));
+        assertTrue(frames.navigate("top", "", "t1", "https://top.test/", true));
+        assertSame(a, frames.context("", 3));
+        assertTrue(frames.archived(b));
+        assertFalse(frames.live(b));
+
+        frames.clearSession("");
+        frames.created("", 3, "top", "world-b");
+        assertNull(frames.observedContext("", 3));
+        assertTrue(frames.navigate("top", "", "t2", "https://other.test/", true));
+        assertSame(b, frames.context("", 3));
+        assertNull(frames.context("", 4));
+        assertTrue(frames.belongs(b, 20));
+        assertTrue(frames.archived(a));
+        assertFalse(frames.live(a));
+    }
+
     @Test public void bfcacheRestorePreservesDocumentAndLiveContextsUnlessDestroyed() {
         ScriptFrames frames = fixture();
         frames.created("", 2, "top", "u-script");

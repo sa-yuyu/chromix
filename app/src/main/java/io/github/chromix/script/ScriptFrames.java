@@ -76,6 +76,12 @@ final class ScriptFrames {
 
     private void archiveTop() {
         if (top == null || top.loader.isEmpty()) return;
+        String k = archiveKey(top.id, top.loader);
+        ArchivedRoot existing = bfcache.get(k);
+        // Chrome can replay the incoming renderer's contexts after the outgoing
+        // target is cleared but before frameNavigated. Numeric IDs overlap, so
+        // never merge this transient state into the outgoing document's snapshot.
+        if (existing != null && existing.document == top) return;
         Map<String, Document> savedDocs = new HashMap<>();
         for (Map.Entry<String, Document> entry : documents.entrySet()) {
             if (entry.getValue().top == top) savedDocs.put(entry.getKey(), entry.getValue());
@@ -84,12 +90,7 @@ final class ScriptFrames {
         for (Map.Entry<String, Context> entry : contexts.entrySet()) {
             if (entry.getValue().document.top == top) savedContexts.put(entry.getKey(), entry.getValue());
         }
-        String k = archiveKey(top.id, top.loader);
-        ArchivedRoot existing = bfcache.get(k);
-        if (existing != null && existing.document == top) {
-            existing.documents.putAll(savedDocs);
-            existing.contexts.putAll(savedContexts);
-        } else if (!savedContexts.isEmpty() || existing == null) {
+        if (!savedContexts.isEmpty() || existing == null) {
             bfcache.put(k, new ArchivedRoot(top, savedDocs, savedContexts));
         }
     }
@@ -259,6 +260,13 @@ final class ScriptFrames {
             // continue to withhold authority until attached()/navigate() links it into the frame tree.
             document = new Document(frame, "", "", "", null, false, session, false);
             documents.put(frame, document);
+        }
+        // Replayed contexts can deliver console announcements (including the time
+        // origin) before frameNavigated. They must not mutate the outgoing page.
+        // Its archived counterpart becomes live when the loader is restored.
+        if (document == top && session.isEmpty() && !top.loader.isEmpty()) {
+            ArchivedRoot outgoing = bfcache.get(archiveKey(top.id, top.loader));
+            if (outgoing != null && outgoing.document == top) return;
         }
         contexts.put(key(session, id), new Context(session, id, uniqueId, document));
     }

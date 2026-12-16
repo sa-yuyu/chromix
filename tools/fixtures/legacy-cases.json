@@ -556,7 +556,23 @@
       "reference": "scripts.legacy.heavy",
       "target": "scripts.all.external",
       "state": "pending",
-      "coverage": "manual_scope"
+      "coverage": "manual_scope",
+      "related": [
+        "scripts.compat.sync",
+        "scripts.compat.restart",
+        "scripts.compat.cross_history",
+        "scripts.compat.fallback",
+        "gm.boundary.timeout",
+        "gm.boundary.leave",
+        "gm.boundary.disable",
+        "gm.boundary.csp",
+        "gm.boundary.scope"
+      ],
+      "remaining": [
+        "single_script_revocation",
+        "permission_matrix",
+        "profile_isolation"
+      ]
     }
   ],
   "adblock": [
@@ -816,7 +832,23 @@
       "reference": "adblock.legacy.web",
       "target": "adblock.all.external",
       "state": "pending",
-      "coverage": "uncovered"
+      "coverage": "partial",
+      "related": [
+        "adblock.external.workers",
+        "adblock.external.disabled",
+        "adblock.frames.filter",
+        "adblock.subscriptions.lifecycle"
+      ],
+      "remaining": [
+        "shared_service_workers",
+        "websocket_handshake",
+        "live_subscriptions",
+        "public_sites",
+        "filter_bfcache",
+        "filter_restart",
+        "other_scriptlets",
+        "filtered_popups"
+      ]
     }
   ]
 }

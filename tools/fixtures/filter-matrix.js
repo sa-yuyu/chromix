@@ -60,7 +60,7 @@
     document.body.append(dynamic);
     const [control, blocked, allow, rewrite] = await Promise.all([
       request('control'),request('blocked'),request('allow'),query('rewrite')]);
-    const worker = role === 'top' ? await workerQuery() : null;
+    const worker = role === 'top' || here.searchParams.has('workers') ? await workerQuery() : null;
     const hidden = node => getComputedStyle(node).display === 'none';
     const elements = () => [hidden(document.getElementById('static')),hidden(dynamic),hidden(document.getElementById('keep'))];
     const start = performance.now();
