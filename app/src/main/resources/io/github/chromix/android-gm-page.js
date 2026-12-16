@@ -5,38 +5,35 @@
   const { Object, Map, String, Error, URL, Uint8Array, Blob, MutationObserver, document, atob } = S;
   let menuIconLength = 0;
   function appendElement(parent, tag, attributes) {
-    if (!parent) parent = (S.includes(S.array(['script', 'style', 'link', 'meta']), S.toLowerCase(String(tag))) && document.head)
+    const findRoot = () => (S.includes(S.array(['script', 'style', 'link', 'meta']), S.toLowerCase(String(tag))) && document.head)
       || document.body || document.documentElement;
+    if (!parent) parent = findRoot();
     const element = document.createElement(tag);
     for (const [name, value] of S.iterate(Object.entries(attributes || { __proto__: null }))) {
       if (name === 'textContent') S.setText(element, value); else S.setAttribute(element, name, String(value));
     }
     if (parent) S.appendChild(parent, element);
     else if (typeof MutationObserver === 'function' && document.readyState === 'loading') {
-      // Android document-start may precede the root node; stop cleanly once loading ends.
-      let observer;
-      const findRoot = () => (S.includes(S.array(['script', 'style', 'link', 'meta']), S.toLowerCase(String(tag))) && document.head)
-        || document.body || document.documentElement;
-      const onLoadEnd = () => {
-        cleanup();
-        const root = findRoot();
-        if (root) S.appendChild(root, element);
-      };
+      // A navigation can end this document before DOMContentLoaded or the first mutation.
       const cleanup = () => {
-        const current = observer;
+        if (!observer) return;
+        S.disconnect(observer);
         observer = null;
-        if (current) S.disconnect(current);
         S.off(S.global, 'DOMContentLoaded', onLoadEnd, true);
+        S.off(S.global, 'pagehide', cleanup, true);
       };
-      observer = new MutationObserver(() => {
+      const tryAppend = () => {
+        if (!observer) return;
         const root = findRoot();
         if (root) { cleanup(); S.appendChild(root, element); }
-      });
+      };
+      const onLoadEnd = () => { tryAppend(); cleanup(); };
+      let observer = new MutationObserver(tryAppend);
       S.observe(observer);
       S.listen('DOMContentLoaded', onLoadEnd, { __proto__: null, once: true, capture: true });
-      const root = findRoot();
-      if (root) { cleanup(); S.appendChild(root, element); }
-      else if (document.readyState !== 'loading') cleanup();
+      S.listen('pagehide', cleanup, { __proto__: null, once: true, capture: true });
+      tryAppend();
+      if (document.readyState !== 'loading') cleanup();
     } else if (typeof MutationObserver !== 'function') throw new Error('Document root is not available');
     return element;
   }

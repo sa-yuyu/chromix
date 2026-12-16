@@ -178,6 +178,9 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
     setBody: b => { bodyNode = b; },
     setReadyState: s => { state = s; },
     flushObservers: () => { for (const o of observers) o.trigger(); },
+    firePageHide: () => {
+      for (const fn of [...(listeners.get('pagehide') || [])]) fn(new MockEvent());
+    },
     fireDOMContentLoaded: () => {
       const fns = [...(listeners.get('DOMContentLoaded') || [])];
       for (const fn of fns) fn(new MockEvent());
@@ -189,6 +192,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       observerCount,
       activeObservers: observers.filter(o => o.observing).length,
       listenerAddCount,
+      hideListeners: listeners.get('pagehide')?.size || 0,
       dclListeners: (listeners.get('DOMContentLoaded') || new Set()).size,
     }),
     runScript,
@@ -646,6 +650,29 @@ async function runChromeTests() {
       source: `globalThis.__chromixBodyRt = ${buildRuntime(bodyCfg)};`
     }, sessionId);
 
+    const domScript = { ...orderScript, id: 'dom-check', uuid: 'dom-check',
+      grants: ['GM.addElement', 'GM.addStyle'], source: `
+        const style = GM.addStyle('#cx-dom-check { color: rgb(17, 34, 51); }');
+        const marker = GM.addElement('span', { id: 'cx-dom-check', hidden: true });
+        marker.then(node => {
+          node.setAttribute('data-same', String(node === marker && !node.then && style.isConnected));
+        });
+        if (document.contentType === 'text/html') {
+          const shadow = document.createElement('div').attachShadow({ mode: 'open' });
+          const child = GM.addElement(shadow, 'span', { textContent: '<b>text</b>', 'data-n': 7 });
+          let invalid = false;
+          try { GM.addElement(shadow, 'bad tag'); } catch (_) { invalid = true; }
+          Promise.resolve(child).then(el => {
+            if (el === child && !el.then && !el.isConnected && el.parentNode === shadow && invalid
+                && el.textContent === '<b>text</b>' && !el.children.length && el.dataset.n === '7'
+                && GM.addElement(null) === null && shadow.childNodes.length === 1) marker.setAttribute('data-shadow', 'ok');
+          });
+        }
+      ` };
+    const domCfg = `"kd", "dom", ${JSON.stringify([domScript])}, "0.4.108", "android", { realm: "page", early: true, waitForDom: true }`;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `globalThis.__chromixDomRt = ${buildRuntime(domCfg)};`
+    }, sessionId);
     const phases = ['document-end', 'document-idle'].map(runAt => ({
       ...orderScript, id: runAt, uuid: runAt, grants: [], runAt, meta: '// @name ' + runAt,
       source: 'unsafeWindow.__phases.push(' + JSON.stringify(runAt) + ');',
@@ -670,11 +697,22 @@ async function runChromeTests() {
       await cdp.waitForEvent('Page.loadEventFired', sessionId);
       await sleep(80);
       const evalRes = await cdp.send('Runtime.evaluate', {
-        expression: `JSON.stringify({ late: __lateRuntime.snapshot("late").scripts[0].status, lateRuns: window.__lateRuns, phases: window.__phases, order: window.__order || [], bodyRan: window.__bodyRan || 0, snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0], bodySnap: globalThis.__chromixBodyRt.snapshot("${bodyToken}").scripts[0] })`,
+        expression: `JSON.stringify({ dom: (() => {
+          const list = document.querySelectorAll('#cx-dom-check');
+          const marker = list[0];
+          return { count: list.length, same: marker?.getAttribute('data-same'), shadow: marker?.getAttribute('data-shadow'),
+            color: marker && getComputedStyle(marker).color, type: document.contentType };
+        })(), late: __lateRuntime.snapshot("late").scripts[0].status, lateRuns: window.__lateRuns, phases: window.__phases, order: window.__order || [], bodyRan: window.__bodyRan || 0, snap: globalThis.__chromixOrderRt.snapshot("${token}").scripts[0], bodySnap: globalThis.__chromixBodyRt.snapshot("${bodyToken}").scripts[0] })`,
         returnByValue: true
       }, sessionId);
       const exceptions = cdp.drainEvents('Runtime.exceptionThrown', sessionId);
       const parsed = JSON.parse(evalRes.result.value);
+      assert.equal(parsed.dom.count, 1, p);
+      assert.equal(parsed.dom.same, 'true', p);
+      if (parsed.dom.type === 'text/html') {
+        assert.equal(parsed.dom.shadow, 'ok', p);
+        assert.equal(parsed.dom.color, 'rgb(17, 34, 51)', p);
+      }
       assert.deepEqual(parsed.phases, ['document-end', 'ready', 'document-idle'], p);
       assert.equal(parsed.late, p === '/csp.html' ? 'error' : 'injected', p);
       assert.equal(parsed.lateRuns, p === '/csp.html' ? 0 : 1, p);

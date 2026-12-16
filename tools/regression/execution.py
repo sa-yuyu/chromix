@@ -42,6 +42,8 @@ def fixture(name, url):
     timing = {'body':'body', 'await':'end'}.get(kind, 'start')
     meta = [f'@include {url}', '@noframes', f'@run-at document-{timing}',
             f'@inject-into {realm}', '@grant GM.getValue', '@grant GM.setValue']
+    if kind == 'early':
+        meta += ['@grant GM.addStyle', '@grant GM.addElement']
     if realm != 'content':
         meta.append('@grant unsafeWindow')
     if kind == 'await':
@@ -50,10 +52,10 @@ def fixture(name, url):
         meta += ['@top-level-await', '@require data:application/javascript;base64,' + base64.b64encode(dep).decode()]
     js = (ASSETS / (kind+'.js')).read_text().replace('__REALM__',json.dumps(realm))
     js = js.replace('__PAGE__', 'false' if realm == 'content' else 'true')
-    report = """const record = ({ok}) => {
+    report = """const record = ({ok, rooted}) => {
       const data = document.documentElement.dataset;
       const rows = JSON.parse(data.reports || '[]');
-      rows.push({id:'CASE',ok, realm:GM_info.injectInto});
+      rows.push({id:'CASE',ok, rooted, realm:GM_info.injectInto});
       data.reports = JSON.stringify(rows);
     };""".replace('CASE', name)
     return name, ''.join('// ' + line + '\n' for line in meta) + '// ==/UserScript==\n' + report + '\n' + js
@@ -270,6 +272,8 @@ def run(ctx, page):
         origins.add(evidence['origin'])
         for key in CASES[document]:
             rows = [r for r in evidence['records'] if r.get('id') == key]
+            if key in ('early_content', 'early_page', 'auto_page', 'iframe_same', 'iframe_cross', 'iframe_nested') and len(rows) == 1:
+                ctx.event('dom-root', legacy=key, rooted=rows[0].get('rooted'))
             ctx.event('execution', legacy=key, count=len(rows), ok=len(rows)==1 and rows[0].get('ok') is True,
                       page_world=len(rows)==1 and rows[0].get('realm')=='page')
         if page in ('network','downloads'):

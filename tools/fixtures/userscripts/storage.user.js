@@ -41,6 +41,15 @@ __CHECK__
       assert(GM_info.userAgent === navigator.userAgent && GM_info.uuid, 'UA 或脚本标识错误');
     });
     await check('dom', async () => {
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const child = GM_addElement(shadow, 'span', { textContent: '<b>text</b>', 'data-n': 7 });
+      assert(await child === child && child.then === undefined && child.parentNode === shadow && !child.isConnected,
+        'ShadowRoot 挂载或一次性 then 错误');
+      assert(child.textContent === '<b>text</b>' && !child.children.length && child.dataset.n === '7', '属性或文本设置错误');
+      let invalid = false;
+      try { GM_addElement(shadow, 'bad tag'); } catch (_) { invalid = true; }
+      assert(invalid && GM_addElement(null) === null && shadow.childNodes.length === 1, '非法标签或假值首参错误');
       const style = GM_addStyle('#selftest-element { color: rgb(17, 34, 51); }');
       const otherStyle = GM_addStyle('');
       const node = GM_addElement(document.body, 'div', { id: 'selftest-element', textContent: 'DOM 测试' });
@@ -106,6 +115,9 @@ __CHECK__
     assert(GM_getResourceText('inline') === '中文+ok 😀', '资源文本解码错误');
     const inline = GM_getResourceURL('inline');
     assert(inline.startsWith('data:') && await GM.getResourceUrl('inline', false) === inline, '资源 URL 错误');
+    const textUrl = await GM.getResourceUrl('inline', true);
+    assert(GM_getResourceURL('inline', undefined) === inline && textUrl === GM_getResourceURL('inline', true)
+      && (await (await fetch(textUrl)).text()) === GM_getResourceText('inline'), '内嵌资源 Blob 内容或缓存错误');
     const url = GM_getResourceURL('bytes', true);
     assert(url.startsWith('blob:') && await GM.getResourceUrl('bytes', true) === url, 'blob URL 未缓存');
     const bytes = [...new Uint8Array(await (await fetch(url)).arrayBuffer())];

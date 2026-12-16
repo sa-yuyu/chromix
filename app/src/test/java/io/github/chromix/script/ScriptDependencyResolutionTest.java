@@ -31,6 +31,14 @@ public class ScriptDependencyResolutionTest {
         assertEquals(List.of(), script.info().get("resources"));
     }
 
+    @Test public void failedRelativeResourceDoesNotPublishEarlierData() throws Exception {
+        UserScript script = UserScript.parse("// ==UserScript==\n// @name Partial\n// @match https://example.test/*\n"
+                + "// @resource first data:text/plain,ready\n// @resource second ./missing.txt\n// ==/UserScript==\n");
+        assertThrows(IllegalArgumentException.class,
+                () -> ScriptDependencies.load(script, "", new ScriptNetwork.Cancellation()));
+        assertEquals("https://example.test/scripts/missing.txt", ScriptDependencies.resolve(SOURCE, "./missing.txt"));
+    }
+
     @Test public void onlyWinningResourceIsLoadedAndRequiresStayOrdered() throws Exception {
         UserScript script = UserScript.parse("// ==UserScript==\n// @name Dependencies\n// @match https://example.test/*\n"
                 + "// @resource icon ./shadowed.txt\n// @require data:text/javascript,first\n"

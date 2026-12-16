@@ -156,6 +156,100 @@ async function checkResourceSpellings(createHarness) {
   }
 }
 
+// D01-D05: remove the root after injection so the API (not the scheduler) waits for it.
+async function checkPendingElements(createHarness) {
+  for (const prefix of ['GM_', 'GM.']) {
+    for (const exit of ['pagehide', 'mutation', 'DOMContentLoaded']) {
+      const h = createHarness({ documentElement: {} });
+      const rt = h.runScript(true, { grants: [prefix + 'addStyle', prefix + 'addElement'], source: `
+        __onScriptRun(() => {
+          const el = ${prefix}addElement('span', { textContent: 'fixture' });
+          const style = ${prefix}addStyle('span { color: green }');
+          return { el, style, same: el.then(value => value === el), ready: Promise.resolve(style) };
+        });
+      ` });
+      assert.equal(rt.snapshot().error, '');
+      h.setRoot(null);
+      const { el, style, same, ready } = h.counts().lastSeenTag();
+      assert.equal(await same, true);
+      assert.equal(await ready, style);
+      assert.equal(typeof el.then, 'undefined');
+      assert.equal(typeof style.then, 'undefined');
+      assert.equal(h.counts().appendedCount, 0);
+      assert.equal(h.counts().activeObservers, 2);
+      if (exit === 'pagehide') h.firePageHide();
+      h.setRoot(h.createNode());
+      if (exit === 'DOMContentLoaded') h.fireDOMContentLoaded();
+      h.flushObservers();
+      h.setBody(h.createNode());
+      h.flushObservers();
+      h.fireDOMContentLoaded();
+      assert.equal(h.counts().appendedCount, exit === 'pagehide' ? 0 : 2, exit);
+      assert.equal(h.counts().activeObservers, 0);
+      assert.equal(h.counts().dclListeners, 0);
+      assert.equal(h.counts().hideListeners, 0);
+    }
+  }
+}
+
+// D06-D07: feed the same decoded dependency through inline and remote declarations.
+async function checkPageResources(createHarness) {
+  const text = '中文+ok 😀';
+  const data = 'data:text/plain;base64,' + Buffer.from(text).toString('base64');
+  const inline = 'data:text/plain,' + encodeURIComponent(text);
+  const remote = 'https://example.test/fixture.txt';
+  const urls = new Set();
+  try {
+    for (const realm of ['content', 'page', 'content']) {
+      const h = createHarness({ readyState: 'complete', documentElement: {} });
+      const rt = h.runScript(false, { realm, runAt: 'document-end',
+        grants: ['GM_getResourceText', 'GM_getResourceURL', 'GM.getResourceUrl'],
+        declarations: [{ name: 'remote', url: 'old' }, { name: 'remote', url: remote },
+          { name: 'inline', url: inline }, { name: 'uncached', url: remote + '.missing' }],
+        resources: { remote: { url: data, text }, inline: { url: data, text, inline: true } },
+        source: '__onScriptRun({ text: GM_getResourceText, url: GM_getResourceURL, asyncUrl: GM.getResourceUrl });' });
+      assert.equal(rt.snapshot().error, '');
+      const api = h.counts().lastSeenTag;
+      for (const name of ['remote', 'inline']) {
+        const blob = api.url(name, true);
+        assert.match(blob, /^blob:/);
+        assert(!urls.has(blob), 'unexpected Blob reuse');
+        urls.add(blob);
+        for (const args of [[], [undefined], [true], [false]]) {
+          const expected = name === 'inline' ? (args[0] ? blob : inline) : (args[0] === false ? data : blob);
+          assert.equal(api.text(name), text);
+          const url = api.url(name, ...args);
+          assert.equal(url, expected);
+          assert.equal(await api.asyncUrl(name, ...args), expected);
+          assert.equal(await (await fetch(url)).text(), text);
+        }
+      }
+      for (const read of [api.text, api.url, api.asyncUrl]) {
+        assert.equal(await read('missing'), undefined);
+        assert.equal(await read('uncached'), remote + '.missing');
+      }
+      assert.deepEqual(rt.exchange(), []);
+    }
+  } finally {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
+}
+
+function checkHelperVisibility(createHarness) {
+  for (const realm of ['content', 'page']) {
+    for (const grants of [[], ['none'], ['GM.addStyle'], extras]) {
+      const h = createHarness({ readyState: 'complete', documentElement: {} });
+      const rt = h.runScript(false, { realm, runAt: 'document-end', grants, source: `
+        const visible = [typeof cloneInto, typeof createObjectIn, typeof exportFunction];
+        { const cloneInto = 1, createObjectIn = 2, exportFunction = 3;
+          __onScriptRun(visible.join(',') + ':' + (cloneInto + createObjectIn + exportFunction)); }
+      ` });
+      assert.equal(rt.snapshot().error, '');
+      assert.equal(h.counts().lastSeenTag, 'undefined,undefined,undefined:6');
+    }
+  }
+}
+
 function checkResults(createHarness) {
   const { value, exchange } = execute(createHarness,
     ['GM_getValue', 'GM_getValues', 'GM_getResourceURL', 'GM_getResourceUrl', 'GM.getResourceURL',
@@ -566,6 +660,10 @@ export async function runGmBaseline(createHarness) {
   checkInfo(createHarness);
   await checkResourceSpellings(createHarness);
   checkResults(createHarness);
+  await checkPendingElements(createHarness);
+  await checkPageResources(createHarness);
+  checkHelperVisibility(createHarness);
+  console.log('PASS GM DOM lifecycle, resource modes and helper visibility');
   checkMembers(createHarness);
   await checkReplies(createHarness);
   await checkStorageEdges(createHarness);
