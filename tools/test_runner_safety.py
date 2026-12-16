@@ -103,46 +103,50 @@ class RunnerSafety(unittest.TestCase):
         broadcast.assert_called_with('get', key='userscripts.enabled')
 
     def test_standalone_and_nested_operations_recheck_before_binding(self):
-        identity = {'ANDROID_SERIAL': 'fixture', 'CHROMIX_DEVICE_MODEL': 'lab',
-                    'CHROMIX_DEVICE_SHA256': hashlib.sha256(b'fixture').hexdigest(),
-                    'ADB': '/fake/adb'}
-        with patch.dict(os.environ, identity), patch('shutil.which', side_effect=lambda p: p), \
+        identity = {'ANDROID_SERIAL': 'other', 'CHROMIX_DEVICE_MODEL': 'other',
+                    'CHROMIX_DEVICE_SHA256': 'stale', 'ADB': '/fake/adb'}
+        with patch.dict(os.environ, identity, clear=True), patch('shutil.which', side_effect=lambda p: p), \
                 patch('subprocess.check_output') as devices:
-            devices.return_value = 'other device model:lab\nfixture device model:lab\n'
+            devices.return_value = 'other device model:other\nfixture device model:25060RK16C\n'
             expected = ['/fake/adb', '-s', 'fixture', 'shell', 'id']
             self.assertEqual(expected, device_adb.command(['shell', 'id']))
             self.assertEqual(device_adb.WRAPPER, runner['discover_adb']())
+            self.assertEqual('fixture', os.environ['ANDROID_SERIAL'])
             self.assertEqual(expected, device_adb.command(['shell', 'id']))
-            devices.return_value = 'other device model:lab\n'
+            devices.return_value = 'replacement device model:25060RK16C\n'
             with self.assertRaises(RuntimeError):
                 device_adb.command(['install', 'test.apk'])
             self.assertEqual(4, devices.call_count)
             devices.assert_called_with(['/fake/adb', 'devices', '-l'], text=True, timeout=10)
+        with patch.dict(os.environ, {}, clear=True), patch('subprocess.check_output', return_value=devices.return_value):
+            self.assertEqual('replacement', device_adb.verify('adb'))
 
-    def test_deny_selector_overrides_global_commands_and_missing_approval(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(device_adb, 'real_adb', return_value='fake'), \
-                patch('subprocess.check_output') as devices:
+    def test_deny_selector_overrides_and_global_commands(self):
+        with patch('subprocess.check_output') as devices:
             for args in ([], ['-s', 'other', 'shell'], ['kill-server'], ['forward', '--remove-all']):
                 with self.assertRaises(ValueError):
                     device_adb.command(args)
-            with self.assertRaises(RuntimeError):
-                device_adb.command(['shell', 'id'])
             devices.assert_not_called()
 
     def test_requires_unique_approved_online_phone(self):
-        approved = 'fixture device model:lab\n'
-        with patch.dict(os.environ, {'ANDROID_SERIAL': 'fixture', 'CHROMIX_DEVICE_MODEL': 'lab',
-                                     'CHROMIX_DEVICE_SHA256': hashlib.sha256(b'fixture').hexdigest()}), \
-                patch('subprocess.check_output') as devices:
-            for listing in ('', approved * 2, 'fixture offline model:lab', 'fixture device model:other'):
+        approved = 'fixture device product:lab model:25060RK16C transport_id:2\n'
+        with patch.dict(os.environ, {}, clear=True), patch('subprocess.check_output') as devices:
+            for listing in ('', approved * 2, 'fixture offline model:25060RK16C',
+                            'fixture unauthorized model:25060RK16C', 'other device model:25060RK16CX',
+                            'other device product:25060RK16C', approved + 'other device model:25060RK16C',
+                            approved + 'other offline model:25060RK16C', approved + 'fixture device model:other'):
                 devices.return_value = listing
-                with self.assertRaises(RuntimeError):
+                with self.subTest(listing=listing), self.assertRaises(RuntimeError):
                     device_adb.verify('adb')
-            devices.return_value = 'other device model:other\n' + approved
+            devices.return_value = 'List of devices attached\nother device model:other\n' + approved
             self.assertEqual('fixture', device_adb.verify('adb'))
-            os.environ['ANDROID_SERIAL'] = 'other'
-            with self.assertRaises(RuntimeError):
-                device_adb.verify('adb')
+
+    def test_wireless_service_name_with_spaces_is_one_selector(self):
+        name = 'lab (2)._adb-tls-connect._tcp'
+        listing = f'{name} device product:test model:25060RK16C device:lab transport_id:5\n'
+        with patch.dict(os.environ, {}, clear=True), patch.object(device_adb, 'real_adb', return_value='adb'), \
+                patch('subprocess.check_output', return_value=listing):
+            self.assertEqual(['adb', '-s', name, 'get-state'], device_adb.command(['get-state']))
 
     def test_incomplete_result_is_not_a_pass(self):
         complete = runner['selftest_complete']

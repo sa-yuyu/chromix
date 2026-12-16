@@ -5,37 +5,37 @@ from regression.pages import run
 @case(id='tabs.pages.both', name='Three-level navigation: both', tags=['matrix'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_both(ctx):
-    run(ctx, 4)
+    run(ctx, 4, opener='noopener')
 
 
 @case(id='tabs.pages.filter', name='Three-level navigation: filter', tags=['matrix'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_filter(ctx):
-    run(ctx, 4, scripts=False)
+    run(ctx, 4, scripts=False, opener='noopener')
 
 
 @case(id='tabs.pages.scripts', name='Three-level navigation: scripts', tags=['matrix'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_scripts(ctx):
-    run(ctx, 4, filtering=False)
+    run(ctx, 4, filtering=False, opener='noopener')
 
 
 @case(id='tabs.pages.neither', name='Three-level navigation: neither', tags=['matrix'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_neither(ctx):
-    run(ctx, 4, scripts=False, filtering=False)
+    run(ctx, 4, scripts=False, filtering=False, opener='noopener')
 
 
 @case(id='tabs.pages.isolated', name='Three-level navigation: isolated', tags=['frames'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_isolated(ctx):
-    run(ctx, 8, isolated=True)
+    run(ctx, 8, isolated=True, opener='noopener')
 
 
 @case(id='tabs.pages.switch', name='Three-level navigation: switch', tags=['smoke'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_switch(ctx):
-    run(ctx, 4, switch=True)
+    run(ctx, 4, switch=True, opener='noopener')
 
 
 @case(id='tabs.pages.pressure', name='Three-level navigation: pressure', tags=['stress'],
@@ -62,10 +62,16 @@ def test_interrupt(ctx):
     run(ctx, 4, fault="interrupt")
 
 
-@case(id='tabs.newwindow.opener', name='New tabs retaining opener', tags=['window'],
+@case(id='tabs.newwindow.opener', name='New tabs retaining opener', tags=['window', 'opener'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_opener(ctx):
     run(ctx, 4, opener='opener')
+
+
+@case(id='tabs.newwindow.mixed', name='Alternating noopener and opener from page three',
+      tags=['opener'], requires=['device', 'chrome', 'debug'], timeout=180)
+def test_mixed(ctx):
+    run(ctx, 4, opener='mixed')
 
 
 @case(id='tabs.newwindow.noopener', name='New tabs without opener', tags=['window'],
@@ -77,7 +83,7 @@ def test_noopener(ctx):
 @case(id='tabs.pages.preflight', name='One page and two isolated subframes', tags=['smoke'],
       requires=['device', 'chrome', 'debug'], timeout=90)
 def test_preflight(ctx):
-    run(ctx, 1, isolated=True)
+    run(ctx, 1, isolated=True, opener='noopener')
 
 
 @case(id='tabs.return.original', name='Switch back with the same document, without opener',

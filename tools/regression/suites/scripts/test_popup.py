@@ -3,7 +3,7 @@ from regression.popup import run
 
 
 @case(id='scripts.popup.opener', name='Same-origin popup recovery and next navigation',
-      tags=['popup', 'window'], requires=['device', 'chrome', 'debug'], timeout=100,
+      tags=['popup', 'window', 'opener'], requires=['device', 'chrome', 'debug'], timeout=100,
       paths=['tools/fixtures/popup*', 'tools/regression/popup.py'])
 def test_opener(ctx):
     run(ctx, True)

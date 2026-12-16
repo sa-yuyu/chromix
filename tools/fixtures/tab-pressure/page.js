@@ -32,13 +32,22 @@
     const link = document.querySelector('a');
     if (link) {
       const started = performance.now();
+      // Chrome can still consume taps during the native tab transition, even
+      // after the new renderer has focus. Require a stable hit across frames.
+      let since;
       const inspect = () => {
+        const now = performance.now();
         const hit = !document.hidden && document.hasFocus() && document.elementFromPoint(innerWidth/2, innerHeight/2) === link;
-        if (hit || performance.now()-started > 1500) {
-          report('paint', {hit, focus:document.hasFocus()});
+        since = hit ? (since ?? now) : undefined;
+        const stable = hit && now - since >= 400;
+        if (stable || now - started > 2200) {
+          report('paint', {hit:stable, focus:document.hasFocus()});
         } else requestAnimationFrame(inspect);
       };
-      requestAnimationFrame(() => requestAnimationFrame(inspect));
+      link.addEventListener('click', event => {
+        if (event.isTrusted) report('click', {visible:!document.hidden});
+      });
+      requestAnimationFrame(inspect);
     }
     let cycle = 0;
     document.addEventListener('visibilitychange', () => {

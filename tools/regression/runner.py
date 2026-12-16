@@ -53,7 +53,6 @@ class Context:
         self.folder, self.options = folder, options
         self.case = None
         self.cleanups = []
-        self.identity = None
         self.stack = ExitStack()
 
     def event(self, action, **data):
@@ -96,12 +95,7 @@ class Context:
         from test_cold_start import adb, CHROME
         import device_adb
         try:
-            wrapper = device_adb.discover_adb()
-            ident = os.environ['CHROMIX_DEVICE_SHA256']
-            if self.identity and self.identity != ident:
-                raise Blocked('device changed')
-            self.identity = ident
-            self.adb = wrapper
+            self.adb = device_adb.discover_adb()
             module = 'io.github.sa_yuyu.chromix'
             def package(name):
                 apks = [s.removeprefix('package:') for s in adb('shell', 'pm', 'path', name).splitlines()]
@@ -119,7 +113,7 @@ class Context:
                     raise Blocked('installed module differs from local Debug APK')
             if 'showing=true' in adb('shell', 'dumpsys window policy | grep showing='):
                 raise Blocked('screen locked')
-            self.event('device', model=os.environ['CHROMIX_DEVICE_MODEL'], fingerprint=ident[:9],
+            self.event('device', model=device_adb.TEST_MODEL,
                        chrome=package(CHROME), module=sha, abi=adb('shell', 'getprop ro.product.cpu.abi'))
         except (RuntimeError, OSError, sp.SubprocessError, KeyError, IndexError) as exc:
             raise Blocked('device preflight failed') from exc

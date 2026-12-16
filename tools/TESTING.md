@@ -2,7 +2,9 @@
 
 Run from the repository root with Python 3.10 or newer. Use JAVA_HOME or Java on PATH for Gradle, Cargo on PATH or in ~/.cargo/bin for Rust, and Node.js 22+ with built-in WebSocket for browser target observation. Use ADB, PATH, ANDROID_HOME or ANDROID_SDK_ROOT to select adb. CHROMIX_CACHE_DIR optionally selects the directory of cached native libraries.
 
-Even with one phone connected, device commands require `ANDROID_SERIAL`, `CHROMIX_DEVICE_MODEL` (the approved `model:` value without the prefix), and `CHROMIX_DEVICE_SHA256` (the lowercase SHA-256 of the approved serial without a trailing newline). Use a previously verified test device identity, not values inferred from the currently connected phone.
+Device commands use `tools/device_adb.py` to match exactly one `model:25060RK16C` entry in `adb devices -l`. It must be online (`device`). No serial or digest needs to be configured. Each command rechecks the list and uses `adb -s`. If the bound target changes during a regression, restart the run after reconnecting.
+
+Run `python3 tools/test suite tabs` for the daily multi-tab matrix (no opener). Run `python3 tools/test check --tag opener` separately for retained and alternating opener navigation, popup scripts and GM continuity. Report both results: daily success does not cover opener. Explicit case IDs and the `window` comparison tag remain available. Stress and boundary runs keep their original mixed navigation.
 
 ```sh
 python3 tools/test --help

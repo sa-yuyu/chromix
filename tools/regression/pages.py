@@ -31,6 +31,16 @@ class Evidence:
                 self.replies[key] = value
             self.changed.notify_all()
 
+    def check_click(self, source, wait=3):
+        key = source, 'click', 'top'
+        with self.changed:
+            if not self.changed.wait_for(lambda: key in self.replies, wait):
+                raise Failure(f'page {source} next link click not observed')
+            click = self.replies[key]
+            if (self.counts[key] != 1 or click.get('visible') is not True
+                    or click['doc'] != self.replies[source, 'load', 'top']['doc']):
+                raise Failure(f'page {source} duplicate or misdirected click')
+
     def check(self, n, stage, scripts, filtering, wait=10):
         keys = [(n, stage, part) for part in ('visible','control','admanager')]
         if scripts:
@@ -140,7 +150,7 @@ def site(evidence, prefix, total, fault=None, opener='mixed'):
                 return
             row = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             stage = row['phase']
-            part = row['kind'] if stage in ('load', 'paint') else row['part']
+            part = row['kind'] if stage in ('load', 'paint', 'click') else row['part']
             evidence.record((n,stage,part),row)
             self.reply('ok')
     return Handler
@@ -286,12 +296,14 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
                     raise Blocked('Chrome no longer in foreground')
                 adb('shell','input','tap',str(width//2),str(height//2))
             try:
+                if n > 1:
+                    evidence.check_click(n-1)
                 timings = evidence.check(n,'initial',scripts,filtering)
                 actual_opener = evidence.replies[n,'load','top'].get('hasOpener')
                 if n > 1 and actual_opener is not (link_rel(opener, n-1) == 'opener'):
                     raise Failure(f'page {n} unexpected window.opener')
             except Failure:
-                ctx.event('failure', page=n,
+                ctx.event('failure', page=n, clicks=evidence.counts[n-1,'click','top'],
                           has_opener=evidence.replies.get((n,'load','top'),{}).get('hasOpener'),
                           runs=[evidence.replies.get((n,'load',k),{}).get('runs') for k in KINDS],
                           documents=[evidence.counts[n,'GET',k] for k in KINDS],
@@ -316,6 +328,8 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
                             reason=type(exc).__name__, documents=[evidence.counts[n,'GET',k] for k in KINDS])
             raise
     ledger.verify()
+    for source in range(1,total):
+        evidence.check_click(source, wait=0)
     tab_ids = targets()
     if sorted(n for n,_ in tab_ids)!=list(range(1,total+1)):
         raise Failure('tab ownership mismatch')

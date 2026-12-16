@@ -37,6 +37,19 @@ def test_example(ctx): pass
         with self.assertRaises(ValueError):
             select(catalog,'suite','missing')
 
+    def test_opener_is_explicit_and_retains_both_navigation_paths(self):
+        catalog = discover()
+        special = {c.id for c, _ in select(catalog, 'check', tag='opener')}
+        self.assertTrue({'tabs.newwindow.opener', 'tabs.newwindow.mixed',
+                         'scripts.popup.opener', 'gm.popup.continuity'} <= special)
+        for mode, kwargs in [('regression', {}), ('suite', {'target': 'tabs'}),
+                             ('check', {'paths': ['tools/fixtures/tab-pressure/page.js']})]:
+            daily = {c.id for c, _ in select(catalog, mode, **kwargs)}
+            self.assertFalse(daily & special)
+            self.assertTrue({'tabs.pages.both', 'tabs.pages.filter', 'tabs.pages.neither',
+                             'tabs.pages.scripts', 'tabs.pages.isolated', 'tabs.pages.switch',
+                             'tabs.return.original', 'tabs.newwindow.noopener'} <= daily)
+
     def test_invalid_catalog(self):
         bad = self.group/'test_bad.py'
         for source in [self.add('first').read_text(), 'def test_oops(ctx): pass',
@@ -160,3 +173,23 @@ def test_example(ctx): pass
         apk.write_bytes(b'different build')
         with self.assertRaises(Failure):
             verify_evidence(apk,evidence)
+
+
+class TabClickEvidenceTest(unittest.TestCase):
+    def test_click_must_be_unique_visible_and_from_source_document(self):
+        evidence = Evidence()
+        evidence.record((2, 'load', 'top'), {'doc':'original'})
+        evidence.record((2, 'paint', 'top'), {'hit':True})
+        with self.assertRaisesRegex(Failure, 'click not observed'):
+            evidence.check_click(2, wait=0)
+        for doc, visible in [('other', True), ('original', False), ('original', True)]:
+            sample = Evidence()
+            sample.record((2, 'load', 'top'), {'doc':'original'})
+            key = 2, 'click', 'top'
+            click = {'doc':doc, 'visible':visible}
+            sample.record(key, click)
+            if doc == 'original' and visible:
+                sample.check_click(2, wait=0)
+                sample.record(key, click)
+            with self.assertRaisesRegex(Failure, 'duplicate or misdirected'):
+                sample.check_click(2, wait=0)
