@@ -279,9 +279,13 @@ public final class ScriptEarlyRuntime {
                 && c.targets.values().stream().allMatch(Target::ready);
     }
 
-    boolean busy(Object contents) {
+    boolean canInjectContent(Object contents) {
         Connection c = connection(contents);
-        return !closed && c != null && c.busy;
+        if (closed || c == null || c.busy) return false;
+        // A failed connection also clears busy. Wait for the next connection callback
+        // without spending a document's limited injection attempts during backoff.
+        ScriptDevTools client = c.client;
+        return client != null && !client.isClosed();
     }
 
     public static long reconnectBackoffMs(boolean starting, boolean warmingUp, int failureStreak) {

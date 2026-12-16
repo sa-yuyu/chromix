@@ -90,7 +90,7 @@ def run(ctx, kind):
             self.end_headers()
             self.wfile.write(b'<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
                              b'<title>Compatibility</title><script>window.siteMark=39</script>')
-            if kind == 'cross_history':
+            if kind in ('cross_history','restart'):
                 self.wfile.write(b'''<script>
                   const nameOfPage = location.pathname.split('/').pop();
                   addEventListener('pageshow', e => {

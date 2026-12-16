@@ -31,6 +31,17 @@ class Evidence:
                 self.replies[key] = value
             self.changed.notify_all()
 
+    def wait_foreground(self, n, wait=3):
+        # The last renderer can finish loading before Chrome commits its tab selection.
+        with self.changed:
+            key = n, 'paint', 'top'
+            if not self.changed.wait_for(lambda: key in self.replies, wait):
+                raise Failure(f'page {n} foreground not observed')
+            paint = self.replies[key]
+            if (self.counts[key] != 1 or not paint.get('hit') or not paint.get('focus')
+                    or paint.get('doc') != self.replies[n, 'load', 'top']['doc']):
+                raise Failure(f'page {n} foreground not stable')
+
     def check_click(self, source, wait=3):
         key = source, 'click', 'top'
         with self.changed:
@@ -286,11 +297,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
             if n == 1:
                 adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',shlex.quote(address(1)),'-p',CHROME)
             else:
-                with evidence.changed:
-                    if not evidence.changed.wait_for(lambda: evidence.replies.get((n-1,'paint','top'),{}).get('hit'),3):
-                        paint = evidence.replies.get((n-1, 'paint', 'top'), {})
-                        ctx.event('link', page=n-1, rendered=bool(paint), focus=paint.get('focus', False))
-                        raise Failure(f'page {n-1} next link not ready')
+                evidence.wait_foreground(n-1)
                 foreground = adb('shell','dumpsys activity activities | grep -i resumedactivity | head -4')
                 if CHROME not in foreground or adb('shell','pidof','-s',CHROME)!=pid:
                     raise Blocked('Chrome no longer in foreground')
@@ -330,6 +337,8 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
     ledger.verify()
     for source in range(1,total):
         evidence.check_click(source, wait=0)
+    if switch or recovery:
+        evidence.wait_foreground(total)
     tab_ids = targets()
     if sorted(n for n,_ in tab_ids)!=list(range(1,total+1)):
         raise Failure('tab ownership mismatch')

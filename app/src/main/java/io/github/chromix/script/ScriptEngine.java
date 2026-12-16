@@ -343,7 +343,7 @@ public final class ScriptEngine {
         Object contents = session.contents.get();
         if (contents == null) return;
         early.attach(contents);
-        boolean ready = session.timeOrigin != null && !early.busy(contents);
+        boolean ready = session.timeOrigin != null && early.canInjectContent(contents);
         var it = session.deferred.values().iterator();
         while (it.hasNext()) {
             DeferredScript task = it.next();

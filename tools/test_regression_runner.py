@@ -176,6 +176,21 @@ def test_example(ctx): pass
 
 
 class TabClickEvidenceTest(unittest.TestCase):
+    def test_switch_requires_stable_focus_on_the_last_document(self):
+        sample = Evidence()
+        sample.record((4, 'load', 'top'), {'doc':'last'})
+        with self.assertRaisesRegex(Failure, 'not observed'):
+            sample.wait_foreground(4, wait=0)
+        for change in ({'doc':'other'}, {'focus':False}, {'hit':False}, {}):
+            sample = Evidence()
+            sample.record((4, 'load', 'top'), {'doc':'last'})
+            sample.record((4, 'paint', 'top'), dict({'doc':'last', 'focus':True, 'hit':True}, **change))
+            if change:
+                with self.assertRaisesRegex(Failure, 'not stable'):
+                    sample.wait_foreground(4, wait=0)
+            else:
+                sample.wait_foreground(4, wait=0)
+
     def test_click_must_be_unique_visible_and_from_source_document(self):
         evidence = Evidence()
         evidence.record((2, 'load', 'top'), {'doc':'original'})
