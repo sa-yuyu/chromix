@@ -2,6 +2,7 @@
 // @inject-into content
 // @run-at document-end
 // @grant GM.xmlHttpRequest
+// @grant GM.xmlhttpRequest
 // @grant GM_xmlhttpRequest
 // @connect localhost
 // @connect 127.0.0.1
@@ -25,6 +26,26 @@ __CHECK__
   await check('xhr_post', async () => {
     const response = await GM.xmlHttpRequest({ method: 'PATCH', url: root + 'echo', data: '正文 中文 😀', anonymous: true });
     assert(response.status === 200 && response.responseText === '正文 中文 😀', 'PATCH 正文回传错误');
+    const form = new FormData(); form.append('field', 'first'); form.append('field', 'second');
+    for (const data of ['', form, new Uint8Array([0, 7, 128, 255])]) {
+      const up = [], down = [];
+      let uploadEnds = 0, ends = 0;
+      const reply = await GM.xmlHttpRequest({ url: root + 'echo', method: 'POST', anonymous: true,
+        data, responseType: 'blob', upload: { onprogress(e) { up.push(e.loaded); }, onloadend() { uploadEnds++; } },
+        onprogress(e) { down.push(e.loaded); }, onloadend() { ends++; } });
+      assert(reply.response instanceof Blob && ends === 1, 'Blob 类型或结束次数错误');
+      const size = reply.response.size;
+      if (data === form) {
+        const text = await reply.response.text();
+        assert(text.includes('first') && text.indexOf('second') > text.indexOf('first'), '表单重复字段丢失');
+      } else if (data === '') assert(size === 0, '空正文错误');
+      else assert(new Uint8Array(await reply.response.arrayBuffer()).join() === data.join(), '二进制正文错误');
+      for (const progress of [up, down]) {
+        assert(progress.every((n, i) => n >= (progress[i - 1] || 0)) && (progress.at(-1) ?? 0) === size,
+          '进度倒退或最终字节数错误');
+      }
+      assert(uploadEnds === (up.length ? 1 : 0), '上传结束次数错误');
+    }
   });
   await check('xhr_legacy', () => new Promise((resolve, reject) => {
     GM_xmlhttpRequest({ url: root + 'json', anonymous: true, onload(response) {
@@ -36,7 +57,19 @@ __CHECK__
     let error, loaded = false;
     const invalid = GM_xmlhttpRequest({ onerror(value) { error = value; } });
     assert(invalid === undefined && error instanceof Error, '初始化错误未交给 onerror');
-    const options = { url: root + 'json', responseType: 'json', anonymous: true, onload() { loaded = true; } };
+    for (const cookiePartition of [{}, { topLevelSite: 'https://example.test' }]) {
+      const invalidOptions = { url: root + 'rejected-option', anonymous: true, cookiePartition };
+      let callbacks = 0;
+      const handle = GM_xmlhttpRequest({ ...invalidOptions, onerror(e) {
+        if (e.message.includes('cookiePartition')) callbacks++;
+      } });
+      assert(handle === undefined && callbacks === 1, '传统请求没有在初始化时拒绝分区选项');
+      for (const request of [GM.xmlHttpRequest, GM.xmlhttpRequest]) {
+        const reason = await request(invalidOptions).then(() => null, e => e);
+        assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代请求没有拒绝分区选项');
+      }
+    }
+    const options = { url: root + 'json', cookiePartition: null, responseType: 'json', anonymous: true, onload() { loaded = true; } };
     const pending = GM.xmlHttpRequest(options);
     options.onload = () => { loaded = false; }; options.responseType = 'text';
     const response = await pending;

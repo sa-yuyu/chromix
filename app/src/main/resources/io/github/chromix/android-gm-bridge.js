@@ -107,7 +107,7 @@
   const prepareRequest = details => {
     if (details.synchronous) throw new Error('Only asynchronous requests are supported');
     if (!('url' in details)) throw new TypeError('Request URL required');
-    for (const field of S.iterate(S.array(['cookie', 'fetch']))) {
+    for (const field of S.iterate(S.array(['cookie', 'cookiePartition', 'fetch']))) {
       if (details[field] != null) throw new Error('Unsupported request option: ' + field);
     }
     const redirect = details.redirect == null ? 'follow' : String(details.redirect);

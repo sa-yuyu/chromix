@@ -9,7 +9,7 @@
   'use strict';
 __CHECK__
   const root = new URL('./', location.href).href;
-  // This run owns only these names and this exact path; never enumerate real site Cookies.
+  // This run owns only these names and the randomized fixture paths; never enumerate real site Cookies.
   const cookiePath = new URL(root).pathname + 'cookies';
   const cookiePrefix = '__chrome_userscripts_test_' + new URL(root).pathname.split('/').at(-2) + '_';
   const cookieOptions = suffix => ({ name: cookiePrefix + suffix, path: cookiePath,
@@ -30,6 +30,7 @@ __CHECK__
       assert(found[0].httpOnly === false && found[0].hostOnly === true, 'Cookie 属性错误');
       assert(await GM.cookie.delete({ name: options.name }) === undefined, '删除成功应返回 undefined');
       assert((await GM.cookie.list({ name: options.name })).length === 0, '删除后仍能读取 Cookie');
+      assert(await GM.cookie.delete({ name: options.name }) === undefined, '重复删除不存在的目标失败');
     } finally { await cleanCookie(options.name); }
   }, 30000);
   await check('cookie_legacy', async () => {
@@ -64,6 +65,32 @@ __CHECK__
       try { assert(cookies === undefined && typeof error === 'string' && error.length > 0, '传统 Cookie 接口未返回权限错误'); resolve(); }
       catch (failure) { reject(failure); }
     }));
+    // The randomized parent is visible at this URL but outside the exact @include for mutations.
+    const pair = cookieOptions('paths');
+    const parent = new URL(root).pathname;
+    try {
+      document.cookie = pair.name + '=parent; Max-Age=60; Path=' + parent;
+      await GM.cookie.set({ ...pair, value: 'child' });
+      assert((await GM.cookie.list({ name: pair.name })).length === 2, '同名多路径夹具未就绪');
+      await GM.cookie.delete({ name: pair.name });
+      const remaining = await GM.cookie.list({ name: pair.name });
+      assert(remaining.length === 1 && remaining[0].path === parent, '删除影响了脚本作用域外的项');
+    } finally {
+      document.cookie = pair.name + '=; Max-Age=0; Path=' + parent;
+      await cleanCookie(pair.name);
+    }
+    const invalid = cookieOptions('invalid');
+    try {
+      for (const [method, details] of [['list', { name: invalid.name, unknown: true }], ['delete', {}],
+        ['set', { ...invalid, value: 'fixture', unknown: true }], ['delete', { name: invalid.name, unknown: true }]]) {
+        const reason = await GM.cookie[method](details).then(() => null, e => e);
+        assert(reason instanceof Error, '现代接口未拒绝非法参数');
+        const args = await new Promise(resolve => GM_cookie[method](details, (...args) => resolve(args)));
+        assert(args.length === (method === 'list' ? 2 : 1) && typeof args.at(-1) === 'string' && args.at(-1),
+          '传统接口未报告非法参数');
+      }
+      assert((await GM.cookie.list({ name: invalid.name })).length === 0, '非法参数意外写入');
+    } finally { await cleanCookie(invalid.name); }
     const options = cookieOptions('http_only');
     try {
       let rejected = false;

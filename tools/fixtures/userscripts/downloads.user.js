@@ -85,7 +85,15 @@ __CHECK__
     assert(await result.response.text() === 'data 下载 中文 😀', 'data 下载响应内容错误');
   }, 30000);
   await check('download_http', async () => {
-    const result = await GM.download({ url: root + 'json', name: downloadPrefix + '-http.json', anonymous: true });
+    for (const cookiePartition of [{}, { topLevelSite: 'https://example.test' }]) {
+      const options = { url: root + 'rejected-option', name: downloadPrefix + '-http.json', anonymous: true, cookiePartition };
+      let callbacks = 0;
+      const handle = GM_download({ ...options, onerror(e) { if (e.message.includes('cookiePartition')) callbacks++; } });
+      assert(handle === undefined && callbacks === 1, '传统下载没有在初始化时拒绝分区选项');
+      const reason = await GM.download(options).then(() => null, e => e);
+      assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代下载没有拒绝分区选项');
+    }
+    const result = await GM.download({ url: root + 'json', cookiePartition: null, name: downloadPrefix + '-http.json', anonymous: true });
     assert(result.status === 200 && result.url.startsWith('content://'), 'HTTP 下载没有发布文件');
     assert(result.readyState === 4 && result.response instanceof Blob && JSON.parse(await result.response.text()).ok,
       'HTTP 下载未返回响应 Blob');

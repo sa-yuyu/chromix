@@ -382,6 +382,150 @@ function checkReopen(createHarness) {
 }
 
 // R01-R03: validation happens before anything can reach the host, including HTTP downloads.
+async function checkRequestValidation(createHarness) {
+  const sent = [];
+  for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
+    const modern = name.startsWith('GM.');
+    const download = name.endsWith('download');
+    const invalid = [
+      ['partition', { cookiePartition: {} }, /cookiePartition/],
+      ['site', { cookiePartition: { topLevelSite: 'https://example.test' } }, /cookiePartition/],
+    ];
+    if (!download) invalid.push(['missing', {}, /url/i], ['fetch', { fetch: false }, /fetch/],
+      ['cookie', { cookie: '' }, /cookie/], ['sync', { synchronous: true }, /asynchronous/],
+      ['timeout', { timeout: -1 }, /timeout/], ['redirect', { redirect: 'unknown' }, /redirect/]);
+    for (const [label, options, message] of invalid) {
+      const input = label === 'missing' ? {} : { url: '/fixture', name: 'fixture.txt', ...options };
+      for (const handler of [true, false]) {
+        const rt = execute(createHarness, [name], `
+          const errors = [];
+          const options = ${JSON.stringify(input)};
+          if (${handler}) options.onerror = error => errors.push(error.message);
+          let task, thrown;
+          try { task = ${name}(options); } catch (e) { thrown = e.message; }
+          const outcome = task?.then?.(() => 'unexpected success', e => e.message);
+          __onScriptRun({ errors, thrown, outcome, shape: typeof task?.abort });
+        `);
+        if (rt.exchange().length) { sent.push(name + ':' + label); continue; }
+        const { errors, thrown, outcome, shape } = rt.value;
+        assert.equal(errors.length, Number(handler));
+        if (handler) assert.match(errors[0], message);
+        if (modern) {
+          assert.equal(thrown, undefined);
+          assert.equal(shape, 'function');
+          assert.match(await outcome, message);
+        } else {
+          if (handler) assert.equal(thrown, undefined);
+          else assert.match(thrown, message);
+          assert.equal(shape, 'undefined');
+        }
+      }
+    }
+    for (const partition of ['', 'cookiePartition: null,']) {
+      const rt = execute(createHarness, [name], `
+        const task = ${name}({ url: '/fixture', name: 'fixture.txt', ${partition} });
+        task.catch?.(() => {});
+        __onScriptRun(task.abort);
+      `);
+      expectOps(rt.exchange(), [download ? 'download' : 'xhr']);
+      rt.value();
+      const [id] = expectOps(rt.exchange(), ['abort']);
+      expectOps(rt.exchange([{ id }]), []);
+    }
+  }
+  assert.deepEqual(sent, [], 'invalid requests reached the host');
+}
+
+// R04/R06/R07: deliver both orders explicitly, including a duplicate completion and late progress.
+async function checkTerminals(createHarness, name) {
+  const rt = execute(createHarness, [name], `
+    __onScriptRun((responseType, faulty) => {
+      const events = [], context = {};
+      const record = (type, e) => events.push([type, e.context === context, e.status, e.response]);
+      const task = ${name}({ url: '/fixture', responseType, context,
+        onprogress() { events.push(['progress']); if (faulty) throw Error('fixture progress'); },
+        onload(e) { record('load', e); if (faulty) return Promise.reject(Error('fixture load')); },
+        onerror(e) { record('error', e); }, ontimeout(e) { record('timeout', e); },
+        onloadend() { events.push(['end']); } });
+      task.then?.(e => record('resolve', e), e => record('reject', e));
+      return { events, abort: task.abort };
+    });
+  `);
+  for (const [type, text, expected, status] of [
+    ['json', '{"ok":true}', { ok: true }, 404], ['json', '{', null, 200], ['', '', '', 200],
+    ['', 'late', null, 0],
+  ]) {
+    const request = rt.value(type, status === 404);
+    const [id] = expectOps(rt.exchange(), ['xhr']);
+    const progress = { id, more: true, event: 'xhrEvent', sequence: 1, phase: 'progress', result: { loaded: 1 } };
+    const load = { id, result: { status: status || 200, responseText: text } };
+    const timeout = { id, timeout: true, error: 'fixture timeout' };
+    if (status === 404) expectOps(rt.exchange([progress]), []);
+    const first = status ? load : timeout;
+    expectOps(rt.exchange([first]), []);
+    request.abort();
+    expectOps(rt.exchange([status ? timeout : load, first, { ...progress, sequence: 2 }]), []);
+    await tick();
+    const events = [[status ? 'load' : 'timeout', true, status, expected], ['end']];
+    if (status === 404) events.unshift(['progress']);
+    if (name.startsWith('GM.')) events.push([status ? 'resolve' : 'reject', true, status, expected]);
+    assert.deepEqual(JSON.parse(JSON.stringify(request.events)), events, name);
+  }
+}
+
+async function checkResponseCancel(createHarness, name) {
+  const rt = execute(createHarness, [name], `
+    const events = [];
+    let reader;
+    const task = ${name}({ url: '/fixture', responseType: 'stream',
+      onloadstart(e) { reader = e.response.getReader(); }, onabort() { events.push('abort'); },
+      onload() { events.push('load'); }, onloadend() { events.push('end'); } });
+    task.then?.(() => events.push('resolve'), () => events.push('reject'));
+    __onScriptRun({ events, async cancel() { await reader.cancel(); reader.releaseLock(); } });
+  `);
+  const [id] = expectOps(rt.exchange(), ['xhr']);
+  expectOps(rt.exchange([{ id, more: true, event: 'xhrEvent', sequence: 1, phase: 'headers',
+    result: { status: 200, bodyStream: true } }]), []);
+  await rt.value.cancel();
+  const [cancel] = expectOps(rt.exchange(), ['abort']);
+  expectOps(rt.exchange([{ id: cancel }, { id, streamed: true, result: { loaded: 0 } }]), []);
+  await tick();
+  assert.equal(rt.value.events.join(), name.startsWith('GM.') ? 'abort,end,reject' : 'abort,end');
+}
+
+// Native policy is tested separately. Here only the shape and lifetime of replies are under test.
+async function checkCookieReplies(createHarness) {
+  for (const method of ['list', 'set', 'delete']) {
+    const list = method === 'list';
+    const rt = execute(createHarness, ['GM.cookie', 'GM_cookie'], `
+      const calls = [];
+      __onScriptRun({ calls, invoke() {
+        const options = { name: 'fixture' };
+        const result = GM.cookie.${method}(options).catch(e => [e instanceof Error, e.message]);
+        const returned = GM_cookie.${method}(options, (...args) => { calls.push(args); throw Error('fixture callback'); });
+        const post = GM_cookie.${method}(options);
+        return { result, returned, post };
+      } });
+    `);
+    for (const error of ['inactive tab', list ? 'result limit' : 'permission denied', undefined]) {
+      const { result, returned, post } = rt.value.invoke();
+      assert.equal(returned, undefined);
+      assert.equal(post, undefined);
+      const ids = expectOps(rt.exchange(), ['cookie', 'cookie', 'cookie']);
+      const replies = ids.map((id, i) => ({ id, ...(error && i !== 2 ? { error } : { result: list ? [] : null }) }));
+      expectOps(rt.exchange(replies), []);
+      expectOps(rt.exchange(replies), []);
+      await tick();
+      assert.equal(rt.value.calls.length, 1);
+      const args = rt.value.calls.pop();
+      assert.equal(args.length, list ? 2 : 1);
+      assert.equal(args.at(-1), error);
+      if (list) assert.equal(JSON.stringify(args[0]), error ? undefined : '[]');
+      assert.equal(JSON.stringify(await result), error ? JSON.stringify([true, error]) : list ? '[]' : undefined);
+    }
+  }
+}
+
 async function checkAbort(createHarness, name) {
   const rt = execute(createHarness, [name], `
     const events = [];
@@ -417,6 +561,7 @@ export async function runGmBaseline(createHarness) {
     assert.throws(() => expectOps(invalid, ['xhr', 'abort']), assert.AssertionError);
   }
   for (const row of rows) checkExposure(createHarness, row);
+  await checkRequestValidation(createHarness);
   checkGrants(createHarness);
   checkInfo(createHarness);
   await checkResourceSpellings(createHarness);
@@ -430,7 +575,11 @@ export async function runGmBaseline(createHarness) {
   console.log('PASS V01-V12: value semantics, serialization, 30 delivery cases, listeners');
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlhttpRequest', 'GM.xmlHttpRequest']) {
     await checkAbort(createHarness, name);
+    await checkTerminals(createHarness, name);
+    await checkResponseCancel(createHarness, name);
   }
+  await checkCookieReplies(createHarness);
+  console.log('PASS GM request validation, terminal order, response cancellation and Cookie replies');
   console.log('PASS G01-G08: grants, info, name isolation, abort, resource spellings and handles');
   console.log(`PASS GM baseline: ${rows.length} names x 4 configurations, returns, replies, cancel`);
 }

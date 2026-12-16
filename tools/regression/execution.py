@@ -273,6 +273,10 @@ def run(ctx, page):
             ctx.event('execution', legacy=key, count=len(rows), ok=len(rows)==1 and rows[0].get('ok') is True,
                       page_world=len(rows)==1 and rows[0].get('realm')=='page')
         if page in ('network','downloads'):
+            rejected = sum(n for (_, route), n in endpoints.items() if route == 'rejected-option')
+            ctx.event('rejected-option', count=rejected)
+            if rejected:
+                raise Failure('unsupported option reached HTTP server')
             ctx.event('requests', counts={k+' '+v: n for (k,v),n in endpoints.items()
                       if v in ('json','echo','echo-large','request-info','xml','invalid-json','large-binary','slow','missing')})
         validate(document, evidence, CASES[document])
