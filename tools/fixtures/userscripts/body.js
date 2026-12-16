@@ -7,7 +7,11 @@ target[countKey] = (target[countKey] || 0) + 1;
 const startedOnce = target[countKey] === 1;
 const check = () => {
   const ok = hasBody && phase === 'loading' && startedOnce && target[countKey] === 1
-    && GM_info.injectInto === __REALM__ && GM_info.script.runAt === 'document-body';
+    && GM.info === GM_info && Object.isFrozen(GM_info) && Object.isFrozen(GM_info.script)
+    && GM_info.injectInto === __REALM__ && GM_info.script.injectInto === __REALM__
+    && GM_info.sandboxMode === (__REALM__ === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD')
+    && GM_info.script.runAt === 'document-body' && GM_info.isIncognito === false
+    && typeof GM.getValue === 'function' && typeof GM_getValue === 'undefined';
   record({ ok, message: ok
     ? 'body 出现后、DOMContentLoaded 前执行，后续 DOM 变更没有重复执行'
     : 'body 时机、执行次数或运行环境不符合预期' });

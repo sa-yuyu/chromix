@@ -3,12 +3,29 @@
 // @run-at document-end
 // @grant GM.getValue
 // @grant GM.setValue
+// @grant GM.setValues
+// @grant GM.listValues
 // ==/UserScript==
 (async () => {
   const trace = phase => fetch('trace/'+role, {method:'POST', body:JSON.stringify({phase})});
   trace('entered');
   const old = await GM.getValue('saved', 'none');
   trace('read');
+  if (role === 'a') {
+    // Reject the entire first batch, including its valid key, then commit a second write.
+    const bad = GM.setValues({ recovered: 1, ['x'.repeat(1025)]: 0 }).then(() => false, () => true);
+    const good = GM.setValue('recovered', 2);
+    if (!await bad) throw new Error('oversize key accepted');
+    await good;
+    if (await GM.getValue('recovered') !== 2) throw new Error('stale write correction');
+    await GM.setValues({ empty: undefined, nan: NaN, inf: Infinity, neg: -Infinity });
+  } else {
+    if (await GM.getValue('recovered') !== 2 || await GM.getValue('empty', 99) !== undefined
+        || !(await GM.listValues()).includes('empty') || !Number.isNaN(await GM.getValue('nan'))
+        || await GM.getValue('inf') !== Infinity || await GM.getValue('neg') !== -Infinity) {
+      throw new Error('restart value mismatch');
+    }
+  }
   await GM.setValue('saved', role);
   trace('written');
   await report(role, {old, value:await GM.getValue('saved')});

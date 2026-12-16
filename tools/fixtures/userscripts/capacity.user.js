@@ -20,6 +20,9 @@ __CHECK__
       for (let i = 0; i < 300; i++) values['capacity_key_' + i] = i;
       await GM.setValues(values);
       assert((await GM.getValue('capacity_value')) === values.capacity_value, '大容量存储往返不一致');
+      const invalid = await GM.setValues({ capacity_key_299: -1, ['x'.repeat(1025)]: 0 })
+        .then(() => false, () => true);
+      assert(invalid && await GM.getValue('capacity_key_299') === 299, '失败后没有校正旧值');
       assert((await GM.listValues()).filter(key => key.startsWith('capacity_key_')).length === 300, '多键存储丢失');
     }, 60000);
   }

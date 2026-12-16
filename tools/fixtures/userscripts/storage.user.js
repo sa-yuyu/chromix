@@ -32,6 +32,10 @@
 __CHECK__
     await check('info', () => {
       assert(typeof GM_futureSelfTestApi === 'undefined' && typeof GM.futureSelfTestApi === 'undefined', '未知授权不应阻止运行或暴露接口');
+      assert(GM.info === GM_info && GM_info.scriptHandler === 'chromix' && GM_info.downloadMode === 'native', '管理器信息错误');
+      assert(GM_info.isIncognito === false && GM_info.script.injectInto === 'content', '普通标签或注入声明错误');
+      assert(typeof GM.getResourceURL === 'undefined' && typeof GM_getResourceUrl === 'undefined'
+        && typeof GM.getResourceText === 'undefined', '未授权的资源别名不应出现');
       assert(GM_info.platform.os === 'android' && !!GM_info.platform.browserVersion, '缺少宿主信息');
       assert(GM_info.injectInto === 'content' && Object.isFrozen(GM_info.script.grants), '运行环境或元数据只读性错误');
       assert(GM_info.userAgent === navigator.userAgent && GM_info.uuid, 'UA 或脚本标识错误');
@@ -53,6 +57,10 @@ __CHECK__
     assert((await GM.getValue('modern')).nested[0] === '值', '存储未复制');
     await GM.setValue('undefined', undefined);
     assert(GM_getValue('undefined', 1) === undefined && GM_listValues().includes('undefined'), 'undefined 存储错误');
+    const cycle = {};
+    cycle.self = cycle;
+    const rejected = await GM.setValues({ legacy: 5, cycle }).then(() => false, () => true);
+    assert(rejected && GM_getValue('legacy').text === '中文', '序列化失败不应提交部分键');
     GM_deleteValue('legacy'); await GM.deleteValue('modern');
     assert(!GM_listValues().includes('legacy') && ! (await GM.listValues()).includes('modern'), '删除失败');
   });

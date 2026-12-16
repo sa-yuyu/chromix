@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { runGmBaseline } from './userscripts_baseline.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const RES_DIR = path.join(REPO, 'app/src/main/resources/io/github/chromix');
@@ -43,7 +44,8 @@ function buildRuntime(configArgsExpr) {
     .replace('__CONFIG__', () => configArgsExpr);
 }
 
-function createHarness({ readyState = 'loading', documentElement = null, body = null } = {}) {
+function createHarness({ readyState = 'loading', documentElement = null, body = null,
+    userAgentData = { brands: [], mobile: false, platform: 'Android' }, pageGlobals = {} } = {}) {
   let state = readyState;
   let root = documentElement;
   let bodyNode = body;
@@ -126,7 +128,8 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
     atob, btoa,
     document: doc,
     location: doc.location,
-    navigator: { userAgent: 'ChromeTest', userAgentData: { brands: [], mobile: false, platform: 'Android' } },
+    navigator: { userAgent: 'ChromeTest', ...(userAgentData ? { userAgentData } : {}) },
+    ...pageGlobals,
     console: { log() {}, error() {}, warn() {} },
     setTimeout,
     clearTimeout,
@@ -141,7 +144,8 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
   ctx.self = ctx;
   doc.defaultView = ctx;
 
-  function runScript(early = true, { runAt = 'document-start', grants = ['none'], realm = 'content', waitForDom = true, resources = {}, declarations = [],
+  function runScript(early = true, { runAt = 'document-start', grants = ['none'], realm = 'content', waitForDom = true,
+      resources = {}, declarations = [], enabled = true, injectInto = '', values = {},
       source = 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");' } = {}) {
     const token = 'vm-token';
     const script = {
@@ -150,14 +154,20 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       runAt,
       grants,
       meta: `// @name DS\n// @run-at ${runAt}`,
-      info: { name: 'DS', version: '1.0', resources: declarations }, resources,
+      info: { name: 'DS', version: '1.0', grant: grants, injectInto, resources: declarations }, resources,
       requires: [],
       source,
-      values: {},
+      values,
     };
-    const cfg = `"k", "${token}", ${JSON.stringify([script])}, "0.4.108", "android", { __proto__: null, realm: ${JSON.stringify(realm)}, early: ${early}, waitForDom: ${waitForDom}, wake: () => {} }`;
+    const cfg = `"k", "${token}", ${JSON.stringify(enabled ? [script] : [])}, "0.4.108", "android", { __proto__: null, realm: ${JSON.stringify(realm)}, early: ${early}, waitForDom: ${waitForDom}, wake: () => {} }`;
     const rt = vm.runInContext(buildRuntime(cfg), ctx);
+    let acknowledged;
     return {
+      exchange(replies = [], changes = {}) {
+        const batch = rt.exchange(token, replies, changes, acknowledged);
+        acknowledged = batch.batch;
+        return Array.from(batch.requests, ({ id, op }) => ({ id, op }));
+      },
       snapshot: () => rt.snapshot(token).scripts[0],
     };
   }
@@ -693,6 +703,7 @@ async function runChromeTests() {
 }
 
 await runVmTests();
+await runGmBaseline(createHarness);
 if (process.argv.includes('--chrome')) {
   await runChromeTests();
 }

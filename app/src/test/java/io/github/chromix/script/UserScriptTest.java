@@ -8,6 +8,44 @@ public class UserScriptTest {
     private UserScript parse(String rules) {
         return UserScript.parse("// ==UserScript==\n// @name Test\n" + rules + "\n// ==/UserScript==\nvoid 0;");
     }
+    private UserScript parseApi(String rules) {
+        return parse("// @match https://example.test/*\n" + rules);
+    }
+
+    @Test public void grantsPreserveExactNamesAndRejectMixedNone() {
+        assertEquals(java.util.List.of(), parseApi("").info().get("grant"));
+        assertEquals(java.util.List.of("none"), parseApi("// @grant none").info().get("grant"));
+        for (String order : new String[]{"none\n// @grant GM_setValue", "GM.setValue\n// @grant none"}) {
+            UserScript mixed = parseApi("// @grant " + order);
+            assertTrue(mixed.limitations.stream().anyMatch(message -> message.contains("@grant none")));
+            assertFalse(mixed.plainPopup());
+        }
+        UserScript unknown = parseApi("// @grant GM.getValue\n// @grant GM.futureMethod");
+        assertTrue(unknown.limitations.isEmpty());
+        assertEquals(java.util.List.of("GM.getValue", "GM.futureMethod"), unknown.info().get("grant"));
+        assertFalse(UserScript.GRANTS.contains("GM.futureMethod"));
+        for (String name : new String[]{"GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest",
+                "GM_getResourceText", "GM.getResourceText", "GM_getResourceURL", "GM.getResourceURL",
+                "GM_getResourceUrl", "GM.getResourceUrl"}) {
+            assertTrue(name, UserScript.GRANTS.contains(name));
+            assertEquals(name, java.util.List.of(name), parseApi("// @grant " + name).info().get("grant"));
+        }
+        assertFalse(UserScript.GRANTS.contains("GM_xmlHttpRequest"));
+    }
+
+    @Test public void scriptInfoKeepsDeclaredRealmAndMetadataDefaults() {
+        var defaults = parseApi("").info();
+        assertEquals("", defaults.get("injectInto"));
+        assertEquals("document-end", defaults.get("runAt"));
+        assertEquals("", defaults.get("version"));
+        assertEquals(java.util.List.of(), defaults.get("resources"));
+        for (String mode : new String[]{"auto", "page", "content"}) {
+            UserScript script = parseApi("// @inject-into " + mode + "\n// @grant GM.info");
+            assertEquals(mode, script.info().get("injectInto"));
+            assertEquals(script.info().get("grant"), script.info().get("grants"));
+        }
+    }
+
     @Test public void matchesOnlyHostBoundariesAndWebSchemes() {
         UserScript script = parse("// @match *://*.example.com/*");
         for (String url : new String[]{"https://example.com/", "http://a.example.com/path?q=1#part", "https://example.com:8443/"}) assertTrue(url, script.matches(url));

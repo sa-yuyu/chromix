@@ -15,6 +15,7 @@
     const core = createValues(initial || { __proto__: null }, decode, backend.callbackError);
     const { values } = core;
     const dirty = new Map();
+    let sequence = 0;
     // A listener for an earlier key can write a later key in the same patch.
     const syncPartial = next => core.applyPartialUpdate(next, true, undefined, key => dirty.has(key));
     const sync = next => {
@@ -25,36 +26,58 @@
       syncPartial(update);
     };
     const change = (set, remove, modern) => {
-      const next = new Map(Object.entries(values)), encoded = Object.create(null), originals = Object.create(null);
+      const encoded = Object.create(null), originals = Object.create(null);
       for (const [name, value] of S.iterate(Object.entries(set))) {
         const raw = encode(value); originals[name] = value;
-        encoded[name] = raw; next.set(name, raw);
+        encoded[name] = raw;
       }
       remove = Array.from(remove, String);
-      for (const name of S.iterate(remove)) next.delete(name);
       const names = S.array([...S.iterate(new Set(S.array([...S.iterate(Object.keys(encoded)), ...S.iterate(remove)])))]);
       if (!names.length) return modern ? Promise.resolve() : undefined;
       let resolve, reject;
       const promise = modern ? new Promise((yes, no) => { resolve = yes; reject = no; }) : null;
+      const order = ++sequence;
       const done = reply => {
+        // A reply only confirms the keys in its own write. Applying an entire failure
+        // snapshot could undo a newer write to an unrelated, already clean key.
+        const settled = Object.create(null);
         for (const name of S.iterate(names)) {
-          const count = dirty.get(name) - 1;
-          if (count) dirty.set(name, count); else dirty.delete(name);
+          const state = dirty.get(name);
+          if (order > state.confirmed) {
+            if (reply.valuePatch && own(reply.valuePatch, name)) {
+              state.raw = reply.valuePatch[name];
+              state.confirmed = order;
+            } else if (reply.values) {
+              state.raw = own(reply.values, name) ? reply.values[name] : null;
+              state.confirmed = order;
+            } else if (!reply.error) {
+              state.raw = own(encoded, name) ? encoded[name] : null;
+              state.confirmed = order;
+            }
+          }
+          if (!--state.pending) {
+            dirty.delete(name);
+            settled[name] = state.raw;
+          }
         }
-        if (reply.values) sync(reply.values);
-        if (reply.valuePatch) syncPartial(reply.valuePatch);
+        syncPartial(settled);
         if (reply.error) { if (reject) reject(new Error(reply.error)); else backend.fail(reply.error); }
         else if (resolve) resolve();
       };
       backend.request('values', { __proto__: null, set: encoded, remove }, done);
-      const update = Object.create(null), counts = Object.create(null);
+      const update = Object.create(null);
       for (const name of S.iterate(names)) {
-        counts[name] = (dirty.get(name) || 0) + 1;
-        dirty.set(name, counts[name]);
-        update[name] = next.has(name) ? next.get(name) : null;
+        let state = dirty.get(name);
+        if (!state) {
+          state = { __proto__: null, pending: 0, confirmed: 0, raw: own(values, name) ? values[name] : null };
+          dirty.set(name, state);
+        }
+        state.pending++;
+        state.latest = order;
+        update[name] = own(encoded, name) ? encoded[name] : null;
       }
-      // A nested write increments the count before this batch reaches that key.
-      core.applyPartialUpdate(update, false, originals, key => dirty.get(key) !== counts[key]);
+      // An earlier listener may have written a later key in this same batch.
+      core.applyPartialUpdate(update, false, originals, key => dirty.get(key)?.latest !== order);
       return promise || undefined;
     };
     return { __proto__: null, values, sync, syncPartial, change,

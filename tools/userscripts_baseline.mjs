@@ -1,0 +1,436 @@
+// Offline baseline. Only the test harness supplies replies; no Android or extension is needed.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setImmediate as tick } from 'node:timers/promises';
+
+const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+const reference = JSON.parse(read('fixtures/userscripts/gm-reference.json'));
+const java = read('../app/src/main/java/io/github/chromix/script/UserScript.java');
+const api = read('../app/src/main/resources/io/github/chromix/violentmonkey/gm-api.js');
+const collect = (text, re) => Array.from(text.matchAll(re), match => match[1]);
+const modern = name => name.replace(/^GM_/, 'GM.');
+const grants = collect(java.match(/Set<String> GRANTS = [^;]+;/)[0], /"([^"]+)"/g);
+const extras = ['cloneInto', 'createObjectIn', 'exportFunction'];
+const paired = names => names.flatMap(name => [name, modern(name)]);
+
+function unique(names, label) {
+  assert.equal(new Set(names).size, names.length, `duplicate ${label}`);
+}
+
+export function inventory() {
+  const { docsLegacy, docsModern, vmExports, vmAliases } = reference;
+  for (const [label, list] of Object.entries({ docsLegacy, docsModern, vmExports, vmAliases, grants })) {
+    unique(list, label);
+  }
+  assert.deepEqual([docsLegacy.length, docsModern.length, grants.length], [23, 19, 60]);
+  const vm = new Set([...paired(vmExports), ...vmAliases.map(key => `GM.${key}`), ...extras,
+    'GM_info', 'GM.info', 'unsafeWindow', 'none', 'window.close', 'window.focus']);
+  for (const name of [...docsLegacy, ...docsModern]) assert(vm.has(name), `missing VM source: ${name}`);
+  const local = collect(api, /^\s*(?:GM_API_CTX\.)?(GM_\w+)(?:\(|:| =)/gm);
+  const aliases = collect(api, /GM4_ALIAS\.(\w+) =/g);
+  const exposed = new Set([...paired(local), ...aliases.map(key => `GM.${key}`), 'GM_info', 'GM.info',
+    'none', 'unsafeWindow', 'window.close', 'window.focus', 'window.onurlchange']);
+  assert.deepEqual(exposed, new Set(grants), 'GM API and UserScript.GRANTS disagree');
+  const groups = [
+    [1, 'none unsafeWindow info'],
+    [2, 'getValue setValue deleteValue getValues setValues deleteValues listValues addValueChangeListener removeValueChangeListener'],
+    [3, 'xmlhttpRequest xmlHttpRequest cookie'],
+    [4, 'getResourceText getResourceURL getResourceUrl addElement addStyle cloneInto createObjectIn exportFunction'],
+    [5, 'download'],
+    [6, 'window.close window.focus window.onurlchange getTab getTabs saveTab openInTab setClipboard log notification registerMenuCommand unregisterMenuCommand'],
+    ['S', 'mcp'],
+  ];
+  const batches = groups.flatMap(([batch, words]) => words.split(' ').map(key => [key, batch]));
+  unique(batches.map(([key]) => key), 'batch assignment');
+  const byName = new Map(batches);
+  const names = [...new Set([...vm, ...grants])].sort();
+  const rows = names.map(name => {
+    const key = name.replace(/^GM[_.]/, '');
+    const batch = byName.get(key);
+    assert(batch, `unassigned: ${name}`);
+    return { name, batch, local: exposed.has(name), upstream: vm.has(name) };
+  });
+  assert.deepEqual(new Set(rows.filter(row => !row.local).map(row => row.name)),
+    new Set([...extras, 'GM_mcp', 'GM.mcp']));
+  assert.deepEqual(new Set(rows.filter(row => !row.upstream).map(row => row.name)),
+    new Set([...paired(['GM_getTab', 'GM_getTabs', 'GM_saveTab']), 'GM_getResourceUrl', 'window.onurlchange']));
+  unique(rows.map(row => row.name), 'probe');
+  return rows;
+}
+
+function execute(createHarness, grants, source, enabled = true) {
+  const h = createHarness({ readyState: 'complete', documentElement: {} });
+  const rt = h.runScript(false, { runAt: 'document-end', grants, source, enabled });
+  if (enabled) assert.equal(rt.snapshot().error, '', grants.join(','));
+  else assert.equal(rt.snapshot(), undefined);
+  assert.equal(h.counts().runCount, enabled ? 1 : 0, grants.join(','));
+  return { ...rt, value: h.counts().lastSeenTag };
+}
+
+// Probe each spelling separately. The same source also runs without a grant, with none,
+// and with an empty script list (not a claim about the Android module's off switch).
+function checkExposure(createHarness, row) {
+  const { name, local } = row;
+  const free = ['GM_info', 'GM.info'].includes(name);
+  const expr = name === 'none' ? 'unsafeWindow' : name;
+  const source = `__onScriptRun(typeof ${expr} === "object" && ${expr} === null ? "null" : typeof ${expr});`;
+  let expected = 'function';
+  if (!local || name === 'none') expected = 'undefined';
+  else if (free || ['unsafeWindow', 'GM_cookie', 'GM.cookie'].includes(name)) expected = 'object';
+  else if (name === 'window.onurlchange') expected = 'null';
+  const granted = execute(createHarness, [name], source);
+  assert.equal(granted.value, expected, name);
+  assert.deepEqual(granted.exchange(), []);
+  for (const control of [[], ['none']]) {
+    const result = execute(createHarness, control, source);
+    const visible = free || (expr === 'unsafeWindow' && !control.length);
+    assert.equal(result.value, visible ? 'object' : 'undefined', `${name} control ${control}`);
+    assert.deepEqual(result.exchange(), []);
+  }
+  const off = execute(createHarness, [name], source, false);
+  assert.deepEqual(off.exchange(), []);
+}
+
+// G01-G04: exercise the real wrapper with and without same-named page globals.
+function checkGrants(createHarness) {
+  for (const realm of ['page', 'content']) {
+    for (const grants of [[], ['none'], ['none', 'GM_setValue'], ['GM.getValue'],
+      ['GM.getValue', 'GM.futureMethod']]) {
+      let pageCalls = 0;
+      const fake = () => { pageCalls++; };
+      const h = createHarness({ readyState: 'complete', pageGlobals: {
+        GM_setValue: fake, GM_getValue: fake, GM: { setValue: fake, getValue: fake },
+      } });
+      const rt = h.runScript(realm === 'page', { realm, grants, runAt: 'document-end', source: `
+        if (typeof GM_setValue === 'function') GM_setValue('probe', 1);
+        if (typeof GM.setValue === 'function') GM.setValue('probe', 1);
+        __onScriptRun([GM.info === GM_info, typeof unsafeWindow, typeof GM.getValue,
+          typeof GM_getValue, typeof GM.futureMethod, typeof GM_setValue, typeof GM.setValue].join(':'));
+      ` });
+      assert.equal(rt.snapshot().error, '');
+      assert.equal(pageCalls, 0);
+      assert.deepEqual(rt.exchange(), []);
+      assert.equal(h.counts().lastSeenTag, [true, grants.includes('none') ? 'undefined' : 'object',
+        grants.includes('GM.getValue') ? 'function' : 'undefined', 'undefined', 'undefined',
+        'undefined', 'undefined'].join(':'), realm + ':' + grants);
+    }
+  }
+}
+
+function checkInfo(createHarness) {
+  for (const realm of ['page', 'content']) {
+    for (const injectInto of ['', 'auto', realm]) {
+      for (const withUA of [true, false]) {
+        const h = createHarness({ readyState: 'complete', userAgentData: withUA ? undefined : null });
+        const rt = h.runScript(realm === 'page', { realm, injectInto, grants: [], runAt: 'document-end',
+          source: `__onScriptRun([GM_info === GM.info, GM_info.scriptHandler, GM_info.injectInto,
+            GM_info.script.injectInto, GM_info.sandboxMode, GM_info.isIncognito, GM_info.downloadMode,
+            GM_info.userAgent, GM_info.userAgentData?.platform, Object.isFrozen(GM.info),
+            Object.isFrozen(GM.info.script), Object.isFrozen(GM.info.script.resources),
+            unsafeWindow.document === document, unsafeWindow !== globalThis].join(':'));` });
+        assert.equal(rt.snapshot().error, '');
+        assert.equal(h.counts().lastSeenTag, [true, 'chromix', realm, injectInto,
+          realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD', false, 'native', 'ChromeTest',
+          withUA ? 'Android' : '', true, true, true, true, true].join(':'));
+        assert.deepEqual(rt.exchange(), []);
+      }
+    }
+  }
+}
+
+// G07: test exactly one grant per script. No await until the immediate shape is recorded.
+async function checkResourceSpellings(createHarness) {
+  const names = ['GM_getResourceText', 'GM.getResourceText', 'GM_getResourceURL',
+    'GM.getResourceURL', 'GM_getResourceUrl', 'GM.getResourceUrl'];
+  for (const name of names) {
+    const rt = execute(createHarness, [name], `
+      const methods = [${names.map(key => 'typeof ' + key).join(',')}];
+      const result = ${name}('absent');
+      __onScriptRun({ methods: methods.join(','), promise: result instanceof Promise, result });
+    `);
+    assert.equal(rt.value.methods, names.map(key => key === name ? 'function' : 'undefined').join(','));
+    assert.equal(rt.value.promise, name === 'GM.getResourceUrl');
+    if (!rt.value.promise) assert.equal(rt.value.result, undefined);
+    else assert.equal(await rt.value.result, undefined);
+    assert.deepEqual(rt.exchange(), []);
+  }
+}
+
+function checkResults(createHarness) {
+  const { value, exchange } = execute(createHarness,
+    ['GM_getValue', 'GM_getValues', 'GM_getResourceURL', 'GM_getResourceUrl', 'GM.getResourceURL',
+      'GM.getResourceUrl', 'GM.getResourceText', 'GM.getValue', 'GM.addStyle'], `
+    const el = GM.addStyle('');
+    const once = typeof el.then;
+    el.then(() => {});
+    const v = GM_getValues({ key: null });
+    __onScriptRun([
+      GM_getValue('absent', 7), typeof GM_getResourceURL('x'), typeof GM_getResourceUrl('x'),
+      typeof GM.getResourceURL('x'), typeof GM.getResourceText('x'),
+      GM.getResourceUrl('x') instanceof Promise, GM.getValue('x') instanceof Promise,
+      once, typeof el.then, 'absent' in v ? 'present' : 'missing', v.key === null ? 'null' : 'other'
+    ].join(':'));
+  `);
+  assert.equal(value, '7:undefined:undefined:undefined:undefined:true:true:function:undefined:missing:null');
+  assert.deepEqual(exchange(), []);
+}
+
+function expectOps(requests, ops) {
+  unique(requests.map(req => req.id), 'request id');
+  assert.deepEqual(requests.map(req => req.op), ops);
+  return requests.map(req => req.id);
+}
+
+function checkMembers(createHarness) {
+  const style = execute(createHarness, ['GM.addStyle'], `
+    const el = GM.addStyle('');
+    const before = typeof el.then;
+    let same = false;
+    el.then(node => { same = node === el; });
+    __onScriptRun([el.tagName, before, typeof el.then, same, el instanceof Promise].join(':'));
+  `);
+  assert.equal(style.value, 'style:function:undefined:true:false');
+  expectOps(style.exchange(), []);
+  const menu = execute(createHarness, ['GM.registerMenuCommand'], `
+    __onScriptRun(GM.registerMenuCommand('caption', () => {}, { id: 'stable' }));
+  `);
+  assert.equal(menu.value, 'stable');
+  assert.equal(menu.snapshot().menus[0].id, 'stable');
+  expectOps(menu.exchange(), []);
+  for (const name of ['GM_cookie', 'GM.cookie']) {
+    const rt = execute(createHarness, [name], `
+      const api = ${name};
+      __onScriptRun([typeof api.list, typeof api.set, typeof api.delete].join(':'));
+    `);
+    assert.equal(rt.value, 'function:function:function');
+    expectOps(rt.exchange(), []);
+  }
+  for (const prefix of ['GM_', 'GM.']) {
+    const tab = execute(createHarness, [prefix + 'openInTab'], `
+      const handle = ${prefix}openInTab('/fixture');
+      __onScriptRun([typeof handle.close, handle.closed, handle.onclose === null].join(':'));
+    `);
+    assert.equal(tab.value, 'function:false:true');
+    const [id] = expectOps(tab.exchange(), ['openTab']);
+    expectOps(tab.exchange([{ id }]), []);
+    const notification = execute(createHarness, [prefix + 'notification'], `
+      __onScriptRun(typeof ${prefix}notification('fixture').remove);
+    `);
+    assert.equal(notification.value, 'function');
+    const [notice] = expectOps(notification.exchange(), ['notification']);
+    expectOps(notification.exchange([{ id: notice, result: false }]), []);
+  }
+}
+
+async function checkReplies(createHarness) {
+  const rt = execute(createHarness, ['GM.setValue', 'GM_getValue'], `
+    const events = [];
+    for (const k of ['a', 'b']) GM.setValue(k, 1).then(
+      () => events.push(k + ':ok'), () => events.push(k + ':fail'));
+    __onScriptRun(() => events.join(',') + '/' + GM_getValue('a', 0) + '/' + GM_getValue('b', 0));
+  `);
+  const [a, b] = expectOps(rt.exchange(), ['values', 'values']);
+  assert.equal(rt.value(), '/1/1');
+  expectOps(rt.exchange([{ id: a }]), []);
+  await tick();
+  assert.equal(rt.value(), 'a:ok/1/1');
+  expectOps(rt.exchange([{ id: b, error: 'fixture', valuePatch: { b: null } }]), []);
+  await tick();
+  assert.equal(rt.value(), 'a:ok,b:fail/1/0');
+  expectOps(rt.exchange([{ id: a, error: 'stale', valuePatch: { a: null } }]), []);
+  await tick();
+  assert.equal(rt.value(), 'a:ok,b:fail/1/0');
+}
+
+// V05-V09: commits stay ordered. Only the delivery of the two replies changes.
+async function checkWriteOrder(createHarness) {
+  const scenarios = [
+    ['V05', true, true, 2], ['V06', false, true, 2], ['V07', true, false, 1],
+    ['V08', false, false, 0], ['V09', true, false, 'missing'],
+  ];
+  const failures = [];
+  for (const [id, firstOk, secondOk, expected] of scenarios) {
+    for (const mode of ['full', 'patch', 'bare']) for (const reverse of [false, true]) {
+      const rt = execute(createHarness, ['GM.setValue', 'GM.deleteValue', 'GM_getValue'], `
+        const events = [];
+        const watch = (n, p) => p.then(() => events.push(n + ':ok'), () => events.push(n + ':fail'));
+        watch(1, ${id === 'V09' ? "GM.deleteValue('k')" : "GM.setValue('k', 1)"});
+        watch(2, GM.setValue('k', 2));
+        __onScriptRun(() => [events.join(','), GM_getValue('k', 'missing')]);
+      `);
+      const [first, second] = expectOps(rt.exchange(), ['values', 'values']);
+      const result = (request, ok, value) => {
+        const patch = { k: value === 'missing' ? null : JSON.stringify({ value }) };
+        if (ok) return mode === 'bare' ? { id: request } : { id: request, valuePatch: patch };
+        return mode !== 'patch' ? { id: request, error: 'fixture', values: value === 'missing' ? {} : patch }
+          : { id: request, error: 'fixture', valuePatch: patch };
+      };
+      const replies = [result(first, firstOk, id === 'V09' ? 'missing' : firstOk ? 1 : 0),
+        result(second, secondOk, expected)];
+      const events = [firstOk ? '1:ok' : '1:fail', secondOk ? '2:ok' : '2:fail'];
+      if (reverse) { replies.reverse(); events.reverse(); }
+      for (const reply of replies) { expectOps(rt.exchange([reply]), []); await tick(); }
+      const [order, value] = rt.value();
+      assert.equal(order, events.join(','));
+      if (value !== expected) failures.push({ id, mode, reverse, value, expected });
+    }
+  }
+  assert.deepEqual(failures, []);
+}
+
+async function checkStorageEdges(createHarness) {
+  // V01-V04: distinguish absence and an encoded undefined. Failed serialization is atomic.
+  const rt = execute(createHarness, ['GM_getValue', 'GM_getValues', 'GM_listValues', 'GM_setValues',
+    'GM_setValue', 'GM_deleteValue', 'GM.setValues', 'GM_addValueChangeListener'], `
+    const calls = [];
+    GM_addValueChangeListener('a', () => calls.push('a'));
+    const cycle = {};
+    cycle.self = cycle;
+    let thrown = false;
+    try { GM_setValues({ a: 1, cycle }); } catch { thrown = true; }
+    const rejected = GM.setValues({ a: 1, cycle }).then(() => false, () => true);
+    const read = () => [GM_getValue('k', 99), 'k' in GM_getValues(['k']),
+      GM_getValues({ k: 99 }).k, GM_listValues().includes('k'), 'k' in GM_getValues()];
+    __onScriptRun({ calls, thrown, rejected, read, set: v => GM_setValue('k', v),
+      remove: () => GM_deleteValue('k'), batch: () => GM_setValues({ k: undefined }) });
+  `);
+  assert(rt.value.thrown && await rt.value.rejected);
+  assert.equal(rt.value.calls.length, 0);
+  expectOps(rt.exchange(), []);
+  const absent = [99, false, 99, false, false];
+  assert.deepEqual([...rt.value.read()], absent);
+  for (const input of [undefined, null, false, 0, '', NaN, Infinity, -Infinity, 7, undefined]) {
+    rt.value.set(input);
+    const expected = [input, true, input, true, true];
+    assert.deepEqual([...rt.value.read()], expected);
+    const [id] = expectOps(rt.exchange(), ['values']);
+    expectOps(rt.exchange([{ id }]), []);
+    assert.deepEqual([...rt.value.read()], expected);
+  }
+  rt.value.remove();
+  const [remove] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id: remove, valuePatch: { k: null } }]), []);
+  assert.deepEqual([...rt.value.read()], absent);
+  rt.value.batch();
+  const [batch] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id: batch, valuePatch: { k: '{}' } }]), []);
+  assert.deepEqual([...rt.value.read()], [undefined, true, undefined, true, true]);
+}
+
+async function checkListenerOrder(createHarness) {
+  // V10/V11: snapshot the listener list; nested writes take priority over a pending outer patch.
+  const rt = execute(createHarness, ['GM_addValueChangeListener', 'GM_removeValueChangeListener',
+    'GM_setValue', 'GM_setValues', 'GM_getValue', 'GM_deleteValue'], `
+    const events = [];
+    const first = () => {
+      GM_removeValueChangeListener(second);
+      GM_setValue('b', 2);
+    };
+    const id = GM_addValueChangeListener('a', first);
+    const duplicate = GM_addValueChangeListener('a', first);
+    const second = GM_addValueChangeListener('a', () => events.push('second'));
+    GM_addValueChangeListener('b', (k, old, val, remote) => events.push([old, val, remote]));
+    GM_setValues({ a: 1, b: 1 });
+    __onScriptRun({ same: id === duplicate, events, read: () => GM_getValue('b'),
+      again: () => GM_setValue('a', 2), remove: () => GM_deleteValue('b') });
+  `);
+  assert(rt.value.same);
+  const [outer, inner] = expectOps(rt.exchange(), ['values', 'values']);
+  expectOps(rt.exchange([{ id: inner }, { id: outer }]), []);
+  assert.equal(rt.value.read(), 2);
+  rt.value.again();
+  const [again, same] = expectOps(rt.exchange(), ['values', 'values']);
+  expectOps(rt.exchange([{ id: again }, { id: same }]), []);
+  rt.value.remove();
+  const [remove] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id: remove, error: 'fixture', values: { b: '{"value":2}' } }]), []);
+  assert.deepEqual(structuredClone(rt.value.events), [[undefined, 2, false], 'second',
+    [2, undefined, false], [undefined, 2, true]]);
+  assert.equal(rt.value.read(), 2);
+}
+
+// V12: retire the writer before acknowledgement. Only the live peer receives the
+// persisted change. A reopened document starts from the same snapshot, without replay.
+function checkReopen(createHarness) {
+  const open = values => {
+    const h = createHarness({ readyState: 'complete' });
+    const rt = h.runScript(false, { runAt: 'document-end', values,
+      grants: ['GM_getValue', 'GM_setValue', 'GM_addValueChangeListener'],
+      source: `
+        const changes = [];
+        GM_addValueChangeListener('k', (key, old, val, remote) => changes.push([old, val, remote]));
+        __onScriptRun({ changes, write: () => GM_setValue('k', 2), read: () => GM_getValue('k') });
+      ` });
+    assert.equal(rt.snapshot().error, '');
+    return { ...rt, ...h.counts().lastSeenTag };
+  };
+  const peer = open({ k: '{"value":1}' });
+  const startWrite = () => {
+    const writer = open({ k: '{"value":1}' });
+    writer.write();
+    return expectOps(writer.exchange(), ['values'])[0];
+  };
+  const oldId = startWrite();
+  const saved = { k: '{"value":2}' };
+  for (let i = 0; i < 2; i++) expectOps(peer.exchange([], { 'ds-test': saved }), []);
+  assert.deepEqual(structuredClone(peer.changes), [[1, 2, true]]);
+  const reopened = open(saved);
+  expectOps(reopened.exchange([{ id: oldId, values: { k: '{"value":1}' } }]), []);
+  assert.equal(reopened.changes.length, 0);
+  assert.equal(reopened.read(), 2);
+  assert.equal(peer.read(), 2);
+}
+
+// R01-R03: validation happens before anything can reach the host, including HTTP downloads.
+async function checkAbort(createHarness, name) {
+  const rt = execute(createHarness, [name], `
+    const events = [];
+    const methods = [typeof GM_xmlhttpRequest, typeof GM.xmlHttpRequest, typeof GM.xmlhttpRequest,
+      typeof GM_xmlHttpRequest];
+    const task = ${name}({ url: '/fixture', onabort: () => events.push('abort'),
+      onload: () => events.push('load'), onloadend: () => events.push('end') });
+    if (task instanceof Promise) task.then(() => events.push('ok'), () => events.push('fail'));
+    __onScriptRun({ methods: methods.join(','), abort: task.abort, then: typeof task.then,
+      promise: task instanceof Promise, trace: () => events.join(',') });
+  `);
+  const modern = name.startsWith('GM.');
+  assert.equal(rt.value.methods, ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest',
+    'GM_xmlHttpRequest'].map(key => key === name ? 'function' : 'undefined').join(','));
+  assert.equal(rt.value.promise, modern);
+  assert.equal(rt.value.then, modern ? 'function' : 'undefined');
+  const [id] = expectOps(rt.exchange(), ['xhr']);
+  await tick();
+  const { abort } = rt.value;
+  abort();
+  abort();
+  const [cancel] = expectOps(rt.exchange(), ['abort']);
+  expectOps(rt.exchange([{ id, result: { status: 200 } }, { id: cancel }]), []);
+  await tick();
+  assert.equal(rt.value.trace(), modern ? 'abort,end,fail' : 'abort,end');
+}
+
+export async function runGmBaseline(createHarness) {
+  const rows = inventory();
+  // Fault controls: make sure the checker rejects a missing, duplicate or reordered task.
+  const pair = [{ id: 'a', op: 'xhr' }, { id: 'b', op: 'abort' }];
+  for (const invalid of [pair.slice(1), [pair[0], pair[0]], [...pair].reverse()]) {
+    assert.throws(() => expectOps(invalid, ['xhr', 'abort']), assert.AssertionError);
+  }
+  for (const row of rows) checkExposure(createHarness, row);
+  checkGrants(createHarness);
+  checkInfo(createHarness);
+  await checkResourceSpellings(createHarness);
+  checkResults(createHarness);
+  checkMembers(createHarness);
+  await checkReplies(createHarness);
+  await checkStorageEdges(createHarness);
+  await checkWriteOrder(createHarness);
+  await checkListenerOrder(createHarness);
+  checkReopen(createHarness);
+  console.log('PASS V01-V12: value semantics, serialization, 30 delivery cases, listeners');
+  for (const name of ['GM_xmlhttpRequest', 'GM.xmlhttpRequest', 'GM.xmlHttpRequest']) {
+    await checkAbort(createHarness, name);
+  }
+  console.log('PASS G01-G08: grants, info, name isolation, abort, resource spellings and handles');
+  console.log(`PASS GM baseline: ${rows.length} names x 4 configurations, returns, replies, cancel`);
+}
