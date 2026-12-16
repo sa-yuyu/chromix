@@ -23,6 +23,67 @@ import java.util.Set;
 import static org.junit.Assert.*;
 
 public class ChromeDexIndexTest {
+    private static ImmutableMethod homepageFlag(String name, String key) {
+        return new ImmutableMethod("LHome;", name, List.of(), "Z", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(
+                        new ImmutableInstruction21c(Opcode.CONST_STRING, 0, new ImmutableStringReference(key)),
+                        new ImmutableInstruction11n(Opcode.CONST_4, 0, 0),
+                        new ImmutableInstruction11x(Opcode.RETURN, 0)), List.of(), List.of()));
+    }
+
+    private static ImmutableMethod homepageGetter(String name, String partnerOwner) {
+        var flag = new ImmutableMethodParameter("Z", Set.of(), null);
+        String gurl = "Lorg/chromium/url/GURL;";
+        return new ImmutableMethod("LHome;", name, List.of(flag, flag), gurl, 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(4, List.of(
+                        new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                                new ImmutableMethodReference("LHome;", "ntp", List.of(), "Z")),
+                        new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                                new ImmutableMethodReference(partnerOwner, "partner", List.of(), "Z")),
+                        new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                                new ImmutableMethodReference("LHome;", "custom", List.of(), gurl)),
+                        new ImmutableInstruction11x(Opcode.MOVE_RESULT_OBJECT, 0),
+                        new ImmutableInstruction11x(Opcode.RETURN_OBJECT, 0)), List.of(), List.of()));
+    }
+
+    @Test public void homepageGetterChecksBothPreferenceCallsOnTheSameManager() {
+        var ntp = homepageFlag("ntp", "Chrome.Homepage.UseNTP");
+        var partner = homepageFlag("partner", "homepage_partner_enabled");
+        var getter = homepageGetter("actual", "LHome;");
+        var decoy = homepageGetter("other", "LOther;");
+        var result = ChromeDexIndex.scanClasses(List.of(definition("LHome;", "Ljava/lang/Object;",
+                ntp, partner, getter, decoy)));
+        assertTrue(result.failures().get("homepage_url"), result.members().containsKey("homepage_url"));
+        assertEquals("actual", result.members().get("homepage_url").name());
+        var ambiguous = ChromeDexIndex.scanClasses(List.of(definition("LHome;", "Ljava/lang/Object;",
+                ntp, partner, getter, homepageGetter("second", "LHome;"))));
+        assertFalse(ambiguous.members().containsKey("homepage_url"));
+    }
+
+    private static ChromeDexIndex.Result inlineTitle(String allocated, boolean hasConstructor) {
+        String supplier = "LSupplier;";
+        var setter = new ImmutableMethod(supplier, "set", List.of(
+                new ImmutableMethodParameter("Ljava/lang/Object;", Set.of(), null)), "V", 1, Set.of(), Set.of(), null);
+        var constructor = new ImmutableMethod(supplier, "<init>", List.of(), "V", 0x10001, Set.of(), Set.of(), null);
+        var code = new ImmutableMethodImplementation(3, List.of(
+                new ImmutableInstruction21c(Opcode.NEW_INSTANCE, 0,
+                        new org.jf.dexlib2.immutable.reference.ImmutableTypeReference(allocated)),
+                new ImmutableInstruction35c(Opcode.INVOKE_DIRECT, 1, 0, 0, 0, 0, 0,
+                        new ImmutableMethodReference("Ljava/lang/Object;", "<init>", List.of(), "V")),
+                new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 0, 1, 0, 0, 0, setter),
+                new ImmutableInstruction11x(Opcode.RETURN_OBJECT, 0)), List.of(), List.of());
+        var title = new ImmutableMethod(ChromeDexIndex.EMPTY, "c", List.of(), supplier, 1, Set.of(), Set.of(), code);
+        return ChromeDexIndex.scanClasses(List.of(definition(ChromeDexIndex.EMPTY, "Ljava/lang/Object;", title),
+                hasConstructor ? definition(supplier, "Ljava/lang/Object;", setter, constructor)
+                        : definition(supplier, "Ljava/lang/Object;", setter)));
+    }
+
+    @Test public void inlineTitleRequiresMatchingAllocationAndConstructor() {
+        assertTrue(inlineTitle("LSupplier;", true).members().containsKey("settings_title_inline"));
+        assertFalse(inlineTitle("LDecoy;", true).members().containsKey("settings_title_inline"));
+        assertFalse(inlineTitle("LSupplier;", false).members().containsKey("settings_title_inline"));
+    }
+
     private static ImmutableMethod tabGetter(String owner, String name) {
         var call = new ImmutableMethodReference(owner, "renamedModelGetter", List.of(), ChromeDexIndex.MODEL);
         var code = new ImmutableMethodImplementation(1, List.of(

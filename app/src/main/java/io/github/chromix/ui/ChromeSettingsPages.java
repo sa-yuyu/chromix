@@ -119,7 +119,9 @@ final class ChromeSettingsPages {
         };
     }
     void install() {
-        for (String key : new String[]{"settings_title", "settings_title_factory", "settings_view",
+        boolean inlineTitle = ChromeHostResolver.has("settings_title_inline");
+        if (!inlineTitle) ChromeHostResolver.require("settings_title_factory");
+        for (String key : new String[]{"settings_title", "settings_view",
                 "settings_created", "settings_save", "fragment_activity", "lifecycle_resume", "lifecycle_pause", "lifecycle_destroy",
                 "settings_navigation", "settings_open", "settings_close"}) ChromeHostResolver.require(key);
         ChromeHostResolver.requireField("lifecycle_fragment");
@@ -129,7 +131,9 @@ final class ChromeSettingsPages {
         HookInstaller.find(FRAGMENT, loader, ChromeHostResolver.require("settings_title").getName(), new HookInstaller.Callback("settings_title_view") {
             @Override protected void beforeCall(HookInstaller.Call hook) {
                 if (!ours(hook.thisObject)) return;
-                Object supplier = ChromeHostResolver.call("settings_title_factory", null);
+                Object supplier = inlineTitle
+                        ? HostReflection.newInstance(ChromeHostResolver.require("settings_title_inline").getDeclaringClass())
+                        : ChromeHostResolver.call("settings_title_factory", null);
                 Context host = (Context) ChromeHostResolver.call("fragment_activity", hook.thisObject);
                 if (host == null) return;
                 Bundle args = (Bundle) HostReflection.callMethod(hook.thisObject, "getArguments");

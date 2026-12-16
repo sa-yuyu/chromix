@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-/** One persistent, process-authenticated CDP page connection. Never opens a TCP port. */
+/** One persistent, process-authenticated CDP connection. Never opens a TCP port. */
 public final class ScriptDevTools implements AutoCloseable {
     public static final class CommandTimeoutException extends IOException {
         CommandTimeoutException(String reason) { super(reason); }
@@ -73,6 +73,28 @@ public final class ScriptDevTools implements AutoCloseable {
             wire = connect(); wire.upgrade(path);
             socket.setSoTimeout(0);
             Thread reader = ReloadWorkers.thread(this::read, "Userscript-CDP-" + tabId); reader.setDaemon(true); reader.start();
+        } catch (Exception failure) { close(); throw failure; }
+    }
+
+    public static ScriptDevTools browser(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+        return new ScriptDevTools(events, disconnected);
+    }
+
+    private ScriptDevTools(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+        this.events = events;
+        this.disconnected = disconnected;
+        try {
+            JSONObject version = new JSONObject(connect().version());
+            String path = java.net.URI.create(version.getString("webSocketDebuggerUrl")).getRawPath();
+            closeSocket();
+            if (path == null || !path.matches("/devtools/browser(?:/[A-Za-z0-9-]+)?"))
+                throw new IOException("浏览器调试入口不可用");
+            wire = connect();
+            wire.upgrade(path);
+            socket.setSoTimeout(0);
+            Thread reader = ReloadWorkers.thread(this::read, "Adblock-browser");
+            reader.setDaemon(true);
+            reader.start();
         } catch (Exception failure) { close(); throw failure; }
     }
 

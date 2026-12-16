@@ -27,7 +27,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 33;
+    public static final int SCHEMA = 35;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -48,7 +48,7 @@ public final class ChromeDexIndex {
             "ntp_urls_available", "ntp_suggestion_source",
             "plus_toolbar", "plus_address_bar", "plus_group_dialog", "plus_group_strip", "plus_ntp_url",
             "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
-            "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
+            "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory", "settings_title_inline",
             "settings_view", "settings_created", "settings_save", "settings_main", "settings_navigation",
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
             "url_valid", "download_tab", "observer_list", "observer_contents", "observer_proxy", "main_frame",
@@ -201,6 +201,24 @@ public final class ChromeDexIndex {
             MethodReference ref = factories.get(0);
             return unique(methods(ref.getDefiningClass()), method -> !instance(method)
                     && method.getName().equals(ref.getName()) && signature(method, title.result()));
+        });
+        if (!resolved.containsKey("settings_title_factory")) resolve("settings_title_inline", () -> {
+            // R8 may inline the supplier factory. Never mutate the cached Chrome search title.
+            Member title = require("settings_title");
+            Method getter = implementation(title);
+            String type = title.result();
+            int allocations = 0;
+            for (Instruction insn : getter.getImplementation().getInstructions()) {
+                if (insn.getOpcode() == Opcode.NEW_INSTANCE && insn instanceof ReferenceInstruction ref
+                        && ref.getReference() instanceof org.jf.dexlib2.iface.reference.TypeReference allocated
+                        && type.equals(allocated.getType())) allocations++;
+            }
+            List<MethodReference> calls = references(getter);
+            if (allocations != 1 || calls.stream().anyMatch(ref -> signature(ref, type)))
+                throw new IllegalStateException("Ambiguous title supplier");
+            unique(methods(type), m -> instance(m) && m.getName().equals("<init>") && signature(m, "V"));
+            return unique(methods(type), m -> instance(m) && m.getName().equals("set")
+                    && signature(m, "V", "Ljava/lang/Object;") && calls.contains(m));
         });
         resolve("settings_view", () -> unique(methods(EMPTY), method -> instance(method) && signature(method,
                 "Landroid/view/View;", "Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;")));
@@ -719,12 +737,31 @@ public final class ChromeDexIndex {
         }
     }
 
+    private Method homepageGetter() {
+        // R8 may keep the two preference reads in separate boolean getters on HomepageManager.
+        Set<Method> candidates = new LinkedHashSet<>();
+        for (Method anchor : anchored("Chrome.Homepage.UseNTP")) {
+            if (!instance(anchor)) continue;
+            String owner = anchor.getDefiningClass();
+            if (signature(anchor, GURL, "Z", "Z") && strings(anchor).contains("homepage_partner_enabled")) {
+                candidates.add(anchor);
+            } else if (signature(anchor, "Z")) {
+                List<Method> methods = methods(owner);
+                for (Method getter : methods) {
+                    if (!instance(getter) || !signature(getter, GURL, "Z", "Z")) continue;
+                    List<MethodReference> calls = references(getter);
+                    if (calls.contains(anchor) && methods.stream().anyMatch(flag -> !flag.equals(anchor)
+                            && instance(flag) && signature(flag, "Z") && calls.contains(flag)
+                            && strings(flag).contains("homepage_partner_enabled"))) candidates.add(getter);
+                }
+            }
+        }
+        return unique(candidates, method -> references(method).stream().anyMatch(ref ->
+                ref.getDefiningClass().equals(method.getDefiningClass()) && signature(ref, GURL)));
+    }
+
     private void discoverStartup() {
-        // Chrome inlines the public wrappers into getHomepageGurlInternal(incognito, forZeroTabs).
-        resolve("homepage_url", () -> unique(anchored("Chrome.Homepage.UseNTP"), method -> instance(method)
-                && signature(method, GURL, "Z", "Z") && strings(method).contains("homepage_partner_enabled")
-                && references(method).stream().anyMatch(ref -> ref.getDefiningClass().equals(method.getDefiningClass())
-                        && signature(ref, GURL))));
+        resolve("homepage_url", this::homepageGetter);
         resolve("homepage_manager", () -> {
             String manager = require("homepage_url").owner();
             return unique(methods(manager), method -> !instance(method) && signature(method, manager)
