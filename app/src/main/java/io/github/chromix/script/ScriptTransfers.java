@@ -203,6 +203,7 @@ final class ScriptTransfers {
         ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation();
         long streamSize = streamed ? data.getLong("streamSize") : 0;
         if (streamed && data.getDouble("streamSize") != streamSize) throw new IllegalArgumentException("无效的下载大小");
+        if (streamed) ScriptDownload.checkSize(streamSize);
         ScriptDownloadStream stream = streamed ? new ScriptDownloadStream(streamSize, Math.max(0, timeout), cancel) : null;
         NetworkResponse responseBody = !blob && data.optBoolean("returnBody")
                 ? new NetworkResponse(scriptId, id, "application/octet-stream", cancel, timeout, streamWaker(session)) : null;

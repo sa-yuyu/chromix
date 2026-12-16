@@ -17,6 +17,7 @@
 - **脚本运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end` / `document-idle`、页面和隔离环境以及同源和跨源 iframe。
 - **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。省略 `@inject-into` 时默认使用 `auto`，优先在页面环境运行，页面环境不可用时按条件回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
 - **请求限制**：XHR 和 HTTP(S) 下载不支持 `cookiePartition`。传入除 `null`、`undefined` 外的值会在发送前报错。只有脚本不依赖分区选择时才可省略该选项。
+- **脚本下载**：`GM_download` 和 `GM.download` 的单文件上限为 256 MiB（含本地 Blob 和 File）。重名默认保留原文件并另存一份，支持 `uniquify`；`saveAs` 打开系统选择器，`prompt` 和 `overwrite` 不支持。
 - **名称与依赖**：按界面语言显示脚本名称和描述，不改变脚本身份。相对的 `@require` 和 `@resource` 地址以保存的安装网址为准；没有安装网址时请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
 
 ### 2. 广告拦截

@@ -476,6 +476,74 @@ function checkReopen(createHarness) {
 }
 
 // R01-R03: validation happens before anything can reach the host, including HTTP downloads.
+// F02, F04, F06 and F07: only a final host reply can confirm publication.
+async function checkDownloadResults(createHarness) {
+  for (const name of ['GM_download', 'GM.download']) {
+    const modern = name === 'GM.download';
+    const rt = execute(createHarness, [name], `
+      __onScriptRun(options => {
+        const events = [];
+        const task = ${name}({ url: '/fixture', name: 'fixture.bin', ...options,
+          onload() { events.push('load'); }, onabort() { events.push('abort'); },
+          onerror(e) { events.push(e instanceof Error ? 'invalid' : e.error); },
+          onprogress() { events.push('progress'); }, onloadend() { events.push('end'); } });
+        task?.then?.(() => events.push('resolve'), () => events.push('reject'));
+        return { events, task };
+      });
+    `);
+    const prefix = '界'.repeat(59);
+    for (const options of [{ name: '' }, { name: '.' }, { name: '..' }, { name: 'a/b' }, { name: 'a\\b' },
+      { name: prefix + 'abcd' }, { conflictAction: 'overwrite' }, { conflictAction: 'prompt' }, { name: '   ' }]) {
+      const { events, task } = rt.value(options);
+      await tick();
+      assert.equal(rt.exchange().length, 0, 'invalid filename or policy dispatched');
+      assert.equal(events.join(), modern ? 'invalid,reject' : 'invalid');
+      assert.equal(typeof task?.abort, modern ? 'function' : 'undefined');
+    }
+    for (const phase of ['write', 'publish', 'picker', 'success']) {
+      const { events, task } = rt.value({ saveAs: phase === 'picker', conflictAction: 'uniquify',
+        name: prefix + (phase === 'write' ? 'ab' : 'abc') });
+      const [id] = expectOps(rt.exchange(), ['download']);
+      const progress = { id, more: true, event: 'downloadProgress', sequence: 1, loaded: 1, total: 1 };
+      expectOps(rt.exchange([progress, progress]), []);
+      if (phase === 'picker') expectOps(rt.exchange([{ id, more: true, event: 'downloadSaving' }]), []);
+      assert.equal(events.join(), 'progress');
+      const done = { id, result: { loaded: 1, status: 200 } };
+      if (phase === 'picker') {
+        task.abort(); task.abort();
+        const [cancel] = expectOps(rt.exchange(), ['abort']);
+        expectOps(rt.exchange([{ id: cancel }]), []);
+      } else expectOps(rt.exchange([phase === 'success' ? done : { id, error: phase }]), []);
+      expectOps(rt.exchange([done, { ...progress, sequence: 2 }]), []);
+      task.abort();
+      await tick();
+      const terminal = phase === 'success' ? 'load' : phase === 'picker' ? 'abort' : 'not_succeeded';
+      const settlement = modern ? (phase === 'success' ? ',resolve' : ',reject') : '';
+      assert.equal(events.join(), 'progress,' + terminal + ',end' + settlement);
+      expectOps(rt.exchange(), []);
+    }
+    // Cancel while the first local chunk is waiting for acknowledgement.
+    const local = rt.value({ url: new Blob(['fixture']) });
+    await tick();
+    const [transfer] = expectOps(rt.exchange(), ['download']);
+    expectOps(rt.exchange([{ id: transfer, event: 'downloadReady', more: true }]), []);
+    await tick();
+    const [chunk] = expectOps(rt.exchange(), ['downloadChunk']);
+    local.task.abort(); local.task.abort();
+    const cancels = expectOps(rt.exchange(), ['abort', 'abort']);
+    expectOps(rt.exchange([{ id: chunk }, { id: transfer, result: { loaded: 7 } },
+      ...cancels.map(id => ({ id }))]), []);
+    await tick();
+    assert.equal(local.events.join(), modern ? 'abort,end,reject' : 'abort,end');
+    expectOps(rt.exchange(), []);
+    const early = rt.value({ url: new Blob(['fixture']) });
+    early.task.abort(); early.task.abort();
+    await tick();
+    assert.equal(early.events.join(), modern ? 'abort,end,reject' : 'abort,end');
+    expectOps(rt.exchange(), []);
+  }
+}
+
 async function checkRequestValidation(createHarness) {
   const sent = [];
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
@@ -656,6 +724,8 @@ export async function runGmBaseline(createHarness) {
   }
   for (const row of rows) checkExposure(createHarness, row);
   await checkRequestValidation(createHarness);
+  await checkDownloadResults(createHarness);
+  console.log('PASS GM download validation, publication, failure and cancellation');
   checkGrants(createHarness);
   checkInfo(createHarness);
   await checkResourceSpellings(createHarness);

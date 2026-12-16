@@ -62,6 +62,20 @@ __CHECK__
     });
   }, 125000);
   await check('download_blob', async () => {
+    const file = new File(['file sample'], downloadPrefix + '-file.txt', { type: 'text/plain' });
+    const saved = await GM.download({ url: file });
+    assert(saved.response instanceof Blob && await saved.response.text() === 'file sample', 'File 名称回退或响应错误');
+    for (const policy of ['default', 'uniquify']) {
+      const name = downloadPrefix + '-' + policy + '.bin';
+      const first = await GM.download('data:application/octet-stream;base64,QQ==', name);
+      const second = await GM.download({ name, url: new Blob(['B']),
+        ...(policy === 'default' ? {} : { conflictAction: policy }) });
+      assert(first.url !== second.url, '重名下载覆盖原文件');
+      for (const conflictAction of ['overwrite', 'prompt']) {
+        const error = await GM.download({ name, url: new Blob(['C']), conflictAction }).then(() => null, e => e);
+        assert(error instanceof Error && error.message.includes(conflictAction), '未明确拒绝冲突策略');
+      }
+    }
     const bytes = new Uint8Array(300 * 1024);
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + 7) & 255;
     let ended = 0, progress = 0;

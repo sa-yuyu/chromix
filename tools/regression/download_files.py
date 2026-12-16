@@ -17,6 +17,7 @@ class DownloadFiles:
             large.update(pattern*4096)
         large.update(pattern[:1])
         self.hashes = {suffix: hashlib.sha256(body).hexdigest() for suffix, body in {
+            'file.txt': b'file sample', 'default.bin': b'A', 'uniquify.bin': b'A',
             'direct.bin': pattern*1200, 'object.txt':'网页 Blob 下载 😀'.encode(),
             'data.txt':'data 下载 中文 😀'.encode(), 'http.json': b'{"ok":true}',
         }.items()}
@@ -39,7 +40,13 @@ class DownloadFiles:
 
     def verify(self,ctx):
         actual = self.files()
-        match = actual == self.hashes
+        # MediaStore chooses the suffix. Require one distinct copy and the unchanged original.
+        expected = dict(self.hashes)
+        for policy in ('default', 'uniquify'):
+            copies = [name for name in actual if name.startswith(policy) and name != policy + '.bin']
+            if len(copies) == 1:
+                expected[copies[0]] = hashlib.sha256(b'B').hexdigest()
+        match = len(expected) == len(self.hashes) + 2 and actual == expected
         ctx.event('download_files', legacy='download_files', total=len(actual), ok=match)
         if not match:
             raise Failure('unexpected GM download contents or cancelled file')

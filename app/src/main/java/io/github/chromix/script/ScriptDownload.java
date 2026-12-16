@@ -24,6 +24,10 @@ final class ScriptDownload implements AutoCloseable {
     long copyProgressNanos() { return copyProgressNanos; }
     void copyStarted() { copyProgressNanos = System.nanoTime(); }
 
+    static void checkSize(long bytes) {
+        if (bytes < 0 || bytes > MAX_BYTES) throw new IllegalArgumentException("下载大小超出允许范围（0–256 MiB）");
+    }
+
     static String filename(String name) {
         if (name == null || name.isBlank() || name.equals(".") || name.equals("..")
                 || name.getBytes(StandardCharsets.UTF_8).length > 180

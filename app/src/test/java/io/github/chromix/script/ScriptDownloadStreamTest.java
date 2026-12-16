@@ -29,6 +29,49 @@ public final class ScriptDownloadStreamTest {
         assertThrows(IOException.class, () -> stream.append(input.length, "", true));
     }
 
+    @Test public void downloadLimitIsEnforcedBeforeLocalTransferAllocation() {
+        long limit = 256L * 1024 * 1024;
+        assertEquals(limit, ScriptDownload.MAX_BYTES);
+        ScriptDownload.checkSize(0);
+        ScriptDownload.checkSize(limit - 1);
+        ScriptDownload.checkSize(limit);
+        assertThrows(IllegalArgumentException.class, () -> ScriptDownload.checkSize(-1));
+        assertThrows(IllegalArgumentException.class, () -> ScriptDownload.checkSize(limit + 1));
+    }
+
+    @Test public void localChunkEdgesHaveOneFinalProgressAndExactContent() throws Exception {
+        int limit = ScriptDownloadStream.CHUNK_BYTES;
+        for (int size : new int[] {0, limit - 1, limit, limit + 1}) {
+            byte[] bytes = new byte[size];
+            for (int i = 0; i < size; i++) bytes[i] = (byte) (i * 31 + 7);
+            ScriptDownloadStream stream = new ScriptDownloadStream(size, 0, new ScriptNetwork.Cancellation());
+            int split = Math.min(size, limit);
+            stream.append(0, encode(Arrays.copyOf(bytes, split)), split == size);
+            if (split < size) stream.append(split, encode(Arrays.copyOfRange(bytes, split, size)), true);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ArrayList<Long> progress = new ArrayList<>();
+            assertEquals(size, stream.transferTo(out, (n, total) -> { assertEquals(size, total); progress.add(n); }));
+            assertArrayEquals(bytes, out.toByteArray());
+            assertEquals(size > limit ? Arrays.asList((long) limit, (long) size) : Arrays.asList((long) size), progress);
+            assertThrows(IOException.class, () -> stream.append(size, "", true));
+        }
+    }
+
+    @Test public void failedOutputNeverReportsFinalProgress() throws Exception {
+        ScriptDownloadStream stream = new ScriptDownloadStream(2, 0, new ScriptNetwork.Cancellation());
+        stream.append(0, "AQ==", false);
+        stream.append(1, "Ag==", true);
+        ArrayList<Long> progress = new ArrayList<>();
+        java.io.OutputStream full = new java.io.OutputStream() {
+            private int remaining = 1;
+            @Override public void write(int value) throws IOException {
+                if (remaining-- == 0) throw new IOException("fixture full");
+            }
+        };
+        assertThrows(IOException.class, () -> stream.transferTo(full, (n, total) -> progress.add(n)));
+        assertEquals(Arrays.asList(1L), progress);
+    }
+
     @Test public void rejectsReplayGapsTruncationAndOversizedChunks() throws Exception {
         ScriptDownloadStream stream = new ScriptDownloadStream(3, 0, new ScriptNetwork.Cancellation());
         assertThrows(IOException.class, () -> stream.append(1, "AQ==", false));

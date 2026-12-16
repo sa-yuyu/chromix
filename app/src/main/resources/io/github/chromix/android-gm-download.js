@@ -12,7 +12,7 @@
       throw new Error('overwrite/prompt conflict policies are not supported');
     }
     const name = String(details.name || details.url && details.url.name || '');
-    if (!name || name === '.' || name === '..' || S.regex(/[\\/\x00-\x1f\x7f:*?"<>|]/).test(name)
+    if (!name || S.regex(/^\s+$/).test(name) || name === '.' || name === '..' || S.regex(/[\\/\x00-\x1f\x7f:*?"<>|]/).test(name)
         || S.encode(new TextEncoder(), name).length > 180) throw new Error('Invalid download filename');
     const blob = S.isBlob(details.url) ? details.url : null;
     let url, local = !!blob;
@@ -163,6 +163,7 @@
         localBlob = blob;
         const size = S.blobSize(blob);
         if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid Blob size');
+        if (size > 256 * 1024 * 1024) throw new Error('Download exceeds 256 MiB');
         data.streamSize = size; data.mime = S.blobType(blob);
         send();
       }).catch(localFailure);
