@@ -41,8 +41,7 @@ public final class DebugFrames {
             var targets = (AdBlockFrameTargets) field(current, "frameTargets");
             return "live:" + pauses + ":" + (current.ready && !current.closed ? 1 : 0) + ":"
                     + current.fetchEnabledAt + ":" + (targets == null ? 0 : targets.connected) + ":"
-                    + (targets == null ? 0 : targets.waiting) + ":" + (targets == null ? 0 : targets.failures)
-                    + ":" + (field(current, "frameWait") == null ? 0 : 1);
+                    + (targets == null ? 0 : targets.waiting) + ":" + (targets == null ? 0 : targets.failures);
         } catch (ReflectiveOperationException | RuntimeException error) { return "invalid"; }
     }
 }

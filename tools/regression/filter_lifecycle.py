@@ -165,9 +165,9 @@ def run(ctx, enabled):
             if not enabled and raw == initial:
                 break
             if enabled and raw.startswith('live:'):
-                _,count,ready,stamp,attached,waiting,failures,gate_on = raw.split(':')
-                if int(count)!=pauses or int(gate_on) or int(failures):
-                    raise Failure('pause, gate or frame error: '+raw)
+                _,count,ready,stamp,attached,waiting,failures = raw.split(':')
+                if int(count)!=pauses or int(failures):
+                    raise Failure('pause or frame error: '+raw)
                 if ready=='1' and int(stamp)>0 and int(attached)==expected and waiting=='0':
                     if fetch is not None and stamp!=fetch:
                         raise Failure('Fetch was re-enabled')

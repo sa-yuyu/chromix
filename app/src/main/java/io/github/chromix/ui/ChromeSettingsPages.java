@@ -112,9 +112,6 @@ final class ChromeSettingsPages {
             case "chrome_settings" -> R.string.chrome_settings;
             case "downloader_settings" -> R.string.chrome_settings;
             case "script_settings" -> R.string.script_settings;
-            case "tests" -> R.string.tests;
-            case "selftest" -> R.string.script_tests;
-            case "adblock_selftest" -> R.string.adblock_tests;
             case "hooks" -> R.string.hooks;
             case "backups" -> R.string.backups;
             case "editor" -> args.containsKey("scriptId") ? R.string.edit_script : R.string.install_script;

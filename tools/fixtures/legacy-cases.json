@@ -4,556 +4,744 @@
       "id": "native_bridge",
       "name": "原生 DevTools 桥接状态",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.native.bridge",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "inject",
       "name": "Chrome 注入与原生通信",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.navigation",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "early_content",
       "name": "document-start 隔离环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "early_page",
       "name": "document-start 与 unsafeWindow",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "auto_page",
       "name": "auto 页面环境选择",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "body_content",
       "name": "document-body 隔离环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "body_page",
       "name": "document-body 页面环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "await_content",
       "name": "顶层 await 隔离环境与 GM 往返",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "await_page",
       "name": "顶层 await 页面环境与依赖顺序",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.normal",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "csp_content",
       "name": "严格 CSP 隔离环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.strict",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "csp_page",
       "name": "严格 CSP 页面环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.strict",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "csp_auto",
       "name": "严格 CSP auto 环境",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.execution.strict",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "info",
       "name": "GM_info 浏览器与脚本信息",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "dom",
       "name": "添加元素与样式",
       "group": "core",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_same",
       "name": "同源 iframe 与独立通信",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.frames",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_cross",
       "name": "跨源 iframe 与独立通信",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.frames",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_nested",
       "name": "嵌套 iframe",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.frames",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_noframes",
       "name": "@noframes 排除子框架",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.frames",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_menu",
       "name": "多框架菜单路由",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.native.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "iframe_churn",
       "name": "短命跨源 iframe 频繁插拔",
       "group": "frames",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.churn",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "storage",
       "name": "存储读写、复制与删除",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "storage_numbers",
       "name": "特殊数值存储",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "batch",
       "name": "批量存储接口",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "listener",
       "name": "值变化监听与注销",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "resources",
       "name": "依赖、资源与资源 URL",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "menu",
       "name": "菜单注册与原生回调",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.native.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "storage_capacity",
       "name": "大容量存储与多键写入",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.capacity",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "capacity_restore",
       "name": "大容量存储刷新后读取",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.capacity",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "tabdata",
       "name": "标签页数据",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.storage",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "cookie_modern",
       "name": "Cookie Promise 读写与删除",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.local.cookies",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "cookie_legacy",
       "name": "Cookie 传统回调与参数快照",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.local.cookies",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "cookie_scope",
       "name": "Cookie 范围与默认权限",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.local.cookies",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_blob",
       "name": "Blob 分块与对象地址下载",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_data",
       "name": "data 地址下载",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_http",
       "name": "HTTP 文件下载",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_abort",
       "name": "下载取消与结束回调",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_saveas",
       "name": "选择下载保存位置",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.picker",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_saveas_cancel",
       "name": "取消保存位置选择",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.picker",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_files",
       "name": "下载文件内容与清理",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "download_capacity",
       "name": "超过 32 MiB 的文件下载",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.files.downloads",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_capacity",
       "name": "大请求正文与分块响应",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_json",
       "name": "跨主机 JSON 请求",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_post",
       "name": "PATCH 与中文正文",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_identity",
       "name": "浏览器请求标识与自定义方法",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_stream_body",
       "name": "流式请求正文与取消",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_legacy",
       "name": "传统网络回调",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_options",
       "name": "请求参数与回调快照",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_document",
       "name": "XML 与文档响应",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_error",
       "name": "HTTP 错误状态",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "xhr_abort",
       "name": "请求取消",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.values.network",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "bfcache",
       "name": "BFCache 返回后的原生通信",
       "group": "lifecycle",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.history",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "urlchange",
       "name": "同文档网址变化",
       "group": "lifecycle",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.navigation",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "reload",
       "name": "自动刷新后的数据保留",
       "group": "lifecycle",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.navigation",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "matching",
       "name": "网址匹配与自定义排除",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.native.store",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "backup",
       "name": "独立测试数据备份与恢复",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.native.store",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "tabs_lifecycle",
       "name": "标签页打开与关闭回调",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.documents.tabs",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "notifications",
       "name": "通知显示、替换、移除与超时",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.system.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "notification_click",
       "name": "通知点击与完成回调",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.system.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "notification_leave",
       "name": "刷新后的通知清理",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.system.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "clipboard",
       "name": "系统剪贴板",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.system.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "baseline": "skipped",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "gm_log",
       "name": "GM 日志与原生记录",
       "group": "storage_net",
-      "reference": "scripts.legacy.heavy",
       "target": "gm.native.actions",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "6dc5fbfae61c444c88293df564ac88bd",
+        "742a150be3e248f6bbaa8e84daba294c"
+      ]
     },
     {
       "id": "external",
       "name": "其他兼容性",
       "group": "all",
-      "reference": "scripts.legacy.heavy",
       "target": "scripts.all.external",
       "state": "pending",
       "coverage": "manual_scope",
@@ -580,138 +768,173 @@
       "id": "native_bridge",
       "name": "原生 DevTools 桥接与继承",
       "group": "scriptlet_oopif",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.lifecycle.disabled"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "includes",
       "name": "订阅条件分支与子列表加载",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "origins",
       "name": "命中规则的订阅来源",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "update",
       "name": "父列表 304 与子列表更新",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "rollback",
       "name": "更新失败保留规则与缓存",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "paths",
       "name": "循环、越界、重定向与深度限制",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "offline",
       "name": "关闭数据库后的离线恢复",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "core",
       "name": "规则匹配与站点例外",
       "group": "offline",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "connection",
       "name": "Chrome 实际过滤连接",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both",
         "adblock.lifecycle.disabled"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_scriptlet_early",
       "name": "Scriptlet 早期执行与例外",
       "group": "scriptlet_oopif",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both",
         "adblock.lifecycle.disabled"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_scriptlet_frames",
       "name": "Scriptlet 同源、跨源与嵌套框架早期执行",
       "group": "scriptlet_oopif",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both",
         "adblock.lifecycle.disabled"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_oopif_churn",
       "name": "短命跨源 iframe 频繁插拔",
       "group": "scriptlet_oopif",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.lifecycle.disabled"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_frame_network",
       "name": "同源、跨源与嵌套框架请求过滤",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.frames.filter",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.both"
@@ -719,117 +942,144 @@
       "requiresEvidence": [
         "web_allow",
         "web_block"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_frame_cosmetic",
       "name": "框架静态与动态元素隐藏",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.frames.filter",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.both"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_allow",
       "name": "网页正常请求与例外放行",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_block",
       "name": "网页拦截与旧规则移除",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_rewrite",
       "name": "网页请求参数清理",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.frames.filter",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.both",
         "adblock.frames.scripts",
         "adblock.frames.neither",
         "adblock.frames.degraded"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_worker_query",
       "name": "专用 Worker 请求参数清理",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.frames.filter",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.both",
         "adblock.frames.scripts",
         "adblock.frames.neither",
         "adblock.frames.degraded"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "web_cosmetic",
       "name": "静态与动态元素隐藏",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.frames.filter",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.both"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "records",
       "name": "实际拦截计数与来源记录",
       "group": "web_filter",
-      "reference": "adblock.legacy.web",
       "target": "adblock.subscriptions.lifecycle",
-      "state": "pending",
-      "coverage": "device_checked"
+      "state": "verified",
+      "coverage": "device_checked",
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
+      ]
     },
     {
       "id": "cleanup",
       "name": "临时资源清理",
       "group": "all",
-      "reference": "adblock.legacy.web",
       "target": "adblock.lifecycle.frames",
-      "state": "pending",
+      "state": "verified",
       "coverage": "device_checked",
       "related": [
         "adblock.frames.filter",
         "adblock.frames.both",
         "adblock.lifecycle.disabled",
         "adblock.subscriptions.lifecycle"
+      ],
+      "evidence": [
+        "f9309f46173d403d998316f7fab0d3bb",
+        "3eef014841574116bcf050f1dbb6a629"
       ]
     },
     {
       "id": "external",
       "name": "其他网页与过滤能力",
       "group": "all",
-      "reference": "adblock.legacy.web",
       "target": "adblock.all.external",
       "state": "pending",
       "coverage": "partial",

@@ -44,7 +44,6 @@ public final class AdBlockLogDetails {
             case "disabled", "not-ready" -> "过滤未就绪";
             case "configuration-changed" -> "配置已更改";
             case "document-changed" -> "页面已变化";
-            case "module-selftest" -> "模块自动测试";
             case "invalid-query-rewrite", "query-rewrite-limit", "invalid-decision" -> "规则结果无效或达到限制";
             default -> "";
         });

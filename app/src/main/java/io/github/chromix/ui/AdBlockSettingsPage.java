@@ -1,13 +1,8 @@
 package io.github.chromix.ui;
 
-import io.github.chromix.selftest.SelfTestResult;
-import io.github.chromix.core.DiagnosticMessages;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
 
-import io.github.chromix.BuildConfig;
-import io.github.chromix.script.ScriptSelfTest;
-import io.github.chromix.adblock.AdBlockSelfTest;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
@@ -16,12 +11,8 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONObject;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
-/** AdBlock settings overview, diagnostic self-test screen, and quick allow-rule actions. */
+/** AdBlock settings overview and quick allow-rule actions. */
 final class AdBlockSettingsPage {
     private AdBlockSettingsPage() {}
 
@@ -84,63 +75,6 @@ final class AdBlockSettingsPage {
         });
         page.refresh.run();
         return prefs.root;
-    }
-
-    static void selfTestPreferences(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs,
-            ScriptSelfTest scriptSelfTest) {
-        Activity activity = page.activity;
-        if (!BuildConfig.DEBUG) {
-            prefs.row(prefs.screen, string(activity, R.string.test_debug_only), string(activity, R.string.test_release), null);
-            return;
-        }
-        AdBlockSelfTest test = ui.adblock.selfTest;
-        Object status = prefs.row(prefs.screen, string(activity, R.string.test_status), test.summary(ModuleStrings.forHost(activity)), null);
-        prefs.row(prefs.screen, string(activity, R.string.run_all_tests), string(activity, R.string.opens_a_local_test_page_keep_the_tab), () -> {
-            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
-            }
-            test.start(activity);
-        });
-        prefs.row(prefs.screen, string(activity, R.string.run_a_group), string(activity, R.string.test_subscriptions_page_filtering_or_scriptlets_and_short), () -> {
-            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
-            }
-            AdBlockSelfTest.Group[] groups = AdBlockSelfTest.Group.values();
-            String[] labels = new String[groups.length];
-            for (int i = 0; i < groups.length; i++) labels[i] = string(activity, groups[i].title);
-            ui.showGroupPicker(activity, string(activity, R.string.choose_an_ad_blocking_test_group), labels, idx -> test.start(activity, groups[idx]));
-        });
-        prefs.row(prefs.screen, string(activity, R.string.retry_failed_tests), string(activity, R.string.run_the_groups_with_failed_tests_and_keep), () -> {
-            if (scriptSelfTest.isBusy() || ui.adblock.preparing()) {
-                throw new IllegalStateException(string(activity, R.string.wait_for_userscript_tests_or_subscription_updates_to));
-            }
-            if (!test.retryFailed(activity)) ui.toast(activity, string(activity, R.string.no_failed_tests));
-        });
-        prefs.row(prefs.screen, string(activity, R.string.stop_tests), string(activity, R.string.keep_completed_results_and_clear_temporary_data), test::cancel);
-        prefs.row(prefs.screen, string(activity, R.string.copy_full_report), string(activity, R.string.environment_native_bridge_status_timings_and_results),
-                () -> ui.copySelfTestReport(activity, string(activity, R.string.ad_blocking_tests), test.report(ModuleStrings.forHost(activity), false)));
-        prefs.row(prefs.screen, string(activity, R.string.copy_failures_and_diagnostics), string(activity, R.string.environment_summary_failed_tests_and_js_exception_snapshots),
-                () -> ui.copySelfTestReport(activity, string(activity, R.string.ad_blocking_diagnostics), test.report(ModuleStrings.forHost(activity), true)));
-        Object category = prefs.category(string(activity, R.string.test_results));
-        Object failedSummary = prefs.row(category, string(activity, R.string.failed_tests), string(activity, R.string.no_failures), null);
-        Map<String, Object> rows = new LinkedHashMap<>();
-        AdBlockSelfTest.CASES.forEach((id, name) -> rows.put(id, prefs.row(category, string(activity, AdBlockSelfTest.CASE_TITLES.get(id)), "", null)));
-        prefs.row(prefs.screen, string(activity, R.string.about_these_tests), string(activity, R.string.tests_use_temporary_data_and_leave_subscriptions_and)
-                + string(activity, R.string.results_apply_to_the_test_sites_only), null);
-        page.refresh = () -> {
-            if (!ui.alive(activity)) return;
-            prefs.summary(status, test.summary(ModuleStrings.forHost(activity)));
-            List<String> failedNames = new ArrayList<>();
-            rows.forEach((id, row) -> {
-                SelfTestResult result = test.result(id);
-                if ("failed".equals(result.status)) failedNames.add(string(activity, AdBlockSelfTest.CASE_TITLES.get(id)));
-                prefs.summary(row, result.labelWithDuration(ModuleStrings.forHost(activity)) + (result.detail.isEmpty() ? "" : " · " + DiagnosticMessages.display(ModuleStrings.forHost(activity), result.detail)));
-            });
-            prefs.summary(failedSummary, failedNames.isEmpty() ? string(activity, R.string.no_failures)
-                    : string(activity, R.string.total) + failedNames.size() + string(activity, R.string.failed) + String.join("、", failedNames));
-        };
-        test.observe(page.refresh);
-        page.refresh.run();
     }
 
     static void appendAllowRule(NativeScriptUi ui, Activity activity, View anchor, String rule) {

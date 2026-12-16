@@ -1,6 +1,6 @@
-"""Do not silently lose cases during the transition away from on-device tests."""
+"""Preserve the original self-test inventory independently of the Android sources."""
+import hashlib
 import json
-import re
 
 from regression.plan import ROOT, case, discover
 from regression.runner import Failure, save
@@ -12,27 +12,31 @@ def test_inventory(ctx):
     catalog = discover()
     inventory = json.loads((ROOT / 'tools/fixtures/legacy-cases.json').read_text())
     audit = []
-    package = ROOT / 'app/src/main/java/io/github/chromix'
-    for suite, path in [('scripts', 'script/ScriptSelfTest.java'), ('adblock', 'adblock/AdBlockSelfTest.java')]:
-        original = (package / path).read_text()
-        expected = re.findall(r'\{"(\w+)", "[^"\n]+", Group\.(\w+)', original)
+    # Freeze the ID/group pairs from 8765b7d independently of the mapping file.
+    expected = {
+        'scripts': 'c0d9a789283630807b5c25c3f7b1b84b2370bf53112feb359984880adbb0733f',
+        'adblock': '4c429588a96f52e44bd222c21f2290b4a2bf4d7ad8f35625dd2e99195cff5c4e',
+    }
+    if inventory.keys() != expected.keys():
+        raise Failure('missing or unexpected suite')
+    for suite, digest in expected.items():
         entries = inventory[suite]
         actual = [(c['id'],c['group'].upper()) for c in entries]
-        if not actual or sorted(expected) != sorted(actual) or len(set(actual)) != len(actual):
+        if not actual or hashlib.sha256(json.dumps(sorted(actual)).encode()).hexdigest() != digest or len(set(actual)) != len(actual):
             raise Failure('missing or duplicate inventory entry: ' + suite)
         for c in entries:
-            if c['reference'] not in catalog or c['state'] not in ('pending','verified'):
-                raise Failure('invalid legacy reference or state')
+            if c['state'] not in ('pending','verified'):
+                raise Failure('invalid migration state')
             if suite == 'scripts':
                 if c.get('coverage') not in ('device_checked', 'manual_scope'):
                     raise Failure('missing script coverage classification')
                 if c['coverage'] == 'device_checked' and (c['target'] not in catalog
-                        or 'phase2' not in catalog[c['target']].tags or c['target']==c['reference']):
+                        or 'phase2' not in catalog[c['target']].tags):
                     raise Failure('missing independent script replacement: '+c['id'])
             if suite == 'adblock' and c.get('coverage') not in ('device_checked', 'partial', 'uncovered'):
                 raise Failure('unclassified filter migration')
             if suite == 'adblock' and c['coverage'] == 'device_checked' and (c['target'] not in catalog
-                    or 'phase3' not in catalog[c['target']].tags or c['target'] == c['reference']):
+                    or 'phase3' not in catalog[c['target']].tags):
                 raise Failure('missing independent filter replacement: '+c['id'])
             if c['id'] == 'external':
                 tag = 'external_scripts' if suite == 'scripts' else 'external_filter'

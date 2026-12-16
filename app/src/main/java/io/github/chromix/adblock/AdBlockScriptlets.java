@@ -21,7 +21,7 @@ final class AdBlockScriptlets {
     private final Supplier<AdBlockEngine> engine;
     private final Supplier<JSONObject> config;
     private final Executor loop;
-    private final String testRoot, bootstrap;
+    private final String bootstrap;
     private final String session;
     private String key;
     private String world = "ChromeAdblockScriptlets_" + UUID.randomUUID().toString().replace("-", "");
@@ -45,16 +45,16 @@ final class AdBlockScriptlets {
     volatile String failure = "", status = "Scriptlet 尚未注册";
 
     AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
-                     Executor loop, String testRoot) throws Exception {
-        this(cdp, engine, config, loop, testRoot, "", null);
+                     Executor loop) throws Exception {
+        this(cdp, engine, config, loop, "", null);
     }
     AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
-                     Executor loop, String testRoot, String session) throws Exception {
-        this(cdp, engine, config, loop, testRoot, session, null);
+                     Executor loop, String session) throws Exception {
+        this(cdp, engine, config, loop, session, null);
     }
     AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
-                     Executor loop, String testRoot, String session, Runnable onRefreshed) throws Exception {
-        this.cdp = cdp; this.engine = engine; this.config = config; this.loop = loop; this.testRoot = testRoot;
+                     Executor loop, String session, Runnable onRefreshed) throws Exception {
+        this.cdp = cdp; this.engine = engine; this.config = config; this.loop = loop;
         this.session = session;
         this.onRefreshed = onRefreshed;
         String template = AdBlockEngine.resource("scriptlet-bootstrap.js");
@@ -450,7 +450,7 @@ final class AdBlockScriptlets {
     private String wrap(String source, JSONObject settings, String host) {
         JSONArray sites = settings.optJSONArray("disabledSites");
         JSONObject options = json("key", key, "host", host, "enabled", settings.optBoolean("enabled"),
-                "root", testRoot == null ? "" : testRoot, "disabledSites", sites == null ? new JSONArray() : sites);
+                "disabledSites", sites == null ? new JSONArray() : sites);
         // Insert the program last so placeholder-like subscription arguments remain literal data.
         return ScriptSource.requireAscii(bootstrap.replace("__CONFIG__", ScriptSource.asciiJson(options.toString()))
                 .replace("__PROGRAM__", ScriptSource.asciiJson(source)));

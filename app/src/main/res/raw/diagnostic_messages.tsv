@@ -159,7 +159,6 @@ Worker 脚本加载失败	Worker script failed to load
 未创建对照标签页	Control tabs were not created
 请保持测试页在前台再运行剪贴板测试	Keep the test page in the foreground for clipboard checks
 系统剪贴板不可用	System clipboard unavailable
-未知的内置测试检查	Unknown built-in test check
 未保存原剪贴板	Original clipboard was not saved
 下载验证需要 Android 10 或更高版本	Download verification requires Android 10 or later
 重复的大文件测试下载	Duplicate large test download
@@ -184,7 +183,6 @@ Worker 脚本加载失败	Worker script failed to load
 开启“包含大容量压测”后运行；默认跳过以加快日常回归。	Enable large-volume stress tests to run. Skipped by default to speed up routine checks.
 请先停止当前测试	Stop the current test first
 测试正在运行，请保持测试标签页在前台	Test in progress. Keep the test tab in the foreground.
-正在准备内置测试…	Preparing built-in tests…
 本轮包含通知和剪贴板测试。	This run includes notification and clipboard tests.
 本轮需要手动操作文件选择器。	This run requires using the file picker.
 原生 OOPIF 继承桥接已激活（{0:m}）	Native OOPIF inheritance bridge active ({0})
@@ -217,7 +215,6 @@ auto 未选择 page	Auto injection did not select the page world
 未收到菜单回调：{0}	Missing menu callback: {0}
 测试已停止	Test stopped
 测试完成	Test complete
-缺少内置测试资源	Built-in test resource missing
 未知的内置执行检查	Unknown built-in execution check
 正则 include 未匹配	Regex include did not match
 exclude 未优先处理片段	Exclusion did not take precedence for the fragment
@@ -507,7 +504,6 @@ iframe 已分离	iframe detached
 过滤未就绪	Filtering not ready
 配置已更改	Configuration changed
 页面已变化	Document changed
-模块自动测试	Module self-test
 规则结果无效或达到限制	Invalid rule result or limit reached
 修饰状态　未应用修饰规则	Modifier status: not applied
 改写地址　{0}	Rewritten URL: {0}

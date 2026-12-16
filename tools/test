@@ -392,16 +392,9 @@ def ensure_chrome_debug_receiver(adb: str, timeout: float = 20.0) -> dict:
     raise RuntimeError(f"DebugSettingsReceiver unavailable in Chrome (ensure Debug module is installed/enabled): {last_err}")
 
 
-def broadcast_raw(adb: str, op: str, key: str, *, extra_group: str | None = None,
-                  extra_bool: str | None = None, extra_heavy: bool = False, timeout: int = 15) -> dict:
+def broadcast_raw(adb: str, op: str, key: str, *, timeout: int = 15) -> dict:
     cmd = [adb, "shell", "am", "broadcast", "-p", CHROME_PKG, "-a", "io.github.chromix.DEBUG_SETTINGS",
            "--es", "op", op, "--es", "key", key]
-    if extra_group:
-        cmd.extend(["--es", "group", extra_group])
-    if extra_bool is not None:
-        cmd.extend(["--ez", "value", extra_bool])
-    if extra_heavy:
-        cmd.extend(["--ez", "heavy", "true"])
     output = subprocess.check_output([adb, 'shell', shlex.join(cmd[2:])], text=True, timeout=timeout)
     match = re.search(r'^Broadcast completed: result=(-?\d+)(?:, data="(.*)")?$', output, re.M)
     if not match:
@@ -414,98 +407,6 @@ def broadcast_raw(adb: str, op: str, key: str, *, extra_group: str | None = None
     if not isinstance(payload, dict) or not payload.get("instance"):
         raise RuntimeError(f"Missing module response for {op}/{key}")
     return payload
-
-
-def run_chrome_selftest(adb: str, which: str, group: str | None, *,
-                        heavy: bool = False, dry_run: bool, verbose: bool, watcher=None) -> StepResult:
-    use_heavy = heavy and which == "scripts"
-    name = f"func:{which}" + (f":{group}" if group else "") + ("(heavy)" if use_heavy else "")
-    if dry_run:
-        return StepResult(name, True, 0.0, "dry-run", f"selftest {which} group={group or 'all'} heavy={use_heavy}")
-    t0 = time.monotonic()
-    try:
-        ensure_chrome_debug_receiver(adb)
-        # Cancel stale run if a previous interrupted run remained busy.
-        cur = broadcast_raw(adb, "selftest_status", which)
-        if cur.get("busy"):
-            broadcast_raw(adb, "selftest_cancel", which)
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                cur = broadcast_raw(adb, "selftest_status", which)
-                if not cur.get("busy"):
-                    break
-                time.sleep(0.25)
-
-        broadcast_raw(adb, "selftest_start", which, extra_group=group, extra_heavy=use_heavy)
-        tab_launched = False
-        deadline = time.monotonic() + (480 if use_heavy else 180)
-        status = {}
-        while time.monotonic() < deadline:
-            status = broadcast_raw(adb, "selftest_status", which)
-            launch_url = status.get("launchUrl", "")
-            if launch_url and not tab_launched:
-                parsed = urlsplit(launch_url)
-                if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"} or not parsed.port:
-                    raise RuntimeError("Unexpected self-test origin")
-                if watcher is not None:
-                    watcher.stdin.write(str(parsed.port) + "\n")
-                    watcher.stdin.flush()
-                adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-                        "-d", shlex.quote(launch_url), "--ez", "create_new_tab", "true",
-                        "--ez", "com.android.browser.create_new_tab", "true", "-p", CHROME_PKG)
-                tab_launched = True
-            if not status.get("busy") and not status.get("running"):
-                break
-            time.sleep(0.4)
-        else:
-            broadcast_raw(adb, "selftest_cancel", which)
-            raise TimeoutError(f"Timed out waiting for {which} selftest: {status.get('summary')}")
-
-        report_dir = ROOT / "build/reports/functional"
-        report_dir.mkdir(parents=True, exist_ok=True)
-        trial = group.removeprefix("frame_trial_") if group and group.startswith("frame_trial_") else None
-        label = f"{which}-{trial}" if trial in ("plain", "wait", "restore", "async") else which
-        report_file = report_dir / f"{label}-{int(time.time())}.json"
-        report_file.write_text(redact(json.dumps({k: v for k, v in status.items() if k not in ("launchUrl", "instance")},
-                                                 indent=2, ensure_ascii=False)) + "\n", encoding="utf-8")
-
-        passed = status.get("passed", 0)
-        failed = status.get("failed", 0)
-        skipped = status.get("skipped", 0)
-        by_id = {row.get("id"): row for row in status.get("results", [])}
-        heavy_failures: list[str] = []
-        if use_heavy and group in (None, "all", "storage_net"):
-            for cid in ("storage_capacity", "capacity_restore", "download_capacity", "xhr_capacity"):
-                row = by_id.get(cid)
-                if not row or row.get("status") != "passed":
-                    st = row.get("status") if row else "missing"
-                    heavy_failures.append(f"{cid}={st}")
-
-        cancelled = status.get('cancelled', 0)
-        pending = status.get('pending', 0)
-        summary = f"{passed} passed, {failed} failed, {skipped} skipped, {cancelled} cancelled, {pending} pending"
-        lines = [f"{which}: {summary} ({report_file})"]
-        if trial:
-            evidence = status.get("frameTrial") or {}
-            lines.append(f"frame trial: mode={trial} pauses={evidence.get('pauses')} "
-                         f"holds={evidence.get('holds')} attached={evidence.get('attached')} "
-                         f"inherited={evidence.get('inherited')} seeded={evidence.get('seeded', 0)} "
-                         f"fallback={evidence.get('fallback', '')}")
-            if evidence.get("mode") != trial or not evidence.get("valid"):
-                return StepResult(name, False, time.monotonic() - t0, "Invalid frame trial evidence", "\n".join(lines))
-        for row in status.get("results", []):
-            if verbose or row.get("status") not in ("passed", "skipped"):
-                lines.append(f"  [{row.get('status')}] {row.get('id')} ({row.get('durationMs')}ms): {row.get('detail')}")
-        ok = selftest_complete(status) and not heavy_failures
-        if heavy_failures:
-            summary += f"; heavy check failed: {', '.join(heavy_failures)}"
-        return StepResult(name, ok, time.monotonic() - t0, summary, "\n".join(lines))
-    except Exception as err:
-        try:
-            broadcast_raw(adb, "selftest_cancel", which)
-        except Exception:
-            pass
-        return StepResult(name, False, time.monotonic() - t0, str(err), str(err))
 
 
 def wait_network_policy_active(debug_settings_mod, key: str, expected_applied: bool, timeout: float = 5.0) -> dict:
@@ -524,15 +425,6 @@ def wait_network_policy_active(debug_settings_mod, key: str, expected_applied: b
             f"got state={reply.get('policyState')} applied={reply.get('applied')} detail={reply.get('detail')}"
         )
     return reply
-
-
-def selftest_complete(status: dict) -> bool:
-    rows = status.get('results', [])
-    return (not any(status.get(k) for k in ('busy', 'running', 'failed', 'cancelled', 'pending'))
-            and status.get('passed', 0) > 0
-            and all(row.get('status') in ('passed', 'skipped') for row in rows)
-            and all(sum(row.get('status') == key for row in rows) == status.get(key, 0)
-                    for key in ('passed', 'skipped')))
 
 
 def restore_setting(key: str, original: bool) -> None:
@@ -832,101 +724,6 @@ def watch_frames(adb: str):
                     proc.terminate()
     finally:
         adb_cmd(adb, "forward", "--remove", "tcp:" + port)
-
-
-@contextmanager
-def without_user_script_waits():
-    """Isolate the frame trial from the user-script client's independent debugger waits."""
-    import debug_settings
-    key = "userscripts.enabled"
-    original = debug_settings.broadcast("get", key=key)["enabled"]
-    try:
-        if original:
-            debug_settings.broadcast("set", key=key, value="false")
-        if debug_settings.broadcast("get", key=key)["enabled"]:
-            raise RuntimeError("User scripts still enabled during frame trial")
-        yield
-    finally:
-        if original:
-            debug_settings.broadcast("set", key=key, value="true")
-        if debug_settings.broadcast("get", key=key)["enabled"] != original:
-            raise RuntimeError("User-script setting not restored")
-
-
-def run_oopif_check(adb: str, *, dry_run: bool, verbose: bool, mode: str | None = None) -> StepResult:
-    if dry_run:
-        return StepResult("func:oopif", True, 0.0, "dry-run", "enable-site-per-process 2-level OOPIF check")
-    t0 = time.monotonic()
-    stack = ExitStack()
-    sub_outputs: list[str] = []
-    try:
-        stack.enter_context(isolated_chrome(adb))
-        ensure_chrome_debug_receiver(adb)
-        hooks_before = wait_hooks_ready(adb)
-        bridge_before = hooks_before.get("nativeBridge", {})
-        native_active = bool(bridge_before.get("active"))
-        before = parse_bridge_counters(bridge_before.get("status", ""))
-
-        scripts_step = run_chrome_selftest(adb, "scripts", "frames", dry_run=False, verbose=verbose)
-        sub_outputs.append(scripts_step.output)
-        if not scripts_step.ok:
-            raise AssertionError(f"scripts:frames failed under OOPIF: {scripts_step.detail}")
-
-        hooks_mid = broadcast_raw(adb, "status", "hooks.status")
-        mid = parse_bridge_counters(hooks_mid.get("nativeBridge", {}).get("status", ""))
-        d_inherited_scripts = mid["inherited"] - before["inherited"]
-        d_nested_scripts = mid["nested"] - before["nested"]
-        if native_active and (d_inherited_scripts < 2 or d_nested_scripts < 2):
-            raise AssertionError(
-                f"Expected >=2 inherited & nested cross-process OOPIFs in scripts:frames, "
-                f"got before={before} mid={mid}"
-            )
-
-        if mode:
-            stack.enter_context(without_user_script_waits())
-        with watch_frames(adb) as watcher:
-            group = f"frame_trial_{mode}" if mode else "scriptlet_oopif"
-            adblock_step = run_chrome_selftest(adb, "adblock", group, dry_run=False,
-                                              verbose=verbose, watcher=watcher)
-            try:
-                evidence, _ = watcher.communicate(timeout=3)
-                observed = watcher.returncode == 0 and evidence.strip() == "nested"
-            except subprocess.TimeoutExpired:
-                observed = False
-            sub_outputs.append(f"adblock: two distinct live cross-site iframe targets={observed}")
-        sub_outputs.append(adblock_step.output)
-        if mode:
-            trial_status = broadcast_raw(adb, "selftest_status", "adblock")
-            evidence = trial_status.get("frameTrial") or {}
-            record = {"mode": mode, "twoLiveTargets": observed, "passed": adblock_step.ok and observed,
-                      "nativeActive": native_active, "trial": evidence}
-            folder = ROOT / "build/reports/functional"
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"oopif-{mode}-{time.time_ns()}.json").write_text(
-                redact(json.dumps(record, indent=2, ensure_ascii=False)) + "\n", encoding="utf-8")
-        if not adblock_step.ok:
-            raise AssertionError(f"adblock:{group} failed under OOPIF: {adblock_step.detail}")
-        if not observed:
-            raise AssertionError("Two distinct live adblock iframe targets were not observed")
-
-        hooks_after = broadcast_raw(adb, "status", "hooks.status")
-        after = parse_bridge_counters(hooks_after.get("nativeBridge", {}).get("status", ""))
-        d_inherited_adblock = after["inherited"] - mid["inherited"]
-        if mode != "plain" and native_active and d_inherited_adblock < 2:
-            raise AssertionError(
-                f"Expected >=2 inherited OOPIFs in adblock:scriptlet_oopif, got mid={mid} after={after}"
-            )
-
-        summary = (
-            f"mode={mode or 'default'}, active={native_active}, scripts(+{d_inherited_scripts} inherited/+ {d_nested_scripts} nested), "
-            f"adblock(+{d_inherited_adblock} inherited)"
-        ).replace("+ ", "+")
-        return StepResult("func:oopif", True, time.monotonic() - t0, summary, "\n".join(sub_outputs))
-    except Exception as err:
-        sub_outputs.append(str(err))
-        return StepResult("func:oopif", False, time.monotonic() - t0, str(err), "\n".join(sub_outputs))
-    finally:
-        stack.close()
 
 
 def make_cold_fixture_helper(adb: str):
@@ -1234,28 +1031,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p_func = sub.add_parser("func", parents=[common])
     p_func.add_argument("--no-install", action="store_true")
     p_func.add_argument("--restore-release", action="store_true", help="Restore the exact pre-test APKs, verified by SHA-256")
-    p_func.add_argument("--scripts", action="store_true")
-    p_func.add_argument("--heavy", action="store_true", help="Include heavy capacity cases in ScriptSelfTest")
-    p_func.add_argument("--adblock", action="store_true")
     p_func.add_argument("--settings", action="store_true")
     p_func.add_argument("--hooks", action="store_true", help="Verify hooks.status + live WebRTC UDP ICE enforcement")
-    p_func.add_argument("--oopif", action="store_true", help="Verify 2-level cross-process OOPIF with --site-per-process")
-    p_func.add_argument("--oopif-mode", choices=("plain", "wait", "restore", "async"),
-                        help="Run an explicit adblock OOPIF comparison; implies --oopif")
     p_func.add_argument("--off-state", action="store_true", help="Verify AdBlock and Userscripts disabled behavior")
     p_func.add_argument("--cold", action="store_true")
     p_func.add_argument("--warm", action="store_true")
     p_func.add_argument("--gm", action="store_true")
     p_func.add_argument("--android-test", action="store_true")
     p_func.add_argument("--all", action="store_true")
-    p_func.add_argument("--group", help="Group for ScriptSelfTest/AdBlockSelfTest")
     p_func.add_argument("--filter", help="Filter for --android-test")
     p_func.add_argument("--rounds", type=int, default=1)
 
     sub.add_parser("full", parents=[common], help="PC regression with the current Debug APK")
-    p_full = sub.add_parser("legacy-full", parents=[common], help="explicit mobile comparison only")
-    p_full.add_argument("--restore-release", action="store_true")
-    p_full.add_argument("--rounds", type=int, default=2)
 
     args = parser.parse_args(argv)
     # Subparser defaults must never cancel a global dry run.
@@ -1327,19 +1114,16 @@ def original_apk(adb: str, pkg: str):
             shutil.rmtree(folder)
 
 
-def run_func_mode(adb: str, *, no_install: bool, restore_release: bool, scripts: bool,
-                  heavy: bool, adblock: bool, settings: bool, hooks: bool, oopif: bool,
+def run_func_mode(adb: str, *, no_install: bool, restore_release: bool,
+                  settings: bool, hooks: bool,
                   off_state: bool, cold: bool, warm: bool, gm: bool, android_test: bool,
-                  all_flag: bool, group: str | None, flt: str | None, rounds: int,
-                  use_daemon: bool, dry_run: bool, verbose: bool, oopif_mode: str | None = None) -> list[StepResult]:
+                  all_flag: bool, flt: str | None, rounds: int,
+                  use_daemon: bool, dry_run: bool, verbose: bool) -> list[StepResult]:
     results: list[StepResult] = []
-    oopif = oopif or oopif_mode is not None
-    if heavy:
-        scripts = True
     if all_flag:
-        hooks = settings = scripts = adblock = oopif = off_state = cold = warm = gm = True
-    if not any((hooks, settings, scripts, adblock, oopif, off_state, cold, warm, gm, android_test)):
-        scripts = adblock = cold = True
+        hooks = settings = off_state = cold = warm = gm = True
+    if not any((hooks, settings, off_state, cold, warm, gm, android_test)):
+        cold = True
     need_test_apk = off_state or cold or warm or gm or android_test
 
     with ExitStack() as cleanup:
@@ -1369,12 +1153,6 @@ def run_func_mode(adb: str, *, no_install: bool, restore_release: bool, scripts:
             results.append(run_hooks_and_webrtc_check(adb, dry_run=dry_run, verbose=verbose))
         if settings:
             results.append(run_settings_roundtrip(adb, dry_run=dry_run))
-        if scripts:
-            results.append(run_chrome_selftest(adb, "scripts", group, heavy=heavy, dry_run=dry_run, verbose=verbose))
-        if adblock:
-            results.append(run_chrome_selftest(adb, "adblock", group, dry_run=dry_run, verbose=verbose))
-        if oopif:
-            results.append(run_oopif_check(adb, dry_run=dry_run, verbose=verbose, mode=oopif_mode))
         if off_state:
             results.append(run_off_state_check(adb, dry_run=dry_run, verbose=verbose))
         if cold:
@@ -1472,26 +1250,13 @@ def main(argv: list[str] | None = None) -> int:
         adb = discover_adb() if not args.dry_run else "adb"
         results = run_func_mode(
             adb, no_install=args.no_install, restore_release=args.restore_release,
-            scripts=args.scripts, heavy=args.heavy, adblock=args.adblock, settings=args.settings,
-            hooks=args.hooks, oopif=args.oopif, oopif_mode=args.oopif_mode, off_state=args.off_state,
+            settings=args.settings,
+            hooks=args.hooks, off_state=args.off_state,
             cold=args.cold, warm=args.warm, gm=args.gm, android_test=args.android_test,
-            all_flag=args.all, group=args.group, flt=args.filter, rounds=args.rounds,
+            all_flag=args.all, flt=args.filter, rounds=args.rounds,
             use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
     elif args.cmd == "full":
         return runner.main(["regression"] + (["--dry-run"] if args.dry_run else []))
-    elif args.cmd == "legacy-full":
-        results = run_fast_parallel(all_cpp=True, chrome_js=True, lint=True, jvm_filters=None,
-                                    use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
-        if all(r.ok for r in results):
-            adb = discover_adb() if not args.dry_run else "adb"
-            results.extend(run_func_mode(
-                adb, no_install=False, restore_release=args.restore_release,
-                scripts=False, heavy=False, adblock=False, settings=False,
-                hooks=False, oopif=False, off_state=False,
-                cold=False, warm=False, gm=False,
-                android_test=True, all_flag=True, group=None, flt=None, rounds=args.rounds,
-                use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose))
-
     return print_summary(results, time.monotonic() - t0)
 
 

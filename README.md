@@ -71,7 +71,7 @@ Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP �
 
 ## 快速上手
 
-1. 前往 **Releases** 下载安装 APK（正式版或开发版 Pre-release；开发版附带的 `debug` 包额外包含内置自动测试入口）。
+1. 前往 **Releases** 下载安装 APK（正式版或开发版 Pre-release）。
 2. 打开 **LSPosed 管理器** → 启用 `chromix` → 作用域仅勾选 **Chrome（`com.android.chrome`）**。
 3. 首次启用或更新模块 APK 后，强行停止并重新打开 Chrome 以加载模块。
 4. 在 Chrome 中使用：

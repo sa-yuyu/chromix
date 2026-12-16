@@ -10,7 +10,7 @@ from regression.runner import Failure
 def test_store(ctx):
     from test_cold_start import adb, ensure_test_apk
     ensure_test_apk()
-    selector = 'io.github.chromix.script.ScriptSelfTestDeviceTest#testIndependentStoresAndNativeDiagnostics'
+    selector = 'io.github.chromix.script.ScriptStoreIsolationDeviceTest#testIndependentStoresAndNativeDiagnostics'
     result = adb('shell','am','instrument','-w','-e','class',selector,
                  'io.github.sa_yuyu.chromix.test/android.test.InstrumentationTestRunner')
     if not re.search(r'OK \(1 tests?\)', result) or 'FAILURES' in result:

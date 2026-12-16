@@ -1,4 +1,4 @@
-// Observe only the two frames on the current self-test server, never attach to them.
+// Observe only the two frames on the current regression server, never attach to them.
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 

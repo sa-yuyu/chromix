@@ -1,39 +1,16 @@
 package io.github.chromix.core;
 
-import io.github.chromix.selftest.SelfTestResult;
-import io.github.chromix.selftest.SelfTestReport;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.test.AndroidTestCase;
 
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 public final class DiagnosticMessagesDeviceTest extends AndroidTestCase {
     private Resources strings(Locale locale) {
         Configuration configuration = new Configuration();
         configuration.setLocale(locale);
         return getContext().createConfigurationContext(configuration).getResources();
-    }
-
-    public void testSameFailureReportInBothLocales() {
-        String reason = "测试准备失败：订阅缓存不完整";
-        String evidence = "Error: 用户脚本 {0} @ demo.js:42";
-        var results = Map.of("failed", new SelfTestResult("failed", reason, 27),
-                "passed", new SelfTestResult("passed", "通过", 2));
-        for (Locale locale : List.of(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
-            Resources resources = strings(locale);
-            String report = SelfTestReport.formatReport(resources, "chromix", "test", "158", "arm64",
-                    "CDP", 0, 29, "", Map.of("failed", "A", "passed", "B"), results,
-                    "桥接=原生已激活(installed)；目标=2；句柄=3", List.of(evidence), true);
-            boolean english = locale.equals(Locale.ENGLISH);
-            assertTrue(report, report.contains(english ? "Test preparation failed: Incomplete subscription cache" : reason));
-            assertTrue(report, report.contains(english ? "targets=2, handles=3" : "目标=2；句柄=3"));
-            assertTrue(report, report.contains("27 ms"));
-            assertTrue(report, report.contains(evidence));
-            assertFalse(report, report.contains(" · B"));
-        }
     }
 
     public void testStructuredFieldsAndRawEvidence() {

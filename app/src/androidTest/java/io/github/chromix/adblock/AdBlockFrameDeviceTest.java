@@ -91,7 +91,7 @@ public final class AdBlockFrameDeviceTest extends AndroidTestCase {
     }
 
     public void testFullCosmeticContextsMakeRoomForMainFrame() throws Exception {
-        var styles = new AdBlockCosmetics(null, frames, () -> null, () -> null, Runnable::run, null, null);
+        var styles = new AdBlockCosmetics(null, frames, () -> null, () -> null, Runnable::run, null);
         var world = AdBlockCosmetics.class.getDeclaredField("world");
         world.setAccessible(true);
         var docs = AdBlockCosmetics.class.getDeclaredField("documents");

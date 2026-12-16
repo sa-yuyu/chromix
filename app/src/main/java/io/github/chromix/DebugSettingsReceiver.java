@@ -13,13 +13,11 @@ import android.os.Handler;
 import android.os.Looper;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.adblock.AdBlockHookStatus;
-import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.adblock.DebugFilterRules;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
-import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.ui.HookStatusPage;
 import java.util.List;
@@ -39,16 +37,14 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
     private final Context context;
     private final AdBlockService service;
     private final ScriptStore store;
-    private final ScriptSelfTest scripts;
     private final ExecutorService io = Executors.newSingleThreadExecutor(ReloadWorkers.named("Chromix-debug-settings"));
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean busy;
 
-    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store, ScriptSelfTest scripts) {
+    DebugSettingsReceiver(Context context, AdBlockService service, ScriptStore store) {
         this.context = context;
         this.service = service;
         this.store = store;
-        this.scripts = scripts;
         IntentFilter filter = new IntentFilter(ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(this, filter, Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
@@ -105,12 +101,6 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                 setResult(Activity.RESULT_OK, reply.put("instance", instance).toString(), null);
                 return;
             }
-            if ("selftest_start".equals(op) || "selftest_status".equals(op) || "selftest_cancel".equals(op)) {
-                JSONObject reply = handleSelfTest(op, key, intent.getStringExtra("group"),
-                        intent.getBooleanExtra("heavy", false));
-                setResult(Activity.RESULT_OK, reply.put("instance", instance).put("key", key).toString(), null);
-                return;
-            }
             boolean write = "set".equals(op);
             if (key == null || !KEYS.contains(key) || (!write && !"get".equals(op)))
                 throw new IllegalArgumentException("unknown command");
@@ -160,28 +150,6 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
         } catch (Exception error) {
             setResult(Activity.RESULT_FIRST_USER, errorJson(error), null);
         }
-    }
-
-    private JSONObject handleSelfTest(String op, String key, String group, boolean heavy) throws org.json.JSONException {
-        boolean isScripts = "scripts".equals(key);
-        boolean isAdBlock = "adblock".equals(key);
-        if (!isScripts && !isAdBlock) throw new IllegalArgumentException("unknown selftest key");
-        return switch (op) {
-            case "selftest_start" -> {
-                if (isScripts) scripts.startDebug(ScriptSelfTest.parseGroup(group), heavy);
-                else if (group != null && group.startsWith("frame_trial_"))
-                    service.selfTest.startFrameTrial(group.substring("frame_trial_".length()));
-                else service.selfTest.startDebug(AdBlockSelfTest.parseGroup(group));
-                yield new JSONObject().put("started", true);
-            }
-            case "selftest_status" -> isScripts ? scripts.debugStatus() : service.selfTest.debugStatus();
-            case "selftest_cancel" -> {
-                if (isScripts) scripts.cancel();
-                else service.selfTest.cancel();
-                yield new JSONObject().put("cancelled", true);
-            }
-            default -> throw new IllegalArgumentException("unknown selftest op");
-        };
     }
 
     static JSONObject buildHooksStatus(

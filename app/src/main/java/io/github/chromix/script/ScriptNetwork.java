@@ -1,6 +1,5 @@
 package io.github.chromix.script;
 
-import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 
 
@@ -177,7 +176,7 @@ public final class ScriptNetwork {
 
     static Response fetchPublic(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes) throws IOException {
-        OkHttpClient client = SelfTestUrls.reserved(address) ? HTTP : HTTP_PUBLIC;
+        OkHttpClient client = HTTP_PUBLIC;
         return fetchWithClient(client, address, method, headers, body, timeout, allowed, cancel, maxBytes, null, null, null, Redirect.FOLLOW);
     }
 

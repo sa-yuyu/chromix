@@ -22,6 +22,10 @@ def inspect_package(ctx):
         dex = [bundle.read(name) for name in entries if name.endswith('.dex')]
         if any(b'io.github.chromix.DEBUG_SCRIPT_PROBE' in d for d in dex):
             raise Failure('debug actions in candidate')
+        if any(marker in blob for blob in dex for marker in (
+                b'selftest_start', b'selftest_status', b'selftest_cancel',
+                b'__chrome_userscripts_selftest', b'io/github/chromix/selftest/')):
+            raise Failure('legacy self-test protocol still packaged')
         if not any(b'io/github/chromix/ChromixModule;' in d for d in dex):
             raise Failure('wrong module')
         scripts = [name for name in entries if 'selftest' in name.lower() and name.endswith('.js')]

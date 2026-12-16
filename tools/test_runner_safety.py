@@ -148,14 +148,6 @@ class RunnerSafety(unittest.TestCase):
                 patch('subprocess.check_output', return_value=listing):
             self.assertEqual(['adb', '-s', name, 'get-state'], device_adb.command(['get-state']))
 
-    def test_incomplete_result_is_not_a_pass(self):
-        complete = runner['selftest_complete']
-        sample = dict(passed=1, results=[dict(status='passed')])
-        self.assertTrue(complete(sample))
-        for key in ('pending', 'cancelled', 'failed', 'running'):
-            self.assertFalse(complete({**sample, key: 1}))
-            self.assertFalse(complete(dict(passed=1, results=sample['results'] + [dict(status=key)])))
-
     def test_redacted_json_remains_parseable(self):
         source = json.dumps({'token': 'sample"quoted', 'cookie': 'sample'})
         output = runner['redact'](source)

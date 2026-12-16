@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
-import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 
 
@@ -36,7 +35,6 @@ public final class AdBlockCosmetics {
     private final Supplier<JSONObject> config;
     private final Executor loop;
     private final RuleSaver saver;
-    private final Predicate<String> testScope;
     private final String nonce = UUID.randomUUID().toString().replace("-", "");
     private final String world = "ChromeAdblock_" + nonce, binding = "__adblock_" + nonce, key = "__adblockPage_" + nonce;
     private static final int DOCUMENT_LIMIT = 128;
@@ -71,12 +69,12 @@ public final class AdBlockCosmetics {
         }
     }
     AdBlockCosmetics(ScriptDevTools cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
-            Supplier<JSONObject> config, Executor loop, RuleSaver saver, Predicate<String> testScope) {
-        this(cdp, frames, engine, config, loop, saver, testScope, "");
+            Supplier<JSONObject> config, Executor loop, RuleSaver saver) {
+        this(cdp, frames, engine, config, loop, saver, "");
     }
     AdBlockCosmetics(ScriptDevTools cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
-            Supplier<JSONObject> config, Executor loop, RuleSaver saver, Predicate<String> testScope, String session) {
-        this.testScope = testScope; this.session = session;
+            Supplier<JSONObject> config, Executor loop, RuleSaver saver, String session) {
+        this.session = session;
         this.cdp = cdp; this.frames = frames; this.engine = engine; this.config = config; this.loop = loop; this.saver = saver;
     }
     CompletableFuture<Void> installAsync() {
@@ -106,7 +104,7 @@ public final class AdBlockCosmetics {
         int hash = url.indexOf('#'); return hash < 0 ? url : url.substring(0, hash);
     }
     private boolean supported(String url) {
-        return RemoteUrls.webUri(url) != null && (testScope == null ? !SelfTestUrls.reserved(url) : testScope.test(url));
+        return RemoteUrls.webUri(url) != null;
     }
     private boolean current(Document doc) {
         return enabled && !stopped && doc.active && documents.get(doc.context) == doc

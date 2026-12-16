@@ -67,7 +67,7 @@ The current source includes device-tested records for the following builds. All 
 
 ## Getting started
 
-1. Download and install an APK from **Releases**. Choose a stable release or a development pre-release. The `debug` APK included with development builds also provides access to the built-in self-tests.
+1. Download and install an APK from **Releases**. Choose a stable release or a development pre-release.
 2. Enable **chromix** in **LSPosed Manager**. Select only **Chrome** (`com.android.chrome`) in the module scope.
 3. After enabling the module for the first time or updating its APK, force-stop Chrome and reopen it.
 4. Open **⋮ → Settings → chromix** for all settings. For controls specific to the current page, open the site controls to the left of the address bar or the **⋮** menu, then choose **Userscripts** or **Ad blocking**.

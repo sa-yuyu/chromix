@@ -1,6 +1,5 @@
 package io.github.chromix;
 
-import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 import android.app.Activity;
 import android.os.Handler;
@@ -94,7 +93,7 @@ final class StartupRestoreReload {
                     }
                     if ((boolean) HostReflection.callMethod(tab, "isIncognito")) return;
                     String target = (String) spec.get(getUrl.invoke(tab));
-                    if (RemoteUrls.webUri(target) == null || SelfTestUrls.reserved(target)) return;
+                    if (RemoteUrls.webUri(target) == null) return;
                     needsEarly = hasEarlyScript.test(target);
                     needsFilter = ads.needsColdReload(target);
                     if (!needsEarly && !needsFilter) return;
@@ -217,7 +216,7 @@ final class StartupRestoreReload {
     }
 
     void document(Object owner, Object identity, Object frame, String address) throws Exception {
-        if (!active || contents != null || SelfTestUrls.reserved(address) || ChromeHost.incognito(owner)) return;
+        if (!active || contents != null || ChromeHost.incognito(owner)) return;
         Activity activity = ChromeHost.activity(owner);
         Activity launcher = window.get();
         if (launcher == null || activity == null || launcher.getTaskId() != activity.getTaskId()) return;

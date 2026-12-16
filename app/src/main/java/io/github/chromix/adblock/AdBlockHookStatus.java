@@ -6,7 +6,7 @@ import io.github.chromix.host.HookStatus;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Observed production runtime capabilities, not additional LSPosed hook handles or self-test results. */
+/** Observed production runtime capabilities, not additional LSPosed hook handles. */
 public final class AdBlockHookStatus {
     public record Tab(int id, boolean ready, String failure, long observed, long confirmed, long failOpen,
                       String cosmetics, String scriptlets, boolean scriptletFailure) { }

@@ -1,12 +1,10 @@
 package io.github.chromix;
 
-import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.ModuleStrings;
 import io.github.chromix.ui.NativeScriptUi;
 import io.github.chromix.script.ScriptEngine;
-import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeHost;
@@ -48,7 +46,6 @@ public final class ChromixModule extends XposedModule {
     private final AtomicBoolean hookAttempted = new AtomicBoolean();
     private final AtomicInteger events = new AtomicInteger();
     private final java.util.Map<Object, ScriptEngine> engines = new WeakHashMap<>();
-    private ScriptSelfTest selfTest;
     private ScriptStore store;
     private final ModuleLog moduleLog = new ModuleLog();
     private ScriptEngine userscripts;
@@ -144,9 +141,8 @@ public final class ChromixModule extends XposedModule {
         adblock.setSessionReadyListener(channelReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
-        selfTest = new ScriptSelfTest(app);
         if (BuildConfig.DEBUG) {
-            new DebugSettingsReceiver(app, adblock, store, selfTest);
+            new DebugSettingsReceiver(app, adblock, store);
             try { DebugScriptProbe.install(app, userscripts, engines, moduleLog, adblock); }
             catch (RuntimeException failure) { error("DEBUG_SCRIPT_PROBE", failure); }
         }
@@ -232,7 +228,7 @@ public final class ChromixModule extends XposedModule {
         }
         // System callbacks must not wait for DEX discovery or any optional UI mapping.
         try {
-            ui = new NativeScriptUi(loader, store, userscripts, selfTest, adblock, moduleLog);
+            ui = new NativeScriptUi(loader, store, userscripts, adblock, moduleLog);
             ChromeUiHooks.installDownload(loader, ui, startupReload::downloadAllowed);
             application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
         } catch (Throwable failure) {
@@ -308,15 +304,8 @@ public final class ChromixModule extends XposedModule {
     private ScriptEngine engine(Object contents) throws Exception {
         if (!ChromeHostResolver.ready()) return null;
         if (adblock != null) adblock.observe(contents);
-        Object frame = ChromeHost.mainFrame(contents);
-        String url = frame == null ? null : ChromeHost.frameUrl(frame);
-        ScriptEngine selected = SelfTestUrls.reserved(url) ? selfTest.engine(contents, url) : userscripts;
-        ScriptEngine previous = engines.get(contents);
-        if (previous != selected) {
-            if (previous != null) previous.release(contents);
-            if (selected == null) engines.remove(contents); else engines.put(contents, selected);
-        }
-        return selected;
+        engines.put(contents, userscripts);
+        return userscripts;
     }
 
     private static void error(String stage, Throwable failure) {

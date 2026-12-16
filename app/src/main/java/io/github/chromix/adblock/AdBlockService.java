@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
-import io.github.chromix.core.SelfTestUrls;
 import io.github.chromix.core.RemoteUrls;
 
 
@@ -30,7 +29,6 @@ public final class AdBlockService {
     private final AdBlockConfigStore store;
     private long appliedRevision;
     private String prepareError = "";
-    public final AdBlockSelfTest selfTest;
     private final AdBlockLists lists;
     private final java.io.File snapshot;
     interface SnapshotWriter {
@@ -94,7 +92,6 @@ public final class AdBlockService {
     public void close() {
         if (closed) return;
         closed = true;
-        selfTest.close();
         revision++;
         main.removeCallbacksAndMessages(null);
         for (Tab tab : tabs) stop(tab);
@@ -122,7 +119,7 @@ public final class AdBlockService {
         engine = null;
         preparation.execute(() -> {
             try { if (previous != null) previous.close(); }
-            finally { try { selfTest.awaitClosed(); } finally { lists.close(); } }
+            finally { lists.close(); }
         });
         preparation.shutdown();
     }
@@ -134,7 +131,6 @@ public final class AdBlockService {
         final AdBlockCounts.Tab counts = AdBlockService.this.counts.new Tab();
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
-        String pendingUrl;
         AdBlockSession session;
         long retryAfter;
         int disconnectStreak;
@@ -158,7 +154,6 @@ public final class AdBlockService {
         this.store = store; lists = new AdBlockLists(context);
         snapshot = new java.io.File(context.getCacheDir(), "chromix-adblock.snapshot");
         this.module = module;
-        selfTest = new AdBlockSelfTest(context, module);
         preparation.execute(() -> {
             java.io.File legacy = new java.io.File(context.getNoBackupFilesDir(), "adblock_compiled_cache");
             java.io.File[] chunks = legacy.listFiles();
@@ -179,34 +174,11 @@ public final class AdBlockService {
         });
         main.post(this::tick);
     }
-    private volatile boolean frameBindingWarned;
-
-    private static boolean hasFrameBindings() {
-        return ChromeHostResolver.ready() && ChromeHostResolver.has("main_frame")
-                && ChromeHostResolver.has("frame_url") && ChromeHostResolver.has("url_spec");
-    }
+    private volatile boolean tabBindingWarned;
 
     private static boolean hasTabLookupBindings() {
         return ChromeHostResolver.ready() && ChromeHostResolver.has("activity_from_contents")
                 && ChromeHostResolver.has("tab_selector") && ChromeHostResolver.has("selector_model");
-    }
-
-    private String safeFrameUrl(Object contents) {
-        if (!ChromeHostResolver.ready()) return null;
-        if (!hasFrameBindings()) {
-            if (!frameBindingWarned) {
-                frameBindingWarned = true;
-                log.foldedWarn(ModuleLog.Source.ADBLOCK, "frame_binding_missing",
-                        "广告主框架绑定缺失", "已降级", "missing=main_frame/frame_url/url_spec");
-            }
-            return null;
-        }
-        try {
-            Object frame = ChromeHost.mainFrame(contents);
-            return frame != null ? ChromeHost.frameUrl(frame) : null;
-        } catch (Exception failure) {
-            return null;
-        }
     }
 
     public void observe(Object contents) {
@@ -214,15 +186,10 @@ public final class AdBlockService {
     }
 
     public boolean observe(Object contents, int tabId, String url) {
-        selfTest.observe(contents);
         try {
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
-            if (url != null && SelfTestUrls.reserved(url)) return false;
-            String frameUrl = safeFrameUrl(contents);
-            if (frameUrl != null && SelfTestUrls.reserved(frameUrl)) return false;
             for (Tab tab : tabs) {
                 if (tab.contents.get() == contents) {
-                    if (url != null) tab.pendingUrl = url;
                     connectIfReady(tab);
                     return tab.session != null || engine == null;
                 }
@@ -230,15 +197,14 @@ public final class AdBlockService {
             int resolvedId = tabId > 0 ? tabId
                     : (hasTabLookupBindings() ? ChromeHost.tabId(ScriptBrowser.findTab(contents)) : 0);
             if (resolvedId <= 0) {
-                if (ChromeHostResolver.ready() && !hasTabLookupBindings() && !frameBindingWarned) {
-                    frameBindingWarned = true;
+                if (ChromeHostResolver.ready() && !hasTabLookupBindings() && !tabBindingWarned) {
+                    tabBindingWarned = true;
                     log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_binding_missing",
                             "广告标签页绑定缺失", "已降级", "missing=tab_lookup");
                 }
                 return false;
             }
             Tab tab = new Tab(contents, resolvedId);
-            tab.pendingUrl = url;
             tabs.add(tab);
             connectIfReady(tab);
             return tab.session != null || engine == null;
@@ -262,7 +228,7 @@ public final class AdBlockService {
     public boolean canWaitForFilter(Object contents, String url, boolean observed) {
         try {
             JSONObject settings = config == null ? config() : config;
-            if (closed || !settings.optBoolean("enabled") || SelfTestUrls.reserved(url)
+            if (closed || !settings.optBoolean("enabled")
                     || !siteEnabled(RemoteUrls.site(url))) return false;
             AdBlockEngine current = engine;
             if (current != null) {
@@ -300,7 +266,7 @@ public final class AdBlockService {
         try {
             JSONObject settings = config == null ? config() : config;
             return !closed && settings.optBoolean("enabled") && (engine == null || ruleCount() > 0)
-                    && !SelfTestUrls.reserved(url) && siteEnabled(RemoteUrls.site(url));
+                    && siteEnabled(RemoteUrls.site(url));
         } catch (Exception unavailable) { return false; }
     }
 
@@ -671,9 +637,6 @@ public final class AdBlockService {
         try {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
-            String frameUrl = safeFrameUrl(contents);
-            String activeUrl = frameUrl != null ? frameUrl : tab.pendingUrl;
-            if (activeUrl != null && SelfTestUrls.reserved(activeUrl)) return;
             if (tab.disconnectStreak > 0 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
             sessions.add(session);
@@ -800,9 +763,7 @@ public final class AdBlockService {
             for (Tab tab : new ArrayList<>(tabs)) {
                 Object contents = tab.contents.get();
                 if (contents == null || ChromeHost.destroyed(contents)) { removeDestroyedTab(tab); continue; }
-                String frameUrl = safeFrameUrl(contents);
-                String activeUrl = frameUrl != null ? frameUrl : tab.pendingUrl;
-                if (!enabled || ChromeHost.incognito(contents) || activeUrl != null && SelfTestUrls.reserved(activeUrl)) {
+                if (!enabled || ChromeHost.incognito(contents)) {
                     stop(tab); continue;
                 }
                 if (tab.session != null && tab.session.closed) {

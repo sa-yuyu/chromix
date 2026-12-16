@@ -21,7 +21,8 @@ class RecoveryTests(unittest.TestCase):
             cases = select(catalog, mode, paths=['unknown'] if mode == 'check' else None)
             self.assertFalse(any(set(c.tags) & {'comparison','stress-control','recovery','fault','boundary'} for c,_ in cases))
             self.assertIn('tabs.pages.filter', [c.id for c,_ in cases])
-        self.assertEqual(len(select(catalog,'check',tag='comparison')),3)
+        with self.assertRaises(ValueError):
+            select(catalog, 'check', tag='comparison')
 
     def test_threshold_and_wrong_service(self):
         for n in (31,32,33):

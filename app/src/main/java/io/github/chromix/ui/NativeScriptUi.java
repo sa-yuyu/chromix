@@ -9,7 +9,6 @@ import io.github.chromix.script.ScriptDetails;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptIcons;
 import io.github.chromix.script.ScriptRemote;
-import io.github.chromix.script.ScriptSelfTest;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.ScriptUpdateController;
 import io.github.chromix.script.UserScript;
@@ -60,8 +59,7 @@ public final class NativeScriptUi {
     final ScriptStore store;
     boolean omniboxHistoryAvailable;
     private final ScriptEngine engine;
-    private final ScriptSelfTest selfTest;
-    void notificationIntent(Intent intent) { engine.notificationIntent(intent); selfTest.notificationIntent(intent); }
+    void notificationIntent(Intent intent) { engine.notificationIntent(intent); }
     final AdBlockService adblock;
     final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-updates"));
@@ -76,9 +74,9 @@ public final class NativeScriptUi {
 
     final ModuleLog log;
 
-    public NativeScriptUi(ClassLoader loader, ScriptStore store, ScriptEngine engine, ScriptSelfTest selfTest, AdBlockService adblock, ModuleLog log) {
+    public NativeScriptUi(ClassLoader loader, ScriptStore store, ScriptEngine engine, AdBlockService adblock, ModuleLog log) {
         this.log = log;
-        this.store = store; this.engine = engine; this.selfTest = selfTest; this.adblock = adblock;
+        this.store = store; this.engine = engine; this.adblock = adblock;
         material = new NativeUi();
         pages = new ChromeSettingsPages(loader, this);
         updater = new ScriptUpdateController(store, remote, network, log, this::post, this::notifyUpdates);
@@ -313,7 +311,7 @@ public final class NativeScriptUi {
                 case "editor" -> managerPage.buildFallbackEditor(page);
                 case "detail" -> new ScriptDetailsPage(this, page).root;
                 case "adblock" -> AdBlockSettingsPage.overview(this, page);
-                case "module", "script_settings", "chrome_settings", "downloader_settings", "tests", "selftest", "adblock_selftest" -> nativeSettings(page);
+                case "module", "script_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
                     yield new BackupPage(page, material, store,
@@ -444,9 +442,6 @@ public final class NativeScriptUi {
                 Object debug = prefs.category(strings.getString(R.string.debug));
                 prefs.link(debug, strings.getString(R.string.module_log), strings.getString(R.string.log_summary), "module_log");
                 prefs.link(debug, strings.getString(R.string.hooks), strings.getString(R.string.hook_summary), "hooks");
-                if (BuildConfig.DEBUG) {
-                    prefs.link(debug, strings.getString(R.string.tests), strings.getString(R.string.test_summary), "tests");
-                }
                 Object about = prefs.category(strings.getString(R.string.about));
                 prefs.row(about, strings.getString(R.string.version), BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         () -> attempt(activity, () -> activity.startActivity(
@@ -455,16 +450,6 @@ public final class NativeScriptUi {
                 prefs.row(about, strings.getString(R.string.tested_chrome), ChromixPolicy.TESTED_VERSION, null);
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
-            case "tests" -> {
-                if (!BuildConfig.DEBUG) {
-                    prefs.row(prefs.screen, strings.getString(R.string.test_debug_only), strings.getString(R.string.test_release), null);
-                    return;
-                }
-                prefs.link(prefs.screen, strings.getString(R.string.userscripts), strings.getString(R.string.script_test_summary), "selftest");
-                prefs.link(prefs.screen, strings.getString(R.string.adblock), strings.getString(R.string.filter_test_summary), "adblock_selftest");
-            }
-            case "adblock_selftest" -> AdBlockSettingsPage.selfTestPreferences(this, page, prefs, selfTest);
-            case "selftest" -> ScriptSelfTestPage.build(this, page, prefs, selfTest);
             case "script_settings" -> {
                 Object permissions = prefs.category(strings.getString(R.string.script_permissions));
                 Object httpOnly = prefs.toggle(permissions, strings.getString(R.string.allow_httponly),
@@ -475,61 +460,6 @@ public final class NativeScriptUi {
             }
             default -> throw new IllegalArgumentException(string(activity, R.string.unknown_settings_page));
         }
-    }
-
-    void copySelfTestReport(Activity activity, String label, String report) {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
-                activity.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard == null) throw new IllegalStateException(string(activity, R.string.clipboard_unavailable));
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, report));
-        toast(activity, string(activity, R.string.test_report_copied));
-    }
-
-    void showGroupPicker(Activity activity, String title, String[] labels, java.util.function.IntConsumer onPick) {
-        Dialog dialog = dialog(activity, title, false);
-        Context ctx = dialog.getContext();
-        LinearLayout layout = NativeUi.dialogContainer(ctx);
-        layout.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
-
-        ScrollView scroll = NativeUi.boundedScroll(ctx, .62f);
-        LinearLayout list = new LinearLayout(ctx);
-        list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
-        scrollLp.topMargin = dp(ctx, 14);
-        layout.addView(scroll, scrollLp);
-
-        int itemText = NativeUi.color(ctx, android.R.attr.textColorPrimary);
-        int itemSurface = NativeUi.groupSurface(ctx);
-        for (int i = 0; i < labels.length; i++) {
-            final int index = i;
-            TextView item = new TextView(ctx);
-            item.setText(labels[i]);
-            item.setTextSize(UiMetrics.ROW_TITLE);
-            item.setTextColor(itemText);
-            item.setMinHeight(dp(ctx, UiMetrics.CONTROL_HEIGHT));
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12));
-            item.setBackground(NativeUi.groupedItemShape(ctx, itemSurface, i, labels.length));
-            item.setClipToOutline(true);
-            NativeUi.selectable(item, 0);
-            item.setOnClickListener(v -> {
-                dialog.dismiss();
-                attempt(activity, () -> onPick.accept(index));
-            });
-            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) itemLp.topMargin = dp(ctx, 3);
-            list.addView(item, itemLp);
-        }
-
-        LinearLayout actions = actions(layout);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = dp(ctx, 16);
-        Button cancel = material.tonalButton(ctx);
-        cancel.setText(string(activity, R.string.cancel));
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
-        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE);
     }
 
     boolean openDownloaderDownloads(Activity activity) { return downloaders.openDownloaderDownloads(activity); }
