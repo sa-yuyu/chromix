@@ -3,13 +3,24 @@
 <script>
 window.__cxPageFlag = true;
 const key = location.pathname.split('/').pop();
+const detached = __SEVER__ && key === 'first' && !!window.opener;
+if (detached) window.opener = null;
 const openerPresent = !!window.opener;
-const sameOrigin = openerPresent && window.opener.location.origin === location.origin;
+let sameOrigin = false, accessDenied = false;
+if (openerPresent) {
+  try { sameOrigin = window.opener.location.origin === location.origin; }
+  catch (error) {
+    if (error.name !== 'SecurityError') throw error;
+    accessDenied = true;
+  }
+}
+// A harmless own property distinguishes the page's built-in function from the isolated world's.
+Object.defineProperty(JSON.parse, '__cxPopupMarker', {value:key});
 addEventListener('load', () => setTimeout(async () => {
   const nav = performance.getEntriesByType('navigation')[0];
   const events = JSON.parse(document.documentElement.dataset.cxEvents || '[]');
   const gm = JSON.parse(document.documentElement.dataset.cxGm || '[]');
-  const data = {gm, key, openerPresent, sameOrigin, events, visible: document.visibilityState === 'visible',
+  const data = {gm, key, detached, openerPresent, sameOrigin, accessDenied, events, visible: document.visibilityState === 'visible',
     origin: performance.timeOrigin, dcl: nav.domContentLoadedEventStart, load: nav.loadEventStart,
     done: performance.now()};
   const response = await fetch('../result/' + key, {method:'POST', body:JSON.stringify(data)});

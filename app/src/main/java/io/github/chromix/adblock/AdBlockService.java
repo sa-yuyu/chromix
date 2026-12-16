@@ -637,7 +637,9 @@ public final class AdBlockService {
         try {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
-            if (tab.disconnectStreak > 0 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
+            // A single lost session must be ready before visibilitychange issues requests.
+            // Keep backing off repeated failures on hidden tabs under load.
+            if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
             sessions.add(session);
             tab.session = session;

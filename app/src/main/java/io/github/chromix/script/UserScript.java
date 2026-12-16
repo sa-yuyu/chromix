@@ -116,6 +116,11 @@ public final class UserScript {
                 && autoWorld() && !values("grant").contains("unsafeWindow");
     }
 
+    // Missing @grant and explicit @grant none have different sandbox semantics.
+    boolean plainPopup() {
+        return canRecoverPopup() && values("grant").size() == 1 && values("grant").contains("none");
+    }
+
     boolean runsInSubframes() {
         return !metadata.containsKey("noframes");
     }

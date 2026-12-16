@@ -9,7 +9,8 @@
 // ==/UserScript==
 (async () => {
   const key = location.pathname.split('/').pop();
-  const result = {key, storage:false, tab:false, xhr:false};
+  const result = {key, storage:false, tab:false, xhr:false, realm:GM_info.injectInto,
+    page:document.defaultView.__cxPageFlag === true, pageBuiltin:JSON.parse.__cxPopupMarker === key};
   try {
     if (key === 'first') {
       await GM.setValue('visit', key);

@@ -95,6 +95,18 @@ public class UserScriptTest {
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").autoWorld());
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").earlyRuntime());
     }
+    @Test public void onlyExplicitUnprivilegedLateAutoScriptsUsePlainPopup() {
+        String rules = "// @match https://example.test/*\n";
+        assertTrue(parse(rules + "// @grant none").plainPopup());
+        assertTrue(parse(rules + "// @grant none\n// @run-at document-end").plainPopup());
+        assertFalse(parse(rules).plainPopup());
+        assertFalse(parse(rules + "// @grant GM.getValue").plainPopup());
+        for (String option : new String[]{"@run-at document-start", "@run-at document-body",
+                "@inject-into content", "@inject-into page", "@grant unsafeWindow"}) {
+            assertFalse(option, parse(rules + "// @grant none\n// " + option).plainPopup());
+        }
+    }
+
     @Test public void popupRecoveryRequiresLateTimingAndAnIsolatedFallback() {
         String match = "// @match https://example.test/*\n";
         assertTrue(parse(match).canRecoverPopup());

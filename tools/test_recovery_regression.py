@@ -30,6 +30,11 @@ class RecoveryTests(unittest.TestCase):
             validate(old, State(n,n,1,0,11), 'script', 'closed')
             validate(old, State(n,n,1,20 if n==31 else 0,11), 'script', 'hidden')
             validate(old, State(n,n,0,20,11), 'script', 'visible')
+            validate(old, State(n,n,1,10,21), 'filter', 'hidden')
+            validate(old, State(n,n,1,20 if n == 31 else 0,21), 'both', 'hidden')
+            for missing in (0, 11):
+                with self.assertRaises(Failure):
+                    validate(old, State(n,n,1,10,missing), 'filter', 'hidden')
             with self.assertRaises(Failure):
                 validate(old, State(n,n,0,20,11), 'both', 'visible')
             with self.assertRaises(Failure):
@@ -77,7 +82,7 @@ class ReplayTests(unittest.TestCase):
             for stage in ('baseline','closed','hidden','visible'):
                 self.events.append(dict(action='connection',page=page,stage=stage,scripts=32,filters=32,
                                         hidden=int(stage!='visible'),script=7,
-                                        filter={'baseline':1,'visible':2}.get(stage,0)))
+                                        filter={'baseline':1,'hidden':2,'visible':2}.get(stage,0)))
         for page,offset in SAMPLES:
             self.events.extend([dict(action='resources',page=page,offset=offset,same_document=True,
                                      resources=dict(control=[1,1,'load'],admanager=[0,0,'error']),echo=1,xhr=True),

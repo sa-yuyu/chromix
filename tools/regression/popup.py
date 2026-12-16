@@ -17,43 +17,65 @@ ASSETS = ROOT / 'tools/fixtures'
 PAGES = ('first', 'second')
 
 
-def validate(rows, gets, opener, gm=False):
+def validate(rows, gets, opener, gm=False, *, cross=False, sever=False):
     if gets != Counter(('parent', *PAGES)) or set(rows) != {'parent', *PAGES}:
         raise Failure('missing or repeated document GET or report')
     if any(len(values) != 1 for values in rows.values()):
         raise Failure('duplicate page report')
     if rows['parent'][0] != {'ready': True}:
         raise Failure('parent not ready')
+    failures = []
     for key in PAGES:
         doc = rows[key][0]
-        if (doc['key'] != key or doc['openerPresent'] is not opener or doc['sameOrigin'] is not opener
+        if (doc['key'] != key or doc['openerPresent'] is not (opener and not sever)
+                or doc.get('detached', False) is not (sever and key == 'first')
+                or doc['sameOrigin'] is not (opener and not cross and not sever)
+                or doc['accessDenied'] is not cross
                 or doc['visible'] is not True):
-            raise Failure(key + ': wrong document or opener')
-        if (not all(math.isfinite(doc[k]) for k in ('origin','dcl','load','done'))
+            failures.append(key + ': wrong document or opener')
+        if (not all(math.isfinite(doc[k]) for k in ('origin', 'dcl', 'load', 'done'))
                 or not 0 < doc['dcl'] <= doc['load'] <= doc['done'] - 3100):
-            raise Failure(key + ': incomplete timing sample')
-        if sorted(e['phase'] for e in doc['events']) != ['end', 'idle']:
-            raise Failure(key + ': missing or duplicate script')
+            failures.append(key + ': incomplete timing sample')
+        if Counter(e['phase'] for e in doc['events']) != Counter(('end', 'idle')):
+            failures.append(key + ': missing or duplicate script')
         if gm:
             replies = doc.get('gm', [])
-            if len(replies) != 1 or replies[0] != dict(key=key, storage=True, tab=True, xhr=True):
-                raise Failure(key + ': missing, duplicate or invalid GM round trip')
-        recovered = opener and key == 'first'
+            if (len(replies) != 1 or replies[0].get('key') != key
+                    or any(replies[0].get(k) is not True for k in ('storage', 'tab', 'xhr'))):
+                failures.append(key + ': missing, duplicate or invalid GM round trip')
+            if len(replies) == 1:
+                reply = replies[0]
+                if (reply.get('realm') != ('content' if opener else 'page')
+                        or reply.get('page') is not (not opener) or reply.get('pageBuiltin') is not (not opener)):
+                    failures.append(key + ': unexpected GM execution environment')
         for event in doc['events']:
-            if (event['key'] != key or event['body'] is not True or event['page'] is not (not recovered)
-                    or event['state'] not in ('interactive', 'complete')
+            label = key + '/' + event['phase'] + ': '
+            if event['key'] != key or event['body'] is not True:
+                failures.append(label + 'wrong document or missing body')
+            isolated = cross or sever
+            if event['page'] is not (not isolated) or event.get('realm') != ('content' if isolated else 'page'):
+                failures.append(label + ('expected isolated context' if isolated else 'page context unavailable'))
+            if event.get('unprivileged') is not True:
+                failures.append(label + 'unexpected privileges or missing GM_info')
+            if (event['state'] not in ('interactive', 'complete')
                     or not doc['dcl'] <= event['ms'] <= doc['done']):
-                raise Failure(key + ': unexpected realm, document or timing')
+                failures.append(label + 'wrong execution time')
     if rows['first'][0]['origin'] == rows['second'][0]['origin']:
-        raise Failure('second navigation reused first document')
+        failures.append('second navigation reused first document')
+    if failures:
+        raise Failure('; '.join(failures))
 
 
-def run(ctx, opener, gm=False):
+def run(ctx, opener, gm=False, *, cross=False, sever=False):
+    if sever and (not opener or cross):
+        raise ValueError('detachment requires a same-origin opener')
+    if cross and not opener:
+        raise ValueError('cross-origin access check requires an opener')
     from test_cold_start import adb, CHROME
     prefix = '/' + uuid.uuid4().hex + '/'
     rows, gets, echoes, changed = {}, Counter(), Counter(), threading.Condition()
     mode = 'opener' if opener else 'noopener'
-    child = (ASSETS / 'popup.html').read_bytes()
+    child = (ASSETS / 'popup.html').read_bytes().replace(b'__SEVER__', b'true' if sever else b'false')
     parent = '''<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
     <a id="go" rel="MODE" target="_blank" style="position:fixed;inset:0" href="child/first">Open</a>
     <script>function check(){
@@ -112,6 +134,15 @@ def run(ctx, opener, gm=False):
     port = adb('reverse','tcp:0','tcp:'+str(server.server_port))
     ctx.defer('reverse',adb,'reverse','--remove','tcp:'+port)
     base = 'http://127.0.0.1:' + port
+    parent_base = base
+    if cross:
+        parent_port = adb('reverse', 'tcp:0', 'tcp:' + str(server.server_port))
+        if parent_port == port:
+            raise Failure('distinct parent and child ports required')
+        ctx.defer('parent reverse', adb, 'reverse', '--remove', 'tcp:' + parent_port)
+        parent_base = 'http://127.0.0.1:' + parent_port
+        urls[prefix+'parent'] = parent.replace(b'child/first', (base + prefix + 'child/first').encode())
+    owned = {parent_base + prefix + 'parent', *(base + prefix + 'child/' + k for k in PAGES)}
     script = '// @include ' + base + prefix + 'child/*\n' + (ASSETS/'popup.user.js').read_text()
     fixtures = [(phase,script.replace('__PHASE__',phase)) for phase in ('end','idle')]
     if gm:
@@ -120,7 +151,7 @@ def run(ctx, opener, gm=False):
 
     def targets():
         return [x['id'] for x in json.loads(query('list')) if x.get('type') == 'page'
-                and x.get('url','').removeprefix(base) in urls and x['url'].startswith(base)
+                and x.get('url') in owned
                 and re.fullmatch('[a-zA-Z0-9_-]+',x['id'])]
 
     def retire():
@@ -133,7 +164,7 @@ def run(ctx, opener, gm=False):
             time.sleep(.15)
 
     ctx.defer('owned popup tabs', retire)
-    adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',shlex.quote(base+prefix+'parent'),'-p',CHROME)
+    adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',shlex.quote(parent_base+prefix+'parent'),'-p',CHROME)
     if wait('parent') != {'ready':True}:
         raise Failure('parent link unavailable')
     if (CHROME not in adb('shell','dumpsys activity activities | grep -i resumedactivity | head -4')
@@ -144,10 +175,11 @@ def run(ctx, opener, gm=False):
     for key in PAGES:
         doc = wait(key)
         ctx.event('popup', document=key, mode=mode, events=doc['events'], dcl=doc['dcl'],
-                  load=doc['load'], gm=doc.get('gm', []))
+                  load=doc['load'], gm=doc.get('gm', []), opener=doc['openerPresent'],
+                  same_origin=doc['sameOrigin'], access_denied=doc['accessDenied'], detached=doc['detached'])
     if adb('shell','pidof','-s',CHROME) != pid or len(targets()) != 2:
         raise Failure('browser restarted or unexpected popup tab count')
     with changed:
-        validate(rows, gets, opener, gm)
+        validate(rows, gets, opener, gm, cross=cross, sever=sever)
         if gm and echoes != Counter(PAGES):
             raise Failure('expected one GM request per document')

@@ -8,12 +8,18 @@ final class DeferredScript {
     enum Result { SUCCESS, NOT_SENT, FAILED }
 
     final ScriptStore.Entry entry;
+    final boolean sameOriginPopup;
     JSONObject config;
     volatile boolean cancelled;
     private int attempts;
     private boolean inFlight;
 
-    DeferredScript(ScriptStore.Entry entry) { this.entry = entry; }
+    DeferredScript(ScriptStore.Entry entry) { this(entry, false); }
+
+    DeferredScript(ScriptStore.Entry entry, boolean sameOriginPopup) {
+        this.entry = entry;
+        this.sameOriginPopup = sameOriginPopup;
+    }
 
     boolean begin() {
         if (cancelled || inFlight) return false;

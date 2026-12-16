@@ -106,7 +106,12 @@
   let runtime;
   try {
     const hasOpener = Boolean(prim && prim.readOpener ? call(prim.readOpener, window) : window.opener);
-    if (__PAGE_WORLD__ && hasOpener) throw new Error('Page realm has an opener');
+    // The host schedules these late scripts without a page bridge, including on subsequent navigations.
+    if (__PAGE_WORLD__ && hasOpener && __PLAIN_POPUP__ && window === window.top &&
+        window.opener.location.origin === location.origin) return;
+    if (__PAGE_WORLD__ && (hasOpener || (__OPENED_WITH_OPENER__ && window === window.top))) {
+      throw new Error('Page realm has an opener');
+    }
     runtime = __RUNTIME__;
   } catch (_) {
     apply(log, logging, [__ANNOUNCE__, pageUrl, null, timeOrigin]);

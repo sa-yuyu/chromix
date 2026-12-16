@@ -22,6 +22,7 @@ final class CreatedWindowNavigation {
     private final Field visibleUrl;
     private final IdentityHashMap<Object, Window> pending = new IdentityHashMap<>();
     private Window candidate;
+    private Object resumeOwner;
 
     CreatedWindowNavigation(StartupScriptNavigation.Delegate delegate, Handler main, Method load,
             Constructor<?> params, Method getUrl, Field visibleUrl) {
@@ -47,7 +48,15 @@ final class CreatedWindowNavigation {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 Window window = candidate;
                 candidate = null;
-                if (window == null || window.owner != call.thisObject || !Boolean.TRUE.equals(call.getResult())) return;
+                if (window == null || window.owner != call.thisObject) {
+                    // ShowCreatedWindow asks before addNewContents for an opener. Pair only within
+                    // this main-loop turn; the noopener path calls these in the opposite order.
+                    Object owner = call.thisObject;
+                    resumeOwner = owner;
+                    if (!main.post(() -> { if (resumeOwner == owner) resumeOwner = null; })) resumeOwner = null;
+                    return;
+                }
+                if (!Boolean.TRUE.equals(call.getResult())) return;
                 if (!main.post(window)) return;
                 Window old = pending.put(window.tab, window);
                 if (old != null) main.removeCallbacks(old);
@@ -64,6 +73,13 @@ final class CreatedWindowNavigation {
             }
         });
         HookInstaller.method(add, new HookInstaller.Callback("created_window") {
+            @Override protected void beforeCall(HookInstaller.Call call) {
+                if (Looper.myLooper() != Looper.getMainLooper()) return;
+                Object owner = resumeOwner;
+                resumeOwner = null;
+                if (owner != null && owner == call.thisObject) ScriptBrowser.rememberOpener(call.args[1]);
+            }
+
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 candidate = null;

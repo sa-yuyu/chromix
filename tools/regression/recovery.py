@@ -30,7 +30,7 @@ def validate(before, current, mode, stage):
         if not affected:
             if new != old:
                 raise Failure('control connection changed: ' + key)
-        elif stage == 'closed' or stage == 'hidden' and before.scripts >= 32:
+        elif stage == 'closed' or (stage == 'hidden' and key == 'script' and before.scripts >= 32):
             if new:
                 raise Failure('expected disconnected: ' + key)
         elif not new or new == old:

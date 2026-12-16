@@ -33,6 +33,7 @@ public final class ScriptEarlyRuntime {
         final ScriptDevTools client;
         final ScriptStore.Entry entry;
         final String objectId, key, token, announce, url, realm;
+        final boolean fallback;
         final ScriptFrames.Context context;
         boolean attached;
         volatile boolean retired;
@@ -42,6 +43,7 @@ public final class ScriptEarlyRuntime {
         Handle(Connection connection, Prepared prepared, String objectId, String url,
                 ScriptFrames.Context context, double timeOrigin, boolean fallback) {
             this.connection = connection; this.client = connection.client; this.entry = prepared.entry; this.objectId = objectId;
+            this.fallback = fallback;
             this.key = prepared.key; this.token = prepared.token; this.announce = fallback ? prepared.fallbackAnnounce : prepared.announce;
             this.url = url; this.context = context; this.timeOrigin = timeOrigin;
             realm = fallback ? "content" : prepared.realm;
@@ -58,15 +60,28 @@ public final class ScriptEarlyRuntime {
     }
     static final class Prepared {
         final ScriptStore.Entry entry;
-        final String key = "__userscript_" + UUID.randomUUID().toString().replace("-", "");
-        final String token = UUID.randomUUID().toString(), announce = UUID.randomUUID().toString();
-        final String fallbackAnnounce = UUID.randomUUID().toString();
+        final String key, token, announce, fallbackAnnounce;
         final String realm;
         String source, fallbackSource, policy, values;
+
+        // Retain only script identity, never the old transport or remote object.
+        Prepared(Handle previous) {
+            entry = previous.entry;
+            key = previous.key;
+            token = previous.token;
+            announce = previous.announce;
+            fallbackAnnounce = previous.announce;
+            realm = previous.realm;
+        }
+
         Prepared(ScriptStore.Entry entry) {
             this(entry, entry.script.pageWorld() || entry.script.autoWorld() ? "page" : "content");
         }
         Prepared(ScriptStore.Entry entry, String realm) {
+            key = "__userscript_" + UUID.randomUUID().toString().replace("-", "");
+            token = UUID.randomUUID().toString();
+            announce = UUID.randomUUID().toString();
+            fallbackAnnounce = UUID.randomUUID().toString();
             this.entry = entry; this.realm = realm;
         }
     }
@@ -451,11 +466,24 @@ public final class ScriptEarlyRuntime {
             return document == null ? null : document.fallbackFailure;
         }
 
+        private record Recovery(Prepared item, String frame, String url, double timeOrigin, boolean fallback) {}
+        private final Map<String, Recovery> recovery = new ConcurrentHashMap<>();
+
         private void openRoot(int generation) throws Exception {
+            synchronized (handles) {
+                if (!handles.isEmpty()) {
+                    recovery.clear();
+                    for (Handle h : handles) {
+                        if (h.retired || h.context.uniqueId.isEmpty()) continue;
+                        recovery.put(h.context.uniqueId + ":" + h.announce,
+                                new Recovery(new Prepared(h), h.context.document.id, h.url, h.timeOrigin, h.fallback));
+                    }
+                }
+                handles.clear();
+            }
             targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
             prepared.clear(); retiredPrepared.clear();
             synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
-            synchronized (handles) { handles.clear(); }
             client = new ScriptDevTools(tabId, message -> {
                 if (!disposed && connectionGeneration == generation) event(message);
             }, reason -> main.post(() -> {
@@ -466,6 +494,10 @@ public final class ScriptEarlyRuntime {
             }));
             Target root = new Target("", ""); targets.put("", root);
             initialize(root);
+            // Allow attached subtargets to replay their own announcements, then drop misses.
+            if (!recovery.isEmpty()) main.postDelayed(() -> {
+                if (connectionGeneration == generation) recovery.clear();
+            }, 10_000L);
             main.post(() -> {
                 Object owner = contents.get();
                 if (owner != null && !disposed && connectionGeneration == generation) engine.onEarlyConnected(owner);
@@ -775,6 +807,7 @@ public final class ScriptEarlyRuntime {
                 prepared.clear(); retiredPrepared.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
                 synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
                 synchronized (handles) { handles.clear(); }
+                recovery.clear();
                 main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
             }
         }
@@ -797,6 +830,8 @@ public final class ScriptEarlyRuntime {
                     + ",{realm:" + JSONObject.quote(realm) + ",private:true,early:" + (!fallback && earlyMode)
                     + ",waitForDom:true,deferInstall:true,wake:notifyNative}");
             return ScriptSource.requireAscii(bootstrap.replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
+                    .replace("__PLAIN_POPUP__", String.valueOf(item.entry.script.plainPopup()))
+                    .replace("__OPENED_WITH_OPENER__", String.valueOf(ScriptBrowser.openedWithOpener(contents.get())))
                     .replace("__PAGE_PRIM_KEY__", JSONObject.quote(pagePrimKey))
                     .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(pageStageSecret))
                     .replace("__ANNOUNCE__", JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
@@ -872,6 +907,13 @@ public final class ScriptEarlyRuntime {
             CompletableFuture<JSONObject> pageEnabled = target.initialPageEnable;
             target.initialPageEnable = null;
             if (pageEnabled == null) pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
+            // Runtime.enable replays retained console objects before its response. Seed first so
+            // these contexts belong to the current frame instead of a detached placeholder.
+            boolean restoring = !recovery.isEmpty();
+            if (restoring) {
+                pageEnabled.get(11, TimeUnit.SECONDS);
+                tree(cdp.command(target.session, "Page.getFrameTree", new JSONObject()).getJSONObject("frameTree"), target.session);
+            }
             CompletableFuture<JSONObject> runtimeEnabled = cdp.commandAsync(target.session, "Runtime.enable", new JSONObject(), 10000, closeOnTimeout);
             CompletableFuture.allOf(pageEnabled, runtimeEnabled).get(11, TimeUnit.SECONDS);
 
@@ -882,8 +924,8 @@ public final class ScriptEarlyRuntime {
             for (String key : new ArrayList<>(target.registrations.keySet())) {
                 if (!prepared.containsKey(key)) registrations.removeRegistration(target, key, cdp);
             }
-            CompletableFuture<JSONObject> frameTreeFuture = cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
-            wave2.add(frameTreeFuture);
+            CompletableFuture<JSONObject> frameTreeFuture = restoring ? null : cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
+            if (frameTreeFuture != null) wave2.add(frameTreeFuture);
             CompletableFuture<JSONObject> primFuture = null;
             if (target.pagePrimRegistration == null) {
                 primFuture = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -891,7 +933,7 @@ public final class ScriptEarlyRuntime {
                 wave2.add(primFuture);
             }
             // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
-            tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session);
+            if (frameTreeFuture != null) tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session);
             // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> anchor -> flush.
             CompletableFuture<JSONObject> anchor = null, flush = null;
             if (target.session.isEmpty() && prepared.isEmpty() && target.anchorRegistration == null
@@ -962,6 +1004,9 @@ public final class ScriptEarlyRuntime {
                 if (!fallback) fallback(item, context, timeOrigin, url);
                 return;
             }
+            // A detached opener cannot re-authorize a page bridge, including via replay.
+            if (!fallback && item.realm.equals("page") && context.document == context.document.top
+                    && ScriptBrowser.openedWithOpener(contents.get())) return;
             Handle handle = new Handle(this, item, objectId, url, context, timeOrigin, fallback);
             synchronized (handles) {
                 for (Handle old : handles) if (old.sameFrame(handle) && old.entry.id.equals(handle.entry.id)) return;
@@ -1057,6 +1102,39 @@ public final class ScriptEarlyRuntime {
                 done.accept(DeferredScript.Result.SUCCESS);
                 return;
             }
+            if (task.sameOriginPopup && entry.script.plainPopup()) {
+                try {
+                    String expression = PlainPopup.expression(task.config, timeOrigin, url, BuildConfig.VERSION_NAME, platform);
+                    transport.execute(() -> {
+                        DeferredScript.Result result = DeferredScript.Result.NOT_SENT;
+                        try {
+                            if (disposed || cdp != client || !current.getAsBoolean()
+                                    || !stillRunnable(entry, url) || frames.mainDocument() != doc) return;
+                            // The root session evaluates in the main world. Recheck the document inside the expression.
+                            JSONObject args = new JSONObject().put("expression", expression).put("awaitPromise", true);
+                            // BFCache and reconnect must not run the same body twice, even if the reply is lost.
+                            if (!doc.announced.add(entry.id)) {
+                                result = DeferredScript.Result.SUCCESS;
+                                return;
+                            }
+                            result = DeferredScript.Result.FAILED;
+                            JSONObject reply = cdp.command("", "Runtime.evaluate", args);
+                            if (!reply.has("exceptionDetails") && reply.getJSONObject("result").optBoolean("value")) {
+                                result = DeferredScript.Result.SUCCESS;
+                            }
+                        } catch (Exception ignored) {
+                            // Only retry if the command was never sent.
+                        } finally {
+                            if (result == DeferredScript.Result.NOT_SENT) sent.remove(entry.id);
+                            done.accept(result);
+                        }
+                    });
+                } catch (Exception error) {
+                    sent.remove(entry.id);
+                    done.accept(DeferredScript.Result.FAILED);
+                }
+                return;
+            }
             Prepared item = new Prepared(entry, "content");
             try {
                 ScriptExclusions exclusions = store.exclusions(entry.id);
@@ -1075,7 +1153,8 @@ public final class ScriptEarlyRuntime {
                         if (disposed || cdp != client || isolated == null || isolated.document != doc
                                 || frames.mainDocument() != doc) return;
                         String popup = entry.script.canRecoverPopup()
-                                ? " && window.opener && window.opener.location.origin===location.origin" : "";
+                                ? " && window === window.top && (window.opener || "
+                                    + ScriptBrowser.openedWithOpener(contents.get()) + ")" : "";
                         String expression = "if(performance.timeOrigin===" + timeOrigin + popup + "){" + item.source + "\n;true}else{false}";
                         JSONObject evaluation = new JSONObject().put("expression", expression);
                         if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
@@ -1326,7 +1405,18 @@ public final class ScriptEarlyRuntime {
                     }
                     if (args.length() != 4) return;
                     AnnouncementMatch matched = findAnnouncement(announcement);
-                    if (matched == null) return;
+                    if (matched == null) {
+                        // Runtime.enable can replay a retained bridge with a fresh remote object ID.
+                        String key = context.uniqueId + ":" + announcement;
+                        Recovery prior = recovery.get(key);
+                        if (prior == null || !prior.frame.equals(context.document.id)
+                                || !prior.url.equals(args.getJSONObject(1).optString("value"))
+                                || prior.timeOrigin != args.getJSONObject(3).getDouble("value")
+                                || args.getJSONObject(2).optString("objectId").isEmpty()
+                                || !stillRunnable(prior.item.entry, prior.url)) return;
+                        if (!recovery.remove(key, prior)) return;
+                        matched = new AnnouncementMatch(prior.item, prior.fallback);
+                    }
                     Prepared item = matched.item;
                     boolean fallback = matched.fallback;
                     String objectId = args.getJSONObject(2).optString("objectId"), url = args.getJSONObject(1).optString("value");
@@ -1371,6 +1461,7 @@ public final class ScriptEarlyRuntime {
 
         void dispose() {
             disposed = true; connectionGeneration++;
+            recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
             ScriptNetwork.Cancellation cancellation = loading; if (cancellation != null) cancellation.abort();
             ScriptDevTools old = client; client = null; if (old != null) old.close();

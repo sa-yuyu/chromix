@@ -25,6 +25,19 @@ public final class ScriptBrowser {
 
     // When Chrome discards a batch of background renderers, retrying all of them
     // can starve first navigation. Only defer retries for confirmed hidden owners.
+    // Independent of page-controlled window.opener. The flag follows WebContents across
+    // navigations and CDP reconnects; the value must never retain the key.
+    private static final java.util.Map<Object, Boolean> OPENED_WITH_OPENER =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    static void rememberOpener(Object contents) {
+        if (contents != null) OPENED_WITH_OPENER.put(contents, Boolean.TRUE);
+    }
+
+    public static boolean openedWithOpener(Object contents) {
+        return contents != null && OPENED_WITH_OPENER.containsKey(contents);
+    }
+
     public static boolean hiddenTab(Object contents) {
         try {
             return Boolean.TRUE.equals(HostReflection.callMethod(findTab(contents), "isHidden"));

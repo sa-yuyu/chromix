@@ -226,21 +226,24 @@ public final class ScriptEngine {
     }
 
     private void recoverPopup(Session session, Object frame) {
-        // The first same-origin navigation may reuse the initial blank Window without
-        // running the registered bootstrap. Never rebuild the page bridge after parsing.
+        // A same-origin popup may reuse its initial Window; a cross-origin popup can commit
+        // before registration. Only the former qualifies for the bridge-free page path.
         int epoch = session.epoch;
-        evaluate(frame, "(()=>{try{return window.opener && window.opener.location.origin===location.origin"
-                + " ? performance.timeOrigin : null}catch(_){return null}})()", value -> {
-            if (!(value instanceof Number) || session.epoch != epoch || !currentPage(session)
+        boolean retained = ScriptBrowser.openedWithOpener(session.contents.get());
+        evaluate(frame, "(()=>{const parent=window.opener;if(!parent && !" + retained + ")return null;"
+                + "let same=false;try{same=!!parent && parent.location.origin===location.origin}"
+                + "catch(e){if(e.name!=='SecurityError')return null}"
+                + "return {same,origin:performance.timeOrigin}})()", value -> {
+            if (!(value instanceof JSONObject popup) || session.epoch != epoch || !currentPage(session)
                     || session.suspended || session.stopped || !store.allowed("global")) return;
-            double origin = ((Number) value).doubleValue();
+            double origin = popup.optDouble("origin", Double.NaN);
             if (!Double.isFinite(origin) || session.timeOrigin != null && session.timeOrigin != origin) return;
             session.timeOrigin = origin;
             for (String id : session.expectedIds) {
                 ScriptStore.Entry entry = store.find(id);
                 if (entry == null || !entry.script.canRecoverPopup() || hasMainFrameChild(session, id)
                         || !entry.script.source.equals(session.sources.get(id)) || !store.runnable(entry, session.initialUrl)) continue;
-                session.deferred.putIfAbsent(id, new DeferredScript(entry));
+                session.deferred.putIfAbsent(id, new DeferredScript(entry, popup.optBoolean("same")));
             }
             prepareDeferred(session);
         });
