@@ -5,7 +5,8 @@ import { createInterface } from 'node:readline';
 const port = process.argv[2];
 const base = 'http://127.0.0.1:' + port;
 const lines = createInterface({input: process.stdin});
-const [sitePort] = await once(lines, 'line');
+const [spec] = await once(lines, 'line');
+const [sitePort, expectedPath] = spec.split(' ');
 lines.close();
 const version = await (await fetch(base + '/json/version', {signal: AbortSignal.timeout(3000)})).json();
 const ws = new WebSocket('ws://127.0.0.1:' + port + new URL(version.webSocketDebuggerUrl).pathname);
@@ -22,6 +23,7 @@ ws.addEventListener('message', ({data}) => {
   if (!URL.canParse(info.url)) return;
   const url = new URL(info.url);
   if (url.protocol !== 'http:' || url.port !== sitePort || !url.pathname.endsWith('/scriptlet-frame')) return;
+  if (expectedPath && url.pathname !== expectedPath) return;
   const kind = url.searchParams.get('case');
   if ((kind === 'cross' && url.hostname === 'localhost') ||
       (kind === 'nested' && url.hostname === '127.0.0.1')) frames.set(info.targetId, {kind, path:url.pathname});

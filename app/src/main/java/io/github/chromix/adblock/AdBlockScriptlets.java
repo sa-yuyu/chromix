@@ -57,7 +57,8 @@ final class AdBlockScriptlets {
         this.cdp = cdp; this.engine = engine; this.config = config; this.loop = loop; this.testRoot = testRoot;
         this.session = session;
         this.onRefreshed = onRefreshed;
-        bootstrap = AdBlockEngine.resource("scriptlet-bootstrap.js");
+        String template = AdBlockEngine.resource("scriptlet-bootstrap.js");
+        bootstrap = io.github.chromix.BuildConfig.DEBUG ? DebugFilterRules.instrument(template) : template;
     }
 
     static Map<String, NativeDevToolsBridge.ScriptSpec> filterInheritedSpecs(

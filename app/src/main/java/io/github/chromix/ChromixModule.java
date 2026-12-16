@@ -145,7 +145,11 @@ public final class ChromixModule extends XposedModule {
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         selfTest = new ScriptSelfTest(app);
-        if (BuildConfig.DEBUG) new DebugSettingsReceiver(app, adblock, store, selfTest);
+        if (BuildConfig.DEBUG) {
+            new DebugSettingsReceiver(app, adblock, store, selfTest);
+            try { DebugScriptProbe.install(app, userscripts, engines, moduleLog, adblock); }
+            catch (RuntimeException failure) { error("DEBUG_SCRIPT_PROBE", failure); }
+        }
         SplitStartup.resolve(app, OBSERVER, this::install);
     }
 

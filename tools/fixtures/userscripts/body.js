@@ -1,0 +1,16 @@
+// Runs at body creation, while the fixture's external script holds DOMContentLoaded.
+const hasBody = !!document.querySelector('body');
+const phase = document.readyState;
+const countKey = '__selftestBody_' + __REALM__;
+const target = document.defaultView;
+target[countKey] = (target[countKey] || 0) + 1;
+const startedOnce = target[countKey] === 1;
+const check = () => {
+  const ok = hasBody && phase === 'loading' && startedOnce && target[countKey] === 1
+    && GM_info.injectInto === __REALM__ && GM_info.script.runAt === 'document-body';
+  record({ ok, message: ok
+    ? 'body 出现后、DOMContentLoaded 前执行，后续 DOM 变更没有重复执行'
+    : 'body 时机、执行次数或运行环境不符合预期' });
+};
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check, { once: true });
+else check();

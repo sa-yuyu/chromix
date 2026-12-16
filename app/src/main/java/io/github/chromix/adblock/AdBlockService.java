@@ -378,7 +378,9 @@ public final class AdBlockService {
     public void reload(boolean force) {
         if (closed) return;
         try {
-            JSONObject next = config(); String text = next.toString();
+            JSONObject next = config();
+            if (io.github.chromix.BuildConfig.DEBUG) DebugFilterRules.apply(next);
+            String text = next.toString();
             boolean different = !text.equals(requested);
             if (different) {
                 requested = text; config = next; revision++;
@@ -506,7 +508,9 @@ public final class AdBlockService {
                 updateProgress(generation, new Progress(R.string.progress_start));
                 if (candidate == null) {
                     candidate = new AdBlockEngine(module, planner);
-                    candidate.prepare(next, batch.lists, (step, total) -> updateProgress(generation,
+                    JSONObject compileConfig = io.github.chromix.BuildConfig.DEBUG
+                            ? DebugSubscription.forCompile(next, batch.lists) : next;
+                    candidate.prepare(compileConfig, batch.lists, (step, total) -> updateProgress(generation,
                             step <= total ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
                 }
                 AdBlockEngine prepared = candidate;
@@ -524,7 +528,8 @@ public final class AdBlockService {
                 }
                 if (!applyEngine) {
                     prepared.close();
-                } else if (version != null && batch.failures.isEmpty()) {
+                } else if (version != null && batch.failures.isEmpty()
+                        && !(io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active())) {
                     // Serializing shares the candidate's single worker with live decisions.
                     if (closed || generation != revision) throw new CancellationException();
                     try {

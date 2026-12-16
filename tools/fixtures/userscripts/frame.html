@@ -1,0 +1,42 @@
+<!doctype html><script>
+const key = location.pathname.split('/').pop();
+const data = document.documentElement.dataset;
+data.siteRan = 'yes';
+const roles = {same: '127.0.0.1', cross:'localhost', nested:'127.0.0.1'};
+function add(name) {
+  const frame = document.createElement('iframe');
+  const url = new URL(name,location.href);
+  url.hostname = roles[name];
+  frame.src = url;
+  document.body.append(frame);
+}
+window.addEventListener('DOMContentLoaded', () => {
+  if (key === 'cross') add('nested');
+  if (key !== 'frames') return;
+  const seen = [];
+  window.addEventListener('message', event => {
+    const row = event.data;
+    if (!row || !Object.hasOwn(roles,row.key)) return;
+    const url = new URL(row.key, location.href);
+    url.hostname = roles[row.key];
+    if (event.origin !== url.origin) return;
+    const parent = document.querySelectorAll('iframe')[row.key === 'same' ? 0 : 1];
+    const source = row.key === 'nested' ? parent.contentWindow.frames[0] : parent.contentWindow;
+    if (event.source !== source) return;
+    seen.push(row);
+  });
+  add('same'); add('cross');
+  setTimeout(() => {
+    const records = seen.flatMap(r => r.records.map(v => ({...v,ok:v.ok && v.id === 'iframe_'+r.key})));
+    records.push({id:'iframe_noframes',realm:'content',ok:data.topCount === '1' && seen.length === 3 && seen.every(r => !r.count)});
+    fetch('report',{method:'POST',body:JSON.stringify({records,page:key,origin:performance.timeOrigin,
+      visible:!document.hidden,site:true,csp:false})});
+  },5500);
+});
+window.addEventListener('load', () => {
+  if (key !== 'frames') setTimeout(() => {
+    top.postMessage({key,records:JSON.parse(data.reports || '[]'),count:data.topCount},
+      'http://127.0.0.1:' + location.port);
+  },2200);
+});
+</script><body>Frames</body>

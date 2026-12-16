@@ -1,0 +1,18 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chromix popup regression</title>
+<script>
+window.__cxPageFlag = true;
+const key = location.pathname.split('/').pop();
+const openerPresent = !!window.opener;
+const sameOrigin = openerPresent && window.opener.location.origin === location.origin;
+addEventListener('load', () => setTimeout(async () => {
+  const nav = performance.getEntriesByType('navigation')[0];
+  const events = JSON.parse(document.documentElement.dataset.cxEvents || '[]');
+  const gm = JSON.parse(document.documentElement.dataset.cxGm || '[]');
+  const data = {gm, key, openerPresent, sameOrigin, events, visible: document.visibilityState === 'visible',
+    origin: performance.timeOrigin, dcl: nav.domContentLoadedEventStart, load: nav.loadEventStart,
+    done: performance.now()};
+  const response = await fetch('../result/' + key, {method:'POST', body:JSON.stringify(data)});
+  if (response.ok && key === 'first') location.assign('second');
+}, 3200), {once:true});
+</script><body>Chromix popup</body>

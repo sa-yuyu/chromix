@@ -1201,7 +1201,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     common.add_argument("--dry-run", action="store_true", help="Print planned actions without executing")
     common.add_argument("-v", "--verbose", action="store_true", help="Stream detailed output")
 
-    parser = argparse.ArgumentParser(prog="tools/test", description=__doc__, parents=[common])
+    parser = argparse.ArgumentParser(prog="tools/test", description=__doc__, parents=[common],
+                                     epilog='Regression commands: plan, check, case, suite, regression, stress tabs (see tools/test plan --help)')
     sub = parser.add_subparsers(dest="cmd")
 
     for name in ("smart", "fast", "host"):
@@ -1251,7 +1252,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p_func.add_argument("--filter", help="Filter for --android-test")
     p_func.add_argument("--rounds", type=int, default=1)
 
-    p_full = sub.add_parser("full", parents=[common])
+    sub.add_parser("full", parents=[common], help="PC regression with the current Debug APK")
+    p_full = sub.add_parser("legacy-full", parents=[common], help="explicit mobile comparison only")
     p_full.add_argument("--restore-release", action="store_true")
     p_full.add_argument("--rounds", type=int, default=2)
 
@@ -1393,7 +1395,11 @@ def run_func_mode(adb: str, *, no_install: bool, restore_release: bool, scripts:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    from regression import runner
+    tokens = sys.argv[1:] if argv is None else argv
+    if tokens and tokens[0] in runner.COMMANDS:
+        return runner.main(tokens)
+    args = parse_args(tokens)
     use_daemon = not args.no_daemon
     t0 = time.monotonic()
     results: list[StepResult] = []
@@ -1472,6 +1478,8 @@ def main(argv: list[str] | None = None) -> int:
             all_flag=args.all, group=args.group, flt=args.filter, rounds=args.rounds,
             use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
     elif args.cmd == "full":
+        return runner.main(["regression"] + (["--dry-run"] if args.dry_run else []))
+    elif args.cmd == "legacy-full":
         results = run_fast_parallel(all_cpp=True, chrome_js=True, lint=True, jvm_filters=None,
                                     use_daemon=use_daemon, dry_run=args.dry_run, verbose=args.verbose)
         if all(r.ok for r in results):

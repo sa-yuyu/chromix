@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8">
+<script>
+const role = location.pathname.split('/').pop().replace(/^probe$/, 'main');
+const doc = crypto.randomUUID();
+let calls = 0;
+for (const phase of ['ready','called']) {
+  document.addEventListener('cx-' + phase, () => {
+    if (phase === 'called') calls++;
+    fetch('result/' + role, {method:'POST', body:JSON.stringify({
+      doc, phase, calls, ok:document.documentElement.dataset.cxOk === 'true'
+    })});
+  });
+}
+</script>
+<body><script>
+for (const child of role === 'main' ? ['same','cross'] : role === 'cross' ? ['nested'] : []) {
+  const frame = document.createElement('iframe');
+  const url = new URL(child, location.href);
+  url.hostname = child === 'cross' ? 'localhost' : '127.0.0.1';
+  frame.src = url.href;
+  document.body.append(frame);
+}
+</script>

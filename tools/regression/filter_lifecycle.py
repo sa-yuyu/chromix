@@ -1,0 +1,223 @@
+"""Real Fetch connection, two OOPIF generations, short-lived frames and teardown."""
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import re
+import runpy
+import shlex
+import threading
+import time
+from urllib.parse import urlsplit, parse_qs
+import uuid
+
+from regression.actions import script_probe
+from regression.pages import prepare_browser
+from regression.plan import ROOT
+from regression.runner import Failure, Uncovered
+
+
+DOCS = [(0,'top')] + [(n,r) for n in (1,2) for r in ('same','cross','nested')]
+
+
+def verify(docs, gets, churn, finish, enabled):
+    if set(docs) != set(DOCS) or gets != Counter(DOCS) or len({r['doc'] for r in docs.values()}) != len(DOCS):
+        raise Failure('missing, repeated or reused document')
+    for key,row in docs.items():
+        if (not row['excepted'] or row['early'] is not enabled or
+                (row['initial'],row['final']) != (int(enabled),int(enabled))):
+            raise Failure(f'{key[0]} {key[1]} early/exception/execution mismatch')
+    if churn != Counter(range(8)) or finish['result'] != ('keep=2' if enabled else 'track=1&keep=2'):
+        raise Failure('short-lived frames or post-churn request mismatch')
+    if finish['doc'] != docs[0,'top']['doc'] or finish['final'] != int(enabled):
+        raise Failure('top document replaced or scriptlet repeated')
+
+
+def run(ctx, enabled):
+    from test_cold_start import adb, CHROME
+    import debug_settings as ds
+    nonce = uuid.uuid4().hex
+    prefix = '/'+nonce+'/'
+    source = (ROOT/'tools/fixtures/filter-lifecycle.js').read_text()
+    docs, gets, churn, removed, done, errors = {}, Counter(), Counter(), Counter(), [], []
+    rewrite = []
+    changed = threading.Condition()
+    gate = 0
+
+    class Site(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, text, mime='text/plain'):
+            self.send_response(200)
+            self.send_header('Content-Type',mime)
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            self.wfile.write(text.encode())
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if not url.path.startswith(prefix):
+                return self.send_error(404)
+            path = url.path[len(prefix):]
+            args = parse_qs(url.query)
+            role = args.get('case',[''])[0]
+            if path == 'gate':
+                return self.reply(str(gate))
+            host = 'localhost' if role=='cross' or path=='churn' else '127.0.0.1'
+            if self.headers.get('Host') != host+':'+port:
+                return self.send_error(404)
+            with changed:
+                if path == 'churn' and re.fullmatch('i=[0-7]',url.query):
+                    churn[int(url.query[-1])] += 1
+                    body, mime = '<!doctype html>short', 'text/html'
+                elif path == 'top/rewrite':
+                    rewrite.append(url.query)
+                    body, mime = url.query, 'text/plain'
+                else:
+                    match = re.fullmatch(r'(?:r([12])/)?scriptlet-frame',path)
+                    if not match or (int(match[1] or 0),role) not in DOCS:
+                        return self.send_error(404)
+                    gets[int(match[1] or 0),role] += 1
+                    body, mime = '<!doctype html><script>'+source+'</script><body>', 'text/html'
+            self.reply(body,mime)
+
+        def do_POST(self):
+            if self.path != prefix+'report' or not 0 < int(self.headers.get('Content-Length',0)) <= 1024:
+                return self.send_error(400)
+            row = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            key = row['phase'],row['role']
+            host = 'localhost' if row['role']=='cross' else '127.0.0.1'
+            with changed:
+                if self.headers.get('Host') != host+':'+port:
+                    errors.append('wrong origin')
+                elif row['kind']=='document' and key in DOCS and key not in docs:
+                    docs[key]=row
+                elif key == (0,'top') and row['kind']=='removed' and row['doc']==docs[key]['doc']:
+                    removed[row['round']]+=1
+                elif key == (0,'top') and row['kind']=='finish':
+                    done.append(row)
+                else:
+                    errors.append('unexpected or repeated result')
+                changed.notify_all()
+            self.reply('ok')
+
+    def wait(predicate, label):
+        with changed:
+            if not changed.wait_for(lambda: errors or predicate(), 10):
+                raise Failure('missing '+label)
+            if errors:
+                raise Failure(errors[0])
+
+    def cleanup_evidence():
+        owned = [r for r in ctx.cleanups if r['case']==ctx.case.id]
+        if enabled and owned and all(r['status']=='pass' for r in owned):
+            ctx.event('execution',legacy='cleanup',count=1,ok=True)
+    ctx.defer('cleanup evidence',cleanup_evidence)
+    server = ThreadingHTTPServer(('127.0.0.1',0),Site)
+    def close_server():
+        server.server_close()
+        if server.fileno() != -1:
+            raise Failure('listener remained open')
+    ctx.defer('server',close_server)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    ctx.defer('listener',server.shutdown)
+    port = adb('reverse','tcp:0','tcp:'+str(server.server_port))
+    ctx.defer('reverse',adb,'reverse','--remove','tcp:'+port)
+    address = 'http://127.0.0.1:'+port+prefix+'scriptlet-frame?case=top'
+    pid,_,_,query = prepare_browser(ctx,[],scripts=False,filtering=enabled,isolated=True)
+    receipt = ds.broadcast('filter_fixture',key=f'{nonce}_{port}_normal')
+    if ds.wait_applied(receipt,25)['enabled'] is not enabled:
+        raise Failure('wrong filter configuration')
+    tools = runpy.run_path(str(ROOT/'tools/test'))
+
+    def bridge():
+        item = ds.broadcast('status',key='hooks.status')['nativeBridge']
+        return item['active'], item['health'], tools['parse_bridge_counters'](item['status'])
+
+    def state():
+        return script_probe(adb,CHROME,nonce,port,'frame_state')
+
+    def tabs():
+        return [x['id'] for x in json.loads(query('list')) if x.get('type')=='page' and x.get('url')==address
+                and re.fullmatch('[a-zA-Z0-9_-]+',x['id'])]
+
+    def retire():
+        for target in tabs():
+            query('close/'+target)
+        end = time.monotonic()+7
+        while tabs():
+            if time.monotonic()>end:
+                raise Failure('owned tab still present')
+            time.sleep(.1)
+
+    active,health,before = bridge()
+    initial = state()
+    if not initial.startswith('absent:'):
+        raise Failure('unexpected initial state '+initial)
+    pauses = int(initial.split(':')[1])
+    fetch = None
+
+    def snapshot(step, expected):
+        nonlocal fetch
+        end = time.monotonic()+5
+        while True:
+            raw = state()
+            if not enabled and raw == initial:
+                break
+            if enabled and raw.startswith('live:'):
+                _,count,ready,stamp,attached,waiting,failures,gate_on = raw.split(':')
+                if int(count)!=pauses or int(gate_on) or int(failures):
+                    raise Failure('pause, gate or frame error: '+raw)
+                if ready=='1' and int(stamp)>0 and int(attached)==expected and waiting=='0':
+                    if fetch is not None and stamp!=fetch:
+                        raise Failure('Fetch was re-enabled')
+                    fetch = stamp
+                    break
+            if time.monotonic()>end:
+                raise Failure(step+' state '+raw)
+            time.sleep(.1)
+        ctx.event('frame_session',step=step,state=raw)
+
+    ctx.defer('owned frame tab',retire)
+    adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',shlex.quote(address),'-p',CHROME)
+    wait(lambda:(0,'top') in docs,'top')
+    snapshot('initial',0)
+    gate=1
+    for n in (1,2):
+        wait(lambda:all((n,r) in docs for r in ('same','cross','nested')),f'round {n}')
+        snapshot(f'round_{n}',2)
+        with tools['watch_frames'](ctx.adb) as watcher:
+            result=watcher.communicate(input=f'{port} {prefix}r{n}/scriptlet-frame\n',timeout=8)[0]
+            if watcher.returncode or result.strip()!='nested':
+                raise Failure('two live OOPIF targets not observed')
+        gate=n*2
+        wait(lambda:removed[n]>0,'frame removal')
+        snapshot(f'detached_{n}',0)
+        gate+=1
+    wait(lambda:done,'post-churn request')
+    snapshot('post_churn',0)
+    active_now,health_now,after=bridge()
+    delta={k:after[k]-before[k] for k in before}
+    ctx.event('lifecycle',active=active,health=health,delta=delta,churn=sum(churn.values()),
+              counts=[[docs[key]['initial'],docs[key]['final']] for key in DOCS],
+              rewrites=len(rewrite),removed=sum(removed.values()))
+    if len(tabs())!=1 or adb('shell','pidof','-s',CHROME)!=pid:
+        raise Failure('browser or tab changed')
+    if len(done)!=1 or removed!=Counter([1,2]) or errors or rewrite!=[done[0]['result']]:
+        raise Failure('frame teardown or server evidence mismatch')
+    verify(docs,gets,churn,done[0],enabled)
+    retire()
+    end=time.monotonic()+7
+    expected=('released:' if enabled else 'absent:')+str(pauses)
+    while (last:=state())!=expected:
+        if time.monotonic()>end:
+            raise Failure('connection not released: '+last)
+        time.sleep(.1)
+    ctx.event('released',state=last)
+    if enabled:
+        if not active or not active_now or health!='OK' or health_now!='OK':
+            raise Uncovered('native inheritance unavailable')
+        if delta['inherited']<4:
+            raise Failure('native inheritance evidence missing')
+        for key in ('connection','native_bridge','web_scriptlet_early','web_scriptlet_frames','web_oopif_churn'):
+            ctx.event('execution',legacy=key,count=1,ok=True)

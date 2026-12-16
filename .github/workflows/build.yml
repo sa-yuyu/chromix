@@ -161,6 +161,12 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check regression runner and collect plans without a device
+        run: |
+          python3 -B -m unittest discover -s tools -p 'test_*_*.py'
+          python3 -B tools/test case host.migration.inventory
+          PYTHONPATH=tools python3 -B -m regression.ci
+
       - name: Run JVM unit tests, Lint, and assemble APK
         env:
           CHROMIX_STORE_FILE: ${{ steps.signing.outputs.enabled == 'true' && format('{0}/release.keystore', runner.temp) || '' }}

@@ -15,6 +15,7 @@ import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.adblock.AdBlockHookStatus;
 import io.github.chromix.adblock.AdBlockSelfTest;
 import io.github.chromix.adblock.AdBlockService;
+import io.github.chromix.adblock.DebugFilterRules;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
@@ -67,6 +68,13 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
         try {
             String op = intent.getStringExtra("op");
             String key = intent.getStringExtra("key");
+            if (BuildConfig.DEBUG && "filter_fixture".equals(op)) {
+                DebugFilterRules.start(key);
+                service.reload(false);
+                setResult(Activity.RESULT_OK, service.debugStatus().put("instance", instance)
+                        .put("generation", service.configVersion()).toString(), null);
+                return;
+            }
             if ("list".equals(op)) {
                 setResult(Activity.RESULT_OK, new JSONObject().put("instance", instance)
                         .put("keys", new JSONArray(KEYS)).toString(), null);

@@ -150,7 +150,8 @@ public final class AdBlockSession implements AutoCloseable {
             specs.addAll(current);
         }
         NativeDevToolsBridge.updateRoot(inheritSecret, specs, inheritanceFlags(
-                specs.size() > 1, testRoot == null || trial.equals("restore")
+                specs.size() > 1, (testRoot == null && !(io.github.chromix.BuildConfig.DEBUG
+                        && DebugFilterRules.degraded())) || trial.equals("restore")
                         || (trial.isEmpty() && !io.github.chromix.BuildConfig.DEBUG)));
     }
 
