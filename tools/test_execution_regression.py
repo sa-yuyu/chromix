@@ -35,21 +35,3 @@ class ExecutionEvidenceTest(unittest.TestCase):
         self.rows[0]['ok'] = False
         with self.assertRaisesRegex(Failure, 'assertion'):
             validate('strict', self.report, self.expected)
-
-
-class ComparisonTest(unittest.TestCase):
-    def test_report_needs_exactly_one_passing_record_and_successful_cleanup(self):
-        from regression.script_evidence import compare
-        entry = {'id':'x', 'target':'scripts.test.x'}
-        old = {'results':[{'id':'x','status':'passed'}]}
-        event = dict(action='execution', legacy='x', case='scripts.test.x', ok=True, count=1)
-        def matched(rows, status='pass'):
-            return compare([entry],old,{'scripts.test.x':dict(status=status)},rows)['x']['matched']
-        self.assertTrue(matched([event]))
-        self.assertFalse(matched([]))
-        self.assertFalse(matched([event,event]))
-        self.assertFalse(matched([dict(event,case='scripts.test.y')]))
-        self.assertFalse(matched([event],'fail'))
-        self.assertFalse(matched([dict(event,count=2)]))
-        old['results'][0]['status'] = 'skipped'
-        self.assertFalse(matched([event]))

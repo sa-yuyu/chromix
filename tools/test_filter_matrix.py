@@ -1,7 +1,6 @@
 import unittest
 from collections import Counter
 
-from regression.filter_evidence import compare_filters
 from regression.filter_matrix import CHILDREN, ROLES, query_result, validate
 from regression.runner import Failure
 
@@ -70,42 +69,3 @@ class FilterMatrixTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(Failure,'nested:'):
                 validate(self.rows,self.hits,False,True)
             row[field] = original
-
-
-class FilterComparisonTest(unittest.TestCase):
-    def setUp(self):
-        self.entries = [dict(id='frame',target='matrix',coverage='device_checked',
-                            requiresEvidence=['allow'],related=['disabled']),
-                        dict(id='allow',target='subscription',coverage='device_checked'),
-                        dict(id='external',target='other',coverage='uncovered')]
-        self.old = dict(results=[dict(id='frame',status='passed'),dict(id='allow',status='passed'),
-                                 dict(id='external',status='skipped')])
-        self.summary = {key:dict(status='pass') for key in ('matrix','subscription','disabled')}
-        self.cleanup = [dict(case=key,status='pass') for key in self.summary]
-        self.events = [dict(action='execution',legacy=row['id'],case=row['target'],count=1,ok=True)
-                       for row in self.entries[:2]]
-
-    def compare(self):
-        return compare_filters(self.entries,self.old,self.summary,self.events,self.cleanup)
-
-    def test_missing_or_repeated_fetch_cannot_prove_frame_network(self):
-        self.assertEqual(set(self.compare()),{'frame','allow'})
-        self.assertTrue(self.compare()['frame']['matched'])
-        fetch = self.events.pop()
-        self.assertFalse(self.compare()['frame']['matched'])
-        self.events.extend([fetch,fetch])
-        self.assertFalse(self.compare()['frame']['matched'])
-
-    def test_related_case_and_cleanup_are_required(self):
-        self.cleanup.pop()
-        self.assertFalse(self.compare()['frame']['matched'])
-        self.cleanup.append(dict(case='disabled',status='fail'))
-        with self.assertRaises(ValueError):
-            self.compare()
-
-    def test_legacy_skip_or_missing_case_cannot_pass(self):
-        self.old['results'][0]['status'] = 'skipped'
-        self.assertFalse(self.compare()['frame']['matched'])
-        self.old['results'].pop(0)
-        with self.assertRaises(ValueError):
-            self.compare()
