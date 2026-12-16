@@ -95,6 +95,23 @@ public class UserScriptTest {
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").autoWorld());
         assertTrue(parse("// @match *://*/*\n// @inject-into auto").earlyRuntime());
     }
+    @Test public void popupRecoveryRequiresLateTimingAndAnIsolatedFallback() {
+        String match = "// @match https://example.test/*\n";
+        assertTrue(parse(match).canRecoverPopup());
+        for (String phase : new String[]{"document-end", "document-idle"}) {
+            String rules = match + "// @run-at " + phase + "\n";
+            assertTrue(parse(rules + "// @grant none").canRecoverPopup());
+            assertTrue(parse(rules + "// @inject-into auto\n// @grant GM_getValue").canRecoverPopup());
+            for (String excluded : new String[]{"@grant unsafeWindow", "@inject-into page",
+                    "@inject-into content", "@sandbox DOM"}) {
+                assertFalse(excluded, parse(rules + "// " + excluded).canRecoverPopup());
+            }
+        }
+        for (String phase : new String[]{"document-start", "document-body"}) {
+            assertFalse(parse(match + "// @run-at " + phase).canRecoverPopup());
+        }
+    }
+
     @Test public void resolvesImplicitWorldWithoutChangingMetadataOrTiming() {
         String match = "// @match https://example.test/*\n";
         for (String grant : new String[]{"", "// @grant none", "// @grant GM_getValue", "// @grant unsafeWindow"}) {

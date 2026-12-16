@@ -1070,11 +1070,19 @@ public final class ScriptEarlyRuntime {
                         ScriptFrames.Context isolated = frames.context("", id);
                         if (disposed || cdp != client || isolated == null || isolated.document != doc
                                 || frames.mainDocument() != doc) return;
-                        String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.source + "\n;true}else{false}";
+                        String popup = entry.script.canRecoverPopup()
+                                ? " && window.opener && window.opener.location.origin===location.origin" : "";
+                        String expression = "if(performance.timeOrigin===" + timeOrigin + popup + "){" + item.source + "\n;true}else{false}";
                         JSONObject evaluation = new JSONObject().put("expression", expression);
                         if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                         else evaluation.put("contextId", id);
                         if (!stillRunnable(entry, url) || !current.getAsBoolean()) return;
+                        // createIsolatedWorld is also a round trip past pre-parser announcements.
+                        // Do not race a page handle or a fallback already awaiting attachment.
+                        if (entry.script.canRecoverPopup() && doc.announced.contains(entry.id)) {
+                            result = DeferredScript.Result.SUCCESS;
+                            return;
+                        }
                         onDemand.put(item.announce, item);
                         // Once evaluation starts, even a lost reply may have run the script.
                         result = DeferredScript.Result.FAILED;
@@ -1323,6 +1331,9 @@ public final class ScriptEarlyRuntime {
                     double timeOrigin = args.getJSONObject(3).getDouble("value");
                     if (!Double.isFinite(timeOrigin)) return;
                     if (objectId.isEmpty() && !args.getJSONObject(2).optString("subtype").equals("null")) return;
+                    if (context.document == context.document.top && item.entry.script.canRecoverPopup()) {
+                        context.document.announced.add(item.entry.id);
+                    }
                     if (!frames.live(context) || awaitingUrl(context.document, url)) {
                         synchronized (pendingAnnouncements) {
                             if (pendingAnnouncements.size() < 256) {

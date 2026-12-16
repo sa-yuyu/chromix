@@ -109,6 +109,13 @@ public final class UserScript {
         return runAt.equals("document-start") || runAt.equals("document-body") || pageWorld() || autoWorld();
     }
 
+    // A live page cannot safely provide the pristine globals required by the page bridge.
+    // Only auto permits an isolated fallback; it cannot supply the real unsafeWindow.
+    boolean canRecoverPopup() {
+        return (runAt.equals("document-end") || runAt.equals("document-idle"))
+                && autoWorld() && !values("grant").contains("unsafeWindow");
+    }
+
     boolean runsInSubframes() {
         return !metadata.containsKey("noframes");
     }

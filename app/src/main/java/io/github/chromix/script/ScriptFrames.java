@@ -21,6 +21,9 @@ final class ScriptFrames {
         volatile String url;
         volatile Double timeOrigin;
         volatile String fallbackFailure;
+        // Includes pending page announcements and the original auto fallback, before
+        // the main thread has attached a handle. Keep this with the document across BFCache.
+        final Set<String> announced = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         Document(String id, String parent, String loader, String url, Document parentDocument,
                 boolean root, String session, boolean attached) {
