@@ -9,6 +9,7 @@ import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -71,6 +72,7 @@ public final class NtpShortcutsPolicy {
     private List<?> filter(Object bridge, List<?> suggestions) throws IllegalAccessException {
         // Invalidate stale data even when a malformed update falls back to the original arguments.
         originals.remove(bridge);
+        if (suggestions == null) return null;
         var original = new ArrayList<>(suggestions);
         var manual = new ArrayList<>(original.size());
         for (Object suggestion : original) {
@@ -91,7 +93,9 @@ public final class NtpShortcutsPolicy {
             try { session.hook.unhook(); }
             catch (Throwable failure) { HookStatus.error(ID, failure); }
             session.badges.close();
-            session.originals.forEach((bridge, suggestions) -> {
+            var snapshot = new HashMap<>(session.originals);
+            session.originals.clear();
+            snapshot.forEach((bridge, suggestions) -> {
                 try {
                     // Chrome checks the native owner and observer after destroy(). A visible TileGroup
                     // defers updates unless isUserTriggered is true. Disabling the switch is a user action.
@@ -101,7 +105,6 @@ public final class NtpShortcutsPolicy {
                 }
             });
         } finally {
-            session.originals.clear();
             replaying = false;
         }
     }

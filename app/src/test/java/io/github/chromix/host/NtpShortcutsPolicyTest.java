@@ -4,6 +4,7 @@ import io.github.chromix.R;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Executable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.After;
 import org.junit.Before;
@@ -28,7 +29,7 @@ public final class NtpShortcutsPolicyTest {
 
         @Override public Executable getExecutable() { throw new UnsupportedOperationException(); }
         @Override public Object getThisObject() { return this; }
-        @Override public List<Object> getArgs() { return List.of(false, incoming); }
+        @Override public List<Object> getArgs() { return Arrays.asList(false, incoming); }
         @Override public Object getArg(int i) { return getArgs().get(i); }
         @Override public Object proceed() { return proceed(getArgs().toArray()); }
         @Override public Object proceed(Object[] args) {
@@ -122,6 +123,24 @@ public final class NtpShortcutsPolicyTest {
         assertEquals(2, other.calls);
         assertEquals(1, closed.calls);
         assertTrue(status().error.contains("IllegalStateException"));
+    }
+
+    @Test public void nullUpdatePassesThroughWithoutErrorAndInvalidatesOnlyItsPage() throws Throwable {
+        enable();
+        HookStatus.check();
+        var hook = framework.callbacks.get(0);
+        var other = new Bridge();
+        page.incoming = other.incoming = List.of(new Tile(0), new Tile(3));
+        hook.intercept(page);
+        hook.intercept(other);
+        page.incoming = null;
+        hook.intercept(page);
+        assertNull(page.received);
+        assertEquals(HookStatus.Health.OK, status().health);
+        NtpShortcutsPolicy.disable();
+        assertEquals(2, page.calls);
+        assertEquals(2, other.calls);
+        assertEquals(other.incoming, other.received);
     }
 
     @Test public void unexpectedItemRestoresOriginalArgumentsAndInvalidatesStaleSnapshot() throws Throwable {

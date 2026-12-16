@@ -58,7 +58,7 @@ final class NtpShortcutBadges {
                     || pin.getVisibility() != View.VISIBLE
                     || !(tile.findViewById(titleId) instanceof TextView title)
                     || pin.getParent() != title.getParent()) continue;
-            hidden.put(pin, title.getGravity());
+            hidden.putIfAbsent(pin, title.getGravity());
             pin.setVisibility(View.GONE);
             title.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         }
