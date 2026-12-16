@@ -16,12 +16,17 @@ __CHECK__
     };
     let first, second, count = 0;
     try {
-      first = GM.openInTab(new URL('modern', location.href).href, {active:false});
+      let rejected = false;
+      try { GM.openInTab('modern', { pinned: true }); } catch (_) { rejected = true; }
+      assert(rejected, 'pinned must fail before opening');
+      first = GM.openInTab(new URL('modern', location.href).href, {active:false, insert:false, setParent:false});
       assert(first && !first.closed && typeof first.close === 'function', 'open');
       first.onclose = () => count++;
       await until(() => document.documentElement.dataset.observed === 'modern');
       first.close(); first.close();
       await until(() => first.closed && count === 1);
+      first.close();
+      assert(count === 1 && first.closed, 'duplicate close after confirmation');
       second = GM_openInTab(new URL('legacy', location.href).href, true);
       second.onclose = () => count++;
       await until(() => second.closed && count === 2);

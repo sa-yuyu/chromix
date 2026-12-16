@@ -79,7 +79,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
     }
   }
 
-  class MockEvent {}
+  class MockEvent { constructor(type) { this.type = type; } }
   class MockMouseEvent extends MockEvent {}
   class MockEventTarget {
     addEventListener(name, fn) {
@@ -91,7 +91,10 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       const set = listeners.get(name);
       if (set) set.delete(fn);
     }
-    dispatchEvent() { return true; }
+    dispatchEvent(event) {
+      for (const callback of [...(listeners.get(event.type) || [])]) callback.call(this, event);
+      return true;
+    }
   }
   class MockNode {
     appendChild(child) { appended.push(child); }
@@ -161,13 +164,17 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
     };
     const cfg = `"k", "${token}", ${JSON.stringify(enabled ? [script] : [])}, "0.4.108", "android", { __proto__: null, realm: ${JSON.stringify(realm)}, early: ${early}, waitForDom: ${waitForDom}, wake: () => {} }`;
     const rt = vm.runInContext(buildRuntime(cfg), ctx);
-    let acknowledged;
+    let acknowledged, lastBatch;
     return {
       exchange(replies = [], changes = {}) {
         const batch = rt.exchange(token, replies, changes, acknowledged);
         acknowledged = batch.batch;
+        lastBatch = batch;
         return Array.from(batch.requests, ({ id, op }) => ({ id, op }));
       },
+      command: (key, script = 'ds-test') => rt.command(script, key),
+      requestData: () => lastBatch.requests.map(item => item.data),
+      logCount: () => lastBatch.logs.length,
       snapshot: () => rt.snapshot(token).scripts[0],
     };
   }

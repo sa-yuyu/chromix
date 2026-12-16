@@ -41,7 +41,10 @@
   await stage('second');
   await first.remove();
   await stage('retained');
-  await second.remove();
+  const removal = second.remove();
+  const concurrent = second.remove();
+  if (removal !== concurrent) throw Error('duplicate notification removal');
+  await Promise.all([removal, concurrent]);
   await second.remove();
   await until('second');
   await stage('removed');

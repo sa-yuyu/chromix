@@ -715,6 +715,199 @@ async function checkAbort(createHarness, name) {
   assert.equal(rt.value.trace(), modern ? 'abort,end,fail' : 'abort,end');
 }
 
+// Batch 6: keep all generated clipboard and notification data inside the mock transport.
+async function checkSystemActions(createHarness, prefix) {
+  const notify = prefix + 'notification';
+  const rt = execute(createHarness, [notify], `
+    const events = [];
+    __onScriptRun({ events, create: opts => ${notify}({ text: 'fixture', ...opts,
+      onclick(e) { e.preventDefault(); events.push('click'); }, ondone() { events.push('done'); } }) });
+  `);
+  const { create, events } = rt.value;
+  for (const [key, limit] of [['text', 4096], ['title', 160], ['tag', 128], ['timeout', 86400000], ['zombieTimeout', 86400000]]) {
+    const option = n => ({ [key]: key.toLowerCase().endsWith('timeout') ? n : 'x'.repeat(n) });
+    assert.throws(() => create(option(limit + 1)));
+    expectOps(rt.exchange(), []);
+    create(option(limit));
+    const [id] = expectOps(rt.exchange(), ['notification']);
+    expectOps(rt.exchange([{ id, error: 'denied' }]), []);
+  }
+  assert.throws(() => create({ highlight: true }));
+  assert.equal(events.length, 0);
+  const handle = create({ tag: 'fixture' });
+  const [id] = expectOps(rt.exchange(), ['notification']);
+  const first = handle.remove();
+  assert.equal(first, handle.remove());
+  const [failed] = expectOps(rt.exchange(), ['notificationRemove']);
+  expectOps(rt.exchange([{ id: failed, error: 'fixture' }]), []);
+  await assert.rejects(first, /fixture/);
+  const retry = handle.remove();
+  const [removed] = expectOps(rt.exchange(), ['notificationRemove']);
+  expectOps(rt.exchange([{ id: removed }, { id }, { id, result: true }]), []);
+  await retry;
+  await handle.remove();
+  expectOps(rt.exchange(), []);
+  create({});
+  const [click] = expectOps(rt.exchange(), ['notification']);
+  expectOps(rt.exchange([{ id: click, result: true, link: 'fixture' }, { id: click }]), []);
+  assert.equal(events.join(), 'done,click,done');
+
+  const clipboard = prefix + 'setClipboard';
+  const clip = execute(createHarness, [clipboard], `
+    let count = 0;
+    __onScriptRun({ count: () => count, copy: (text, type) => ${clipboard}(text, type, () => count++) });
+  `);
+  const sample = '界'.repeat(21845);
+  assert.throws(() => clip.value.copy(sample + 'ab', 'text'), /64 KiB/);
+  assert.throws(() => clip.value.copy('fixture', 'image/png'));
+  expectOps(clip.exchange(), []);
+  let n = 0;
+  for (const [type, mime] of [['text', 'text/plain'], ['html', 'text/html'], [{ type: 'html' }, 'text/html'],
+    [{ mimetype: 'text/plain' }, 'text/plain'], ['text/html', 'text/html']]) {
+    assert.equal(clip.value.copy(n % 2 ? sample : sample + 'a', type), undefined);
+    const [id] = expectOps(clip.exchange(), ['clipboard']);
+    assert.equal(clip.requestData()[0].mime, mime);
+    expectOps(clip.exchange([{ id }, { id }]), []);
+    assert.equal(clip.value.count(), ++n);
+  }
+  clip.value.copy('fixture', 'text');
+  const [denied] = expectOps(clip.exchange(), ['clipboard']);
+  expectOps(clip.exchange([{ id: denied, error: 'unavailable' }]), []);
+  assert.equal(clip.value.count(), n);
+}
+
+function checkTabLifecycle(createHarness, prefix) {
+  const open = prefix + 'openInTab';
+  const rt = execute(createHarness, [open], `
+    const closed = [];
+    __onScriptRun({ closed, open(options) {
+      const tab = ${open}('/fixture', options);
+      tab.onclose = () => closed.push(tab.closed);
+      return tab;
+    } });
+  `);
+  assert.throws(() => rt.value.open({ pinned: true }), /pinned/);
+  expectOps(rt.exchange(), []);
+  for (const [opts, expected] of [[undefined, [true, true, true]], [true, [false, true, true]],
+    [false, [true, true, true]], [{ active: false, insert: false, setParent: false }, [false, false, false]]]) {
+    const handle = rt.value.open(opts);
+    const [id] = expectOps(rt.exchange(), ['openTab']);
+    const { active, insert, setParent, tab } = rt.requestData()[0];
+    assert.deepEqual([active, insert, setParent], expected);
+    const closed = { event: 'tabClosed', tab };
+    const count = rt.value.closed.length;
+    if (opts === false) expectOps(rt.exchange([{ id, error: 'unavailable' }]), []);
+    else {
+      if (opts !== true) {
+        handle.close(); handle.close();
+        const [first] = expectOps(rt.exchange(), ['closeTab']);
+        assert.equal(rt.requestData()[0].tab, tab);
+        expectOps(rt.exchange([{ id }, { id: first, error: 'retry' }]), []);
+        assert.equal(handle.closed, false);
+        handle.close();
+        const [retry] = expectOps(rt.exchange(), ['closeTab']);
+        expectOps(rt.exchange([{ id: retry }]), []);
+        assert.equal(handle.closed, false);
+      } else expectOps(rt.exchange([{ id }]), []);
+      expectOps(rt.exchange([closed, closed]), []);
+    }
+    assert(handle.closed);
+    assert.equal(rt.value.closed.length, count + 1);
+    assert(rt.value.closed[count]);
+    handle.close();
+    expectOps(rt.exchange(), []);
+  }
+}
+
+function checkWindowGrants(createHarness) {
+  for (const grant of ['window.close', 'window.focus']) {
+    for (const grants of [['none'], [grant]]) {
+      const rt = execute(createHarness, grants, `
+        if (typeof ${grant} === 'function') ${grant}();
+        __onScriptRun(true);
+      `);
+      const requests = rt.exchange();
+      if (grants[0] === 'none') expectOps(requests, []);
+      else {
+        assert.equal(requests.length, 1);
+        assert.match(requests[0].op, grant === 'window.close' ? /close/i : /focus/i);
+        expectOps(rt.exchange([{ id: requests[0].id, error: 'inactive tab' }]), []);
+      }
+    }
+  }
+}
+
+function checkNavigation(createHarness) {
+  const rt = execute(createHarness, ['window.onurlchange'], `
+    const events = [];
+    window.addEventListener('urlchange', e => events.push([e.oldUrl, e.url, e.oldURL, e.newURL].join(':')));
+    __onScriptRun(events);
+  `);
+  const event = { event: 'urlchange', navigation: 2, oldUrl: 'a', url: 'b' };
+  expectOps(rt.exchange([event, event, { ...event, navigation: 1 }]), []);
+  expectOps(rt.exchange([event, { ...event, navigation: 3, oldUrl: 'b', url: 'a' }]), []);
+  assert.equal(rt.value.join(), 'a:b:a:b,b:a:b:a');
+}
+
+function checkLogIsolation(createHarness, prefix) {
+  const log = prefix + 'log';
+  const rt = execute(createHarness, [log], `
+    const value = {}; value.self = value;
+    ${log}({ fixture: 1 });
+    ${log}(value);
+    ${log}({ toJSON() { ${log}('nested'); throw Error('fixture'); } });
+    __onScriptRun(() => ${log}('after'));
+  `);
+  expectOps(rt.exchange(), []);
+  assert.equal(rt.logCount(), 3);
+  rt.value();
+  expectOps(rt.exchange(), []);
+  assert.equal(rt.logCount(), 1);
+  const off = execute(createHarness, ['none'], `
+    if (typeof ${log} === 'function') ${log}('disabled');
+    __onScriptRun(true);
+  `);
+  expectOps(off.exchange(), []);
+  assert.equal(off.logCount(), 0);
+}
+
+function checkMenuUpdates(createHarness, prefix) {
+  const add = prefix + 'registerMenuCommand', remove = prefix + 'unregisterMenuCommand';
+  const rt = execute(createHarness, [add, remove], `
+    const calls = [];
+    __onScriptRun({ calls, add: (title, id, value, extra) => ${add}(title, () => calls.push(value),
+      { id, autoClose: false, ...extra }), remove: ${remove} });
+  `);
+  const api = rt.value;
+  api.add('same', 'a', 1); api.add('same', 'b', 2); api.add('same', 'a', 3);
+  assert.equal(rt.snapshot().menus.map(row => row.id).join(), 'a,b');
+  assert.equal(rt.command('a', 'other'), false);
+  assert.equal(rt.command('a'), true);
+  assert.equal(api.calls.join(), '3');
+  api.remove('a'); api.remove('same');
+  assert(!rt.command('a') && !rt.command('b'));
+  for (let i = 0; i < 50; i++) api.add('item', 'k' + i, i);
+  api.add('x'.repeat(161), 'k0', 51, { title: 'y'.repeat(513) });
+  const row = rt.snapshot().menus[0];
+  assert.deepEqual([row.title.length, row.hint.length, row.autoClose], [160, 512, false]);
+  assert.throws(() => api.add('extra', 'overflow', 52), /50/);
+  assert(!rt.command('overflow'));
+  assert(rt.command('k0'));
+  assert.equal(api.calls.join(), '3,51');
+  assert.equal(rt.snapshot().menus.length, 50);
+  const icon = 'data:image/png;base64,' + 'A'.repeat(270000);
+  api.add('icon', 'k1', 1, { icon });
+  api.add('icon', 'k2', 2, { icon });
+  const rows = rt.snapshot().menus;
+  assert.equal(rows[1].icon.length, icon.length);
+  assert.equal(rows[2].icon, '');
+  api.remove('k1');
+  api.add('icon', 'k2', 2, { icon });
+  assert.equal(rt.snapshot().menus[1].icon.length, icon.length);
+  api.add('icon', 'k2', 2, { icon: icon + 'A'.repeat(90000) });
+  assert.equal(rt.snapshot().menus[1].icon, '');
+}
+
 export async function runGmBaseline(createHarness) {
   const rows = inventory();
   // Fault controls: make sure the checker rejects a missing, duplicate or reordered task.
@@ -735,6 +928,15 @@ export async function runGmBaseline(createHarness) {
   checkHelperVisibility(createHarness);
   console.log('PASS GM DOM lifecycle, resource modes and helper visibility');
   checkMembers(createHarness);
+  for (const prefix of ['GM_', 'GM.']) {
+    checkTabLifecycle(createHarness, prefix);
+    checkLogIsolation(createHarness, prefix);
+    checkMenuUpdates(createHarness, prefix);
+    await checkSystemActions(createHarness, prefix);
+  }
+  checkWindowGrants(createHarness);
+  checkNavigation(createHarness);
+  console.log('PASS GM tab lifecycle, navigation, menus, notifications, clipboard and logs');
   await checkReplies(createHarness);
   await checkStorageEdges(createHarness);
   await checkWriteOrder(createHarness);

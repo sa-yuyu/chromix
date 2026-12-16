@@ -23,11 +23,12 @@ __CHECK__
     });
     await check('urlchange', async () => {
       assert(window.onurlchange === null, 'urlchange 未启用');
-      let change;
-      const listener = event => { change = event; }; window.addEventListener('urlchange', listener);
+      let change, count = 0;
+      const listener = event => { change = event; count++; }; window.addEventListener('urlchange', listener);
       try {
         history.replaceState(null, '', '#selftest');
         for (let i = 0; i < 35 && !change; i++) await wait(100);
+        assert(count === 1 && change.url === change.newURL && change.oldUrl === change.oldURL, '导航重复或字段不一致');
         assert(change && change.url.endsWith('#selftest') && !change.oldUrl.endsWith('#selftest'), '同文档导航事件错误');
       } finally { window.removeEventListener('urlchange', listener); }
     });
