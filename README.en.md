@@ -4,7 +4,7 @@
 
 chromix is an LSPosed module that adds userscripts, Rust-based ad blocking, external download managers, and network privacy controls to the official Google Chrome app for Android (`com.android.chrome`).
 
-**Current device-tested build: Chrome Stable `159.0.8154.80` for Android (`arm64-v8a`).** See [Chrome compatibility](#chrome-compatibility) for other versions.
+**Current device-tested build: Chrome Stable `159.0.8154.107` for Android (`arm64-v8a`).** See [Chrome compatibility](#chrome-compatibility) for other versions.
 
 ## Features
 
@@ -57,11 +57,12 @@ Export userscripts, ad blocking, and Chrome settings to a ZIP archive with a man
 
 New compatibility work targets only the latest stable Chrome release for Android. Previously verified builds retain existing support without feature backports. Beta and Dev are for development testing only.
 
-The current source includes device-tested records for the following builds. All three support cold-start tab restoration, download confirmation, and script inheritance in cross-process iframes.
+Device tests confirmed cold-start tab restoration, download confirmation, and userscript inheritance in cross-process iframes on every build listed below.
 
 | Full Chrome version | Status | Page state restoration for ad-blocking scriptlets in cross-process iframes |
 | --- | --- | --- |
-| `159.0.8154.80` | Current | Supported |
+| `159.0.8154.107` | Current | Supported |
+| `159.0.8154.80` | Verified | Supported |
 | `159.0.8154.58` | Verified | Supported |
 | `158.0.8127.125` | Legacy | Supported |
 | `158.0.8127.107` | Legacy | Disabled |
