@@ -65,6 +65,12 @@ final class DebugScriptProbe extends BroadcastReceiver {
         String role = intent.getStringExtra("role");
         int port = intent.getIntExtra("port", 0);
         if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
+                && "popup_state".equals(role)) {
+            String url = "http://127.0.0.1:" + port + "/" + key + "/child/first";
+            setResult(Activity.RESULT_OK, recovery.popupState(url), null);
+            return;
+        }
+        if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
                 && "frame_state".equals(role)) {
             setResult(Activity.RESULT_OK, frames.read(key, port), null);
             return;

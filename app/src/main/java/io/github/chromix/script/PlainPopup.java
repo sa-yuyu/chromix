@@ -25,11 +25,12 @@ final class PlainPopup {
         String guard = "window === window.top && window.opener && window.opener.location.origin === location.origin"
                 + " && performance.timeOrigin === " + origin + " && location.href === " + JSONObject.quote(url);
         // Compile directly in the selected context; no Function constructor or page-owned GM transport.
-        return "(async () => { if (!(" + guard + ")) return false;"
+        return "(async () => { const matches = () => { try { return " + guard + "; } catch (_) { return false; } };"
+                + "if (!matches()) return false;"
                 + "if (document.readyState === 'loading') await new Promise(r => "
                 + "document.addEventListener('DOMContentLoaded', () => r(), {once:true}));"
                 + ("document-idle".equals(config.getString("runAt")) ? "await new Promise(r => setTimeout(r,0));" : "")
-                + "if (!(" + guard + ")) return false; (" + (config.optBoolean("topLevelAwait") ? "async " : "")
+                + "if (!matches()) return false; (" + (config.optBoolean("topLevelAwait") ? "async " : "")
                 + "function(GM_info,unsafeWindow){\n" + body + "}).call(window," + info + ");return true;})()";
     }
 }

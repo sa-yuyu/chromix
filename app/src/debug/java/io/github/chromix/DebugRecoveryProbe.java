@@ -36,6 +36,24 @@ final class DebugRecoveryProbe {
         return client == null || client.isClosed() ? 0 : System.identityHashCode(client);
     }
 
+    String popupState(String url) {
+        try {
+            var connections = (Collection<?>) field(field(engine, "early"), "connections");
+            for (Object row : connections) {
+                Object page = contents(row);
+                if (page == null || ChromeHost.incognito(page)
+                        || !url.equals(ChromeHost.frameUrl(ChromeHost.mainFrame(page)))) continue;
+                var sent = (java.util.Map<?, ?>) field(row, "onDemandSent");
+                int count = sent.values().stream().mapToInt(ids -> ((Set<?>) ids).size()).sum();
+                var script = (ScriptDevTools) field(row, "client");
+                return Integer.toUnsignedString(live(script)) + ":" + count;
+            }
+            return "pending";
+        } catch (Exception ignored) {
+            return "invalid";
+        }
+    }
+
     String check(String url, String action) {
         try {
             var connections = (Collection<?>) field(field(engine, "early"), "connections");

@@ -14,3 +14,10 @@ def test_opener(ctx):
       paths=['tools/fixtures/popup*', 'tools/regression/popup.py'])
 def test_noopener(ctx):
     run(ctx, False)
+
+
+@case(id='scripts.popup.slow', name='Slow popup keeps its root connection through DOMContentLoaded',
+      tags=['popup', 'window', 'opener'], requires=['device', 'chrome', 'debug'], timeout=110,
+      paths=['tools/fixtures/popup*', 'tools/regression/popup.py'])
+def test_slow(ctx):
+    run(ctx, True, slow=True)

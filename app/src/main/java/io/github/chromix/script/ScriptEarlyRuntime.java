@@ -471,13 +471,11 @@ public final class ScriptEarlyRuntime {
 
         private void openRoot(int generation) throws Exception {
             synchronized (handles) {
-                if (!handles.isEmpty()) {
-                    recovery.clear();
-                    for (Handle h : handles) {
-                        if (h.retired || h.context.uniqueId.isEmpty()) continue;
-                        recovery.put(h.context.uniqueId + ":" + h.announce,
-                                new Recovery(new Prepared(h), h.context.document.id, h.url, h.timeOrigin, h.fallback));
-                    }
+                // A second disconnect may precede the first replay from an attached child.
+                for (Handle h : handles) {
+                    if (h.retired || h.context.uniqueId.isEmpty()) continue;
+                    recovery.put(h.context.uniqueId + ":" + h.announce,
+                            new Recovery(new Prepared(h), h.context.document.id, h.url, h.timeOrigin, h.fallback));
                 }
                 handles.clear();
             }
@@ -1106,28 +1104,34 @@ public final class ScriptEarlyRuntime {
                 try {
                     String expression = PlainPopup.expression(task.config, timeOrigin, url, BuildConfig.VERSION_NAME, platform);
                     transport.execute(() -> {
-                        DeferredScript.Result result = DeferredScript.Result.NOT_SENT;
+                        CompletableFuture<JSONObject> evaluation;
                         try {
                             if (disposed || cdp != client || !current.getAsBoolean()
-                                    || !stillRunnable(entry, url) || frames.mainDocument() != doc) return;
-                            // The root session evaluates in the main world. Recheck the document inside the expression.
+                                    || !stillRunnable(entry, url) || frames.mainDocument() != doc) {
+                                sent.remove(entry.id);
+                                done.accept(DeferredScript.Result.NOT_SENT);
+                                return;
+                            }
                             JSONObject args = new JSONObject().put("expression", expression).put("awaitPromise", true);
                             // BFCache and reconnect must not run the same body twice, even if the reply is lost.
                             if (!doc.announced.add(entry.id)) {
-                                result = DeferredScript.Result.SUCCESS;
+                                done.accept(DeferredScript.Result.SUCCESS);
                                 return;
                             }
-                            result = DeferredScript.Result.FAILED;
-                            JSONObject reply = cdp.command("", "Runtime.evaluate", args);
-                            if (!reply.has("exceptionDetails") && reply.getJSONObject("result").optBoolean("value")) {
-                                result = DeferredScript.Result.SUCCESS;
-                            }
+                            // Waiting for DOMContentLoaded must neither occupy a worker nor close the tab's root.
+                            evaluation = cdp.commandAsync("", "Runtime.evaluate", args, 10000, false);
                         } catch (Exception ignored) {
-                            // Only retry if the command was never sent.
-                        } finally {
-                            if (result == DeferredScript.Result.NOT_SENT) sent.remove(entry.id);
-                            done.accept(result);
+                            boolean announced = doc.announced.contains(entry.id);
+                            if (!announced) sent.remove(entry.id);
+                            done.accept(announced ? DeferredScript.Result.FAILED : DeferredScript.Result.NOT_SENT);
+                            return;
                         }
+                        evaluation.whenComplete((reply, error) -> {
+                            JSONObject value = reply == null ? null : reply.optJSONObject("result");
+                            boolean ran = error == null && value != null && !reply.has("exceptionDetails")
+                                    && value.optBoolean("value");
+                            done.accept(ran ? DeferredScript.Result.SUCCESS : DeferredScript.Result.FAILED);
+                        });
                     });
                 } catch (Exception error) {
                     sent.remove(entry.id);

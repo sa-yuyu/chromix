@@ -66,7 +66,7 @@ def validate(rows, gets, opener, gm=False, *, cross=False, sever=False):
         raise Failure('; '.join(failures))
 
 
-def run(ctx, opener, gm=False, *, cross=False, sever=False):
+def run(ctx, opener, gm=False, *, cross=False, sever=False, slow=False):
     if sever and (not opener or cross):
         raise ValueError('detachment requires a same-origin opener')
     if cross and not opener:
@@ -85,6 +85,23 @@ def run(ctx, opener, gm=False, *, cross=False, sever=False):
       else setTimeout(check,80);
     } requestAnimationFrame(()=>requestAnimationFrame(check));</script>'''.replace('MODE', mode).encode()
     urls = {prefix+'parent':parent, **{prefix+'child/'+k:child for k in PAGES}}
+
+    if slow:
+        # Chrome can defer creating the script session until after real DCL. Hold only
+        # the page-world readiness signal so both evaluations actually await a promise.
+        delay = b"""<script>
+        Object.defineProperty(document, 'readyState', {configurable:true, value:'loading'});
+        document.addEventListener = function(type, ...args) {
+          EventTarget.prototype.addEventListener.call(this,
+              type === 'DOMContentLoaded' ? 'fixture-ready' : type, ...args);
+        };
+        addEventListener('load', () => setTimeout(() => {
+          delete document.readyState;
+          delete document.addEventListener;
+          document.dispatchEvent(new Event('fixture-ready'));
+        }, 15000));
+        </script>"""
+        urls[prefix+'child/first'] = child.replace(b'<script>', delay+b'<script>', 1).replace(b'3200)', b'18000)')
 
     class Site(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -123,7 +140,7 @@ def run(ctx, opener, gm=False, *, cross=False, sever=False):
 
     def wait(key):
         with changed:
-            if not changed.wait_for(lambda: key in rows, 12):
+            if not changed.wait_for(lambda: key in rows, 28 if slow and key == 'first' else 12):
                 raise Failure(key + ': missing page report')
             return rows[key][0]
 
@@ -172,8 +189,27 @@ def run(ctx, opener, gm=False, *, cross=False, sever=False):
             or adb('shell','pidof','-s',CHROME) != pid):
         raise Blocked('Chrome not ready for tap')
     adb('shell','input','tap',str(width//2),str(height//2))
+    if slow:
+        from regression.actions import script_probe
+
+        def root_connection():
+            state = script_probe(adb, CHROME, prefix[1:-1], port, 'popup_state').split(':')
+            if len(state) != 2 or not state[0].isdigit() or int(state[0]) == 0:
+                raise Failure('popup root connection unavailable')
+            ctx.event('root', sent=int(state[1]))
+            if state[1] != '2':
+                raise Failure('expected two pending popup injections')
+            return state[0]
+
+        time.sleep(2)
+        before = root_connection()
+        time.sleep(11)
+        if root_connection() != before:
+            raise Failure('popup replaced its root connection while waiting for DOMContentLoaded')
     for key in PAGES:
         doc = wait(key)
+        if slow and key == 'first' and any(e['ms'] < 15000 for e in doc['events']):
+            raise Failure('popup did not exceed the evaluation timeout')
         ctx.event('popup', document=key, mode=mode, events=doc['events'], dcl=doc['dcl'],
                   load=doc['load'], gm=doc.get('gm', []), opener=doc['openerPresent'],
                   same_origin=doc['sameOrigin'], access_denied=doc['accessDenied'], detached=doc['detached'])

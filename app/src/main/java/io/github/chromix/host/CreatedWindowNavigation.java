@@ -22,7 +22,27 @@ final class CreatedWindowNavigation {
     private final Field visibleUrl;
     private final IdentityHashMap<Object, Window> pending = new IdentityHashMap<>();
     private Window candidate;
-    private Object resumeOwner;
+    private final CallbackOrder order = new CallbackOrder();
+
+    // A decision first means opener; an add first means noopener, even without a warmup candidate.
+    static final class CallbackOrder {
+        private enum First { ADD, RESUME }
+        private final IdentityHashMap<Object, First> first = new IdentityHashMap<>();
+
+        boolean onAdd(Object owner) {
+            return first.remove(owner) == First.RESUME;
+        }
+
+        void addedWithoutOpener(Object owner) { first.put(owner, First.ADD); }
+
+        boolean onResume(Object owner) {
+            if (first.remove(owner) == First.ADD) return true;
+            first.put(owner, First.RESUME);
+            return false;
+        }
+
+        void clear() { first.clear(); }
+    }
 
     CreatedWindowNavigation(StartupScriptNavigation.Delegate delegate, Handler main, Method load,
             Constructor<?> params, Method getUrl, Field visibleUrl) {
@@ -48,14 +68,11 @@ final class CreatedWindowNavigation {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 Window window = candidate;
                 candidate = null;
-                if (window == null || window.owner != call.thisObject) {
-                    // ShowCreatedWindow asks before addNewContents for an opener. Pair only within
-                    // this main-loop turn; the noopener path calls these in the opposite order.
-                    Object owner = call.thisObject;
-                    resumeOwner = owner;
-                    if (!main.post(() -> { if (resumeOwner == owner) resumeOwner = null; })) resumeOwner = null;
+                if (!order.onResume(call.thisObject)) {
+                    if (!main.post(order::clear)) order.clear();
                     return;
                 }
+                if (window == null || window.owner != call.thisObject) return;
                 if (!Boolean.TRUE.equals(call.getResult())) return;
                 if (!main.post(window)) return;
                 Window old = pending.put(window.tab, window);
@@ -75,14 +92,18 @@ final class CreatedWindowNavigation {
         HookInstaller.method(add, new HookInstaller.Callback("created_window") {
             @Override protected void beforeCall(HookInstaller.Call call) {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
-                Object owner = resumeOwner;
-                resumeOwner = null;
-                if (owner != null && owner == call.thisObject) ScriptBrowser.rememberOpener(call.args[1]);
+                if (order.onAdd(call.thisObject)) ScriptBrowser.rememberOpener(call.args[1]);
             }
 
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 candidate = null;
+                if (ScriptBrowser.openedWithOpener(call.args[1])) return;
+                order.addedWithoutOpener(call.thisObject);
+                if (!main.post(() -> { order.clear(); candidate = null; })) {
+                    order.clear();
+                    return;
+                }
                 if (!Boolean.TRUE.equals(call.getResult()) || !ChromeHostResolver.ready()
                         || (int) call.args[3] != NEW_FOREGROUND_TAB || !(boolean) call.args[5]) return;
                 Object wc = call.args[1];
@@ -92,9 +113,7 @@ final class CreatedWindowNavigation {
                 Method resume = ChromeHostResolver.require("resume_created_contents");
                 if (!resume.getDeclaringClass().isInstance(wc)) return;
                 Object tab = ScriptBrowser.findTab(wc);
-                Window window = new Window(call.thisObject, tab, wc, address, resume);
-                // Only noopener asks AFTER addNewContents, synchronously on the same delegate.
-                if (main.post(() -> { if (candidate == window) candidate = null; })) candidate = window;
+                candidate = new Window(call.thisObject, tab, wc, address, resume);
             }
         });
     }
