@@ -1,5 +1,6 @@
 package io.github.chromix;
 
+import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 
 import android.Manifest;
@@ -30,7 +31,8 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage", "chrome.confirmDownload",
+            "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
+            "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
@@ -116,6 +118,7 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                         try {
                             JSONObject result = result(key, enabled);
                             if (write && enabled != (Boolean) value) throw new IllegalStateException("configuration changed");
+                            if (write && "chrome.manualNtpShortcutsOnly".equals(key)) NtpShortcutsPolicy.sync(store);
                             if (write && "adblock.enabled".equals(key)) {
                                 service.reload(false);
                                 if (service.debugStatus().getBoolean("enabled") != enabled)
@@ -294,6 +297,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                     PlusHomepage.sync(store);
                 }
                 yield store.optedIn(ScriptStore.PLUS_HOMEPAGE);
+            }
+            case "chrome.manualNtpShortcutsOnly" -> {
+                if (value != null) store.policy(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY, value);
+                yield store.optedIn(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY);
             }
             case "chrome.keepStartupTabs" -> {
                 if (value != null) store.policy(ScriptStore.KEEP_STARTUP_TABS, value);

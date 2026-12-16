@@ -1,0 +1,29 @@
+package io.github.chromix.script;
+
+import io.github.chromix.core.BackupArchive;
+import java.io.ByteArrayInputStream;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONObject;
+import org.junit.Test;
+import static io.github.chromix.core.BackupArchive.Part.CHROME;
+import static org.junit.Assert.*;
+
+public final class NtpShortcutsBackupTest {
+    private Boolean read(Object value) throws Exception {
+        var data = new JSONObject().put("disableWebRtc", false).put("manualNtpShortcutsOnly", value);
+        var section = new JSONObject().put("format", "chrome-enhancements-section")
+                .put("version", 1).put("section", CHROME.key).put("data", data);
+        byte[] zip = BackupArchive.write(Map.of(CHROME, section.toString()));
+        return ScriptBackupReader.read(new ByteArrayInputStream(zip), Set.of(CHROME)).manualNtpShortcutsOnly;
+    }
+
+    @Test public void distinguishesDisabledFromMissingAndRejectsMalformedValues() throws Exception {
+        assertNull(read(null));
+        assertEquals(Boolean.TRUE, read(true));
+        assertEquals(Boolean.FALSE, read(false));
+        assertThrows(IllegalArgumentException.class, () -> read("false"));
+        assertThrows(IllegalArgumentException.class, () -> read(JSONObject.NULL));
+        assertThrows(IllegalArgumentException.class, () -> read(1));
+    }
+}

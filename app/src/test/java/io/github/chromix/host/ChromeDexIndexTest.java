@@ -73,6 +73,62 @@ public class ChromeDexIndexTest {
     private static ImmutableFieldReference flag(String name) {
         return new ImmutableFieldReference("Lrenamed;", name, "Z");
     }
+    private static ImmutableMethod predicate(String name, String field, int value, int offset) {
+        String owner = ChromeDexIndex.SUGGESTION;
+        return new ImmutableMethod(owner, name, List.of(), "Z", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(
+                        new ImmutableInstruction22c(Opcode.IGET, 1, 1, new ImmutableFieldReference(owner, field, "I")),
+                        new ImmutableInstruction11n(Opcode.CONST_4, 0, value),
+                        new ImmutableInstruction22t(Opcode.IF_NE, 1, 0, offset),
+                        new ImmutableInstruction11n(Opcode.CONST_4, 1, 1),
+                        new ImmutableInstruction10t(Opcode.GOTO, 2),
+                        new ImmutableInstruction11n(Opcode.CONST_4, 1, 0),
+                        new ImmutableInstruction11x(Opcode.RETURN, 1)), List.of(), List.of()));
+    }
+    private static ChromeDexIndex.Result shortcuts(boolean staticCallback, ImmutableMethod... predicates) {
+        String owner = ChromeDexIndex.SUGGESTION;
+        String bridge = ChromeDexIndex.MOST_VISITED;
+        var args = List.of("Ljava/lang/String;", "Lorg/chromium/url/GURL;", "I", "I", "I").stream()
+                .map(type -> new ImmutableMethodParameter(type, Set.of(), null)).toList();
+        var source = new ImmutableField(owner, "renamed", "I", 17, null, Set.of(), Set.of());
+        var title = new ImmutableField(owner, "decoy", "I", 17, null, Set.of(), Set.of());
+        var ctor = new ImmutableMethod(owner, "<init>", args, "V", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(6, List.of(
+                        new ImmutableInstruction22c(Opcode.IPUT, 3, 0, title),
+                        new ImmutableInstruction22c(Opcode.IPUT, 4, 0, source),
+                        new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()));
+        var factory = new ImmutableMethod(bridge, "makeSiteSuggestion", args, owner, 10, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(6, List.of(
+                        new ImmutableInstruction3rc(Opcode.INVOKE_DIRECT_RANGE, 0, 6, ctor),
+                        new ImmutableInstruction11x(Opcode.RETURN_OBJECT, 0)), List.of(), List.of()));
+        var callback = new ImmutableMethod(bridge, "onURLsAvailable",
+                List.of(new ImmutableMethodParameter("Z", Set.of(), null),
+                        new ImmutableMethodParameter("Ljava/util/List;", Set.of(), null)),
+                "V", staticCallback ? 10 : 2, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(3, List.of(new ImmutableInstruction10x(Opcode.RETURN_VOID)),
+                        List.of(), List.of()));
+        var methods = new java.util.ArrayList<>(List.of(predicates));
+        methods.add(ctor);
+        methods.add(predicate("aiMode", "renamed", 7, 4));
+        var suggestion = new ImmutableClassDef(owner, 1, "Ljava/lang/Object;", List.of(), null,
+                Set.of(), List.of(source, title), methods);
+        return ChromeDexIndex.scanClasses(List.of(suggestion,
+                definition(bridge, "Ljava/lang/Object;", factory, callback)));
+    }
+    @Test public void shortcutsRequireSourceParameterAndUniqueEqualityPredicate() {
+        var manual = predicate("changed", "renamed", 3, 4);
+        var result = shortcuts(false, manual);
+        assertEquals("onURLsAvailable", result.members().get("ntp_urls_available").name());
+        assertEquals("renamed", result.members().get("ntp_suggestion_source").name());
+        assertFalse(shortcuts(true, manual).members().containsKey("ntp_urls_available"));
+        for (var invalid : List.of(shortcuts(false), shortcuts(true, manual),
+                shortcuts(false, predicate("wrongField", "decoy", 3, 4)),
+                shortcuts(false, predicate("wrongBranch", "renamed", 3, 5)),
+                shortcuts(false, manual, predicate("duplicate", "renamed", 3, 4)))) {
+            assertFalse(invalid.members().containsKey("ntp_suggestion_source"));
+            assertTrue(invalid.failures().containsKey("ntp_suggestion_source"));
+        }
+    }
     @Test public void wideParameterAndRegisterMovesPreserveFieldIdentity() {
         // locals v0/v1; this v2; long v3/v4; boolean v5. Field and method names are arbitrary.
         var method = stores(List.of("J", "Z"), 6,

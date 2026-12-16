@@ -86,6 +86,8 @@
     <string name="menu_summary">保留 ⋮ 网页菜单快捷项（网站控件不可用或关闭时自动生效）</string>
     <string name="omnibox">地址栏</string>
     <string name="startup_group">启动和新标签页</string>
+    <string name="manual_ntp_shortcuts_only">仅显示手动快捷方式</string>
+    <string name="manual_ntp_shortcuts_only_summary">隐藏新标签页自动推荐的网站，仍可手动添加快捷方式。不影响浏览记录和地址栏建议。</string>
     <string name="plus_homepage">点按加号打开主页</string>
     <string name="plus_homepage_summary">点按网址栏旁、标签页列表顶部或标签组内的「＋」时，在新标签页中打开 Chrome 主页。无痕标签页不受影响。</string>
     <string name="startup_new_tab">启动时打开主页</string>

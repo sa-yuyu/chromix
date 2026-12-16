@@ -2,6 +2,7 @@ package io.github.chromix.ui;
 
 import io.github.chromix.R;
 import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.script.ScriptStore;
 
@@ -31,6 +32,12 @@ final class ChromeSettingsPage {
                 () -> store.optedIn(ScriptStore.PLUS_HOMEPAGE), value -> {
                     store.policy(ScriptStore.PLUS_HOMEPAGE, value);
                     PlusHomepage.sync(store);
+                });
+        Object manualShortcuts = prefs.toggle(startup, strings.getString(R.string.manual_ntp_shortcuts_only),
+                strings.getString(R.string.manual_ntp_shortcuts_only_summary),
+                () -> store.optedIn(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY), value -> {
+                    store.policy(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY, value);
+                    NtpShortcutsPolicy.sync(store);
                 });
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
@@ -81,6 +88,7 @@ final class ChromeSettingsPage {
             prefs.checked(startupNewTab, startupEnabled);
             prefs.checked(keepStartupTabs, store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
             prefs.checked(plusHomepage, store.optedIn(ScriptStore.PLUS_HOMEPAGE));
+            prefs.checked(manualShortcuts, store.optedIn(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.allowed(ScriptStore.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.allowed(ScriptStore.APP_MENU_ENTRY));

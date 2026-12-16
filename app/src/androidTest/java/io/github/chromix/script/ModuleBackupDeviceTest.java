@@ -219,6 +219,31 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertFalse(store.webRtcBlocked()); assertFalse(store.adBlockConfig().toJson().getBoolean("enabled"));
     }
 
+    public void testManualNtpShortcutsPersistAndRestoreBothWays() throws Exception {
+        String key = ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY;
+        assertFalse(store.optedIn(key));
+        byte[] off = store.backup(EnumSet.of(CHROME));
+        store.policy(key, true);
+        store.close();
+        store = new ScriptStore(getContext());
+        assertTrue(store.optedIn(key));
+        byte[] on = store.backup(EnumSet.of(CHROME));
+        var sections = BackupArchive.read(new ByteArrayInputStream(on)).sections();
+        JSONObject section = new JSONObject(sections.get(CHROME));
+        JSONObject data = section.getJSONObject("data");
+        assertTrue(data.getBoolean("manualNtpShortcutsOnly"));
+        data.remove("manualNtpShortcutsOnly");
+        sections.put(CHROME, section.toString());
+        byte[] legacy = BackupArchive.write(sections);
+        for (ScriptStore.RestoreMode mode : ScriptStore.RestoreMode.values()) {
+            store.restore(preview(off, CHROME), EnumSet.of(CHROME), mode);
+            assertFalse(store.optedIn(key));
+            store.restore(preview(on, CHROME), EnumSet.of(CHROME), mode);
+            store.restore(preview(legacy, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.optedIn(key));
+        }
+    }
+
     public void testStartupNewTabBackupAndLegacyRestore() throws Exception {
         String key = ScriptStore.STARTUP_NEW_TAB;
         String keep = ScriptStore.KEEP_STARTUP_TABS;

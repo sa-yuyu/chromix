@@ -386,6 +386,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 .put("startupNewTab", optedIn(STARTUP_NEW_TAB))
                 .put("keepStartupTabs", optedIn(KEEP_STARTUP_TABS))
                 .put("plusHomepage", optedIn(PLUS_HOMEPAGE))
+                .put("manualNtpShortcutsOnly", optedIn(MANUAL_NTP_SHORTCUTS_ONLY))
                 .put("appMenuEntry", allowed(APP_MENU_ENTRY));
     }
 
@@ -599,6 +600,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public static final String STARTUP_NEW_TAB = "ui:startup_new_tab";
     public static final String KEEP_STARTUP_TABS = "ui:keep_startup_tabs";
     public static final String PLUS_HOMEPAGE = "ui:plus_homepage";
+    public static final String MANUAL_NTP_SHORTCUTS_ONLY = "ui:manual_ntp_shortcuts_only";
     public static final String CONFIRM_DOWNLOAD = "ui:confirm_download";
     public static final String APP_MENU_ENTRY = "ui:app_menu_entry";
 

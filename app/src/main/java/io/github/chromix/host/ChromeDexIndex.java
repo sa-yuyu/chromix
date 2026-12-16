@@ -9,6 +9,10 @@ import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction;
 import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
 import org.jf.dexlib2.iface.instruction.OneRegisterInstruction;
 import org.jf.dexlib2.iface.instruction.FiveRegisterInstruction;
+import org.jf.dexlib2.iface.instruction.formats.Instruction11n;
+import org.jf.dexlib2.iface.instruction.formats.Instruction22c;
+import org.jf.dexlib2.iface.instruction.formats.Instruction22t;
+import org.jf.dexlib2.iface.instruction.OffsetInstruction;
 import org.jf.dexlib2.iface.reference.FieldReference;
 import org.jf.dexlib2.iface.Method;
 import org.jf.dexlib2.iface.instruction.Instruction;
@@ -23,7 +27,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 32;
+    public static final int SCHEMA = 33;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -41,6 +45,7 @@ public final class ChromeDexIndex {
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
+            "ntp_urls_available", "ntp_suggestion_source",
             "plus_toolbar", "plus_address_bar", "plus_group_dialog", "plus_group_strip", "plus_ntp_url",
             "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory",
@@ -225,11 +230,60 @@ public final class ChromeDexIndex {
             return unique(methods(base), method -> method.getName().equals(ref.name()) && signature(method, ref.result()));
         });
         discoverExtended();
+        discoverNtpShortcuts();
         discoverOmnibox();
         // The disk cache requires an explicit result even for a skipped discovery group.
         for (String key : KEYS) if (!resolved.containsKey(key)) failures.putIfAbsent(key, "Host entry unavailable");
         return new Result(Map.copyOf(resolved), Map.copyOf(failures));
     }
+    static final String MOST_VISITED = "Lorg/chromium/chrome/browser/suggestions/mostvisited/MostVisitedSitesBridge;";
+    static final String SUGGESTION = "Lorg/chromium/chrome/browser/suggestions/SiteSuggestion;";
+    static final int CUSTOM_LINKS = 3;
+
+    private void discoverNtpShortcuts() {
+        resolve("ntp_urls_available", () -> unique(methods(MOST_VISITED), method ->
+                instance(method) && method.getName().equals("onURLsAvailable")
+                        && signature(method, "V", "Z", LIST) && method.getImplementation() != null));
+        resolveField("ntp_suggestion_source", () -> {
+            require("ntp_urls_available");
+            String[] args = {STRING, GURL, "I", "I", "I"};
+            Method factory = unique(methods(MOST_VISITED), method -> !instance(method)
+                    && method.getName().equals("makeSiteSuggestion") && signature(method, SUGGESTION, args));
+            Method constructor = unique(methods(SUGGESTION), method -> instance(method)
+                    && method.getName().equals("<init>") && signature(method, "V", args));
+            if (!references(factory).contains(constructor)) throw new IllegalStateException("Missing suggestion constructor");
+            // title, url, titleSource, source, section. The adjacent ints must never substitute for source.
+            FieldReference source = parameterStore(constructor, 3);
+            unique(methods(SUGGESTION), method -> customLinkPredicate(method, source));
+            return uniqueField(fields(SUGGESTION), field -> !staticField(field) && source.equals(field));
+        });
+    }
+
+    // Accept only the verified R8 shape: return this.source == CUSTOM_LINKS.
+    // Another predicate on the same field checks AI_MODE, so check both branches and the return register.
+    private static boolean customLinkPredicate(Method method, FieldReference source) {
+        var body = method.getImplementation();
+        if (!instance(method) || !signature(method, "Z") || body == null || !body.getTryBlocks().isEmpty()) return false;
+        List<Instruction> code = new ArrayList<>();
+        for (Instruction instruction : body.getInstructions()) {
+            if (code.size() == 7) return false;
+            code.add(instruction);
+        }
+        if (code.size() != 7 || code.get(0).getOpcode() != Opcode.IGET
+                || !(code.get(0) instanceof Instruction22c read) || !source.equals(read.getReference())
+                || read.getRegisterB() != body.getRegisterCount() - 1
+                || !(code.get(1) instanceof Instruction11n constant) || constant.getNarrowLiteral() != CUSTOM_LINKS
+                || constant.getRegisterA() == read.getRegisterA()
+                || code.get(2).getOpcode() != Opcode.IF_NE || !(code.get(2) instanceof Instruction22t branch)
+                || branch.getRegisterA() != read.getRegisterA() || branch.getRegisterB() != constant.getRegisterA()
+                || branch.getCodeOffset() != 4 || code.get(4).getOpcode() != Opcode.GOTO
+                || ((OffsetInstruction) code.get(4)).getCodeOffset() != 2) return false;
+        return code.get(3) instanceof Instruction11n yes && yes.getNarrowLiteral() == 1
+                && code.get(5) instanceof Instruction11n no && no.getNarrowLiteral() == 0
+                && code.get(6).getOpcode() == Opcode.RETURN && code.get(6) instanceof OneRegisterInstruction result
+                && result.getRegisterA() == yes.getRegisterA() && result.getRegisterA() == no.getRegisterA();
+    }
+
     private static final String MATCH = "Lorg/chromium/components/omnibox/AutocompleteMatch;";
     private static final String RESULT = "Lorg/chromium/components/omnibox/AutocompleteResult;";
     private static final String LIST = "Ljava/util/List;";

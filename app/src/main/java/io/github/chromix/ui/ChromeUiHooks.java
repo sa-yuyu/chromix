@@ -11,6 +11,7 @@ import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
+import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.R;
 import android.app.Activity;
@@ -45,9 +46,10 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
+                safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
             }
-            public void onActivityPaused(Activity a) {}
+            public void onActivityPaused(Activity a) { safely(() -> NtpShortcutsPolicy.paused(a)); }
             public void onActivityStopped(Activity a) {}
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}
             public void onActivityDestroyed(Activity a) { safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); }); }

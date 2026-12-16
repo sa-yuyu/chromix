@@ -46,6 +46,7 @@ final class ScriptBackupReader {
         Boolean startupNewTab;
         Boolean keepStartupTabs;
         Boolean plusHomepage;
+        Boolean manualNtpShortcutsOnly;
         Boolean appMenuEntry;
         long exportedAt;
         String moduleVersion = "";
@@ -127,6 +128,11 @@ final class ScriptBackupReader {
                     if (!(data.get("plusHomepage") instanceof Boolean enabled))
                         throw new IllegalArgumentException("备份中的点按加号打开主页设置无效");
                     backup.plusHomepage = enabled;
+                }
+                if (data.has("manualNtpShortcutsOnly")) {
+                    if (!(data.get("manualNtpShortcutsOnly") instanceof Boolean enabled))
+                        throw new IllegalArgumentException("备份中的仅显示手动快捷方式设置无效");
+                    backup.manualNtpShortcutsOnly = enabled;
                 }
                 if (data.has("keepStartupTabs")) {
                     if (!(data.get("keepStartupTabs") instanceof Boolean enabled))

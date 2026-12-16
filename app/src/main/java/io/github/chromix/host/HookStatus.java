@@ -81,6 +81,8 @@ public final class HookStatus {
         define("startup_view", HookStatus.Group.PAGE, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);
         define("startup_new_tab", HookStatus.Group.PAGE, "启动时打开新标签页", io.github.chromix.R.string.startup_new_tab);
         define("plus_homepage", HookStatus.Group.PAGE, "点按加号打开主页", io.github.chromix.R.string.plus_homepage);
+        define(NtpShortcutsPolicy.ID, HookStatus.Group.PAGE, "仅显示手动快捷方式",
+                io.github.chromix.R.string.manual_ntp_shortcuts_only);
         define("created_window", HookStatus.Group.PAGE, "网页新窗口脚本预注册", io.github.chromix.R.string.hook_created_window);
         define("created_window_resume", HookStatus.Group.PAGE, "网页新窗口导航恢复", io.github.chromix.R.string.hook_created_window_resume);
         define("startup_tab_load", HookStatus.Group.PAGE, "新标签页首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);

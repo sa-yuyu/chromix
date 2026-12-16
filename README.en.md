@@ -34,6 +34,7 @@ Set your homepage in Chrome under **⋮ → Settings → Homepage**, then choose
 - **Open homepage on startup**: When Chrome isn’t running, tapping its icon on the home screen opens your homepage. If Chrome’s homepage is off, the New Tab page opens instead. Links from other apps still open their target URLs.
 - **Keep previous tabs**: Only applies when **Open homepage on startup** is on. **Previous regular tabs won’t reopen by default.** Turn this on to keep them alongside your homepage. Turning it off doesn’t clear browsing history.
 - **Open homepage with the + button**: Tap **+** next to the address bar, at the top of the tab switcher, or in a tab group to open your homepage in a new tab. This works independently of the startup option and leaves Incognito tabs unchanged.
+- **Show only shortcuts you add** is off by default. Turn it on to hide suggested sites and pin icons on the New Tab page. Your shortcuts stay pinned and the Add shortcut button remains available. Turn it off to show pin icons again. Browsing history and address bar suggestions stay unchanged.
 
 - Forward web downloads to an external download manager such as ADM, 1DM, or Aria2. You can switch back to the system downloader at any time.
 - Block non-proxied WebRTC UDP to prevent IP address leaks, or disable QUIC to make Chrome fall back to TCP. These controls use native Chromium preferences and apply to regular and Incognito tabs independently of script injection.

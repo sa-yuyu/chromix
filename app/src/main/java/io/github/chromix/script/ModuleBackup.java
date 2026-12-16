@@ -116,6 +116,8 @@ final class ModuleBackup {
                 if (backup.startupNewTab != null) writePolicyInTx(db, STARTUP_NEW_TAB, backup.startupNewTab);
                 if (backup.keepStartupTabs != null) writePolicyInTx(db, KEEP_STARTUP_TABS, backup.keepStartupTabs);
                 if (backup.plusHomepage != null) writePolicyInTx(db, PLUS_HOMEPAGE, backup.plusHomepage);
+                if (backup.manualNtpShortcutsOnly != null)
+                    writePolicyInTx(db, MANUAL_NTP_SHORTCUTS_ONLY, backup.manualNtpShortcutsOnly);
                 if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
                 if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
             }

@@ -17,6 +17,7 @@ import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
@@ -238,6 +239,7 @@ final class BackupTransferController {
                                                 if (chosenParts.contains(BackupArchive.Part.CHROME)) {
                                                     ChromeNetworkPolicy.sync(store);
                                                     PlusHomepage.sync(store);
+                                                    NtpShortcutsPolicy.sync(store);
                                                 }
                                                 ui.notifyUpdates();
                                                 String verb = mode == ScriptStore.RestoreMode.MERGE ? string(activity, R.string.merged) : string(activity, R.string.resumed);
