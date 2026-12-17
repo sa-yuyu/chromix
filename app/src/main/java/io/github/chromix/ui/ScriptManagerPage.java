@@ -440,18 +440,50 @@ final class ScriptManagerPage {
             var strings = ModuleStrings.forHost(activity);
             ui.confirmDanger(activity, string(activity, R.string.delete_script_label),
                     script.displayName(ModuleStrings.locale(activity)) + string(activity, R.string.reload_open_pages_to_stop_the_running_script), string(activity, R.string.delete), strings.getString(R.string.cancel), () -> {
-                        final String deletedId = e.id;
-                        final String deletedSource = script.source;
-                        final boolean wasEnabled = e.enabled;
-                        store.delete(deletedId); updater.forgetUpdate(deletedId);
-                        if (deletedId.equals(expandedId)) expandedId = "";
-                        page.refresh.run();
-                        NativeUi.snackbar(view.root, string(activity, R.string.deleted_label) + script.displayName(ModuleStrings.locale(activity)) + "」", string(activity, R.string.undo), () -> ui.attempt(context, () -> {
-                            store.save(deletedId, deletedSource, wasEnabled);
-                            updater.updateSummary(); page.refresh.run();
-                            NativeUi.snackbar(view.root, string(activity, R.string.restored) + script.displayName(ModuleStrings.locale(activity)) + "」", null, null);
-                        }));
+                        String name = script.displayName(ModuleStrings.locale(activity));
+                        String id = e.id;
+                        ui.runFile(() -> {
+                            try {
+                                ScriptStore.DeletedScript deleted = store.deleteForUndo(id);
+                                ui.post(() -> {
+                                    updater.forgetUpdate(id);
+                                    if (id.equals(expandedId)) expandedId = "";
+                                    ui.notifyUpdates();
+                                    SnackbarOverlay.show(view.root, string(activity, R.string.deleted_label) + name + "」",
+                                            string(activity, R.string.undo), () -> undoDelete(deleted, name),
+                                            () -> releaseUndo(deleted, id));
+                                });
+                            } catch (RuntimeException failure) { deletionError(R.string.could_not_delete, failure); }
+                        });
                     });
+        }
+
+        private void releaseUndo(ScriptStore.DeletedScript deleted, String id) {
+            if (ui.isClosed()) return;
+            ui.runFile(() -> {
+                try { deleted.close(); }
+                catch (RuntimeException failure) {
+                    log.failure(ModuleLog.Source.SCRIPT, id, string(activity, R.string.could_not_delete), "", failure);
+                }
+            });
+        }
+
+        private void undoDelete(ScriptStore.DeletedScript deleted, String name) {
+            ui.runFile(() -> {
+                try (deleted) {
+                    deleted.restore();
+                    ui.post(() -> {
+                        updater.updateSummary();
+                        ui.notifyUpdates();
+                        NativeUi.snackbar(view.root, string(activity, R.string.restored) + name + "」", null, null);
+                    });
+                } catch (RuntimeException failure) { deletionError(R.string.restore_failed, failure); }
+            });
+        }
+
+        private void deletionError(int title, RuntimeException failure) {
+            ui.post(() -> ui.fileError(activity, string(activity, title),
+                    DiagnosticMessages.display(ModuleStrings.forHost(activity), failure.getMessage())));
         }
     }
 

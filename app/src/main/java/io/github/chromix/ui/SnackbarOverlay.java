@@ -19,10 +19,16 @@ final class SnackbarOverlay {
 
     /** Non-blocking M3 Snackbar overlay with optional action button; falls back to Toast if unattached. */
     static void show(View anchor, String message, String actionLabel, Runnable action) {
+        show(anchor, message, actionLabel, action, null);
+    }
+
+    static void show(View anchor, String message, String actionLabel, Runnable action, Runnable onDismiss) {
+        if (onDismiss != null && (anchor == null || !anchor.isAttachedToWindow())) { onDismiss.run(); return; }
         if (anchor == null) return;
         Context context = settingsContext(anchor.getContext());
         android.view.ViewGroup host = findSnackbarHost(anchor);
         if (host == null) {
+            if (onDismiss != null) onDismiss.run();
             android.widget.Toast.makeText(anchor.getContext(), message, android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
@@ -59,6 +65,7 @@ final class SnackbarOverlay {
             }
         };
 
+        boolean[] accepted = {false};
         if (actionLabel != null && !actionLabel.isEmpty() && action != null) {
             Button act = new Button(context, null, android.R.attr.borderlessButtonStyle);
             act.setText(actionLabel);
@@ -72,6 +79,7 @@ final class SnackbarOverlay {
             act.setBackground(new RippleDrawable(ColorStateList.valueOf((actColor & 0xffffff) | 0x24000000),
                     null, shape(context, Color.WHITE, 20)));
             act.setOnClickListener(v -> {
+                accepted[0] = true;
                 bar.removeCallbacks(dismiss);
                 if (bar.getParent() == host) host.removeView(bar);
                 action.run();
@@ -93,7 +101,10 @@ final class SnackbarOverlay {
         bar.postDelayed(dismiss, 3400);
         bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {}
-            @Override public void onViewDetachedFromWindow(View v) { bar.removeCallbacks(dismiss); }
+            @Override public void onViewDetachedFromWindow(View v) {
+                bar.removeCallbacks(dismiss);
+                if (!accepted[0] && onDismiss != null) onDismiss.run();
+            }
         });
     }
 

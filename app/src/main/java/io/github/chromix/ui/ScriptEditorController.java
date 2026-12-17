@@ -49,6 +49,15 @@ final class ScriptEditorController {
     void openEditor(Activity activity, ScriptStore.Entry original, String source) {
         try {
             ScriptDraft draft = ScriptDraft.create(activity, source);
+            launchEditor(activity, original, draft, false);
+        } catch (Exception failure) {
+            scriptFailure(original, string(activity, R.string.could_not_launch_script_editor), failure);
+            ui.fileError(activity, string(activity, R.string.could_not_open_editor), failure.getMessage());
+        }
+    }
+
+    private void launchEditor(Activity activity, ScriptStore.Entry original, ScriptDraft draft, boolean retry) {
+        try {
             android.os.Binder bridge = ScriptEditorBridge.create(activity, draft.contentFile());
             Bundle bridgeBundle = new Bundle();
             bridgeBundle.putBinder(ScriptEditorActivity.EXTRA_BRIDGE_KEY, bridge);
@@ -56,6 +65,7 @@ final class ScriptEditorController {
                     .setClassName(BuildConfig.APPLICATION_ID, ScriptEditorActivity.class.getName())
                     .putExtra(ScriptEditorActivity.EXTRA_BRIDGE_BUNDLE, bridgeBundle)
                     .putExtra(ScriptEditorActivity.EXTRA_TOKEN, draft.token)
+                    .putExtra(ScriptEditorActivity.EXTRA_RETRY, retry)
                     .putExtra(ScriptEditorActivity.EXTRA_TITLE, original != null ? original.script.displayName(ModuleStrings.locale(activity)) : ModuleStrings.forHost(activity).getString(io.github.chromix.R.string.install_script))
                     .putExtra(ScriptEditorActivity.EXTRA_LOCALES, activity.getResources().getConfiguration().getLocales().toLanguageTags())
                     .putExtra(ScriptEditorActivity.EXTRA_DARK, NativeUi.dark(activity));
@@ -93,24 +103,35 @@ final class ScriptEditorController {
         try {
             String inline = data.getStringExtra(ScriptEditorActivity.RESULT_SAVED_INLINE);
             String content = inline != null ? inline : pending.draft.read();
+            Runnable resume = () -> {
+                if (!ui.alive(activity)) return;
+                try {
+                    if (inline != null) pending.draft.write(inline);
+                    launchEditor(activity, pending.original != null && store.find(pending.original.id) == null
+                            ? null : pending.original, pending.draft, true);
+                } catch (java.io.IOException failure) {
+                    openEditor(activity, pending.original, content);
+                }
+            };
             commitEditedScript(activity, pending.original, content, () -> {
                 pending.draft.delete();
                 ui.toast(activity, string(activity, R.string.saved_reload_the_page_to_apply));
                 ui.notifyUpdates();
             }, message -> {
-                pending.draft.delete();
-                ui.fileError(activity, string(activity, R.string.could_not_save), message);
-            });
+                ui.toast(activity, string(activity, R.string.could_not_save) + "\n" + message);
+                resume.run();
+            }, resume);
         } catch (Exception failure) {
-            pending.draft.delete();
             scriptFailure(pending.original, string(activity, R.string.could_not_read_saved_script), failure);
-            ui.fileError(activity, string(activity, R.string.could_not_save), failure.getMessage());
+            ui.confirm(activity, string(activity, R.string.could_not_save), failure.getMessage(),
+                    string(activity, R.string.keep_editing), null,
+                    () -> launchEditor(activity, pending.original, pending.draft, true));
         }
         return true;
     }
 
     private void commitEditedScript(Activity activity, ScriptStore.Entry original, String content,
-            Runnable onSaved, Consumer<String> onError) {
+            Runnable onSaved, Consumer<String> onError, Runnable onCancel) {
         try {
             UserScript parsed = UserScript.parse(content);
             ScriptStore.Entry duplicate = store.duplicate(parsed, original == null ? null : original.id);
@@ -131,8 +152,10 @@ final class ScriptEditorController {
                     + string(activity, R.string.version_label_text) + ui.version(activity, duplicate.script) + " → " + ui.version(activity, parsed) + "\n"
                     + string(activity, R.string.keeps_the_current_enabled_state_and_site_settings);
             if (!parsed.limitations.isEmpty()) warning += string(activity, R.string.the_script_will_not_run_with_these_unsupported) + String.join("、", parsed.limitations);
-            if (!warning.isEmpty()) ui.confirm(activity, string(activity, R.string.save_script), warning, string(activity, R.string.save), string(activity, R.string.cancel), save);
-            else save.run();
+            if (!warning.isEmpty()) {
+                ui.confirm(activity, string(activity, R.string.save_script), warning,
+                        string(activity, R.string.save), string(activity, R.string.cancel), save, onCancel);
+            } else save.run();
         } catch (Exception failure) {
             scriptFailure(original, string(activity, R.string.script_validation_failed), failure);
             onError.accept(failure.getMessage());
@@ -186,7 +209,7 @@ final class ScriptEditorController {
             buffer.replace(part[0], code.getText().toString());
             commitEditedScript(activity, original, buffer.source(), () -> {
                 draft.delete(); page.finish(); ui.toast(context, string(activity, R.string.saved_reload_the_page_to_apply));
-            }, error::setText);
+            }, error::setText, null);
         });
         page.close = () -> {
             buffer.replace(part[0], code.getText().toString());

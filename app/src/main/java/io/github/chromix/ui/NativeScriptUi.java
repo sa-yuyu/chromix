@@ -228,16 +228,21 @@ public final class NativeScriptUi {
     /** Keep actions in our native content: the host/OEM AlertDialog button panel can be invisible. */
     Dialog confirm(Activity activity, String title, String message,
             String positive, String negative, Runnable accepted) {
-        return confirm(activity, title, message, positive, negative, false, accepted);
+        return confirm(activity, title, message, positive, negative, false, accepted, null);
+    }
+
+    Dialog confirm(Activity activity, String title, String message,
+            String positive, String negative, Runnable accepted, Runnable cancelled) {
+        return confirm(activity, title, message, positive, negative, false, accepted, cancelled);
     }
 
     Dialog confirmDanger(Activity activity, String title, String message,
             String positive, String negative, Runnable accepted) {
-        return confirm(activity, title, message, positive, negative, true, accepted);
+        return confirm(activity, title, message, positive, negative, true, accepted, null);
     }
 
     private Dialog confirm(Activity activity, String title, String message,
-            String positive, String negative, boolean danger, Runnable accepted) {
+            String positive, String negative, boolean danger, Runnable accepted, Runnable cancelled) {
         if (!alive(activity)) return null;
         Dialog dialog = dialog(activity, title, true);
         dialog.setCanceledOnTouchOutside(false);
@@ -266,10 +271,14 @@ public final class NativeScriptUi {
         actLp.topMargin = dp(context, 22);
         layout.addView(actions, actLp);
 
+        if (cancelled != null) dialog.setOnCancelListener(ignored -> cancelled.run());
         if (negative != null) {
             Button cancel = material.tonalButton(context);
             cancel.setText(negative);
-            cancel.setOnClickListener(v -> dialog.dismiss());
+            cancel.setOnClickListener(v -> {
+                if (cancelled != null) dialog.cancel();
+                else dialog.dismiss();
+            });
             actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
         }
         Button accept = danger ? material.dangerButton(context) : material.button(context, true);

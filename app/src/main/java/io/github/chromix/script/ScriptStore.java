@@ -569,25 +569,101 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         scriptRevision.incrementAndGet();
     }
 
-    public synchronized void delete(String id) {
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        boolean committed = false;
-        try {
-            db.delete("scripts", "id = ?", new String[]{id});
-            db.delete("script_values", "script_id = ?", new String[]{id});
-            db.delete("script_assets", "script_id = ?", new String[]{id});
-            db.delete("script_rules", "script_id = ?", new String[]{id});
-            db.delete("policy", "key LIKE ?", new String[]{"script:" + id + ":%"});
-            db.setTransactionSuccessful();
-            committed = true;
-        } finally {
-            db.endTransaction();
-            if (committed) {
-                parsed.remove(id); exclusions.remove(id); valuesCache.remove(id); invalidateEntries(); policyCache.clear();
-                valuesRevision++; scriptRevision.incrementAndGet();
+    public void delete(String id) { delete(id, false); }
+
+    public DeletedScript deleteForUndo(String id) { return delete(id, true); }
+
+    // TEMP tables live on the writable connection. Always access them in a write transaction.
+    // Copy large dependency payloads inside SQLite, without passing them through CursorWindow.
+    public final class DeletedScript implements AutoCloseable {
+        private final String prefix = "undo_" + UUID.randomUUID().toString().replace("-", "") + "_";
+        private final String id;
+        private final String name, namespace;
+        private boolean released;
+
+        private DeletedScript(Entry entry) {
+            id = entry.id;
+            name = entry.script.name;
+            namespace = entry.script.namespace;
+        }
+
+        private void capture(SQLiteDatabase db) {
+            db.execSQL("CREATE TEMP TABLE " + prefix + "scripts AS SELECT rowid AS position, * FROM scripts WHERE id = ?", new Object[]{id});
+            for (String table : RELATED_TABLES) {
+                db.execSQL("CREATE TEMP TABLE " + prefix + table + " AS SELECT * FROM " + table + " WHERE script_id = ?", new Object[]{id});
+            }
+            db.execSQL("CREATE TEMP TABLE " + prefix + "policy AS SELECT * FROM policy WHERE key LIKE ?", new Object[]{"script:" + id + ":%"});
+        }
+
+        public void restore() {
+            synchronized (ScriptStore.this) {
+                if (released) throw new IllegalStateException("脚本已删除");
+                List<Entry> current = all();
+                if (current.stream().anyMatch(e -> e.id.equals(id)
+                        || (name.equals(e.script.name) && namespace.equals(e.script.namespace))))
+                    throw new IllegalStateException("已存在同名、同命名空间脚本，请编辑原脚本");
+                if (current.size() >= MAX_SCRIPTS) throw new IllegalArgumentException("最多保存 100 个脚本");
+                SQLiteDatabase db = getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    // SQLite may reuse the last rowid if a new script was installed after deletion.
+                    db.execSQL("INSERT INTO scripts(rowid,id,source,enabled,source_url,updated_at) SELECT "
+                            + "CASE WHEN position IN (SELECT rowid FROM scripts) THEN NULL ELSE position END,"
+                            + "id,source,enabled,source_url,updated_at FROM temp." + prefix + "scripts");
+                    for (String table : RELATED_TABLES) {
+                        db.execSQL("INSERT INTO " + table + " SELECT * FROM temp." + prefix + table);
+                    }
+                    db.execSQL("INSERT INTO policy SELECT * FROM temp." + prefix + "policy");
+                    drop(db);
+                    db.setTransactionSuccessful();
+                } finally { db.endTransaction(); }
+                released = true;
+                invalidateScript(id);
             }
         }
+
+        private void drop(SQLiteDatabase db) {
+            db.execSQL("DROP TABLE temp." + prefix + "scripts");
+            for (String table : RELATED_TABLES) db.execSQL("DROP TABLE temp." + prefix + table);
+            db.execSQL("DROP TABLE temp." + prefix + "policy");
+        }
+
+        @Override public void close() {
+            synchronized (ScriptStore.this) {
+                if (released) return;
+                SQLiteDatabase db = getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    drop(db);
+                    db.setTransactionSuccessful();
+                } finally { db.endTransaction(); }
+                released = true;
+            }
+        }
+    }
+
+    private static final List<String> RELATED_TABLES = List.of("script_values", "script_assets", "script_rules");
+
+    private synchronized DeletedScript delete(String id, boolean allowUndo) {
+        Entry entry = allowUndo ? find(id) : null;
+        if (allowUndo && entry == null) throw new IllegalStateException("脚本已被删除");
+        DeletedScript undo = allowUndo ? new DeletedScript(entry) : null;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (undo != null) undo.capture(db);
+            db.delete("scripts", "id = ?", new String[]{id});
+            for (String table : RELATED_TABLES) db.delete(table, "script_id = ?", new String[]{id});
+            db.delete("policy", "key LIKE ?", new String[]{"script:" + id + ":%"});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+        invalidateScript(id);
+        return undo;
+    }
+
+    private void invalidateScript(String id) {
+        parsed.remove(id); exclusions.remove(id); valuesCache.remove(id); invalidateEntries(); policyCache.clear();
+        valuesRevision++; scriptRevision.incrementAndGet();
     }
 
     public boolean allowed(String key) {
@@ -615,13 +691,19 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     private boolean policyValue(String key, boolean defaultValue) {
         Integer cached = policyCache.get(key);
-        if (cached != null) return cached == -1 ? defaultValue : cached != 0;
+        int value = cached != null ? cached : loadPolicy(key);
+        return value == -1 ? defaultValue : value != 0;
+    }
+
+    private synchronized int loadPolicy(String key) {
+        Integer cached = policyCache.get(key);
+        if (cached != null) return cached;
         try (Cursor c = getReadableDatabase().query("policy", new String[]{"enabled"},
                 "key = ?", new String[]{key}, null, null, null)) {
             int val = c.moveToFirst() ? (c.getInt(0) != 0 ? 1 : 0) : -1;
             if (policyCache.size() > 512) policyCache.clear();
             policyCache.put(key, val);
-            return val == -1 ? defaultValue : val != 0;
+            return val;
         }
     }
 

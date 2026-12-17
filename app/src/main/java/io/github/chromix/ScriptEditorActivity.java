@@ -7,6 +7,7 @@ package io.github.chromix;
 import io.github.chromix.ui.Icon;
 import io.github.chromix.ui.NativeUi;
 import io.github.chromix.script.ScriptEditorBridge;
+import io.github.chromix.script.ScriptDraft;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.script.UserscriptLanguage;
 import io.github.chromix.core.ChromixPolicy;
@@ -38,10 +39,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
 import io.github.rosemoe.sora.event.ContentChangeEvent;
 import io.github.rosemoe.sora.event.PublishSearchResultEvent;
@@ -65,6 +63,9 @@ public final class ScriptEditorActivity extends Activity {
     public static final String EXTRA_TOKEN = "token";
     public static final String EXTRA_FALLBACK_SOURCE = "fallback_source";
     public static final String RESULT_SAVED_INLINE = "saved_inline";
+    public static final String EXTRA_RETRY = "retry";
+    private static final String STATE_DRAFT = "editor_draft";
+    private ScriptDraft session;
 
     private IBinder bridge;
     private String token = "";
@@ -79,7 +80,9 @@ public final class ScriptEditorActivity extends Activity {
     private EditText findInput, replaceInput;
     private TextView searchCount, errorBanner, subtitleView;
     private OnBackInvokedCallback backCallback;
-    private java.util.concurrent.ExecutorService binderLoader;
+    // A recreated Activity must read after the previous Activity's queued save.
+    private static final java.util.concurrent.ExecutorService FILES =
+            java.util.concurrent.Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-editor-files"));
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable liveValidate = this::validateMetadataLive;
     private Context strings;
@@ -110,41 +113,22 @@ public final class ScriptEditorActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
 
-        File localCache = sessionCacheFile();
-        if (savedInstanceState != null && localCache != null && localCache.isFile()) {
-            try {
-                String loaded = new String(Files.readAllBytes(localCache.toPath()), StandardCharsets.UTF_8);
-                originalSource = savedInstanceState.getString("orig", loaded);
-                finishCreate(intent.getStringExtra(EXTRA_TITLE), loaded);
-            } catch (Exception failure) {
-                Toast.makeText(this, strings.getString(R.string.read_failed, failure.getMessage()), Toast.LENGTH_LONG).show();
-                setResult(RESULT_CANCELED);
-                finish();
-            }
-            return;
-        }
-
-        if (bridge == null) {
-            String fallback = intent.getStringExtra(EXTRA_FALLBACK_SOURCE);
-            if (fallback == null) fallback = "";
-            originalSource = fallback;
-            finishCreate(intent.getStringExtra(EXTRA_TITLE), fallback);
-            return;
-        }
-
+        String saved = savedInstanceState == null ? null : savedInstanceState.getString(STATE_DRAFT);
+        if (saved != null) session = new ScriptDraft(this, saved);
+        ScriptDraft cached = session;
         showLoadingUi();
         applyWindowColors();
         final IBinder binder = bridge;
         final String fallback = intent.getStringExtra(EXTRA_FALLBACK_SOURCE);
         final String title = intent.getStringExtra(EXTRA_TITLE);
-        binderLoader = java.util.concurrent.Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-editor-load"));
-        binderLoader.execute(() -> {
+        FILES.execute(() -> {
             try {
-                String read = ScriptEditorBridge.read(binder);
-                String loaded = read != null ? read : (fallback == null ? "" : fallback);
+                String loaded = cached != null && cached.contentFile().isFile() ? cached.read()
+                        : binder != null ? ScriptEditorBridge.read(binder) : fallback == null ? "" : fallback;
+                String original = cached != null && cached.hasOriginal() ? cached.original() : loaded;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    originalSource = loaded;
+                    originalSource = intent.getBooleanExtra(EXTRA_RETRY, false) ? null : original;
                     finishCreate(title, loaded);
                 });
             } catch (Exception failure) {
@@ -356,6 +340,7 @@ public final class ScriptEditorActivity extends Activity {
 
         // Sora CodeEditor
         editor = new CodeEditor(this);
+        editor.setSaveEnabled(false);
         editor.setTypefaceText(Typeface.MONOSPACE);
         editor.setTextSize(13f);
         editor.setLineNumberEnabled(true);
@@ -585,7 +570,7 @@ public final class ScriptEditorActivity extends Activity {
         if (bridge != null) {
             try {
                 ScriptEditorBridge.write(bridge, content);
-            } catch (IOException failure) {
+            } catch (IOException | RuntimeException failure) {
                 if (content.length() <= 200_000) {
                     result.putExtra(RESULT_SAVED_INLINE, content);
                 } else {
@@ -601,14 +586,12 @@ public final class ScriptEditorActivity extends Activity {
             errorBanner.setVisibility(View.VISIBLE);
             return;
         }
-        deleteSessionCache();
         setResult(RESULT_OK, result);
         finish();
     }
 
     private void confirmClose() {
         if (editor == null || editor.getText().toString().equals(originalSource)) {
-            deleteSessionCache();
             setResult(RESULT_CANCELED);
             finish();
             return;
@@ -644,7 +627,6 @@ public final class ScriptEditorActivity extends Activity {
         discard.setText(strings.getString(R.string.discard));
         discard.setOnClickListener(v -> {
             dialog.dismiss();
-            deleteSessionCache();
             setResult(RESULT_CANCELED);
             finish();
         });
@@ -662,16 +644,21 @@ public final class ScriptEditorActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString("orig", originalSource);
-        File cache = sessionCacheFile();
-        if (editor != null && cache != null) {
-            try {
-                File dir = cache.getParentFile();
-                if (dir != null && (dir.isDirectory() || dir.mkdirs())) {
-                    Files.write(cache.toPath(), editor.getText().toString().getBytes(StandardCharsets.UTF_8));
+        if (editor != null) {
+            if (session == null) session = new ScriptDraft(this, java.util.UUID.randomUUID().toString());
+            ScriptDraft target = session;
+            String original = originalSource, content = editor.getText().toString();
+            FILES.execute(() -> {
+                try {
+                    if (original != null && !target.hasOriginal()) target.writeOriginal(original);
+                    target.write(content);
+                } catch (IOException failure) {
+                    runOnUiThread(() -> Toast.makeText(this, strings.getString(R.string.write_failed,
+                            failure.getMessage()), Toast.LENGTH_LONG).show());
                 }
-            } catch (IOException ignored) {}
+            });
         }
+        if (session != null) outState.putString(STATE_DRAFT, session.token);
     }
 
     @Override protected void onDestroy() {
@@ -680,20 +667,9 @@ public final class ScriptEditorActivity extends Activity {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
             backCallback = null;
         }
-        if (isFinishing()) deleteSessionCache();
-        if (binderLoader != null) { binderLoader.shutdownNow(); binderLoader = null; }
+        if (isFinishing() && session != null) FILES.execute(session::delete);
         if (editor != null) editor.release();
         super.onDestroy();
-    }
-
-    private File sessionCacheFile() {
-        if (token.isEmpty()) return null;
-        return new File(new File(getCacheDir(), "editor-session"), token.replaceAll("[^a-zA-Z0-9_-]", "_") + ".user.js");
-    }
-
-    private void deleteSessionCache() {
-        File f = sessionCacheFile();
-        if (f != null && f.isFile()) f.delete();
     }
 
     private enum EditorIcon { BACK, UNDO, REDO, SEARCH, WRAP, JUMP, PREV, NEXT }

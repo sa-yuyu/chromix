@@ -5,6 +5,87 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
+    private static final String SOURCE = "// ==UserScript==\n// @name undo\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
+
+    public void testUndoPreservesDataAndOrderAcrossReopen() throws Exception {
+        String file = "undo-" + java.util.UUID.randomUUID() + ".db";
+        String before, id;
+        try {
+            try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                id = store.installOnline(null, SOURCE, "https://example.test/script.user.js");
+                store.enable(id, false);
+                store.save(null, SOURCE.replace("@name undo", "@name next"), true);
+                store.changeValues(id, new JSONObject().put("key", "{\"value\":42}"), null);
+                store.addExclusion(id, "/#private$/");
+                store.policy("script:" + id + ":example.test", false);
+                store.policy(ScriptStore.cookiePermission(id), true);
+                store.cacheAssets(store.find(id), new JSONObject().put("format", ScriptDependencies.CACHE_FORMAT)
+                        .put("payload", "x".repeat(3 * 1024 * 1024)));
+                before = store.backup();
+                try (var deleted = store.deleteForUndo(id)) {
+                    assertNull(store.find(id));
+                    assertEquals(0, store.values(id).length());
+                    assertTrue(store.exclusions(id).rules.isEmpty());
+                    assertTrue(store.allowed("script:" + id + ":example.test"));
+                    assertFalse(store.optedIn(ScriptStore.cookiePermission(id)));
+                    deleted.restore();
+                }
+                assertEquals(before, store.backup());
+                assertTrue(store.optedIn(ScriptStore.cookiePermission(id)));
+                assertFalse(store.allowed("script:" + id + ":example.test"));
+            }
+            try (ScriptStore reopened = new ScriptStore(getContext(), file)) {
+                assertEquals(before, reopened.backup());
+                assertEquals(id, reopened.all().get(0).id);
+                assertEquals(3 * 1024 * 1024, reopened.assets(reopened.find(id)).getString("payload").length());
+            }
+        } finally { getContext().deleteDatabase(file); }
+    }
+
+    public void testUndoRejectsConflictAndRollsBackPartialRestore() throws Exception {
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            String id = store.save(null, SOURCE, true);
+            store.addExclusion(id, "/#private$/");
+            try (var deleted = store.deleteForUndo(id)) {
+                String replacement = store.save(null, SOURCE, false);
+                try { deleted.restore(); fail("duplicate identity"); }
+                catch (IllegalStateException expected) { assertFalse(store.find(replacement).enabled); }
+                store.delete(replacement);
+                store.getWritableDatabase().execSQL("CREATE TRIGGER fail_undo BEFORE INSERT ON script_rules BEGIN SELECT RAISE(ABORT,'test'); END");
+                try { deleted.restore(); fail("trigger"); }
+                catch (android.database.sqlite.SQLiteException expected) {
+                    assertEquals(0, android.database.DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "scripts"));
+                }
+                store.getWritableDatabase().execSQL("DROP TRIGGER fail_undo");
+                deleted.restore();
+            }
+            store.deleteForUndo(id).close();
+            assertNull(store.find(id));
+            try { store.save(id, SOURCE, true); fail("stale save recreated deleted script"); }
+            catch (IllegalArgumentException expected) { assertTrue(store.all().isEmpty()); }
+        }
+    }
+
+    public void testPolicyMissWaitsForWriterAndRechecksCache() throws Exception {
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            store.getWritableDatabase();
+            assertTrue(store.allowed("unset"));
+            assertFalse(store.optedIn("unset"));
+            var read = new java.util.concurrent.FutureTask<>(() -> store.allowed("global"));
+            Thread reader = new Thread(read);
+            synchronized (store) {
+                reader.start();
+                long deadline = android.os.SystemClock.uptimeMillis() + 2000;
+                while (reader.getState() != Thread.State.BLOCKED && !read.isDone()
+                        && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(5);
+                assertEquals(Thread.State.BLOCKED, reader.getState());
+                store.policy("global", false);
+            }
+            assertFalse(read.get(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(store.allowed("global"));
+        }
+    }
+
     public void testIndependentStoresAndNativeDiagnostics() throws Exception {
         try (ScriptStore first = new ScriptStore(getContext(), null); ScriptStore second = new ScriptStore(getContext(), null)) {
             String source = "// ==UserScript==\n// @name unrelated\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
