@@ -11,9 +11,9 @@ import static org.junit.Assert.*;
 public final class AdBlockListsOptimizationTest {
     @Test public void downloadSizeAccepts32MiBAndReportsLimitOnOverflow() throws Exception {
         int limit = 32 * 1024 * 1024;
-        AdBlockLists.checkDownloadSize(-1); // Unknown Content-Length.
-        AdBlockLists.checkDownloadSize(limit);
-        IOException error = assertThrows(IOException.class, () -> AdBlockLists.checkDownloadSize(limit + 1));
+        SubscriptionDownload.checkDownloadSize(-1); // Unknown Content-Length.
+        SubscriptionDownload.checkDownloadSize(limit);
+        IOException error = assertThrows(IOException.class, () -> SubscriptionDownload.checkDownloadSize(limit + 1));
         assertEquals("单个订阅超过 32 MiB", error.getMessage());
     }
 

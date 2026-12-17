@@ -31,7 +31,7 @@ final class ModuleSettings {
         cachedExternalDownloaderEnabled = null;
     }
 
-    void restoredAdBlock(AdBlockConfig config) {
+    void publishAdBlock(AdBlockConfig config) {
         cachedAdBlockConfig = config;
         adBlockRevision.incrementAndGet();
     }
@@ -137,20 +137,29 @@ final class ModuleSettings {
     AdBlockConfig adBlockConfig() throws JSONException {
         AdBlockConfig cached = cachedAdBlockConfig;
         if (cached != null) return cached;
-        SQLiteDatabase db = database.getReadableDatabase();
+        AdBlockConfig loaded = readAdBlock(database.getReadableDatabase());
+        cachedAdBlockConfig = loaded;
+        return loaded;
+    }
+
+    // A preview or another writer may have outlived the in-memory configuration.
+    AdBlockConfig readAdBlockInTx(SQLiteDatabase db) throws JSONException {
+        cachedAdBlockConfig = null;
+        return readAdBlock(db);
+    }
+
+    private AdBlockConfig readAdBlock(SQLiteDatabase db) throws JSONException {
         String payload = ScriptStore.readLargeText(db, "module_settings", "payload",
                 "section", "adblock", AdBlockConfig.MAX_BYTES);
         if (payload == null) {
             JSONObject initial = AdBlockConfig.defaults().toJson();
             AdBlockPresets.addMissing(initial.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
-            db = database.getWritableDatabase();
+            if (db.isReadOnly()) db = database.getWritableDatabase();
             db.execSQL("INSERT OR IGNORE INTO module_settings(section, payload) VALUES('adblock', ?)",
                     new Object[]{initial.toString()});
             payload = ScriptStore.readLargeText(db, "module_settings", "payload", "section", "adblock", AdBlockConfig.MAX_BYTES);
         }
-        AdBlockConfig loaded = AdBlockConfig.parse(new JSONObject(payload));
-        cachedAdBlockConfig = loaded;
-        return loaded;
+        return AdBlockConfig.fromStorage(new JSONObject(payload));
     }
 
     static void writeAdBlockInTx(SQLiteDatabase db, AdBlockConfig config) throws JSONException {
@@ -162,9 +171,9 @@ final class ModuleSettings {
     }
 
     void saveAdBlockConfig(AdBlockConfig config) throws JSONException {
-        writeAdBlockInTx(database.getWritableDatabase(), config);
-        cachedAdBlockConfig = config;
-        adBlockRevision.incrementAndGet();
+        AdBlockConfig validated = AdBlockConfig.parse(config.toJson());
+        writeAdBlockInTx(database.getWritableDatabase(), validated);
+        publishAdBlock(validated);
     }
 
     /** Compare and update under the same SQLite transaction as backup restoration. */
@@ -172,18 +181,13 @@ final class ModuleSettings {
         SQLiteDatabase db = database.getWritableDatabase(); db.beginTransaction();
         AdBlockConfig next;
         try {
-            cachedAdBlockConfig = null;
-            JSONObject latest = adBlockConfig().toJson();
-            if (expected != null && !expected.equals(latest.toString())) throw new IllegalStateException("广告配置已变化，请重新保存");
+            AdBlockConfig latest = readAdBlockInTx(db);
+            if (expected != null && !expected.equals(latest.toJson().toString())) throw new IllegalStateException("广告配置已变化，请重新保存");
             if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-            next = AdBlockConfig.parse(latest.put(field, value));
+            next = latest.withField(field, value);
             writeAdBlockInTx(db, next);
             db.setTransactionSuccessful();
-        } finally {
-            cachedAdBlockConfig = null;
-            db.endTransaction();
-        }
-        cachedAdBlockConfig = next;
-        adBlockRevision.incrementAndGet();
+        } finally { db.endTransaction(); }
+        publishAdBlock(next);
     }
 }

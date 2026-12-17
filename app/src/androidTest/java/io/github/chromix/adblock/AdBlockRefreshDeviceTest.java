@@ -82,7 +82,58 @@ public final class AdBlockRefreshDeviceTest extends AndroidTestCase {
             round = 2;
             var metadata = lists.prepare(cfg, Set.of(BASE + "redirect"), () -> true, planner);
             assertFalse(metadata.contentChanged);
-            assertTrue(metadata.dirtyUrls.contains(BASE + "redirect"));
+            String version = lists.snapshotVersion();
+            lists.commit(metadata);
+            assertEquals(version, lists.snapshotVersion());
+        }
+    }
+
+    public void testFailedRefreshCannotPublishThroughUnselectedRoot() throws Exception {
+        var cfg = config("a", "b");
+        try (var lists = open(path -> switch (path) {
+            case "a" -> round == 0 ? "!#include x" : "!#include x\n!#include missing";
+            case "b" -> "!#include x";
+            case "x" -> round == 0 ? "||old.test^" : "||new.test^";
+            default -> null;
+        })) {
+            lists.commit(lists.prepare(cfg, Set.of(), () -> true, planner));
+            var before = lists.updateDates();
+            String version = lists.snapshotVersion();
+            round = 1;
+            var batch = lists.prepare(cfg, Set.of(BASE + "a"), () -> true, planner, true);
+            assertEquals(Set.of(BASE + "a"), batch.failures.keySet());
+            assertTrue(batch.refreshed.isEmpty());
+            for (int i = 0; i < 2; i++)
+                assertEquals("||old.test^\n", planner.expanded(batch.lists.getJSONObject(i), null));
+            lists.commit(batch);
+            assertEquals(version, lists.snapshotVersion());
+            assertEquals(before, lists.updateDates());
+        }
+        try (var reopened = open(path -> { throw new AssertionError("Unexpected network"); })) {
+            var restored = reopened.prepare(cfg, Set.of(), () -> true, planner);
+            for (int i = 0; i < 2; i++)
+                assertEquals("||old.test^\n", planner.expanded(restored.lists.getJSONObject(i), null));
+        }
+    }
+
+    public void testCancelledCommitPreservesRemovedRootsAndChangedChildren() throws Exception {
+        var cfg = config("a", "b");
+        try (var lists = open(path -> path.equals("a") ? "!#include x"
+                : round == 0 ? "||old.test^" : "||new.test^")) {
+            lists.commit(lists.prepare(cfg, Set.of(), () -> true, planner));
+            var dates = lists.updateDates();
+            String version = lists.snapshotVersion();
+            round = 1;
+            var changed = lists.prepare(config("a"), Set.of(BASE + "a"), () -> true, planner);
+            try { lists.commit(changed, () -> false); fail("Cancelled commit succeeded"); }
+            catch (java.util.concurrent.CancellationException expected) { }
+            assertEquals(dates, lists.updateDates());
+            assertEquals(version, lists.snapshotVersion());
+        }
+        try (var reopened = open(path -> { throw new AssertionError("Unexpected download"); })) {
+            var restored = reopened.prepare(cfg, Set.of(), () -> true, planner);
+            assertEquals("||old.test^\n", planner.expanded(restored.lists.getJSONObject(0), null));
+            assertEquals("||old.test^", restored.lists.getJSONObject(1).getString("text"));
         }
     }
 
@@ -101,7 +152,7 @@ public final class AdBlockRefreshDeviceTest extends AndroidTestCase {
             var batch = lists.prepare(cfg, AdBlockLists.enabledSources(cfg), () -> true, planner, true);
             assertEquals(Set.of(BASE + "a", BASE + "b"), batch.failures.keySet());
             assertEquals(Collections.singletonList(BASE + "c"), batch.refreshed);
-            assertEquals(Set.of(BASE + "c"), batch.dirtyUrls);
+            assertTrue(batch.contentChanged);
             checkRules(batch);
             lists.commit(batch);
             assertFalse(lists.updateDates().containsKey(BASE + "extra"));

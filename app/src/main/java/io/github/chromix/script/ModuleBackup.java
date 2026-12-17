@@ -29,7 +29,7 @@ final class ModuleBackup {
         db.beginTransaction();
         try {
             String json = new JSONObject().put("format", "chrome-enhancements").put("version", 2)
-                    .put("userscripts", store.scriptBackup()).put("adblock", store.adBlockConfig().toBackupJson())
+                    .put("userscripts", store.scriptBackup()).put("adblock", settings.readAdBlockInTx(db).toBackupJson())
                     .put("chrome", store.chromeBackup()).toString(2);
             ScriptBackupReader.checkBackupSize(json);
             db.setTransactionSuccessful();
@@ -58,7 +58,7 @@ final class ModuleBackup {
             for (BackupArchive.Part part : selected) {
                 JSONObject data = switch (part) {
                     case USERSCRIPTS -> store.scriptBackup();
-                    case ADBLOCK -> store.adBlockConfig().toBackupJson();
+                    case ADBLOCK -> settings.readAdBlockInTx(db).toBackupJson();
                     case CHROME -> store.chromeBackup();
                 };
                 sections.put(part, new JSONObject().put("format", "chrome-enhancements-section")
@@ -79,59 +79,61 @@ final class ModuleBackup {
                 .toString();
     }
 
+    private record RestorePlan(boolean scripts, AdBlockConfig adblock, boolean chrome, boolean merge) {}
+
+    private RestorePlan plan(SQLiteDatabase db, Backup backup, Set<BackupArchive.Part> selected, RestoreMode mode)
+            throws JSONException {
+        boolean scripts = backup.includesScripts && selected.contains(BackupArchive.Part.USERSCRIPTS);
+        boolean chrome = backup.disableWebRtc != null && selected.contains(BackupArchive.Part.CHROME);
+        boolean merge = mode == RestoreMode.MERGE;
+        AdBlockConfig adblock = null;
+        if (backup.adblock != null && selected.contains(BackupArchive.Part.ADBLOCK)) {
+            AdBlockConfig local = settings.readAdBlockInTx(db);
+            adblock = merge ? AdBlockConfig.merge(local, backup.adblock)
+                    : AdBlockConfig.replaceUserData(local, backup.adblock);
+        }
+        if (!scripts && adblock == null && !chrome)
+            throw new IllegalArgumentException("备份中没有所选的可恢复内容");
+        return new RestorePlan(scripts, adblock, chrome, merge);
+    }
+
     int restore(Backup backup, Set<BackupArchive.Part> chosenParts, RestoreMode mode) throws JSONException {
         requireSelection(chosenParts);
-        boolean doScripts = backup.includesScripts && chosenParts.contains(BackupArchive.Part.USERSCRIPTS);
-        boolean doAdblock = backup.adblock != null && chosenParts.contains(BackupArchive.Part.ADBLOCK);
-        boolean doChrome = backup.disableWebRtc != null && chosenParts.contains(BackupArchive.Part.CHROME);
-        if (!doScripts && !doAdblock && !doChrome) {
-            throw new IllegalArgumentException("备份中没有所选的可恢复内容");
-        }
-        boolean merge = mode == RestoreMode.MERGE;
         SQLiteDatabase db = store.getWritableDatabase();
+        RestorePlan plan;
         db.beginTransaction();
-        boolean committed = false;
-        AdBlockConfig nextAdblock = null;
         try {
-            if (doScripts) store.restoreScriptsInTx(db, backup, merge);
-            if (doAdblock) {
-                nextAdblock = merge
-                        ? AdBlockConfig.merge(store.adBlockConfig(), backup.adblock)
-                        : AdBlockConfig.replaceUserData(store.adBlockConfig(), backup.adblock);
-                ModuleSettings.writeAdBlockInTx(db, nextAdblock);
-            }
-            if (doChrome) {
-                ModuleSettings.writeModuleSettingInTx(db, "disableWebRtc", Boolean.toString(backup.disableWebRtc));
-                if (backup.disableQuic != null) {
-                    ModuleSettings.writeModuleSettingInTx(db, "disableQuic", Boolean.toString(backup.disableQuic));
-                }
-                if (backup.externalDownloader != null) {
-                    ModuleSettings.writeModuleSettingInTx(db, "externalDownloader", DownloadRequest.packageName(backup.externalDownloader));
-                }
-                if (backup.externalDownloaderEnabled != null) {
-                    ModuleSettings.writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(backup.externalDownloaderEnabled));
-                }
-                if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
-                if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
-                if (backup.startupNewTab != null) writePolicyInTx(db, STARTUP_NEW_TAB, backup.startupNewTab);
-                if (backup.keepStartupTabs != null) writePolicyInTx(db, KEEP_STARTUP_TABS, backup.keepStartupTabs);
-                if (backup.plusHomepage != null) writePolicyInTx(db, PLUS_HOMEPAGE, backup.plusHomepage);
-                if (backup.manualNtpShortcutsOnly != null)
-                    writePolicyInTx(db, MANUAL_NTP_SHORTCUTS_ONLY, backup.manualNtpShortcutsOnly);
-                if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
-                if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
-            }
+            plan = plan(db, backup, chosenParts, mode);
+            if (plan.scripts) store.restoreScriptsInTx(db, backup, plan.merge);
+            if (plan.adblock != null) ModuleSettings.writeAdBlockInTx(db, plan.adblock);
+            if (plan.chrome) restoreChrome(db, backup);
             db.setTransactionSuccessful();
-            committed = true;
-        } finally {
-            db.endTransaction();
-            if (committed) {
-                if (doAdblock) {
-                    settings.restoredAdBlock(nextAdblock);
-                }
-                store.restoredPolicies(doScripts, doChrome);
-            }
+        } finally { db.endTransaction(); }
+
+        if (plan.adblock != null) settings.publishAdBlock(plan.adblock);
+        store.restoredPolicies(plan.scripts, plan.chrome);
+        return plan.scripts ? backup.scripts.size() : 0;
+    }
+
+    private static void restoreChrome(SQLiteDatabase db, Backup backup) {
+        ModuleSettings.writeModuleSettingInTx(db, "disableWebRtc", Boolean.toString(backup.disableWebRtc));
+        if (backup.disableQuic != null) {
+            ModuleSettings.writeModuleSettingInTx(db, "disableQuic", Boolean.toString(backup.disableQuic));
         }
-        return doScripts ? backup.scripts.size() : 0;
+        if (backup.externalDownloader != null) {
+            ModuleSettings.writeModuleSettingInTx(db, "externalDownloader", DownloadRequest.packageName(backup.externalDownloader));
+        }
+        if (backup.externalDownloaderEnabled != null) {
+            ModuleSettings.writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(backup.externalDownloaderEnabled));
+        }
+        if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
+        if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
+        if (backup.startupNewTab != null) writePolicyInTx(db, STARTUP_NEW_TAB, backup.startupNewTab);
+        if (backup.keepStartupTabs != null) writePolicyInTx(db, KEEP_STARTUP_TABS, backup.keepStartupTabs);
+        if (backup.plusHomepage != null) writePolicyInTx(db, PLUS_HOMEPAGE, backup.plusHomepage);
+        if (backup.manualNtpShortcutsOnly != null)
+            writePolicyInTx(db, MANUAL_NTP_SHORTCUTS_ONLY, backup.manualNtpShortcutsOnly);
+        if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
+        if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
     }
 }

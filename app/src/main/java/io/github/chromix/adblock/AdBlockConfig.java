@@ -21,7 +21,10 @@ public final class AdBlockConfig {
     public final int customSubscriptionCount;
     public final int strippedTrustedSubscriptions;
 
-    private AdBlockConfig(JSONObject object, boolean fromBackup) throws JSONException {
+    private enum Source { EDIT, BACKUP, STORED }
+
+    private AdBlockConfig(JSONObject object, Source source) throws JSONException {
+        boolean fromBackup = source == Source.BACKUP;
         checkSize(object.toString());
         if (!Integer.valueOf(2).equals(object.get("version"))) {
             throw new IllegalArgumentException("不支持的广告拦截配置版本");
@@ -31,6 +34,7 @@ public final class AdBlockConfig {
         if (rules.getBytes(StandardCharsets.UTF_8).length > 1024 * 1024) {
             throw new IllegalArgumentException("自定义广告规则超过 1 MiB");
         }
+        if (source != Source.STORED) AdBlockListDirectives.validateCustomRules(rules);
         JSONArray subscriptions = object.getJSONArray("subscriptions");
         int rawSubscriptionCount = subscriptions.length();
         if (rawSubscriptionCount > 100) throw new IllegalArgumentException("广告订阅超过 100 个");
@@ -128,9 +132,20 @@ public final class AdBlockConfig {
         return (Boolean) value;
     }
 
-    public static AdBlockConfig parse(JSONObject object) throws JSONException { return new AdBlockConfig(object, false); }
+    public static AdBlockConfig parse(JSONObject object) throws JSONException { return new AdBlockConfig(object, Source.EDIT); }
 
-    public static AdBlockConfig parseForBackup(JSONObject object) throws JSONException { return new AdBlockConfig(object, true); }
+    public static AdBlockConfig parseForBackup(JSONObject object) throws JSONException { return new AdBlockConfig(object, Source.BACKUP); }
+
+    /** Existing installations may contain invalid directives. Keep those rules editable. */
+    public static AdBlockConfig fromStorage(JSONObject object) throws JSONException {
+        return new AdBlockConfig(object, Source.STORED);
+    }
+
+    public AdBlockConfig withField(String field, Object value) throws JSONException {
+        JSONObject updated = toJson().put(field, value);
+        // Unrelated settings (including the off switch) never introduce new rule text.
+        return "customRules".equals(field) ? parse(updated) : fromStorage(updated);
+    }
 
     public static AdBlockConfig defaults() throws JSONException {
         return parse(new JSONObject().put("version", 2).put("enabled", false)
@@ -143,6 +158,7 @@ public final class AdBlockConfig {
 
     public JSONObject toBackupJson() throws JSONException {
         JSONObject backup = toJson();
+        AdBlockListDirectives.validateCustomRules(backup.getString("customRules"));
         return backup.put("subscriptions", AdBlockPresets.select(backup.getJSONArray("subscriptions"), false));
     }
 

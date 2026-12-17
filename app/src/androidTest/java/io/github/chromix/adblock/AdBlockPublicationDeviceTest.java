@@ -63,6 +63,48 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
         assertNotNull(active(service));
     }
 
+    public void testMetadataOnlyRefreshRetainsSnapshotAcrossRestart() throws Exception {
+        String db = "headers-" + java.util.UUID.randomUUID() + ".db";
+        String url = "https://example.test/rules";
+        var snapshot = new java.io.File(getContext().getCacheDir(), db + ".snapshot");
+        AtomicInteger requests = new AtomicInteger();
+        AtomicInteger saves = new AtomicInteger();
+        var client = new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            int index = requests.incrementAndGet();
+            if (index > 1) assertEquals("v" + (index - 1), chain.request().header("If-None-Match"));
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("test").header("ETag", "v" + index)
+                    .body(okhttp3.ResponseBody.create(null, "||example.test^")).build();
+        }).build();
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            store.updateAdBlockField("subscriptions", new JSONArray().put(new JSONObject()
+                    .put("url", url).put("title", "Test").put("enabled", true)), null, () -> true);
+            store.updateAdBlockField("enabled", true, null, () -> true);
+            for (int start = 0; start < 2; start++) {
+                var lists = new AdBlockLists(getContext(), client, db);
+                var service = onMain(() -> new AdBlockService(getContext(), store, new ModuleLog(),
+                        getContext().getApplicationInfo(), (engine, file, key) -> {
+                            saves.incrementAndGet();
+                            engine.saveSnapshot(file, key);
+                        }, lists, snapshot));
+                try {
+                    onMain(() -> { service.reload(true); return null; });
+                    awaitReady(service);
+                    var initial = active(service);
+                    assertEquals(start == 1, initial.snapshotHit);
+                    assertTrue(onMain(() -> service.updateSubscriptions(url)));
+                    awaitReady(service);
+                    assertSame(initial, active(service));
+                    assertEquals(1, saves.get());
+                } finally { onMain(() -> { service.close(); return null; }); }
+            }
+            assertEquals(3, requests.get());
+        } finally {
+            snapshot.delete();
+            getContext().deleteDatabase(db);
+        }
+    }
+
     public void testRetryAfterSnapshotTimeoutPublishesCommittedRules() throws Exception {
         String db = "retry-" + java.util.UUID.randomUUID() + ".db";
         String url = "https://example.test/list";

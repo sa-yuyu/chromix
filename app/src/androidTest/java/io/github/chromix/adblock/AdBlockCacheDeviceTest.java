@@ -36,9 +36,14 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
                     new JSONObject().put("url", url).put("title", "Case").put("enabled", true)));
             AdBlockLists.Batch loaded = lists.prepare(config, Collections.emptySet(), () -> true, NO_INCLUDES);
             assertEquals(body.toString(), loaded.lists.getJSONObject(0).getString("text"));
-            AdBlockLists.Batch invalid = new AdBlockLists.Batch(); invalid.rows.add(row); invalid.rows.add(row);
-            try { lists.commit(invalid); fail("duplicate rows must fail"); }
-            catch (android.database.sqlite.SQLiteConstraintException expected) { }
+            var replacement = new AdBlockLists.Document(url, url, "new", 3, null, null, 1L, AdBlockLists.Change.CONTENT);
+            var invalid = new AdBlockLists.Batch(java.util.Map.of(url, replacement));
+            String version = lists.snapshotVersion();
+            lists.getWritableDatabase().execSQL("CREATE TEMP TRIGGER reject_write BEFORE INSERT ON lists "
+                    + "BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+            try { lists.commit(invalid); fail("failed write committed"); }
+            catch (android.database.sqlite.SQLiteException expected) { }
+            assertEquals(version, lists.snapshotVersion());
             assertEquals(body.toString(), lists.prepare(config, Collections.emptySet(), () -> true, NO_INCLUDES).lists.getJSONObject(0).getString("text"));
         } finally { context.deleteDatabase(database); }
     }
@@ -236,7 +241,7 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             int code = round[0] == 0 ? 200 : parent ? 304 : round[0] == 2 ? 503 : 200;
             String body = parent ? "!#if env_firefox\n!#include absent\n!#else\n!#include child\n!#endif"
                     : round[0] == 0 ? "! Comment\n\n||old.test^" : "||new.test^";
-            if (round[0] > 0) assertNotNull(chain.request().header("If-None-Match"));
+            if (round[0] > 0) assertEquals("v" + (round[0] - 1), chain.request().header("If-None-Match"));
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(code).message("test").header("ETag", "v" + round[0])
                     .body(ResponseBody.create(null, code == 304 ? "" : body)).build();

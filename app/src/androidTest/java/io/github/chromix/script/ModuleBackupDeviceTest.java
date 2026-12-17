@@ -37,6 +37,73 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
                 .put("disabledSites", new JSONArray().put("allowed.example.test")));
     }
 
+    public void testInvalidCustomRulesRejectedBeforeEditOrRestore() throws Exception {
+        store.saveAdBlockConfig(config());
+        String before = store.backup();
+        long version = store.adBlockRevision();
+        for (String broken : new String[]{"!#if env_mobile\n||bad.test^", "!#include child", "!#else"}) {
+            var invalid = config().toJson().put("customRules", broken);
+            var section = new JSONObject().put("format", "chrome-enhancements-section").put("version", 1)
+                    .put("section", ADBLOCK.key).put("data", invalid);
+            byte[] zip = BackupArchive.write(Map.of(ADBLOCK, section.toString()));
+            try { ScriptStore.inspectBackup(new ByteArrayInputStream(zip)); fail("Invalid ZIP accepted"); }
+            catch (IllegalArgumentException expected) { }
+            try { store.restore(new JSONObject(before).put("adblock", invalid).toString()); fail("Invalid JSON accepted"); }
+            catch (IllegalArgumentException expected) { }
+            try { store.updateAdBlockField("customRules", broken, null, () -> true); fail("Invalid edit accepted"); }
+            catch (IllegalArgumentException expected) { }
+            try { store.saveAdBlockConfig(AdBlockConfig.fromStorage(invalid)); fail("Invalid replacement accepted"); }
+            catch (IllegalArgumentException expected) { }
+            assertEquals(before, store.backup());
+            assertEquals(version, store.adBlockRevision());
+        }
+        store.close();
+        store = new ScriptStore(getContext());
+        assertEquals(before, store.backup());
+    }
+
+    public void testMergeUsesCurrentDatabaseAndRejectsAllSectionsBeforeReplacement() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        store.saveAdBlockConfig(config());
+        store.setWebRtcBlocked(true);
+        var parts = EnumSet.allOf(BackupArchive.Part.class);
+        var plan = preview(store.backup(parts), USERSCRIPTS, ADBLOCK, CHROME);
+        store.delete(id);
+        store.setWebRtcBlocked(false);
+        long revision = store.adBlockRevision();
+        // Simulate a legacy writer changing the row after preview while this store has a warm cache.
+        JSONObject old = config().toJson().put("customRules", "!#endif");
+        store.getWritableDatabase().execSQL("UPDATE module_settings SET payload=? WHERE section='adblock'",
+                new Object[]{old.toString()});
+        try { store.restore(plan, parts, ScriptStore.RestoreMode.MERGE); fail("Invalid merge accepted"); }
+        catch (IllegalArgumentException expected) { }
+        assertEquals(revision, store.adBlockRevision());
+        assertEquals("!#endif", store.adBlockConfig().toJson().getString("customRules"));
+        store.close();
+        store = new ScriptStore(getContext());
+        assertNull(store.find(id));
+        assertFalse(store.webRtcBlocked());
+        assertEquals("!#endif", store.adBlockConfig().toJson().getString("customRules"));
+        assertEquals(1, store.restore(plan, parts, ScriptStore.RestoreMode.REPLACE));
+        assertEquals(SOURCE, store.find(id).script.source);
+        assertTrue(store.webRtcBlocked());
+        assertEquals(config().toJson().getString("customRules"), store.adBlockConfig().toJson().getString("customRules"));
+    }
+
+    public void testLegacyInvalidRulesCanBeRepaired() throws Exception {
+        var old = config().toJson().put("customRules", "!#endif");
+        store.getWritableDatabase().execSQL("INSERT OR REPLACE INTO module_settings(section,payload) VALUES('adblock',?)",
+                new Object[]{old.toString()});
+        assertEquals("!#endif", store.adBlockConfig().toJson().getString("customRules"));
+        store.updateAdBlockField("enabled", false, null, () -> true);
+        String corrected = "!#if env_mobile\n||good.test^\n!#endif";
+        store.updateAdBlockField("customRules", corrected, null, () -> true);
+        store.close();
+        store = new ScriptStore(getContext());
+        assertEquals(corrected, store.adBlockConfig().toJson().getString("customRules"));
+        assertFalse(store.adBlockConfig().toJson().getBoolean("enabled"));
+    }
+
     public void testWholeModuleRoundTripAndPersistence() throws Exception {
         String id = store.save(null, SOURCE, false);
         store.policy("script:" + id + ":example.test", false); store.saveAdBlockConfig(config());

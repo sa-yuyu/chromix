@@ -356,6 +356,7 @@ UserPrefs 返回空	UserPrefs returned null
 配置未生效（可能受托管策略限制，当前值：{0}）	Setting did not take effect (possibly managed, current value: {0})
 配置未生效（可能受托管策略限制）	Setting did not take effect (possibly managed)
 已关闭	Off
+自定义规则指令无效，请检查条件块并移除外部引用	Invalid custom rule directives. Check conditional blocks and remove external includes.
 规则准备中	Preparing rules
 引擎未就绪	Engine not ready
 等待网页连接	Waiting for a page connection

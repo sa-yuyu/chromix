@@ -38,6 +38,16 @@ final class AdBlockListDirectives implements AdBlockLists.IncludePlanner {
         return value;
     }
 
+    // Run the compiler's parser without creating expanded text or a source map.
+    static void validateCustomRules(String rules) {
+        if (!AdBlockLists.mayContainDirectives(rules)) return;
+        try {
+            new AdBlockListDirectives().visit(rules, null, (line, child, number) -> {});
+        } catch (Exception failure) {
+            throw new IllegalArgumentException("自定义规则指令无效，请检查条件块并移除外部引用", failure);
+        }
+    }
+
     private interface Visitor {
         void line(String text, String child, int lineNumber) throws Exception;
     }
@@ -61,6 +71,7 @@ final class AdBlockListDirectives implements AdBlockLists.IncludePlanner {
             } else if (active) {
                 String child = null;
                 if (line.startsWith("!#include")) {
+                    if (base == null || base.isEmpty()) throw new IOException("Custom rules cannot include external lists");
                     String[] parts = line.split("\\s+", 3);
                     if (!parts[0].equals("!#include") || parts.length < 2) throw new IOException("Invalid include");
                     String path = parts[1];

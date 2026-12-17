@@ -7,6 +7,7 @@ import io.github.chromix.R;
 
 
 import io.github.chromix.adblock.AdBlockRuleText;
+import io.github.chromix.core.DiagnosticMessages;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -242,7 +243,7 @@ final class AdBlockListPage {
             save(rows, next, expected);
             setSelecting(false);
         } catch (Exception failure) {
-            refresh(); ui.fileError(page.activity, string(page.activity, R.string.could_not_save), failure.getMessage());
+            showSaveFailure(failure);
         }
     }
 
@@ -250,7 +251,16 @@ final class AdBlockListPage {
         java.util.BitSet next = (java.util.BitSet) deleted.clone();
         next.flip(index);
         try { save(rows, next, expected); }
-        catch (Exception failure) { refresh(); ui.fileError(page.activity, string(page.activity, R.string.could_not_save), failure.getMessage()); }
+        catch (Exception failure) { showSaveFailure(failure); }
+    }
+
+    private String errorMessage(Exception failure) {
+        return DiagnosticMessages.display(ModuleStrings.forHost(page.activity), failure.getMessage());
+    }
+
+    private void showSaveFailure(Exception failure) {
+        refresh();
+        ui.fileError(page.activity, string(page.activity, R.string.could_not_save), errorMessage(failure));
     }
 
     private void edit(int index) {
@@ -315,7 +325,7 @@ final class AdBlockListPage {
                 ui.hideKeyboard(input); dialog.dismiss();
                 NativeUi.snackbar(layout, ModuleStrings.forHost(page.activity).getString(index < 0 ? R.string.item_added : R.string.item_saved, item), null, null);
             } catch (Exception failure) {
-                field.setError(failure.getMessage());
+                field.setError(errorMessage(failure));
                 input.requestFocus();
             }
         });

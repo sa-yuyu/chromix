@@ -139,7 +139,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                     JSONArray defaults = new JSONArray();
                     AdBlockPresets.addMissing(defaults, AdBlockPresets.systemCountry());
                     config.put("subscriptions", defaults).put("version", 2);
-                    ModuleSettings.writeAdBlockInTx(db, AdBlockConfig.parse(config));
+                    ModuleSettings.writeAdBlockInTx(db, AdBlockConfig.fromStorage(config));
                 }
             } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
         }

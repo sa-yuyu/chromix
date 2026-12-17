@@ -452,8 +452,9 @@ public final class AdBlockService {
                     }
                 }
                 long listStart = android.os.SystemClock.elapsedRealtime();
-                AdBlockLists.Batch batch = candidate != null ? new AdBlockLists.Batch() : lists.prepare(next, refresh, () -> generation == revision, planner, true,
-                        (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
+                AdBlockLists.Batch batch = candidate != null ? new AdBlockLists.Batch(Map.of())
+                        : lists.prepare(next, refresh, () -> generation == revision, planner, true,
+                                (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
                 if (generation != revision) throw new CancellationException();
                 listPrepareMs = android.os.SystemClock.elapsedRealtime() - listStart;
                 if (applyEngine && sameConfig && cacheMatches && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
