@@ -40,14 +40,21 @@ final class ModuleSettings {
         db.execSQL("CREATE TABLE module_settings (section TEXT PRIMARY KEY, payload TEXT NOT NULL)");
     }
 
+    // The helper is the owning ScriptStore. Hold its write lock through cache publication.
+    private String readSetting(String section) {
+        try (Cursor c = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
+                "section = ?", new String[]{section}, null, null, null)) {
+            return c.moveToFirst() ? c.getString(0) : null;
+        }
+    }
+
     boolean webRtcBlocked() {
         Boolean cached = cachedWebRtcBlocked;
         if (cached != null) return cached;
-        try (Cursor c = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"disableWebRtc"}, null, null, null)) {
-            boolean blocked = c.moveToFirst() && "true".equals(c.getString(0));
-            cachedWebRtcBlocked = blocked;
-            return blocked;
+        synchronized (database) {
+            if (cachedWebRtcBlocked != null) return cachedWebRtcBlocked;
+            cachedWebRtcBlocked = "true".equals(readSetting("disableWebRtc"));
+            return cachedWebRtcBlocked;
         }
     }
 
@@ -66,11 +73,10 @@ final class ModuleSettings {
     boolean quicDisabled() {
         Boolean cached = cachedQuicDisabled;
         if (cached != null) return cached;
-        try (Cursor c = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"disableQuic"}, null, null, null)) {
-            boolean disabled = c.moveToFirst() && "true".equals(c.getString(0));
-            cachedQuicDisabled = disabled;
-            return disabled;
+        synchronized (database) {
+            if (cachedQuicDisabled != null) return cachedQuicDisabled;
+            cachedQuicDisabled = "true".equals(readSetting("disableQuic"));
+            return cachedQuicDisabled;
         }
     }
 
@@ -82,11 +88,11 @@ final class ModuleSettings {
     String externalDownloader() {
         String cached = cachedExternalDownloader;
         if (cached != null) return cached;
-        try (Cursor c = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"externalDownloader"}, null, null, null)) {
-            String value = c.moveToFirst() ? DownloadRequest.packageName(c.getString(0)) : "";
-            cachedExternalDownloader = value;
-            return value;
+        synchronized (database) {
+            if (cachedExternalDownloader != null) return cachedExternalDownloader;
+            String value = readSetting("externalDownloader");
+            cachedExternalDownloader = DownloadRequest.packageName(value == null ? "" : value);
+            return cachedExternalDownloader;
         }
     }
     void setExternalDownloader(String target) {
@@ -97,12 +103,12 @@ final class ModuleSettings {
     boolean externalDownloaderEnabled() {
         Boolean cached = cachedExternalDownloaderEnabled;
         if (cached != null) return cached;
-        try (Cursor c = database.getReadableDatabase().query("module_settings", new String[]{"payload"},
-                "section = ?", new String[]{"externalDownloaderEnabled"}, null, null, null)) {
-            // Before the independent switch, selecting an application enabled forwarding.
-            boolean enabled = c.moveToFirst() ? "true".equals(c.getString(0)) : !externalDownloader().isEmpty();
-            cachedExternalDownloaderEnabled = enabled;
-            return enabled;
+        synchronized (database) {
+            if (cachedExternalDownloaderEnabled != null) return cachedExternalDownloaderEnabled;
+            String value = readSetting("externalDownloaderEnabled");
+            // Older versions enabled forwarding by selecting an application.
+            cachedExternalDownloaderEnabled = value == null ? !externalDownloader().isEmpty() : "true".equals(value);
+            return cachedExternalDownloaderEnabled;
         }
     }
     void setExternalDownloaderEnabled(boolean enabled) {

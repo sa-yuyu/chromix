@@ -1,6 +1,10 @@
 package io.github.chromix.script;
 
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
 import android.test.AndroidTestCase;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -83,6 +87,45 @@ public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
             }
             assertFalse(read.get(2, java.util.concurrent.TimeUnit.SECONDS));
             assertFalse(store.allowed("global"));
+        }
+    }
+
+    public void testChromeSettingsMissWaitsForWriterAndHitsStayNonBlocking() throws Exception {
+        // Return an already open connection so SQLiteOpenHelper's own lock cannot mask a race.
+        try (SQLiteOpenHelper helper = new SQLiteOpenHelper(getContext(), null, null, 1) {
+            private final SQLiteDatabase opened = getWritableDatabase();
+            @Override public void onCreate(SQLiteDatabase db) { ModuleSettings.createModuleSettings(db); }
+            @Override public void onUpgrade(SQLiteDatabase db, int from, int to) { }
+            @Override public SQLiteDatabase getReadableDatabase() { return opened; }
+        }) {
+            ModuleSettings settings = new ModuleSettings(helper);
+            for (String key : new String[]{"disableWebRtc", "disableQuic", "externalDownloader", "externalDownloaderEnabled"}) {
+                java.util.concurrent.Callable<Object> read = () -> switch (key) {
+                    case "disableWebRtc" -> settings.webRtcBlocked();
+                    case "disableQuic" -> settings.quicDisabled();
+                    case "externalDownloader" -> settings.externalDownloader();
+                    default -> settings.externalDownloaderEnabled();
+                };
+                Object expected = key.equals("externalDownloader") ? "com.example.download" : true;
+                FutureTask<Object> miss = new FutureTask<>(read);
+                Thread reader = new Thread(miss);
+                synchronized (helper) {
+                    settings.invalidateChrome();
+                    reader.start();
+                    long deadline = android.os.SystemClock.uptimeMillis() + 2000;
+                    while (reader.getState() != Thread.State.BLOCKED && !miss.isDone()
+                            && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(5);
+                    assertEquals(key, Thread.State.BLOCKED, reader.getState());
+                    ModuleSettings.writeModuleSettingInTx(helper.getWritableDatabase(), key, expected.toString());
+                    settings.invalidateChrome();
+                }
+                assertEquals(key, expected, miss.get(2, TimeUnit.SECONDS));
+                synchronized (helper) {
+                    FutureTask<Object> hit = new FutureTask<>(read);
+                    new Thread(hit).start();
+                    assertEquals(key, expected, hit.get(2, TimeUnit.SECONDS));
+                }
+            }
         }
     }
 

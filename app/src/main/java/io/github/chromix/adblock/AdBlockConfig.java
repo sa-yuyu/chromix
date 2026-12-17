@@ -210,13 +210,24 @@ public final class AdBlockConfig {
         StringBuilder out = new StringBuilder();
         Set<String> seen = new HashSet<>();
         for (String block : new String[]{base, incoming}) {
-            if (block == null || block.isEmpty()) continue;
-            for (String line : block.split("\\r?\\n")) {
-                String trimmed = line.trim();
-                if (trimmed.isEmpty()) continue;
-                if (seen.add(trimmed)) {
+            AdBlockRuleText rules = new AdBlockRuleText(block.replace("\r\n", "\n").replace('\r', '\n'));
+            for (int i = 0; i < rules.size(); i++) {
+                String rule = rules.get(i);
+                // Identical lines in different branches have different meanings.
+                if (rule.startsWith("!#if ")) {
+                    StringBuilder group = new StringBuilder(rule);
+                    int depth = 1;
+                    while (depth > 0 && i + 1 < rules.size()) {
+                        String next = rules.get(++i);
+                        group.append('\n').append(next);
+                        if (next.startsWith("!#if ")) depth++;
+                        else if (next.trim().equals("!#endif")) depth--;
+                    }
+                    rule = group.toString();
+                }
+                if (seen.add(rule)) {
                     if (out.length() > 0) out.append('\n');
-                    out.append(trimmed);
+                    out.append(rule);
                 }
             }
         }

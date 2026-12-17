@@ -273,9 +273,13 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                         else out.dirty.add(url);
                     }
                 } else {
-                    DownloadOutcome already = downloadedByUrl.get(url);
-                    ListRow row = already != null ? already.row() : cached(url);
-                    if (row == null) return;
+                    // A failed refresh may have staged a new parent without all of its children.
+                    // Only walk the committed graph for rollback and disabled subscriptions.
+                    ListRow row = cached(url);
+                    if (row == null) {
+                        if (depth == 0) return;
+                        throw new java.io.IOException("订阅子列表缓存不完整");
+                    }
                     outcome = DownloadOutcome.cached(row);
                 }
                 ContentValues row = outcome.row().values();
@@ -333,17 +337,11 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                     if (!toleratePartialFailures) {
                         res.fatalFailure = new UpdateFailure(url, failure);
                     } else {
+                        res = new SubResult(url, enabled, trustedSub);
                         res.partialFailure = failure;
-                        res.members.clear();
-                        res.refreshedUrls.clear();
-                        res.dirty.clear();
-                        res.checkedOnly.clear();
-                        res.bodyChanged = false;
-                        if (enabled) {
-                            try { visit(url, false, false, 0, res, new HashSet<>()); }
-                            catch (CancellationException cancelled) { res.fatalFailure = new UpdateFailure(url, cancelled); }
-                            catch (Exception ignored) { res.members.clear(); }
-                        }
+                        try { visit(url, false, false, 0, res, new HashSet<>()); }
+                        catch (CancellationException cancelled) { res.fatalFailure = new UpdateFailure(url, cancelled); }
+                        catch (Exception ignored) { res.members.clear(); }
                     }
                 } finally {
                     if (countProgress && progress != null) {
@@ -405,8 +403,12 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             if (res.bodyChanged) batch.contentChanged = true;
             batch.dirtyUrls.addAll(res.dirty);
             batch.checkedOnlyUrls.addAll(res.checkedOnly);
-            for (ListRow row : res.members.values()) {
-                ListRow previous = rows.put(row.values().getAsString("url"), row);
+            for (Map.Entry<String, ListRow> entry : res.members.entrySet()) {
+                // A cached copy from another root must not overwrite a successful refresh.
+                String url = entry.getKey();
+                if (rows.containsKey(url) && !res.refreshedUrls.contains(url)) continue;
+                ListRow row = entry.getValue();
+                ListRow previous = rows.put(url, row);
                 if (previous != null) totalBytes -= previous.bodyBytes();
                 totalBytes += row.bodyBytes();
                 if (rows.size() > 512 || totalBytes > TOTAL_BYTES) {

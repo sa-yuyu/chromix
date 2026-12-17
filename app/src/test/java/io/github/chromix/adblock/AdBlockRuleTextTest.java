@@ -5,6 +5,27 @@ import java.util.BitSet;
 import static org.junit.Assert.assertEquals;
 
 public class AdBlockRuleTextTest {
+    private static String merge(String base, String incoming) throws Exception {
+        var local = AdBlockConfig.parse(AdBlockConfig.defaults().toJson().put("customRules", base));
+        var backup = AdBlockConfig.parseForBackup(AdBlockConfig.defaults().toJson().put("customRules", incoming));
+        return AdBlockConfig.merge(local, backup).toJson().getString("customRules");
+    }
+
+    @Test public void mergePreservesConditionalScopesAndRepeatedDirectives() throws Exception {
+        String base = "!#if env_firefox\n||shared.test^\n!#else\n||local.test^\n!#endif";
+        String incoming = "!#if env_mobile\n!#if env_chromium\n||shared.test^\n!#endif\n!#else\n||other.test^\n!#endif";
+        String merged = merge(base, incoming);
+        assertEquals("||local.test^\n||shared.test^\n", new AdBlockListDirectives()
+                .expanded(new org.json.JSONObject().put("text", merged), null));
+        assertEquals(base + "\n" + incoming, merged);
+        assertEquals(merged, merge(merged, incoming));
+    }
+
+    @Test public void mergeKeepsContinuationIndentationAndDeduplicatesWholeRules() throws Exception {
+        String multiline = "site.test##div \\\n    > span";
+        assertEquals(multiline + "\n||new.test^", merge(multiline, multiline + "\n||new.test^"));
+    }
+
     @Test public void changingSecondDuplicatePreservesOtherLines() {
         AdBlockRuleText rules = new AdBlockRuleText("! note\r\n\r\n||ads.test^\r\n||ads.test^\r\n");
         assertEquals(3, rules.size());

@@ -129,6 +129,56 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
         } finally { context.deleteDatabase(database); }
     }
 
+    public void testPartialRefreshKeepsOldGraphAcrossReopen() throws Exception {
+        checkPartialRefresh(true);
+    }
+
+    public void testDisabledRefreshFailureKeepsCacheForReenable() throws Exception {
+        checkPartialRefresh(false);
+    }
+
+    private void checkPartialRefresh(boolean enabled) throws Exception {
+        Context context = getContext();
+        String database = "partial-" + java.util.UUID.randomUUID() + ".db";
+        String root = "https://example.test/root";
+        JSONObject sub = new JSONObject().put("url", root).put("enabled", true);
+        JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true)
+                .put("subscriptions", new JSONArray().put(sub));
+        var planner = new AdBlockListDirectives();
+        boolean[] refresh = {false};
+        OkHttpClient online = new OkHttpClient.Builder().addInterceptor(chain -> {
+            String path = chain.request().url().encodedPath();
+            String body = path.equals("/root") ? (refresh[0] ? "!#include new" : "!#include old") : "||old.test^";
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(path.equals("/new") ? 503 : 200).message("test").body(ResponseBody.create(null, body)).build();
+        }).build();
+        OkHttpClient offline = new OkHttpClient.Builder().addInterceptor(chain -> {
+            throw new AssertionError("Lost cached subscription");
+        }).build();
+        try {
+            try (AdBlockLists lists = new AdBlockLists(context, online, database)) {
+                lists.commit(lists.prepare(config, Collections.emptySet(), () -> true, planner, true));
+                var before = lists.updateDates();
+                String version = lists.snapshotVersion();
+                refresh[0] = true;
+                sub.put("enabled", enabled);
+                var batch = lists.prepare(config, Collections.singleton(root), () -> true, planner, true);
+                assertTrue(batch.failures.containsKey(root));
+                assertFalse(batch.contentChanged);
+                lists.commit(batch);
+                assertEquals(before, lists.updateDates());
+                assertEquals(version, lists.snapshotVersion());
+                if (enabled) assertEquals("||old.test^\n", planner.expanded(batch.lists.getJSONObject(0), null));
+                else assertEquals(1, batch.lists.length()); // Only custom rules.
+            }
+            try (AdBlockLists lists = new AdBlockLists(context, offline, database)) {
+                sub.put("enabled", true);
+                var restored = lists.prepare(config, Collections.emptySet(), () -> true, planner);
+                assertEquals("||old.test^\n", planner.expanded(restored.lists.getJSONObject(0), null));
+            }
+        } finally { context.deleteDatabase(database); }
+    }
+
     public void testIncludedGraphRefreshRollbackAndOfflineRestoreWithRealPlanner() throws Exception {
         Context context = getContext();
         String database = "chromix-test-includes.db";
