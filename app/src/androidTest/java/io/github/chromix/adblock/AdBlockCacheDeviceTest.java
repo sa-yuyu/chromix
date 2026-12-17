@@ -129,6 +129,49 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
         } finally { context.deleteDatabase(database); }
     }
 
+    public void testSharedIncludeUsesSuccessfulVersionAcrossOfflineReopen() throws Exception {
+        String database = "shared-" + java.util.UUID.randomUUID() + ".db";
+        String base = "https://example.test/";
+        JSONArray subs = new JSONArray();
+        for (String name : new String[]{"a", "b"})
+            subs.put(new JSONObject().put("url", base + name).put("enabled", true));
+        JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true).put("subscriptions", subs);
+        var planner = new AdBlockListDirectives();
+        var refresh = new java.util.concurrent.atomic.AtomicBoolean();
+        OkHttpClient online = new OkHttpClient.Builder().addInterceptor(chain -> {
+            String path = chain.request().url().encodedPath();
+            String body = switch (path) {
+                case "/a" -> refresh.get() ? "!#include shared\n!#include absent" : "!#include shared";
+                case "/b" -> "!#include shared";
+                case "/shared" -> refresh.get() ? "!#include new" : "!#include old";
+                case "/new" -> "||new.test^";
+                default -> "||old.test^";
+            };
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(path.equals("/absent") ? 503 : 200).message("test").body(ResponseBody.create(null, body)).build();
+        }).build();
+        OkHttpClient offline = new OkHttpClient.Builder().addInterceptor(chain -> {
+            throw new AssertionError("Reopening the shared graph required network access");
+        }).build();
+        try {
+            try (var lists = new AdBlockLists(getContext(), online, database)) {
+                lists.commit(lists.prepare(config, Collections.emptySet(), () -> true, planner));
+                refresh.set(true);
+                var batch = lists.prepare(config, AdBlockLists.enabledSources(config), () -> true, planner, true);
+                assertEquals(Collections.singleton(base + "a"), batch.failures.keySet());
+                lists.commit(batch);
+                for (int i = 0; i < 2; i++)
+                    assertEquals("||new.test^\n", planner.expanded(batch.lists.getJSONObject(i), null));
+                assertFalse(lists.updateDates().containsKey(base + "old"));
+            }
+            try (var lists = new AdBlockLists(getContext(), offline, database)) {
+                var restored = lists.prepare(config, Collections.emptySet(), () -> true, planner);
+                for (int i = 0; i < 2; i++)
+                    assertEquals("||new.test^\n", planner.expanded(restored.lists.getJSONObject(i), null));
+            }
+        } finally { getContext().deleteDatabase(database); }
+    }
+
     public void testPartialRefreshKeepsOldGraphAcrossReopen() throws Exception {
         checkPartialRefresh(true);
     }

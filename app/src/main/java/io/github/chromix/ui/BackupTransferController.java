@@ -48,7 +48,13 @@ final class BackupTransferController {
     static final int EXPORT = 28742;
     static final int IMPORT_BACKUP = 28743;
 
-    private record ExportPayload(byte[] bytes, File tempFile) {
+    private static final class ExportPayload {
+        final byte[] bytes;
+        volatile File tempFile;
+        boolean launched;
+
+        ExportPayload(byte[] bytes) { this.bytes = bytes; }
+
         void cleanup() { if (tempFile != null) tempFile.delete(); }
     }
 
@@ -75,6 +81,9 @@ final class BackupTransferController {
 
     void close() {
         files.shutdownNow();
+        for (ExportPayload pending : exports.values()) pending.cleanup();
+        exports.clear();
+        imports.clear();
     }
 
     void destroy(Activity activity) {
@@ -83,26 +92,45 @@ final class BackupTransferController {
         imports.remove(activity);
     }
 
+    // Reserve on the UI thread before queueing any work. All export types share one result code.
+    private boolean reserve(Activity activity, ExportPayload pending) {
+        if (exports.containsKey(activity)) {
+            ui.toast(activity, string(activity, R.string.export_in_progress));
+            return false;
+        }
+        exports.put(activity, pending);
+        return true;
+    }
+
     void startBackupExport(Activity activity, EnumSet<BackupArchive.Part> selected) {
-        ui.toast(activity, string(activity, R.string.preparing_backup));
-        runFile(() -> {
-            File temp = null;
-            try {
-                temp = File.createTempFile("chromix-backup-", ".zip", activity.getCacheDir());
-                store.backupToFile(selected, temp);
-                File ready = temp;
-                temp = null;
-                ui.main.post(() -> {
-                    if (!ui.alive(activity)) { ready.delete(); return; }
-                    ui.attempt(activity, () -> exportFile(activity, ready, BackupPage.exportFileName(), "application/zip"));
-                });
-            } catch (Exception failure) {
-                if (temp != null) temp.delete();
-                ui.main.post(() -> {
-                    if (ui.alive(activity)) ui.fileError(activity, string(activity, R.string.export_failed), failure.getMessage());
-                });
-            }
-        });
+        ExportPayload pending = new ExportPayload(null);
+        if (!reserve(activity, pending)) return;
+        try {
+            ui.toast(activity, string(activity, R.string.preparing_backup));
+            runFile(() -> {
+                try {
+                    pending.tempFile = File.createTempFile("chromix-backup-", ".zip", activity.getCacheDir());
+                    store.backupToFile(selected, pending.tempFile);
+                    ui.main.post(() -> {
+                        if (exports.get(activity) != pending || !ui.alive(activity)) {
+                            exports.remove(activity, pending);
+                            pending.cleanup();
+                            return;
+                        }
+                        ui.attempt(activity, () -> launch(activity, pending, BackupPage.exportFileName(), "application/zip"));
+                    });
+                } catch (Exception failure) {
+                    pending.cleanup();
+                    ui.main.post(() -> {
+                        if (exports.remove(activity, pending) && ui.alive(activity))
+                            ui.fileError(activity, string(activity, R.string.export_failed), failure.getMessage());
+                    });
+                }
+            });
+        } catch (RuntimeException failure) {
+            exports.remove(activity, pending);
+            throw failure;
+        }
     }
 
     void exportModuleLog(Activity activity) {
@@ -124,30 +152,18 @@ final class BackupTransferController {
     }
 
     void export(Activity activity, String text, String name, String mime) {
-        export(activity, text.getBytes(StandardCharsets.UTF_8), name, mime);
+        ExportPayload pending = new ExportPayload(text.getBytes(StandardCharsets.UTF_8));
+        if (reserve(activity, pending)) launch(activity, pending, name, mime);
     }
 
-    private void export(Activity activity, byte[] bytes, String name, String mime) {
-        ExportPayload previous = exports.put(activity, new ExportPayload(bytes, null));
-        if (previous != null) previous.cleanup();
+    private void launch(Activity activity, ExportPayload pending, String name, String mime) {
+        pending.launched = true;
         try {
             activity.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), EXPORT);
         } catch (RuntimeException failure) {
-            exports.remove(activity);
-            throw failure;
-        }
-    }
-
-    private void exportFile(Activity activity, File tempFile, String name, String mime) {
-        ExportPayload previous = exports.put(activity, new ExportPayload(null, tempFile));
-        if (previous != null) previous.cleanup();
-        try {
-            activity.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), EXPORT);
-        } catch (RuntimeException failure) {
-            ExportPayload removed = exports.remove(activity);
-            if (removed != null) removed.cleanup();
+            exports.remove(activity, pending);
+            pending.cleanup();
             throw failure;
         }
     }
@@ -174,8 +190,11 @@ final class BackupTransferController {
             if (pending == null || pending.code != request) return false;
             imports.remove(activity);
         }
-        ExportPayload output = request == EXPORT ? exports.remove(activity) : null;
-        if (request == EXPORT && output == null) return false;
+        ExportPayload output = request == EXPORT ? exports.get(activity) : null;
+        if (request == EXPORT) {
+            if (output == null || !output.launched) return false;
+            exports.remove(activity);
+        }
         if (result != Activity.RESULT_OK) {
             if (output != null) output.cleanup();
             return true;

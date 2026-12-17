@@ -17,12 +17,15 @@ public final class AdBlockListsOptimizationTest {
         assertEquals("单个订阅超过 32 MiB", error.getMessage());
     }
 
-    @Test public void mayContainIncludeDetectsDirectiveQuickly() {
-        assertFalse(AdBlockLists.mayContainInclude(null));
-        assertFalse(AdBlockLists.mayContainInclude(""));
-        assertFalse(AdBlockLists.mayContainInclude("||ads.example^\n! normal comment\nexample.org##.ad"));
-        assertTrue(AdBlockLists.mayContainInclude("! Title\n!#include child.txt\n||ads.example^"));
-        assertTrue(AdBlockLists.mayContainInclude("!#if env_chromium\n!#include filters-2025.txt\n!#endif"));
+    @Test public void detectsIncludeAndConditionDirectives() {
+        assertTrue(AdBlockLists.mayContainDirectives("!#if env_mobile"));
+        assertTrue(AdBlockLists.mayContainDirectives(" !#else"));
+        assertTrue(AdBlockLists.mayContainDirectives("!#endif"));
+        assertFalse(AdBlockLists.mayContainDirectives(null));
+        assertFalse(AdBlockLists.mayContainDirectives(""));
+        assertFalse(AdBlockLists.mayContainDirectives("||ads.example^\n! normal comment\nexample.org##.ad"));
+        assertTrue(AdBlockLists.mayContainDirectives("! Title\n!#include child.txt\n||ads.example^"));
+        assertTrue(AdBlockLists.mayContainDirectives("!#if env_chromium\n!#include filters-2025.txt\n!#endif"));
     }
 
 }

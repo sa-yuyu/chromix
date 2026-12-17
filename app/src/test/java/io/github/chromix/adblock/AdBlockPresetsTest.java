@@ -6,6 +6,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockPresetsTest {
+    @Test public void sizeLimitAppliesAfterFillingSubscriptionDefaults() throws Exception {
+        JSONObject config = AdBlockConfig.defaults().toJson();
+        config.getJSONArray("subscriptions").put(new JSONObject().put("url", "https://example.test/list.txt")
+                .put("title", "").put("enabled", true));
+        int remaining = AdBlockConfig.MAX_BYTES - config.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        config.put("customRules", "\\".repeat(remaining / 2));
+        assertThrows(IllegalArgumentException.class, () -> AdBlockConfig.parse(config));
+        assertThrows(IllegalArgumentException.class, () -> AdBlockConfig.parseForBackup(config));
+
+        int overhead = AdBlockConfig.parse(config.put("customRules", "")).toJson().toString()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int available = AdBlockConfig.MAX_BYTES - overhead;
+        config.put("customRules", "\\".repeat(available / 2) + "x".repeat(available % 2));
+        JSONObject saved = AdBlockConfig.parse(config).toJson();
+        assertEquals(AdBlockConfig.MAX_BYTES, saved.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        assertEquals(saved.toString(), AdBlockConfig.parse(saved).toJson().toString());
+    }
+
     @Test public void emptySubscriptionTitlesUseTheDecodedFilenameOrHost() throws Exception {
         JSONObject config = AdBlockConfig.defaults().toJson();
         JSONArray rows = config.getJSONArray("subscriptions");

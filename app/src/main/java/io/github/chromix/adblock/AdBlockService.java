@@ -55,6 +55,7 @@ public final class AdBlockService {
     private volatile Progress progress;
     private volatile String loadedConfigKey = "";
     private volatile String loadedRulesKey = "";
+    private String loadedListVersion;
     private String requested = "";
     private boolean preparing;
     private boolean closed;
@@ -147,12 +148,18 @@ public final class AdBlockService {
     }
     AdBlockService(Context context, AdBlockConfigStore store, ModuleLog log, android.content.pm.ApplicationInfo module,
                    SnapshotWriter snapshotWriter) {
+        this(context, store, log, module, snapshotWriter, new AdBlockLists(context),
+                new java.io.File(context.getCacheDir(), "chromix-adblock.snapshot"));
+    }
+    AdBlockService(Context context, AdBlockConfigStore store, ModuleLog log, android.content.pm.ApplicationInfo module,
+                   SnapshotWriter snapshotWriter, AdBlockLists lists, java.io.File snapshot) {
         this.snapshotWriter = snapshotWriter;
         this.log = log;
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
                 log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
-        this.store = store; lists = new AdBlockLists(context);
-        snapshot = new java.io.File(context.getCacheDir(), "chromix-adblock.snapshot");
+        this.store = store;
+        this.lists = lists;
+        this.snapshot = snapshot;
         this.module = module;
         preparation.execute(() -> {
             java.io.File legacy = new java.io.File(context.getNoBackupFilesDir(), "adblock_compiled_cache");
@@ -397,44 +404,48 @@ public final class AdBlockService {
         refresh.forEach(sourceNotes::remove);
         subscriptionsChanged();
         final AdBlockEngine existingEngine = engine;
+        final String engineVersion = loadedListVersion;
         final String configKey = next.toString();
         final String rulesKey = rulesKey(next);
         final boolean sameConfig = existingEngine != null && !existingEngine.isUnavailable() && configKey.equals(loadedConfigKey);
         final boolean hotConfigureOnly = next.optBoolean("enabled") && refresh.isEmpty()
                 && existingEngine != null && !existingEngine.isUnavailable() && rulesKey.equals(loadedRulesKey);
         preparation.execute(() -> {
-            if (hotConfigureOnly) {
-                try {
-                    existingEngine.configure(next);
-                    if (generation != revision) throw new CancellationException();
-                    main.post(() -> {
-                        preparing = false;
-                        progress = null;
-                        updating = Collections.emptySet();
-                        if (closed) return;
-                        if (generation != revision || engine != existingEngine || existingEngine.isUnavailable()) {
-                            reload(true);
-                            return;
-                        }
-                        loadedConfigKey = configKey;
-                        appliedRevision = generation;
-                        status = "站点设置已更新，刷新网页后生效";
-                        subscriptionsChanged();
-                        for (Tab tab : tabs) connectIfReady(tab);
-                    });
-                    return;
-                } catch (Exception ignored) {
-                    // Rebuild if the active engine became unavailable.
-                }
-            }
             AdBlockEngine candidate = null;
             final AdBlockListDirectives planner = new AdBlockListDirectives();
             try {
+                // Committing the cache can succeed even when publishing the engine later fails.
+                String cacheVersion = lists.snapshotVersion();
+                boolean cacheMatches = cacheVersion.equals(engineVersion);
+                if (hotConfigureOnly && cacheMatches) {
+                    try {
+                        existingEngine.configure(next);
+                        if (generation != revision) throw new CancellationException();
+                        main.post(() -> {
+                            preparing = false;
+                            progress = null;
+                            updating = Collections.emptySet();
+                            if (closed) return;
+                            if (generation != revision || engine != existingEngine || existingEngine.isUnavailable()) {
+                                reload(true);
+                                return;
+                            }
+                            loadedConfigKey = configKey;
+                            appliedRevision = generation;
+                            status = "站点设置已更新，刷新网页后生效";
+                            subscriptionsChanged();
+                            for (Tab tab : tabs) connectIfReady(tab);
+                        });
+                        return;
+                    } catch (Exception ignored) {
+                        // Rebuild if the active engine became unavailable.
+                    }
+                }
                 boolean applyEngine = next.optBoolean("enabled");
                 if (applyEngine && existingEngine == null && refresh.isEmpty() && snapshot.isFile()) {
                     candidate = new AdBlockEngine(module, planner);
                     try {
-                        candidate.restore(snapshot, snapshotKey(rulesKey, lists.snapshotVersion()), next);
+                        candidate.restore(snapshot, snapshotKey(rulesKey, cacheVersion), next);
                     } catch (Exception miss) {
                         candidate.close();
                         candidate = null;
@@ -445,8 +456,8 @@ public final class AdBlockService {
                         (done, total) -> updateProgress(generation, new Progress(R.string.progress_download, done, total)));
                 if (generation != revision) throw new CancellationException();
                 listPrepareMs = android.os.SystemClock.elapsedRealtime() - listStart;
-                if (applyEngine && sameConfig && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
-                    lists.commit(batch, () -> generation == revision);
+                if (applyEngine && sameConfig && cacheMatches && !batch.contentChanged && existingEngine != null && !existingEngine.isUnavailable()) {
+                    String version = lists.commit(batch, () -> generation == revision);
                     Map<String, Long> dates = lists.updateDates();
                     main.post(() -> {
                         preparing = false;
@@ -459,6 +470,7 @@ public final class AdBlockService {
                             return;
                         }
                         for (String source : batch.refreshed) sourceNotes.remove(source);
+                        loadedListVersion = version;
                         appliedRevision = generation;
                         batch.failures.forEach(sourceNotes::put);
                         autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;
@@ -481,7 +493,7 @@ public final class AdBlockService {
                 }
                 AdBlockEngine prepared = candidate;
                 if (generation != revision) throw new CancellationException();
-                String version = prepared.snapshotHit ? null : lists.commit(batch, () -> generation == revision);
+                String version = prepared.snapshotHit ? cacheVersion : lists.commit(batch, () -> generation == revision);
                 Map<String, Long> dates = lists.updateDates();
                 Map<String, Integer> countsBySource = new HashMap<>();
                 JSONObject countsJson = prepared.status.optJSONObject("sourceCounts");
@@ -494,7 +506,7 @@ public final class AdBlockService {
                 }
                 if (!applyEngine) {
                     prepared.close();
-                } else if (version != null && batch.failures.isEmpty()
+                } else if (!prepared.snapshotHit && batch.failures.isEmpty()
                         && !(io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active())) {
                     // Serializing shares the candidate's single worker with live decisions.
                     if (closed || generation != revision) throw new CancellationException();
@@ -531,6 +543,7 @@ public final class AdBlockService {
                         return;
                     }
                     AdBlockEngine old = engine; engine = prepared; loadedConfigKey = configKey; loadedRulesKey = rulesKey;
+                    loadedListVersion = version;
                     engineReadyAt = android.os.SystemClock.elapsedRealtime();
                     appliedRevision = generation;
                     autoRecoveryAttempts = 0; nextAutoRecoveryAt = 0;

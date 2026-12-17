@@ -246,17 +246,25 @@ public final class ScriptUpdateController {
                 UserScript parsed = offer == null ? remote.downloadReplacement(expected.script, address)
                         : remote.downloadUpdate(expected.script, offer);
                 String origin = expected.sourceUrl.isEmpty() ? address : expected.sourceUrl;
+                ScriptStore.Entry installed;
                 try {
                     var assets = ScriptDependencies.load(parsed, origin, new ScriptNetwork.Cancellation());
-                    store.installOnline(expected, parsed.source, origin, assets.toString());
+                    synchronized (store) {
+                        store.installOnline(expected, parsed.source, origin, assets.toString());
+                        installed = store.find(expected.id);
+                    }
                 } catch (Exception failure) {
                     post.accept(() -> updateFailed(expected, "脚本更新安装失败", failure));
                     return;
                 }
                 post.accept(() -> {
                     String ver = parsed.version.isEmpty() ? "未声明" : parsed.version;
-                    installs.put(expected.id, new InstallState(store.find(expected.id), false,
-                            offer == null ? "已覆盖安装 " + ver : "已更新至 " + ver + "，刷新网页后生效"));
+                    if (installed != null && installed.sameContent(store.find(expected.id))) {
+                        installs.put(expected.id, new InstallState(installed, false,
+                                offer == null ? "已覆盖安装 " + ver : "已更新至 " + ver + "，刷新网页后生效"));
+                    } else {
+                        installs.remove(expected.id);
+                    }
                     updates.remove(expected.id);
                     completedUpdate(expected.id, true);
                 });

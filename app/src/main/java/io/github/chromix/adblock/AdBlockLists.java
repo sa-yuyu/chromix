@@ -35,7 +35,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
 
 
     private record ListRow(ContentValues values, int bodyBytes) {}
-    private record DownloadOutcome(ListRow row, boolean fromNetwork, boolean bodyChanged, boolean checkedOnly) {
+    private record DownloadOutcome(ListRow row, boolean fromNetwork, boolean contentChanged, boolean checkedOnly) {
         static DownloadOutcome cached(ListRow row) { return new DownloadOutcome(row, false, false, false); }
     }
 
@@ -148,8 +148,8 @@ public final class AdBlockLists extends SQLiteOpenHelper {
         return urls;
     }
 
-    static boolean mayContainInclude(String body) {
-        return body != null && body.contains("!#include");
+    static boolean mayContainDirectives(String body) {
+        return body != null && body.contains("!#");
     }
 
 
@@ -190,7 +190,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             final Set<String> refreshedUrls = new HashSet<>();
             final Set<String> dirty = new HashSet<>();
             final Set<String> checkedOnly = new HashSet<>();
-            boolean bodyChanged;
+            boolean contentChanged;
             Exception partialFailure;
             UpdateFailure fatalFailure;
 
@@ -256,19 +256,23 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             }
 
             void visit(String url, boolean enabled, boolean reload, int depth,
-                       SubResult out, Set<String> stack) throws Exception {
+                       SubResult out, Set<String> stack, Map<String, ListRow> resolved) throws Exception {
                 if (!current.getAsBoolean()) throw new CancellationException();
                 if (depth > 8) throw new java.io.IOException("订阅子列表层级超过 8 层");
                 if (stack.contains(url)) throw new java.io.IOException("订阅子列表循环引用");
                 if (out.members.containsKey(url)) return;
                 if (out.members.size() >= 64) throw new java.io.IOException("单个订阅的文件数超过 64");
                 DownloadOutcome outcome;
-                if (enabled || reload) {
+                if (resolved != null) {
+                    ListRow row = resolved.get(url);
+                    if (row == null) throw new java.io.IOException("订阅子列表缓存不完整");
+                    outcome = DownloadOutcome.cached(row);
+                } else if (enabled || reload) {
                     outcome = fetch(url, reload, depth);
                     // A child may already have been downloaded by a prefetch or another root.
                     if (outcome.fromNetwork()) {
                         out.refreshedUrls.add(url);
-                        if (outcome.bodyChanged()) out.bodyChanged = true;
+                        if (outcome.contentChanged()) out.contentChanged = true;
                         if (outcome.checkedOnly()) out.checkedOnly.add(url);
                         else out.dirty.add(url);
                     }
@@ -290,7 +294,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 if (stack.contains(finalURL)) throw new java.io.IOException("订阅子列表循环引用");
                 out.members.put(url, outcome.row());
                 String body = row.getAsString("body");
-                if (!mayContainInclude(body)) return;
+                if (!mayContainDirectives(body)) return;
                 stack.add(url); stack.add(finalURL);
                 JSONArray children;
                 synchronized (plannerLock) { children = planner.urls(body, finalURL); }
@@ -318,9 +322,37 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                         if (prefetchedFailure instanceof Error err) throw err;
                         throw new RuntimeException(prefetchedFailure);
                     }
-                    visit(childUrl, enabled, reload, depth + 1, out, stack);
+                    visit(childUrl, enabled, reload, depth + 1, out, stack, resolved);
                 }
                 stack.remove(url); stack.remove(finalURL);
+            }
+
+            SubResult rollback(SubResult original, Exception failure) {
+                SubResult cached = new SubResult(original.url, original.enabled, original.trustedSub);
+                cached.partialFailure = failure;
+                try { visit(original.url, false, false, 0, cached, new HashSet<>(), null); }
+                catch (CancellationException cancelled) { throw cancelled; }
+                catch (Exception ignored) { cached.members.clear(); }
+                return cached;
+            }
+
+            // One URL has one committed row. Roll back all connected writers, including
+            // writers reached only through a parent's old includes, before merging again.
+            void rollbackShared(List<SubResult> results, SubResult failed, Exception cause) throws Exception {
+                Set<String> affected = new HashSet<>(failed.members.keySet());
+                boolean changed;
+                do {
+                    changed = false;
+                    for (int i = 0; i < results.size(); i++) {
+                        SubResult res = results.get(i);
+                        if (Collections.disjoint(affected, res.members.keySet())) continue;
+                        changed |= affected.addAll(res.members.keySet());
+                        if (res.refreshedUrls.isEmpty()) continue;
+                        SubResult cached = rollback(res, cause);
+                        results.set(i, cached);
+                        changed |= affected.addAll(cached.members.keySet());
+                    }
+                } while (changed);
             }
 
             SubResult runSubscription(JSONObject subscription, boolean reload, boolean countProgress) {
@@ -330,18 +362,15 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                         && url.toLowerCase(Locale.ROOT).startsWith("https://");
                 SubResult res = new SubResult(url, enabled, trustedSub);
                 try {
-                    visit(url, enabled, reload, 0, res, new HashSet<>());
+                    visit(url, enabled, reload, 0, res, new HashSet<>(), null);
                 } catch (CancellationException cancelled) {
                     res.fatalFailure = new UpdateFailure(url, cancelled);
                 } catch (Exception failure) {
                     if (!toleratePartialFailures) {
                         res.fatalFailure = new UpdateFailure(url, failure);
                     } else {
-                        res = new SubResult(url, enabled, trustedSub);
-                        res.partialFailure = failure;
-                        try { visit(url, false, false, 0, res, new HashSet<>()); }
+                        try { res = rollback(res, failure); }
                         catch (CancellationException cancelled) { res.fatalFailure = new UpdateFailure(url, cancelled); }
-                        catch (Exception ignored) { res.members.clear(); }
                     }
                 } finally {
                     if (countProgress && progress != null) {
@@ -388,34 +417,71 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             if (childPool != null) childPool.shutdownNow();
         }
 
-        Map<String, ListRow> rows = new LinkedHashMap<>();
-        int totalBytes = 0;
-        Map<String, JSONObject> compiledLists = new HashMap<>();
         for (SubResult res : results) {
             if (res.fatalFailure != null) {
                 if (res.fatalFailure.getCause() instanceof CancellationException cancelled) throw cancelled;
                 throw res.fatalFailure;
             }
+        }
+
+        Map<String, ListRow> rows = new LinkedHashMap<>();
+        // Validate shared replacements before publishing any per-root state to the batch.
+        // A failed pass discards its temporary graphs and retries with committed rows only
+        // for the affected component. Each retry removes at least one network result.
+        merge: while (true) {
+            rows.clear();
+            int totalBytes = 0;
+            Set<String> refreshed = new HashSet<>();
+            for (SubResult res : results) {
+                refreshed.addAll(res.refreshedUrls);
+                for (Map.Entry<String, ListRow> entry : res.members.entrySet()) {
+                    String url = entry.getKey();
+                    if (rows.containsKey(url) && !res.refreshedUrls.contains(url)) continue;
+                    ListRow row = entry.getValue();
+                    ListRow previous = rows.put(url, row);
+                    if (previous != null) totalBytes -= previous.bodyBytes();
+                    totalBytes += row.bodyBytes();
+                    if (rows.size() > 512 || totalBytes > TOTAL_BYTES)
+                        throw new IllegalArgumentException("广告订阅缓存超过容量限制");
+                }
+            }
+            Map<SubResult, SubResult> replacements = new HashMap<>();
+            for (SubResult res : results) {
+                if (res.members.entrySet().stream().noneMatch(e -> refreshed.contains(e.getKey())
+                        && rows.get(e.getKey()) != e.getValue()))
+                    continue;
+                SubResult merged = new SubResult(res.url, res.enabled, res.trustedSub);
+                try {
+                    resolver.visit(res.url, false, false, 0, merged, new HashSet<>(), rows);
+                    replacements.put(res, merged);
+                } catch (CancellationException cancelled) {
+                    throw cancelled;
+                } catch (Exception failure) {
+                    if (!toleratePartialFailures) throw new UpdateFailure(res.url, failure);
+                    resolver.rollbackShared(results, res, failure);
+                    continue merge;
+                }
+            }
+            replacements.forEach((res, merged) -> {
+                res.members.clear();
+                res.members.putAll(merged.members);
+            });
+            break;
+        }
+
+        Map<String, JSONObject> compiledLists = new HashMap<>();
+        Set<String> reachable = new HashSet<>();
+        for (SubResult res : results) {
             if (res.partialFailure != null) {
                 batch.failures.put(res.url, AdBlockService.message(res.partialFailure));
                 batch.failureDetails.add(ModuleLog.safeUrl(res.url) + "　" + ModuleLog.failureDetails(res.partialFailure));
             }
-            if (res.bodyChanged) batch.contentChanged = true;
+            if (res.contentChanged) batch.contentChanged = true;
             batch.dirtyUrls.addAll(res.dirty);
             batch.checkedOnlyUrls.addAll(res.checkedOnly);
-            for (Map.Entry<String, ListRow> entry : res.members.entrySet()) {
-                // A cached copy from another root must not overwrite a successful refresh.
-                String url = entry.getKey();
-                if (rows.containsKey(url) && !res.refreshedUrls.contains(url)) continue;
-                ListRow row = entry.getValue();
-                ListRow previous = rows.put(url, row);
-                if (previous != null) totalBytes -= previous.bodyBytes();
-                totalBytes += row.bodyBytes();
-                if (rows.size() > 512 || totalBytes > TOTAL_BYTES) {
-                    throw new IllegalArgumentException("广告订阅缓存超过容量限制");
-                }
-            }
-            if (!res.enabled || !res.members.containsKey(res.url)) continue;
+            if (!res.members.containsKey(res.url)) continue;
+            reachable.addAll(res.members.keySet());
+            if (!res.enabled) continue;
             ContentValues row = res.members.get(res.url).values();
             if (res.refreshedUrls.contains(res.url)) batch.refreshed.add(res.url);
             String finalUrl = row.getAsString("final_url");
@@ -440,7 +506,9 @@ public final class AdBlockLists extends SQLiteOpenHelper {
             JSONObject compiled = compiledLists.get(subscriptions.getJSONObject(i).getString("url"));
             if (compiled != null) batch.lists.put(compiled);
         }
-        for (ListRow row : rows.values()) batch.rows.add(row.values());
+        rows.forEach((url, row) -> {
+            if (reachable.contains(url)) batch.rows.add(row.values());
+        });
         batch.lists.put(new JSONObject().put("id", "user-rules").put("trusted", true)
                 .put("text", config.getString("customRules")));
         return batch;
@@ -574,16 +642,16 @@ public final class AdBlockLists extends SQLiteOpenHelper {
                 String etag = response.header("ETag");
                 String modified = response.header("Last-Modified");
                 String prevBody = previous == null ? null : previous.getAsString("body");
-                boolean bodyChanged = prevBody == null || !prevBody.equals(text);
-                boolean headersChanged = previous == null
-                        || !Objects.equals(previous.getAsString("final_url"), finalUrl)
-                        || !Objects.equals(previous.getAsString("etag"), etag)
+                // The final URL also determines relative includes and the compiled list's origin.
+                boolean contentChanged = prevBody == null || !prevBody.equals(text)
+                        || !Objects.equals(previous.getAsString("final_url"), finalUrl);
+                boolean headersChanged = previous == null || !Objects.equals(previous.getAsString("etag"), etag)
                         || !Objects.equals(previous.getAsString("modified"), modified);
-                boolean checkedOnly = !bodyChanged && !headersChanged;
+                boolean checkedOnly = !contentChanged && !headersChanged;
                 ContentValues row = new ContentValues(); row.put("url", address); row.put("final_url", finalUrl);
                 row.put("body", text); row.put("etag", etag); row.put("modified", modified);
                 row.put("checked", System.currentTimeMillis());
-                return new DownloadOutcome(new ListRow(row, bodyBytes), true, bodyChanged, checkedOnly);
+                return new DownloadOutcome(new ListRow(row, bodyBytes), true, contentChanged, checkedOnly);
             } catch (Exception failure) {
                 if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 throw failure;

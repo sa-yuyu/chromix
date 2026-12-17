@@ -22,10 +22,7 @@ public final class AdBlockConfig {
     public final int strippedTrustedSubscriptions;
 
     private AdBlockConfig(JSONObject object, boolean fromBackup) throws JSONException {
-        String rawSizeCheck = object.toString();
-        if (rawSizeCheck.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-            throw new IllegalArgumentException("广告拦截配置超过 2 MiB");
-        }
+        checkSize(object.toString());
         if (!Integer.valueOf(2).equals(object.get("version"))) {
             throw new IllegalArgumentException("不支持的广告拦截配置版本");
         }
@@ -109,6 +106,14 @@ public final class AdBlockConfig {
                 .put("customRules", rules)
                 .put("disabledSites", canonicalSites)
                 .toString();
+        // Generated titles and defaults also count towards the database read limit.
+        checkSize(json);
+    }
+
+    private static void checkSize(String text) {
+        if (text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
+            throw new IllegalArgumentException("广告拦截配置超过 2 MiB");
+        }
     }
 
     private static String requireString(JSONObject object, String key) throws JSONException {

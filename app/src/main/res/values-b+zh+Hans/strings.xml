@@ -369,6 +369,7 @@
     <string name="restore">恢复</string>
     <string name="backed_up_on">"备份于 "</string>
     <string name="preparing_backup">正在准备备份…</string>
+    <string name="export_in_progress">正在导出，请完成或取消后再试。</string>
     <string name="export_failed">导出失败</string>
     <string name="unknown">未知</string>
     <string name="could_not_export_log">导出日志失败</string>

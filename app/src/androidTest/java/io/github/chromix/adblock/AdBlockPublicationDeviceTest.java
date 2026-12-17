@@ -63,6 +63,55 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
         assertNotNull(active(service));
     }
 
+    public void testRetryAfterSnapshotTimeoutPublishesCommittedRules() throws Exception {
+        String db = "retry-" + java.util.UUID.randomUUID() + ".db";
+        String url = "https://example.test/list";
+        var snapshot = new java.io.File(getContext().getCacheDir(), db + ".snapshot");
+        AtomicInteger saves = new AtomicInteger();
+        AtomicInteger downloads = new AtomicInteger();
+        var client = new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            String body = downloads.incrementAndGet() == 1 ? "||old.test^" : "||new.test^";
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("test").body(okhttp3.ResponseBody.create(null, body)).build();
+        }).build();
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            store.updateAdBlockField("subscriptions", new JSONArray().put(new JSONObject()
+                    .put("url", url).put("title", "Test").put("enabled", true)), null, () -> true);
+            store.updateAdBlockField("enabled", true, null, () -> true);
+            var lists = new AdBlockLists(getContext(), client, db);
+            AdBlockService service = onMain(() -> new AdBlockService(getContext(), store, new ModuleLog(),
+                    getContext().getApplicationInfo(), (candidate, file, key) -> {
+                        if (saves.incrementAndGet() == 2) throw new java.util.concurrent.TimeoutException();
+                        candidate.saveSnapshot(file, key);
+                    }, lists, snapshot));
+            try {
+                onMain(() -> { service.reload(true); return null; });
+                awaitReady(service);
+                var old = active(service);
+                String version = lists.snapshotVersion();
+                assertTrue(onMain(() -> service.updateSubscriptions(url)));
+                awaitReady(service);
+                assertEquals(2, saves.get());
+                assertFalse(version.equals(lists.snapshotVersion()));
+                assertSame(old, active(service));
+                assertTrue(onMain(() -> service.updateSubscriptions(url)));
+                awaitReady(service);
+                JSONObject request = new JSONObject().put("url", "https://new.test/image.png").put("type", "image")
+                        .put("originURL", "https://example.org/").put("topURL", "https://example.org/");
+                var current = active(service);
+                assertEquals("block", current.match(request, false).get(5, TimeUnit.SECONDS).getString("action"));
+                assertEquals(3, saves.get());
+                assertTrue(onMain(() -> service.updateSubscriptions(url)));
+                awaitReady(service);
+                assertSame(current, active(service));
+                assertEquals(4, downloads.get());
+            } finally { onMain(() -> { service.close(); return null; }); }
+        } finally {
+            snapshot.delete();
+            getContext().deleteDatabase(db);
+        }
+    }
+
     public void testSlowSnapshotKeepsPreviousEngineServingRequests() throws Exception {
         String db = "chromix-publication-test.db";
         getContext().deleteDatabase(db);
