@@ -43,6 +43,33 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
         }
     }
 
+    public void testStartupClearsCacheAfterLastScriptDisabled() throws Exception {
+        File root = java.nio.file.Files.createTempDirectory(getContext().getCacheDir().toPath(), "startup").toFile();
+        File dir = new File(root, "chromix-script-v1");
+        File stale = new File(dir, "stale.bin");
+        android.content.Context context = new android.content.ContextWrapper(getContext()) {
+            @Override public File getCacheDir() { return root; }
+        };
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            String id = store.save(null, SOURCE, true);
+            store.enable(id, false);
+            assertTrue(store.allowed("global"));
+            assertTrue(dir.mkdir());
+            assertTrue(stale.createNewFile());
+            ScriptEarlyRuntime runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+            try {
+                runtime.prepareStartup(context);
+                long deadline = android.os.SystemClock.uptimeMillis() + 3000;
+                while (stale.exists() && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(20);
+                assertFalse(stale.exists());
+            } finally { runtime.close(); }
+        } finally {
+            stale.delete();
+            dir.delete();
+            root.delete();
+        }
+    }
+
     public void testRejectStaleCorruptAndOversized() throws Exception {
         File f = File.createTempFile("startup", ".bin", getContext().getCacheDir());
         try {

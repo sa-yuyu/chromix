@@ -176,12 +176,23 @@ public final class ScriptEarlyRuntime {
         preparation.execute(() -> {
             try { startup.prepare(context, store); }
             catch (RuntimeException ignored) { startup.expire(); }
+            try {
+                if (demand().scripts) loadTemplates();
+            } catch (java.io.IOException | RuntimeException ignored) { /* Retry on refresh. */ }
         });
     }
     private final Runnable ticker = this::tick;
     private final ScriptStore store;
     private final ScriptEngine engine;
-    private final String runtime, bootstrap, urlPattern, pagePrimTemplate, pageFlushTemplate;
+    private volatile ScriptTemplates templates;
+
+    private void loadTemplates() throws java.io.IOException {
+        if (templates != null) return;
+        // demand() also runs on the UI thread. Never hold its monitor during resource I/O.
+        synchronized (startup) {
+            if (templates == null) templates = ScriptTemplates.load();
+        }
+    }
     private final JSONObject platform;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long startedAt = android.os.SystemClock.uptimeMillis();
@@ -215,16 +226,8 @@ public final class ScriptEarlyRuntime {
         return null;
     }
 
-    private static String loadResource(String name) throws Exception {
-        return ScriptEngine.runtimeResource(name);
-    }
-
-    ScriptEarlyRuntime(ScriptStore store, ScriptEngine engine, String runtime, JSONObject platform) throws Exception {
-        this.store = store; this.engine = engine; this.runtime = runtime; this.platform = platform;
-        bootstrap = loadResource("early-bootstrap.js");
-        urlPattern = loadResource("url-pattern.js");
-        pagePrimTemplate = loadResource("page-prim.js");
-        pageFlushTemplate = loadResource("page-flush.js");
+    ScriptEarlyRuntime(ScriptStore store, ScriptEngine engine, JSONObject platform) {
+        this.store = store; this.engine = engine; this.platform = platform;
         main.postDelayed(ticker, 1000);
     }
 
@@ -573,6 +576,9 @@ public final class ScriptEarlyRuntime {
             preparation.execute(() -> {
                 Future<Integer> opening = null;
                 try {
+                    // Also covers enabling scripts after launch and a failed prewarm.
+                    if (disposed || !needed()) return;
+                    loadTemplates();
                     // Phase 1 (short lock): establish/verify CDP connection and initialize targets.
                     Map<String, Prepared> existingById = new HashMap<>();
                     int generation;
@@ -823,18 +829,18 @@ public final class ScriptEarlyRuntime {
                 }
             }
             String realm = fallback ? "content" : item.realm;
-            String embedded = runtime.replace("__CONFIG__", JSONObject.quote(item.key) + "," + JSONObject.quote(item.token)
+            String embedded = templates.runtime().replace("__CONFIG__", JSONObject.quote(item.key) + "," + JSONObject.quote(item.token)
                     + ",[config]," + JSONObject.quote(BuildConfig.VERSION_NAME) + "," + ScriptSource.asciiJson(platform.toString())
                     + ",{realm:" + JSONObject.quote(realm) + ",private:true,early:" + (!fallback && earlyMode)
                     + ",waitForDom:true,deferInstall:true,wake:notifyNative}");
-            return ScriptSource.requireAscii(bootstrap.replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
+            return ScriptSource.requireAscii(templates.bootstrap().replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
                     .replace("__PLAIN_POPUP__", String.valueOf(item.entry.script.plainPopup()))
                     .replace("__OPENED_WITH_OPENER__", String.valueOf(ScriptBrowser.openedWithOpener(contents.get())))
                     .replace("__PAGE_PRIM_KEY__", JSONObject.quote(pagePrimKey))
                     .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(pageStageSecret))
                     .replace("__ANNOUNCE__", JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
                     .replace("__WAKE_BINDING__", JSONObject.quote(wakeBinding))
-                    .replace("__URL_PATTERN__", urlPattern).replace("__RUNTIME__", embedded)
+                    .replace("__URL_PATTERN__", templates.urlPattern()).replace("__RUNTIME__", embedded)
                     .replace("__SCRIPT_CONFIG__", ScriptStartupCache.argument(prefix, config)));
         }
 
@@ -846,7 +852,7 @@ public final class ScriptEarlyRuntime {
         }
 
         private String pagePrimSource() {
-            return pagePrimTemplate
+            return templates.pagePrim()
                     .replace("__INHERIT_SECRET__", inheritSecret)
                     .replace("__PAGE_PRIM_KEY__", JSONObject.quote(pagePrimKey))
                     .replace("__WAKE_BINDING__", JSONObject.quote(wakeBinding))
@@ -854,7 +860,7 @@ public final class ScriptEarlyRuntime {
         }
 
         private String pageFlushSource() {
-            return pageFlushTemplate
+            return templates.pageFlush()
                     .replace("__INHERIT_SECRET__", inheritSecret)
                     .replace("__PAGE_PRIM_KEY__", JSONObject.quote(pagePrimKey))
                     .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(pageStageSecret));

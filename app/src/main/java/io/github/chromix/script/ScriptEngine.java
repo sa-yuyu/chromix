@@ -21,11 +21,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -115,8 +112,6 @@ public final class ScriptEngine {
 
     public String downloadUserAgent(Object contents) { return pages.downloadUserAgent(contents); }
     private final ScriptTabData tabData = new ScriptTabData();
-    private final String runtime;
-    private final JSONObject platform;
     private final ScriptEarlyRuntime early;
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
     private final ScriptTransfers transfers;
@@ -131,7 +126,7 @@ public final class ScriptEngine {
         this.context = application; this.store = store;
         this.cookies = new ScriptCookies();
         transfers = new ScriptTransfers(this, main, context, log, cookies);
-        platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
+        JSONObject platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
         String[] abis = android.os.Process.is64Bit() ? android.os.Build.SUPPORTED_64_BIT_ABIS : android.os.Build.SUPPORTED_32_BIT_ABIS;
         if (abis.length > 0) {
             String arch = switch (abis[0]) {
@@ -147,32 +142,7 @@ public final class ScriptEngine {
         try {
             platform.put("browserVersion", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
-        runtime = runtimeResource("userscripts.js")
-                .replace("__GM_WIRE_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_TRANSFER_CHARS))
-                .replace("__SAFE_GLOBALS__", runtimeResource("sandbox-safe.js"))
-                .replace("__GLOBAL_WRAPPER__", runtimeResource("sandbox-global.js"))
-                .replace("__GM_VALUES__", runtimeResource("violentmonkey/gm-values.js"))
-                .replace("__GM_REQUESTS__", runtimeResource("violentmonkey/requests.js"))
-                .replace("__GM_HOST__", runtimeResource("android-gm-bridge.js"))
-                .replace("__GM_PAGE__", runtimeResource("android-gm-page.js"))
-                .replace("__GM_BROWSER__", runtimeResource("android-gm-browser.js"))
-                .replace("__GM_DOWNLOAD__", runtimeResource("android-gm-download.js"))
-                .replace("__GM_COOKIE__", runtimeResource("android-gm-cookie.js"))
-                .replace("__GM_TABS__", runtimeResource("violentmonkey/tabs.js"))
-                .replace("__GM_NOTIFICATIONS__", runtimeResource("violentmonkey/notifications.js"))
-                .replace("__GM_API__", runtimeResource("violentmonkey/gm-api.js"))
-                .replace("__GM_API_WRAPPER__", runtimeResource("violentmonkey/gm-api-wrapper.js"));
-        early = new ScriptEarlyRuntime(store, this, runtime, platform);
-    }
-
-    static String runtimeResource(String name) throws Exception {
-        try (InputStream input = ScriptEngine.class.getResourceAsStream("/io/github/chromix/" + name)) {
-            if (input == null) throw new IllegalStateException("Missing userscript resource: " + name);
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] bytes = new byte[4096]; int read;
-            while ((read = input.read(bytes)) != -1) output.write(bytes, 0, read);
-            return output.toString(StandardCharsets.UTF_8.name());
-        }
+        early = new ScriptEarlyRuntime(store, this, platform);
     }
 
     /** Called at every main-page activation, including BFCache restores without DOMContentLoaded. */
