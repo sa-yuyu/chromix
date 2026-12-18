@@ -28,7 +28,9 @@ final class ScriptValueSync {
                 changes.put(id, ScriptValues.difference(snapshots.get(id), next));
             }
         }
-        return new Delta(current, changes, pending);
+        // Retry skipped scripts on the next exchange, even if no other frame writes again.
+        long delivered = pending.size() == ids.size() ? current : revision;
+        return new Delta(delivered, changes, pending);
     }
 
     void acknowledge(long delivered, Map<String, JSONObject> pending) {

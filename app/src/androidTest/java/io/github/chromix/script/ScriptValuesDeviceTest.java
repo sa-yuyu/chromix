@@ -70,4 +70,32 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         finally { store.getWritableDatabase().execSQL("DROP TRIGGER fail_values"); }
         assertEquals(restored, store.backup());
     }
+
+    public void testReenabledSiteReceivesMissedValuesWithoutAnotherWrite() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        var ids = java.util.Set.of(id);
+        java.util.function.Predicate<String> allowed =
+                key -> store.runnable(store.find(key), "https://example.test/");
+        var sync = new ScriptValueSync();
+        var initial = new JSONObject().put("shared", "{\"value\":1}").put("removed", "{\"value\":true}");
+        store.changeValues(id, initial, new JSONArray());
+        var first = sync.pending(store, ids, allowed);
+        assertEquals(initial.getString("shared"), first.changes().getJSONObject(id).getString("shared"));
+        sync.acknowledge(first.revision(), first.pending());
+
+        store.policy("site:example.test", false);
+        store.changeValues(id, new JSONObject().put("shared", "{\"value\":2}"), new JSONArray().put("removed"));
+        var skipped = sync.pending(store, ids, allowed);
+        assertEquals(0, skipped.changes().length());
+        sync.acknowledge(skipped.revision(), skipped.pending());
+
+        store.policy("site:example.test", true);
+        var resumed = sync.pending(store, ids, allowed);
+        assertTrue("The next exchange must include the missed update", resumed.changes().has(id));
+        var changes = resumed.changes().getJSONObject(id);
+        assertEquals("{\"value\":2}", changes.getString("shared"));
+        assertSame(JSONObject.NULL, changes.get("removed"));
+        sync.acknowledge(resumed.revision(), resumed.pending());
+        assertEquals(0, sync.pending(store, ids, allowed).changes().length());
+    }
 }

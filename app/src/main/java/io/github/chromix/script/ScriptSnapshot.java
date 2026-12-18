@@ -9,6 +9,8 @@ final class ScriptSnapshot {
     private ScriptSnapshot() {}
 
     static void merge(JSONArray list, JSONObject incoming) throws JSONException {
+        // Eligibility belongs to the command's frame, even when another frame can run the script.
+        if (!incoming.optBoolean("runnable")) incoming.put("menus", new JSONArray());
         for (int i = 0; i < list.length(); i++) {
             JSONObject previous = list.getJSONObject(i);
             if (!incoming.getString("id").equals(previous.optString("id"))) continue;
