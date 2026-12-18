@@ -77,10 +77,11 @@ def summary(env, directory):
             valid = False
 
     lines.extend(['', '### CI steps', '', '| Check | Result |', '| --- | --- |'])
-    for key, title in [('CI_JS', 'JavaScript VM and GM'), ('CI_PYTHON', 'Python runner'),
+    for key, title in [('CI_GM', 'GM runtime generation'), ('CI_JS', 'Node.js VM and GM'),
+                       ('CI_CHROME', 'Desktop Chrome'), ('CI_PYTHON', 'Python runner'),
                        ('CI_DOCS', 'README links'), ('CI_INVENTORY', 'Legacy inventory'),
                        ('CI_RUST', 'Rust filter'), ('CI_ANDROID', 'Gradle tests, Lint and APK builds'),
-                       ('CI_APK', 'APK contents')]:
+                       ('CI_APK', 'APK libraries, scripts and licenses')]:
         status = {'success': 'Passed', 'failure': 'Failed', 'cancelled': 'Cancelled'}.get(env.get(key), 'Not run')
         lines.append(f'| {title} | {status} |')
         if status != 'Passed':

@@ -22,8 +22,8 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' && !(github.event_name == 'workflow_dispatch' && inputs.publish_dev) }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref_type == 'tag' || inputs.publish_dev) && 'publish' || 'ci' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.publish_dev }}
 
 jobs:
   adblock-and-native:
@@ -146,12 +146,22 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Run userscript timing and GM tests in the Node.js VM
-        id: javascript
+      - name: Verify upstream sources and generated GM runtime
+        id: gm_runtime
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix userscripts
           npm --prefix userscripts run check
-          node tools/test_userscripts_timing.mjs
+
+      - name: Run userscript timing and GM tests in the Node.js VM
+        id: javascript
+        run: node tools/test_userscripts_timing.mjs
+
+      - name: Run userscript timing and sandbox tests in desktop Chrome
+        id: chrome
+        timeout-minutes: 2
+        run: |
+          google-chrome --version
+          node tools/test_userscripts_timing.mjs --chrome-only
 
       - name: Run Python regression tests
         id: python_tests
@@ -211,7 +221,7 @@ jobs:
           fi
           ./gradlew ${TASKS}
 
-      - name: Verify packaged libraries and assets
+      - name: Verify APK libraries, scripts and licenses
         id: apk
         run: |
           python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/*.apk
@@ -226,7 +236,9 @@ jobs:
       - name: Summarize CI results and registered scenarios
         if: always()
         env:
+          CI_GM: ${{ steps.gm_runtime.outcome }}
           CI_JS: ${{ steps.javascript.outcome }}
+          CI_CHROME: ${{ steps.chrome.outcome }}
           CI_PYTHON: ${{ steps.python_tests.outcome }}
           CI_PYTHON_COUNTS: ${{ steps.python_tests.outputs.counts }}
           CI_DOCS: ${{ steps.docs.outcome }}
@@ -245,32 +257,29 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/chromix-${BUILD_VERSION_NAME}-debug.apk"
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "dist/chromix-${BUILD_VERSION_NAME}-release.apk"
-            mkdir -p release-dist
-            cp app/build/outputs/apk/release/app-release.apk "release-dist/chromix-${BUILD_VERSION_NAME}-release.apk"
-            if [ "${RELEASE_MODE}" = "prerelease" ]; then
-              cp app/build/outputs/apk/debug/app-debug.apk "release-dist/chromix-${BUILD_VERSION_NAME}-debug.apk"
-            fi
-            (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
-          fi
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
-
           if [ "${SIGNING_ENABLED}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/chromix-${BUILD_VERSION_NAME}-release.apk"
             CI_ARTIFACT_NAME="chromix-${BUILD_VERSION_NAME}-debug-and-release-apks"
           else
             CI_ARTIFACT_NAME="chromix-${BUILD_VERSION_NAME}-debug-apk"
           fi
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          echo "ci_artifact_name=${CI_ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+
+          if [ "${RELEASE_MODE}" = "none" ]; then
+            exit 0
+          fi
+          mkdir -p release-dist
+          cp "dist/chromix-${BUILD_VERSION_NAME}-release.apk" release-dist/
           if [ "${RELEASE_MODE}" = "prerelease" ]; then
+            cp "dist/chromix-${BUILD_VERSION_NAME}-debug.apk" release-dist/
             RELEASE_ARTIFACT_NAME="chromix-${BUILD_VERSION_NAME}-prerelease-apks"
           else
             RELEASE_ARTIFACT_NAME="chromix-${BUILD_VERSION_NAME}-release-apk"
           fi
-          {
-            echo "ci_artifact_name=${CI_ARTIFACT_NAME}"
-            echo "release_artifact_name=${RELEASE_ARTIFACT_NAME}"
-          } >> "$GITHUB_OUTPUT"
+          (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "release_artifact_name=${RELEASE_ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload CI APK artifacts
         uses: actions/upload-artifact@v6
@@ -280,11 +289,12 @@ jobs:
           retention-days: 30
 
       - name: Upload Release APK artifact
-        if: steps.signing.outputs.enabled == 'true'
+        if: steps.release_meta.outputs.mode != 'none' && steps.signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.artifacts.outputs.release_artifact_name }}
           path: release-dist/*
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload Lint report on failure

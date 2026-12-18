@@ -31,7 +31,9 @@ Device commands can replace installed APKs, force-stop Chrome, create local test
 
 ## CI results
 
-GitHub Actions runs the JavaScript VM and GM tests, Python regression tests, README link checks, migration inventory, Rust tests, native bridge checks, JVM tests, Lint and APK checks. It builds the Debug Android test APK for compilation coverage. Device tests and Chrome host scenarios run separately on an authorized phone.
+GitHub Actions checks GM runtime generation, runs the Node.js VM and GM tests, then runs six pages in headless desktop Chrome. Each step has its own result. CI also runs Python regression tests, README link checks, migration inventory, Rust tests, native bridge checks, JVM tests, Lint and APK checks. It builds the Debug Android test APK for compilation coverage. Android Chrome host scenarios run separately on an authorized phone.
+
+The [APK check](check_adblock_apk.py) runs on Debug and on Release when built. It checks for both native libraries, compares packaged scripts and their licenses byte for byte with the checkout, and rejects obsolete resources. Ordinary builds upload one APK bundle with checksums. Publication also uploads a dedicated bundle containing Release for stable versions or both APKs for pre-releases. Manual pre-releases use a separate concurrency group so a push to the same branch can proceed independently.
 
 The job summary shows Python and JVM counts from the current run, step outcomes and a separate inventory of registered scenarios. Missing or invalid reports from completed test steps fail the summary. A missing historical Chrome APK counts as a skipped JVM test. Run `PYTHONPATH=tools python3 -B -m regression.ci --python-tests` to reproduce the Python step locally.
 
@@ -57,7 +59,7 @@ npm --prefix userscripts run check
 node tools/test_userscripts_timing.mjs --chrome
 ```
 
-To verify an existing checkout, run `check` first. The [build script](../userscripts/scripts/build.cjs) verifies upstream hashes, imported web modules and unbound names. In check mode it compares the output with the tracked script without writing it. Commit the changed inputs and generated script together. CI runs the check and the Node.js tests. The desktop Chrome run is a separate local check.
+To verify an existing checkout, run `check` first. The [build script](../userscripts/scripts/build.cjs) verifies upstream hashes, imported web modules and unbound names. In check mode it compares the output with the tracked script without writing it. Commit the changed inputs and generated script together. The `--chrome` command runs both test groups locally. CI runs the same command without flags for Node.js and with `--chrome-only` for the browser. The browser step requires `google-chrome` on PATH.
 
 **Updating Violentmonkey.** Use a local upstream Git checkout and a reviewed version tag. Replace the example path and tag when upgrading.
 

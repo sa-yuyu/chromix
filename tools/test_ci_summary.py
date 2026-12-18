@@ -24,7 +24,7 @@ class CiSummaryTest(unittest.TestCase):
         self.assertFalse(valid)
         self.assertIn('| Python | 3 | 0 | 1 |', report)
         self.assertIn('| JVM | 4 | 2 | 1 |', report)
-        self.assertIn('| APK contents | Not run |', report)
+        self.assertIn('| APK libraries, scripts and licenses | Not run |', report)
         self.assertNotIn('private', report)
 
     def test_skipped_step_ignores_stale_results_and_missing_evidence_fails(self):
@@ -68,15 +68,20 @@ class CiSummaryTest(unittest.TestCase):
             self.assertEqual(1, ci.run_python_tests())
 
     def test_required_steps_and_nonempty_execution(self):
-        states = dict.fromkeys(('CI_JS', 'CI_PYTHON', 'CI_DOCS', 'CI_INVENTORY',
+        states = dict.fromkeys(('CI_GM', 'CI_JS', 'CI_CHROME', 'CI_PYTHON', 'CI_DOCS', 'CI_INVENTORY',
                                 'CI_RUST', 'CI_ANDROID', 'CI_APK'), 'success')
         states['CI_PYTHON_COUNTS'] = '[1,0,1]'
         path = self.folder / 'TEST-a.xml'
         path.write_text('<testsuite tests="2" skipped="1"/>')
         self.assertTrue(ci.summary(states, self.folder)[1])
-        for key in ('CI_ANDROID', 'CI_JS', 'CI_APK', 'CI_PYTHON'):
+        for key in ('CI_ANDROID', 'CI_GM', 'CI_JS', 'CI_CHROME', 'CI_APK', 'CI_PYTHON'):
             with self.subTest(step=key):
                 self.assertFalse(ci.summary(dict(states, **{key: 'skipped'}), self.folder)[1])
+        report, valid = ci.summary(dict(states, CI_CHROME='failure'), self.folder)
+        self.assertFalse(valid)
+        self.assertIn('| GM runtime generation | Passed |', report)
+        self.assertIn('| Node.js VM and GM | Passed |', report)
+        self.assertIn('| Desktop Chrome | Failed |', report)
         report, valid = ci.summary(dict(states, CI_PYTHON_COUNTS='[0,0,2]'), self.folder)
         self.assertFalse(valid)
         self.assertIn('| Python | 0 | 0 | 2 |', report)

@@ -628,7 +628,7 @@ async function runChromeTests() {
   try {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   userDataDir = fs.mkdtempSync('/tmp/chromix-timing-');
-  chrome = spawn('/usr/bin/google-chrome', [
+  chrome = spawn('google-chrome', [
     '--headless=new',
     '--no-sandbox',
     '--disable-gpu',
@@ -781,9 +781,12 @@ async function runChromeTests() {
   }
 }
 
-checkOverlappingRegistrations();
-await runVmTests();
-await runGmBaseline(createHarness);
-if (process.argv.includes('--chrome')) {
+const chromeOnly = process.argv.includes('--chrome-only');
+if (!chromeOnly) {
+  checkOverlappingRegistrations();
+  await runVmTests();
+  await runGmBaseline(createHarness);
+}
+if (chromeOnly || process.argv.includes('--chrome')) {
   await runChromeTests();
 }
