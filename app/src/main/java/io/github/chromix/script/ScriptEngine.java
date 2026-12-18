@@ -36,11 +36,10 @@ public final class ScriptEngine {
         public String initialUrl;
         public String url;
         public final String token = UUID.randomUUID().toString();
-        public final Map<String, String> sources = new HashMap<>();
+        private final Map<String, String> mainSources = new java.util.LinkedHashMap<>();
         final WeakReference<Object> frame, contents, page;
         private ScriptNetwork.Cancellation preparation;
         private final java.util.List<Instance> children = new java.util.ArrayList<>();
-        private final java.util.List<String> expectedIds = new java.util.ArrayList<>();
         private final Map<String, String> prepErrors = new HashMap<>();
         private final Map<String, DeferredScript> deferred = new java.util.LinkedHashMap<>();
         private Double timeOrigin;
@@ -48,6 +47,30 @@ public final class ScriptEngine {
         boolean stopped, suspended;
         private boolean runtimeStarted, timeOriginPending;
         private volatile int epoch;
+
+        void expectMain(ScriptStore.Entry entry) {
+            mainSources.put(entry.id, entry.script.source);
+        }
+
+        Instance register(ScriptEarlyRuntime.Handle handle) {
+            ScriptStore.Entry entry = handle.entry;
+            Instance child = new Instance(this, handle, handle.url, needsBridge(entry.script));
+            child.sources.put(entry.id, entry.script.source);
+            children.add(child);
+            return child;
+        }
+
+        // Frame-only scripts leave the panel when their last live instance goes away.
+        public Map<String, String> panelSources() {
+            Map<String, String> result = new HashMap<>(mainSources);
+            for (Instance child : children) {
+                if (!child.stopped && !child.suspended && child.earlyHandle.live()) {
+                    child.sources.forEach(result::putIfAbsent);
+                }
+            }
+            return result;
+        }
+
         Session(Object contents, Object page, Object frame, String url) {
             this.page = new WeakReference<>(page);
             this.contents = new WeakReference<>(contents); this.frame = new WeakReference<>(frame);
@@ -196,13 +219,12 @@ public final class ScriptEngine {
         session.runtimeStarted = true;
         boolean checkPopup = false;
         for (ScriptStore.Entry entry : store.all()) if (store.runnable(entry, session.initialUrl)) {
-            session.sources.put(entry.id, entry.script.source);
-            session.expectedIds.add(entry.id);
+            session.expectMain(entry);
             if (hasMainFrameChild(session.children, entry.id)) continue;
             if (!entry.script.earlyRuntime()) session.deferred.put(entry.id, new DeferredScript(entry));
             else if (entry.script.canRecoverPopup()) checkPopup = true;
         }
-        if (session.expectedIds.isEmpty()) return;
+        if (session.mainSources.isEmpty()) return;
         early.attach(contents);
         prepareDeferred(session);
         if (checkPopup) recoverPopup(session, frame);
@@ -222,10 +244,10 @@ public final class ScriptEngine {
             double origin = popup.optDouble("origin", Double.NaN);
             if (!Double.isFinite(origin) || session.timeOrigin != null && session.timeOrigin != origin) return;
             session.timeOrigin = origin;
-            for (String id : session.expectedIds) {
+            for (String id : session.mainSources.keySet()) {
                 ScriptStore.Entry entry = store.find(id);
                 if (entry == null || !entry.script.canRecoverPopup() || hasMainFrameChild(session.children, id)
-                        || !entry.script.source.equals(session.sources.get(id)) || !store.runnable(entry, session.initialUrl)) continue;
+                        || !entry.script.source.equals(session.mainSources.get(id)) || !store.runnable(entry, session.initialUrl)) continue;
                 session.deferred.putIfAbsent(id, new DeferredScript(entry, popup.optBoolean("same")));
             }
             prepareDeferred(session);
@@ -624,6 +646,10 @@ public final class ScriptEngine {
         return false;
     }
 
+    public boolean hasEarlyMainScript(String url) { return early.hasEarlyMainScript(url); }
+
+    public boolean needsEarlyRegistration(String url) { return early.needsRegistration(url); }
+
     public boolean earlyReady(Object contents) { return early.ready(contents); }
 
     /** Switching to/from the diagnostic engine must invalidate the previous owner's sessions. */
@@ -675,7 +701,7 @@ public final class ScriptEngine {
         try {
             JSONArray scripts = new JSONArray();
             String earlyStatus = early.status(session.contents.get());
-            for (String id : session.expectedIds) {
+            for (String id : session.mainSources.keySet()) {
                 String prepError = session.prepErrors.get(id);
                 boolean hasChild = hasMainFrameChild(session.children, id);
                 scripts.put(new JSONObject().put("id", id)
@@ -817,9 +843,7 @@ public final class ScriptEngine {
         if (entry == null || !entry.sameContent(handle.entry) || !store.runnable(entry, handle.url)) return true;
         for (Instance child : root.children) if (!child.stopped && child.sources.containsKey(entry.id)
                 && child.earlyHandle.sameFrame(handle) && child.earlyHandle.live()) return true;
-        Instance child = new Instance(root, handle, handle.url, needsBridge(entry.script));
-        child.sources.put(entry.id, entry.script.source);
-        root.children.add(child); root.sources.put(entry.id, entry.script.source);
+        Instance child = root.register(handle);
         int epoch = child.epoch;
         main.post(() -> bridgePump.pump(child, epoch));
         return true;
@@ -840,10 +864,6 @@ public final class ScriptEngine {
                 continue;
             }
             stopInstance(child); root.children.remove(child);
-            String id = child.earlyHandle.entry.id;
-            ScriptStore.Entry entry = store.find(id);
-            if ((entry == null || !entry.script.matches(root.initialUrl))
-                    && root.children.stream().noneMatch(other -> other.sources.containsKey(id))) root.sources.remove(id);
         }
     }
 

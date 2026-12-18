@@ -212,7 +212,10 @@ def run(ctx, page):
     urls = [url.removesuffix(page)+key for key in documents]
     if page == 'frames':
         matches = ''.join(f'// @include http://{host}:{port}{prefix}*\n' for host in ('127.0.0.1','localhost'))
-        scripts = [('frames',matches+(ASSETS/'frames.user.js').read_text()),
+        # The first child must not depend on an early script matching the top document.
+        children = ''.join(f'// @include http://{host}:{port}{prefix}{path}\n'
+                           for host, path in (('127.0.0.1', 'same'), ('localhost', 'cross'), ('127.0.0.1', 'nested')))
+        scripts = [('frames', children + (ASSETS/'frames.user.js').read_text()),
                    ('top', matches+'// @noframes\n// @run-at document-end\n// @inject-into content\n// @grant none\n// ==/UserScript==\n'
                     'const d=document.documentElement.dataset; d.topCount=String(Number(d.topCount||0)+1);')]
     elif page not in ('normal','strict'):

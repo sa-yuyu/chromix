@@ -20,7 +20,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import io.github.chromix.script.ScriptEngine;
 import java.lang.ref.WeakReference;
-import java.util.function.Predicate;
 import org.json.JSONObject;
 
 /** Gate visible tab restores. Only the launcher's first document is eligible for a fallback reload. */
@@ -29,7 +28,6 @@ final class StartupRestoreReload {
     private final long deadline = Process.getStartElapsedRealtime() + 4000;
     private final ScriptEngine scripts;
     private final AdBlockService ads;
-    private final Predicate<String> hasEarlyScript;
     private WeakReference<Activity> window = new WeakReference<>(null);
     private Object contents, page;
     private int tabId;
@@ -47,10 +45,9 @@ final class StartupRestoreReload {
     private Runnable forgetProxy;
     private Object restoreOwner, restoreTab;
 
-    StartupRestoreReload(ScriptEngine scripts, AdBlockService ads, Predicate<String> hasEarlyScript) {
+    StartupRestoreReload(ScriptEngine scripts, AdBlockService ads) {
         this.scripts = scripts;
         this.ads = ads;
-        this.hasEarlyScript = hasEarlyScript;
     }
 
     void start(Activity activity) {
@@ -94,7 +91,7 @@ final class StartupRestoreReload {
                     if ((boolean) HostReflection.callMethod(tab, "isIncognito")) return;
                     String target = (String) spec.get(getUrl.invoke(tab));
                     if (RemoteUrls.webUri(target) == null) return;
-                    needsEarly = hasEarlyScript.test(target);
+                    needsEarly = scripts.needsEarlyRegistration(target);
                     needsFilter = ads.needsColdReload(target);
                     if (!needsEarly && !needsFilter) return;
                     Object wc = HostReflection.callMethod(tab, "getWebContents");
@@ -234,7 +231,8 @@ final class StartupRestoreReload {
         Object tab = ChromeHost.activeTab(activity);
         if (tab != null && HostReflection.callMethod(tab, "getWebContents") != owner) return;
         Object source = io.github.chromix.host.ScriptBrowser.findTab(owner);
-        boolean scriptsRequired = hasEarlyScript.test(address);
+        // Only a missed top-level injection can justify reloading the restored document.
+        boolean scriptsRequired = scripts.hasEarlyMainScript(address);
         boolean adsRequired = ads.needsColdReload(address);
         if (!scriptsRequired && !adsRequired) { finish(); return; }
         contents = owner;

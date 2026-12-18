@@ -34,6 +34,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -143,11 +144,12 @@ final class ScriptPagePanel {
             private void render(JSONObject snapshot, ScriptEngine.Session session) {
                 // Keep the actual EditText and its selection/IME while the user types.
                 if (activeEditor != null) return;
+                Map<String, String> sources = session == null ? java.util.Collections.emptyMap() : session.panelSources();
                 List<ScriptStore.Entry> entries = new ArrayList<>();
                 StringBuilder fingerprint = new StringBuilder().append(snapshot).append(ui.store.allowed("global"))
                         .append(ui.store.allowed("site:" + site));
                 for (ScriptStore.Entry entry : ui.store.all()) {
-                    boolean started = session != null && session.sources.containsKey(entry.id);
+                    boolean started = sources.containsKey(entry.id);
                     if (!entry.script.matches(url) && !started) continue;
                     entries.add(entry);
                     fingerprint.append(entry.id).append(entry.enabled).append(entry.updatedAt).append(entry.sourceUrl)
@@ -162,8 +164,8 @@ final class ScriptPagePanel {
                 JSONArray states = snapshot == null ? null : snapshot.optJSONArray("scripts");
                 for (int index = 0; index < entries.size(); index++) {
                     ScriptStore.Entry e = entries.get(index);
-                    boolean started = session != null && session.sources.containsKey(e.id);
-                    boolean sameSource = !started || e.script.source.equals(session.sources.get(e.id));
+                    boolean started = sources.containsKey(e.id);
+                    boolean sameSource = !started || e.script.source.equals(sources.get(e.id));
                     JSONObject state = null;
                     if (states != null) for (int i = 0; i < states.length(); i++) {
                         JSONObject candidate = states.optJSONObject(i);

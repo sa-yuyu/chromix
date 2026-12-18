@@ -90,12 +90,15 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
         } finally { f.delete(); }
     }
 
-    public void testReconnectReplaysBridgeAndRoutesOnlyToLiveFrame() throws Exception {
+    private static ScriptDevTools offlineClient() throws Exception {
         var constructor = ScriptDevTools.class.getDeclaredConstructor(DevToolsWire.class);
         constructor.setAccessible(true);
+        return constructor.newInstance((DevToolsWire) null);
+    }
+
+    public void testReconnectReplaysBridgeAndRoutesOnlyToLiveFrame() throws Exception {
         try (var store = new ScriptStore(getContext(), null);
-             var first = constructor.newInstance((DevToolsWire) null);
-             var next = constructor.newInstance((DevToolsWire) null)) {
+             var first = offlineClient(); var next = offlineClient()) {
             var entry = store.find(store.save(null, SOURCE, true));
             var runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
             try {
@@ -143,6 +146,72 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
                 var replacement = new ScriptEngine.Instance(null, replay, url, true);
                 replacement.sources.put(entry.id, SOURCE);
                 assertSame(replacement, ScriptEngine.mainMenuTarget(List.of(old, replacement), entry.id));
+            } finally { runtime.close(); }
+        }
+    }
+
+    public void testFrameRegistrationTracksScriptAndGlobalSwitches() throws Exception {
+        String top = "https://unrelated.test/";
+        String match = "https://example.test/";
+        try (var store = new ScriptStore(getContext(), null)) {
+            var runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+            try {
+                assertFalse(runtime.needsRegistration(top));
+                String id = store.save(null, SOURCE, true);
+                assertTrue(runtime.needsRegistration(top));
+                assertFalse(runtime.hasEarlyMainScript(top));
+                assertTrue(runtime.hasEarlyMainScript(match));
+                store.enable(id, false);
+                assertFalse(runtime.needsRegistration(top));
+                store.enable(id, true);
+                store.policy("global", false);
+                assertFalse(runtime.needsRegistration(top));
+                assertFalse(runtime.needsRegistration(match));
+                store.policy("global", true);
+                assertTrue(runtime.needsRegistration(top));
+                store.save(id, SOURCE.replace("// @name", "// @noframes\n// @name"), true);
+                assertFalse(runtime.needsRegistration(top));
+                assertTrue(runtime.needsRegistration(match));
+                store.policy("site:example.test", false);
+                assertFalse(runtime.needsRegistration(match));
+                store.save(id, SOURCE.replace("document-start", "document-end\n// @inject-into content"), true);
+                assertFalse(runtime.needsRegistration(top));
+            } finally { runtime.close(); }
+        }
+    }
+
+    public void testPanelTracksLastLiveFrameAndKeepsMainSource() throws Exception {
+        String top = "https://top.test/";
+        String url = "https://example.test/";
+        try (var store = new ScriptStore(getContext(), null); var client = offlineClient()) {
+            var runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+            try {
+                var connection = runtime.new Connection(null, 1);
+                connection.client = client;
+                var frames = connection.frames;
+                frames.navigate("top", "", "doc", top, true);
+                var session = new ScriptEngine.Session(null, null, null, top);
+                var main = new ScriptStore.Entry("main", SOURCE.replace("example.test", "top.test"), true);
+                session.expectMain(main);
+                var entry = new ScriptStore.Entry("child", SOURCE, true);
+                var prepared = new ScriptEarlyRuntime.Prepared(entry, "content");
+                for (int i = 1; i <= 2; i++) {
+                    String id = "child" + i;
+                    frames.navigate(id, "top", id, url, false);
+                    frames.created("", i, id);
+                    session.register(new ScriptEarlyRuntime.Handle(connection, prepared, id, url,
+                            frames.context("", i), i, false));
+                }
+                assertEquals(2, session.panelSources().size());
+                frames.detached("child1", true);
+                assertEquals(SOURCE, session.panelSources().get(entry.id));
+                frames.navigate("top", "", "away", top, true);
+                assertFalse(session.panelSources().containsKey(entry.id));
+                assertTrue(frames.navigate("top", "", "doc", top, true));
+                assertEquals(SOURCE, session.panelSources().get(entry.id));
+                frames.destroyed("", 2);
+                assertEquals(1, session.panelSources().size());
+                assertEquals(main.script.source, session.panelSources().get(main.id));
             } finally { runtime.close(); }
         }
     }

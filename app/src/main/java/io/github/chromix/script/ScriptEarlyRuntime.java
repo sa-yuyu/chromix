@@ -214,6 +214,17 @@ public final class ScriptEarlyRuntime {
         }
         return cachedDemand;
     }
+
+    boolean needsRegistration(String url) {
+        // A child can commit before the first parent callback reveals its URL.
+        return demand().earlyFrames || hasEarlyMainScript(url);
+    }
+
+    boolean hasEarlyMainScript(String url) {
+        return store.allowed("global") && store.all().stream()
+                .anyMatch(entry -> entry.script.earlyRuntime() && store.runnable(entry, url));
+    }
+
     // Retain connections until tick can explicitly close sockets for collected owners.
     private final List<Connection> connections = new ArrayList<>();
 

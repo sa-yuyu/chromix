@@ -112,10 +112,10 @@ public final class ChromixModule extends XposedModule {
         ModuleStrings.initialize(moduleInfo);
         NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName());
         adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
-        startupReload = new StartupRestoreReload(userscripts, adblock, this::hasEarlyScript);
+        startupReload = new StartupRestoreReload(userscripts, adblock);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
             @Override public boolean isWebUrl(String url) { return RemoteUrls.webUri(url) != null; }
-            @Override public boolean hasEarlyScript(String url) { return ChromixModule.this.hasEarlyScript(url); }
+            @Override public boolean hasEarlyScript(String url) { return userscripts.needsEarlyRegistration(url); }
             @Override public boolean earlyReady(Object contents) { return userscripts.earlyReady(contents); }
             @Override public boolean needsFilter(String url) { return adblock.needsColdReload(url); }
             @Override public boolean filterReady(Object contents) { return adblock.readySession(contents) != null; }
@@ -297,11 +297,6 @@ public final class ChromixModule extends XposedModule {
         }
         try { startupReload.document(contents, page, frame, url); }
         catch (Exception failure) { error("STARTUP_RELOAD_DOCUMENT", failure); }
-    }
-
-    private boolean hasEarlyScript(String url) {
-        return store.allowed("global") && store.all().stream()
-                .anyMatch(entry -> entry.script.earlyRuntime() && store.runnable(entry, url));
     }
 
     private ScriptEngine engine(Object contents) throws Exception {
