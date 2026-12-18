@@ -15,10 +15,7 @@
     }
     function call(command, options, _node, callback) {
       send(command, options, reply => {
-        try {
-          Promise.resolve(S.call(callback, undefined, S.publicData(reply.result), reply.error))
-            .catch(backend.callbackError);
-        } catch (error) { backend.callbackError(error); }
+        backend.invoke(callback, S.publicData(reply.result), reply.error);
       });
     }
     return { __proto__: null,

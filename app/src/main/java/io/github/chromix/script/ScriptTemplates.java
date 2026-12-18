@@ -15,6 +15,7 @@ record ScriptTemplates(String runtime, String bootstrap, String urlPattern, Stri
                 .replace("__GLOBAL_WRAPPER__", read("sandbox-global.js"))
                 .replace("__GM_VALUES__", read("violentmonkey/gm-values.js"))
                 .replace("__GM_REQUESTS__", read("violentmonkey/requests.js"))
+                .replace("__GM_TRANSFER__", read("android-gm-transfer.js"))
                 .replace("__GM_HOST__", read("android-gm-bridge.js"))
                 .replace("__GM_PAGE__", read("android-gm-page.js"))
                 .replace("__GM_BROWSER__", read("android-gm-browser.js"))

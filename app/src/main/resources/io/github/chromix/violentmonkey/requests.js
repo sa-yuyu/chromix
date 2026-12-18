@@ -58,24 +58,15 @@
       } });
     S.call(callback, undefined, S.publicObject(data));
   }
-  function invokeCallback(fn, value, reportError) {
-    try { Promise.resolve(S.call(fn, undefined, value)).catch(reportError); }
-    catch (error) { reportError(error); }
-  }
-  function onRequestInitError(options, error, reportError) {
-    const callback = options && options.onerror;
-    if (typeof callback === 'function') invokeCallback(callback, error, reportError);
-    else throw error;
-  }
   // Shared by XHR and native downloads, as in upstream onRequestCreate.
-  function createCallbacks(options, modern, reportError) {
+  function createCallbacks(options, modern, invoke) {
     const cb = S.array([Object.create(null), Object.create(null)]);
     for (let i = 0; i < 2; i++) {
       const input = i ? options.upload : options;
       if (!input || typeof input !== 'object') continue;
       for (const key of S.iterate(EVENTS_TO_NOTIFY)) {
         const fn = input['on' + key];
-        if (typeof fn === 'function') cb[i][key] = reportError ? value => invokeCallback(fn, value, reportError) : fn;
+        if (typeof fn === 'function') cb[i][key] = value => invoke(fn, value);
       }
     }
     let resolve, reject;
@@ -93,7 +84,7 @@
     return { __proto__: null, cb, result };
   }
   function createRequest(options, modern, responseType, host) {
-    const { cb, result } = createCallbacks(options, modern, host.callbackError);
+    const { cb, result } = createCallbacks(options, modern, host.invoke);
     const req = { __proto__: null, cb, context: options.context, responseType,
       xhrType: responseType === 'blob' || responseType === 'arraybuffer' || responseType === 'stream' ? responseType : '', host };
     return { __proto__: null, result,
@@ -102,5 +93,5 @@
     };
   }
 
-  return { __proto__: null, createCallbacks, createRequest, onRequestInitError, getContentType };
+  return { __proto__: null, createCallbacks, createRequest, getContentType };
 }

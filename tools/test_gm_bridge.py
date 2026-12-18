@@ -134,12 +134,20 @@ SCRIPT = r'''// ==UserScript==
     window.removeEventListener('unhandledrejection', observe);
     const asyncOK = ran.join(',') === 'listener,xhr' && !unhandled.length && probe.response.n === 42;
     step = 'upload';
-    let rejected = false;
+    const limit = 16 * 1024 * 1024;
+    const post = (data, headers) => GM.xmlHttpRequest({method:'POST', url:location.href, data, headers});
+    const body = new ArrayBuffer(limit);
+    if ((await post(body)).status !== 200) throw Error('upload at limit');
+    let rejected = false, oversized = false;
     try {
-      await GM.xmlHttpRequest({method:'POST', url:location.href, data:new ArrayBuffer(12*1024*1024)});
+      await post(new ArrayBuffer(limit + 1));
+    } catch (e) { oversized = String(e.error || e.message || e).includes('Request body exceeds'); }
+    // A valid body can still exceed the bridge budget with oversized metadata.
+    try {
+      await post(body, {'X-Padding':'x'.repeat(256 * 1024)});
     } catch (e) { rejected = String(e.error || e.message || e).includes('bridge size limit'); }
     await GM.setValues({after:42, x:0});
-    const res = await GM.xmlHttpRequest({method:'POST',url:location.href,data:'x'.repeat(640*1024)});
+    const res = await post('x'.repeat(640*1024));
     const events = [];
     let began = 0;
     GM_addValueChangeListener('x', (_, old, value, remote) => {
@@ -166,7 +174,7 @@ SCRIPT = r'''// ==UserScript==
       GM_setValue('b', 2);
       GM.setValue('confirm', true).then(() => report({stage:'confirmed', events, b:GM_getValue('b')}));
     });
-    report({stage:'ready', rejected, after:GM_getValue('after'), status:res.status,
+    report({stage:'ready', rejected, oversized, after:GM_getValue('after'), status:res.status,
       immediate, local, tabs, errors, callbacks, legacyThrows, orders, documents, snapshotOK, asyncOK});
   } catch (err) {
     const reason = String(err?.error || err?.message || 'unknown');
@@ -265,8 +273,8 @@ def main():
                 print(row, flush=True)
                 if row['stage'] == 'error':
                     raise RuntimeError(f'{tab}: GM fixture failed: row={row}, reader={timeline}, GETs={gets}')
-        assert uploads == [640*1024], uploads
-        assert rows[0] == dict(stage='ready',rejected=True,after=42,status=200,
+        assert uploads == [16*1024*1024, 640*1024], uploads
+        assert rows[0] == dict(stage='ready',rejected=True,oversized=True,after=42,status=200,
                                orders=8, documents=True, snapshotOK=True, asyncOK=True,
                                immediate=2,local=[[2,False]],tabs=[1,3],legacyThrows=True,
                                errors=['cycle','bigint','tab','xhr','alias','download','filename'],

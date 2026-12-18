@@ -28,17 +28,7 @@
       GM_listValues() { return resolveOrReturn(this, S.publicData(Object.keys(storage.values))); },
       GM_setValue(key, value) { return storage.change({ __proto__: null, [String(key)]: value }, S.array([]), this.async); },
       GM_setValues(values) { return storage.change(values, S.array([]), this.async); },
-      GM_download(options, name) {
-        try {
-          // Direct Blob/File is an Android extension to VM's string/details signatures.
-          options = typeof options === 'string' || S.isBlob(options)
-            ? { __proto__: null, url: options, name } : Object.assign(Object.create(null), options);
-          name = options.name;
-          if (name != null && typeof name !== 'string') throw new Error('Parameter "name" must be a string.');
-          Object.assign(options, { __proto__: null, responseType: 'blob', overrideMimeType: 'application/octet-stream' });
-        } catch (error) { return host.requestInitError(options, error, this.async); }
-        return host.download(options, this.async);
-      },
+      GM_download(options, name) { return host.download(options, this.async, name); },
       // Android extensions: upstream has no persistent per-tab data backend here.
       GM_getTab(callback) { return host.tabData('getTab', null, callback, this.async); },
       GM_getTabs(callback) { return host.tabData('getTabs', null, callback, this.async); },

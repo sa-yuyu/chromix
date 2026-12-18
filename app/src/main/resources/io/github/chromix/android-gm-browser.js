@@ -4,12 +4,6 @@
   'use strict';
   const { Object, Map, String, Number, Boolean, Promise, Error, URL, TextEncoder, location } = S;
   const routes = new Map();
-  function invoke(backend, handler, ...args) {
-    try {
-      Promise.resolve(S.call(handler, undefined, ...S.iterate(args))).catch(backend.callbackError);
-      return true;
-    } catch (error) { backend.callbackError(error); return false; }
-  }
   function forScript(id, name, backend, imageAddress) {
     const tabs = new Map();
     let tabHandlers;
@@ -22,7 +16,7 @@
           const finish = () => {
             if (tabs.get(key) !== state) return;
             tabs.delete(key); routes.delete(wire);
-            invoke(backend, tabHandlers.TabClosed, key);
+            backend.invoke(tabHandlers.TabClosed, key);
           };
           tabs.set(key, state); routes.set(wire, finish);
           try { backend.request('openTab', { __proto__: null, ...data, tab: wire }, reply => {
@@ -85,12 +79,12 @@
             let prevented = false;
             if (reply.result) {
               const event = { __proto__: null, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; } };
-              if (!invoke(backend, handlers.NotificationClicked, logicalId, event)) prevented = true;
+              if (!backend.invoke(handlers.NotificationClicked, logicalId, event)) prevented = true;
             }
             if (reply.result && reply.link && !prevented) try {
               backend.request('notificationOpen', { __proto__: null, token: reply.link }, result => { if (result.error) backend.fail(result.error); });
             } catch (error) { backend.fail(error); }
-            invoke(backend, handlers.NotificationClosed, logicalId);
+            backend.invoke(handlers.NotificationClosed, logicalId);
           });
         },
         promise() {
@@ -117,7 +111,7 @@
       if (S.encode(new TextEncoder(), text).length > 64 * 1024) throw new Error('Clipboard data exceeds 64 KiB');
       backend.request('clipboard', { __proto__: null, text, mime }, reply => {
         if (reply.error) { backend.fail(reply.error); return; }
-        if (typeof callback === 'function') invoke(backend, callback);
+        if (typeof callback === 'function') backend.invoke(callback);
       });
     }
     return { __proto__: null, openInTab, notification, clipboard };

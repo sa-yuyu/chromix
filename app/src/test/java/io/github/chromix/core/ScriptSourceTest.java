@@ -36,7 +36,7 @@ public final class ScriptSourceTest {
         // string literals in the source file, never blindly rewritten in arbitrary scripts.
         for (String name : new String[]{"early-bootstrap.js", "url-pattern.js", "userscripts.js", "sandbox-safe.js",
                 "sandbox-global.js", "android-gm-bridge.js", "android-gm-page.js", "android-gm-browser.js",
-                "android-gm-cookie.js", "android-gm-download.js", "violentmonkey/gm-values.js",
+                "android-gm-cookie.js", "android-gm-download.js", "android-gm-transfer.js", "violentmonkey/gm-values.js",
                 "violentmonkey/requests.js", "violentmonkey/tabs.js", "violentmonkey/notifications.js",
                 "violentmonkey/gm-api.js", "violentmonkey/gm-api-wrapper.js"}) {
             try (InputStream input = ScriptSourceTest.class.getResourceAsStream("/io/github/chromix/" + name)) {

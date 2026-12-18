@@ -573,6 +573,91 @@ async function checkDownloadResults(createHarness) {
   }
 }
 
+
+// Drive the same host replies through all five entry points, including reentrant aborts.
+async function checkTransferContract(createHarness) {
+  for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
+    const download = name.endsWith('download'), modern = name.startsWith('GM.');
+    const rt = execute(createHarness, [name], `
+      __onScriptRun(mode => {
+        const trace = [], context = {};
+        let task, terminal;
+        function record(kind, result) {
+          terminal = result;
+          trace.push(kind, result.context === context, result.readyState, result.status);
+          task.abort();
+          if (mode === 'throw') throw Error('sync');
+        }
+        const input = {
+          url: '/fixture', name: 'fixture.bin', context,
+          onloadstart() { trace.push('start'); if (mode === 'cancel') task.abort(); },
+          onload: r => record('load', r), onerror: r => record('error', r),
+          ontimeout: r => record('timeout', r), onabort: r => record('abort', r),
+          async onloadend() { trace.push('end'); if (mode === 'throw') throw new TypeError('async'); }
+        };
+        task = ${name}(input);
+        input.onerror = input.onload = () => trace.push('mutated');
+        task.then?.(r => trace.push('resolve', r === terminal), r => trace.push('reject', r === terminal));
+        return { task, trace };
+      });
+    `);
+    for (const [mode, reply, event] of [
+      ['throw', { result: { status: 200 } }, 'load'],
+      ['cancel', { result: { status: 200 } }, 'abort'],
+      ['timeout', { timeout: true }, 'timeout'],
+      ['empty', { error: '' }, 'error'],
+      ['truncated', { streamed: true, result: { status: 200, loaded: 3 } }, 'error'],
+    ]) {
+      const { task, trace } = rt.value(mode);
+      const [id] = expectOps(rt.exchange(), [download ? 'download' : 'xhr']);
+      await tick();
+      const cancels = expectOps(rt.exchange(), mode === 'cancel' ? ['abort'] : []);
+      const done = { id, ...reply };
+      expectOps(rt.exchange([done, done, { id, error: 'late' }, ...cancels.map(id => ({ id }))]), []);
+      task.abort();
+      await tick();
+      const success = event === 'load';
+      const expected = ['start', event, true, 4, success ? 200 : 0, 'end'];
+      if (modern) expected.push(success ? 'resolve' : 'reject', true);
+      assert.deepEqual(Array.from(trace), expected, name + '/' + mode);
+      expectOps(rt.exchange(), []);
+      assert.deepEqual(rt.errors(), mode === 'throw' ? [['TypeError', 1]] : [], name + '/' + mode);
+      assert.equal(rt.snapshot().status, 'injected');
+    }
+  }
+}
+
+async function checkCallbackIsolation(createHarness) {
+  const rt = execute(createHarness, ['GM_setClipboard', 'GM_notification', 'GM_addValueChangeListener',
+    'GM_setValue', 'GM_cookie', 'GM_getTab', 'GM_registerMenuCommand', 'GM_openInTab'], `
+    const calls = [];
+    const fail = async name => { calls.push(name); await 0; throw TypeError(name); };
+    GM_registerMenuCommand('broken', () => fail('menu'));
+    GM_addValueChangeListener('key', () => fail('value'));
+    GM_setValue('key', 1);
+    GM_setClipboard('fixture', 'text', () => fail('clipboard'));
+    GM_notification({text:'fixture', onclick: () => fail('click'), ondone: () => fail('close')});
+    GM_cookie.list({}, () => fail('cookie'));
+    GM_getTab(() => fail('tab'));
+    GM_openInTab('/test').onclose = () => fail('child');
+    __onScriptRun(calls);
+  `);
+  const ids = expectOps(rt.exchange(), ['values', 'clipboard', 'notification', 'cookie', 'getTab', 'openTab']);
+  const tab = rt.requestData()[ids.length - 1].tab;
+  assert.equal(rt.command('broken'), true);
+  const replies = ids.map((id, i) => ({ id, result: i === 2 ? true : null }));
+  replies.push({ event: 'tabClosed', tab });
+  expectOps(rt.exchange(replies), []);
+  await tick();
+  assert.equal(rt.value.join(), 'value,menu,clipboard,click,close,cookie,tab,child');
+  expectOps(rt.exchange(replies), []);
+  assert.deepEqual(rt.errors(), [['TypeError', 8]]);
+  assert.equal(rt.snapshot().status, 'injected');
+  await tick();
+  expectOps(rt.exchange(), []);
+  assert.deepEqual(rt.errors(), []);
+}
+
 async function checkRequestValidation(createHarness) {
   const sent = [];
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
@@ -1009,6 +1094,9 @@ export async function runGmBaseline(createHarness) {
   }
   for (const row of rows) checkExposure(createHarness, row);
   await checkRequestValidation(createHarness);
+  await checkTransferContract(createHarness);
+  await checkCallbackIsolation(createHarness);
+  console.log('PASS shared GM transfer lifecycle and callback isolation');
   await checkUploadPreparation(createHarness);
   await checkDownloadResults(createHarness);
   console.log('PASS GM download validation, publication, failure and cancellation');

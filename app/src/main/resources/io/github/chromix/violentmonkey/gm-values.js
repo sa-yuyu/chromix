@@ -4,7 +4,7 @@
 (S) => {
   'use strict';
   const { Object, String } = S;
-  return function createValues(initial, decodeValue, reportError, equivalent) {
+  return function createValues(initial, decodeValue, invoke, equivalent) {
     const values = Object.assign(Object.create(null), initial);
     const changeHooks = Object.create(null);
     let listenerSequence = 0;
@@ -15,8 +15,7 @@
       // Upstream snapshots callbacks before invoking them. Registration/removal in
       // a callback takes effect on the next change, not halfway through this one.
       for (const fn of S.iterate(Object.values(hooks))) {
-        try { S.Promise.resolve(S.call(fn, undefined, key, oldVal, newVal, remote)).catch(reportError); }
-        catch (error) { reportError(error); }
+        invoke(fn, key, oldVal, newVal, remote);
       }
     }
     function applyPartialUpdate(update, remote = true, originals, skip) {

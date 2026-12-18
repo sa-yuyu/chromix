@@ -13,11 +13,12 @@
   if (execution.deferInstall) new S.NativeFunction('return 1')();
   const valueCore = (__GM_VALUES__)(S);
   const requestCore = (__GM_REQUESTS__)(S);
-  const android = (__GM_HOST__)(S, valueCore, requestCore, __GM_BODY_LIMIT__);
+  const transfer = (__GM_TRANSFER__)(S, __GM_BODY_LIMIT__);
+  const android = (__GM_HOST__)(S, valueCore, requestCore, transfer);
   const page = (__GM_PAGE__)(S);
   const browser = (__GM_BROWSER__)(S, (__GM_TABS__)(S), (__GM_NOTIFICATIONS__)(S));
   const makeApi = (__GM_API__)(S), makeApiWrapper = (__GM_API_WRAPPER__)(S);
-  const downloadNative = (__GM_DOWNLOAD__)(S, android, requestCore);
+  const downloadNative = (__GM_DOWNLOAD__)(S, transfer, requestCore);
   const cookieBridge = (__GM_COOKIE__)(S);
   const listen = S.listen, schedule = S.schedule;
   const readReadyState = () => document.readyState;
@@ -232,11 +233,8 @@
     command(scriptId, commandId) {
       const record = records.get(scriptId), menu = record?.commands?.[commandId];
       if (!menu) return false;
-      try {
-        // Native panel activation has no webpage pointer position or keyboard modifiers.
-        Promise.resolve(menu.cb(new MouseEvent('click', { __proto__: null, button: 0 }))).catch(error => record.fail(error));
-        return true;
-      } catch (error) { record.fail(error); return false; }
+      // Preserve the command receiver when dispatching a synthetic menu click.
+      return record.invoke(() => menu.cb(new MouseEvent('click', { __proto__: null, button: 0 })));
     }
   });
   function install(script) {
@@ -251,7 +249,20 @@
     records.set(script.id, record);
     if (script.error) { record.fail(script.error); record.sync = record.syncPartial = () => {}; return; }
     const grants = new Set(script.grants);
-    const backend = { __proto__: null,
+    // Invoke inline so preventDefault and synchronous failures are visible to the caller.
+    // A rejected callback is reported separately from the operation that delivered it.
+    const invoke = (fn, ...args) => {
+      try {
+        Promise.resolve(S.apply(fn, undefined, args)).catch(callbackError);
+        return true;
+      } catch (error) { callbackError(error); return false; }
+    };
+    function callbackError(error) {
+      reportFailure(script.id, error);
+      try { console.error?.('[chromix callback]', error); } catch (_) {}
+    }
+    record.invoke = invoke;
+    const backend = { __proto__: null, invoke, callbackError,
       request: (op, data, done) => request(script, op, data, done),
       forget: id => pending.delete(id),
       cancel(id) {
@@ -261,18 +272,13 @@
         else request(script, 'abort', { __proto__: null, id }, () => {});
       },
       fail: error => record.fail(error),
-      callbackError(error) {
-        // Upstream reports listener/request callback failures without disabling a script.
-        reportFailure(script.id, error);
-        try { console.error?.('[chromix callback]', error); } catch (_) {}
-      },
     };
     const storage = android.storage(script.values, backend);
     record.sync = storage.sync;
     record.syncPartial = storage.syncPartial;
     const xhr = (details, modern) => android.xhr(backend, details, modern);
     const { openInTab, notification, clipboard } = browser.forScript(script.id, script.info?.name, backend, imageAddress);
-    const download = (details, modern) => downloadNative(backend, details, modern);
+    const download = (details, modern, name) => downloadNative(backend, details, modern, name);
     const tabData = (op, value, callback, modern) => {
       if (!modern && op !== 'saveTab' && typeof callback !== 'function') throw new TypeError('Tab callback must be a function');
       if (op === 'saveTab') {
@@ -288,9 +294,7 @@
       request(script, op, op === 'saveTab' ? { __proto__: null, value } : { __proto__: null }, reply => {
         if (reply.error) { if (reject) reject(new Error(reply.error)); else record.fail(reply.error); return; }
         if (resolve) resolve(S.publicData(reply.result));
-        if (typeof callback === 'function') try {
-          Promise.resolve(S.call(callback, undefined, S.publicData(reply.result))).catch(backend.callbackError);
-        } catch (error) { backend.callbackError(error); }
+        if (typeof callback === 'function') invoke(callback, S.publicData(reply.result));
       });
       return promise;
     };
@@ -320,7 +324,6 @@
     S.publicObject(info); S.publicObject(info.platform);
     freeze(info);
     const tables = makeApi({ __proto__: null, id: script.id, storage, xhr, download, notification,
-      requestInitError: (options, error, modern) => android.requestInitError(backend, options, error, modern),
       cookieBridge: cookieBridge(backend),
       tabData: (op, value, callback, modern) => tabData(op, value, modern ? null : callback, modern),
       appendElement: page.appendElement, resources: page.resources(script), menus: page.menus(record.menus, imageAddress),

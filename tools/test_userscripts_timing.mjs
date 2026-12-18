@@ -67,6 +67,7 @@ function buildRuntime(configArgsExpr) {
     .replace('__GLOBAL_WRAPPER__', () => readRes('sandbox-global.js'))
     .replace('__GM_VALUES__', () => readRes('violentmonkey/gm-values.js'))
     .replace('__GM_REQUESTS__', () => readRes('violentmonkey/requests.js'))
+    .replace('__GM_TRANSFER__', () => readRes('android-gm-transfer.js'))
     .replace('__GM_HOST__', () => readRes('android-gm-bridge.js'))
     .replace('__GM_PAGE__', () => readRes('android-gm-page.js'))
     .replace('__GM_BROWSER__', () => readRes('android-gm-browser.js'))

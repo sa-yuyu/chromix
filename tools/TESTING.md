@@ -17,6 +17,16 @@ python3 tools/test check --tag phase2
 python3 tools/test check --tag phase3
 ```
 
+For the full userscript regression, run each group separately and keep all three reports.
+
+```sh
+python3 tools/test suite gm
+python3 tools/test suite scripts
+python3 tools/test check --tag opener
+```
+
+The `phase2` tag selects a subset. The default `regression` plan and its `full` alias omit the `opener` group. Check the plan with `--dry-run`. Report initial failures and reruns separately, including cleanup results. The two `tabs.newwindow` cases in the opener group check execution before the first page script.
+
 Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for stable Chrome. A dry run does not contact the device.
 
 ## CI results
