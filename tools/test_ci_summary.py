@@ -56,3 +56,31 @@ class CiSummaryTest(unittest.TestCase):
                 patch.dict(ci.os.environ, GITHUB_OUTPUT=str(out)), contextlib.redirect_stderr(StringIO()):
             self.assertEqual(ci.run_python_tests(), 1)
         self.assertEqual(json.loads(out.read_text().removeprefix('counts=')), [0, 1, 1])
+
+    def test_all_skipped_python_run_fails(self):
+        class Example(unittest.TestCase):
+            def test_unavailable(self):
+                self.skipTest('fixture absent')
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Example)
+        with patch.object(unittest.defaultTestLoader, 'discover', return_value=suite), \
+                patch.dict(ci.os.environ, GITHUB_OUTPUT=''), contextlib.redirect_stderr(StringIO()):
+            self.assertEqual(1, ci.run_python_tests())
+
+    def test_required_steps_and_nonempty_execution(self):
+        states = dict.fromkeys(('CI_JS', 'CI_PYTHON', 'CI_DOCS', 'CI_INVENTORY',
+                                'CI_RUST', 'CI_ANDROID', 'CI_APK'), 'success')
+        states['CI_PYTHON_COUNTS'] = '[1,0,1]'
+        path = self.folder / 'TEST-a.xml'
+        path.write_text('<testsuite tests="2" skipped="1"/>')
+        self.assertTrue(ci.summary(states, self.folder)[1])
+        for key in ('CI_ANDROID', 'CI_JS', 'CI_APK', 'CI_PYTHON'):
+            with self.subTest(step=key):
+                self.assertFalse(ci.summary(dict(states, **{key: 'skipped'}), self.folder)[1])
+        report, valid = ci.summary(dict(states, CI_PYTHON_COUNTS='[0,0,2]'), self.folder)
+        self.assertFalse(valid)
+        self.assertIn('| Python | 0 | 0 | 2 |', report)
+        path.write_text('<testsuite tests="2" skipped="2"/>')
+        report, valid = ci.summary(states, self.folder)
+        self.assertFalse(valid)
+        self.assertIn('| JVM | 0 | 0 | 2 |', report)

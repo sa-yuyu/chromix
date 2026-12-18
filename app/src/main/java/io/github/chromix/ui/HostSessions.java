@@ -4,16 +4,27 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Only the small draft identifier follows a host through recreation. */
-final class EditorSessions<H, T> {
+/** Main thread only. Saved state carries an opaque ID, never the payload or an Activity. */
+final class HostSessions<H, T> {
     private final Map<H, String> hosts = new WeakHashMap<>();
     private final Map<String, T> requests = new HashMap<>();
 
     String token(H host) { return hosts.get(host); }
 
+    T get(H host) { return requests.get(token(host)); }
+
+    boolean contains(String token) { return requests.containsKey(token); }
+
+    H owner(String token) {
+        for (var entry : hosts.entrySet()) {
+            if (token.equals(entry.getValue())) return entry.getKey();
+        }
+        return null;
+    }
+
     void start(H host, String token, T request) {
         if (hosts.containsKey(host) || requests.containsKey(token))
-            throw new IllegalStateException("脚本正在编辑中");
+            throw new IllegalStateException("Duplicate host session");
         requests.put(token, request);
         hosts.put(host, token);
     }

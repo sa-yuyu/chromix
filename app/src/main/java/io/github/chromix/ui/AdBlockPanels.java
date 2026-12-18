@@ -37,6 +37,28 @@ import org.json.JSONObject;
 final class AdBlockPanels {
     private AdBlockPanels() { }
 
+    static void siteSwitch(NativeScriptUi ui, LinearLayout parent, String site,
+                           java.util.function.Consumer<Boolean> changed) {
+        Context context = parent.getContext();
+        try {
+            var toggle = ui.panelSwitch(parent, string(context, R.string.enable_ad_blocking_on_this_site),
+                    ui.adblock.storedSiteEnabled(site));
+            toggle.setOnCheckedChangeListener((view, enabled) -> {
+                try {
+                    ui.adblock.siteEnabled(site, enabled);
+                } catch (Exception error) {
+                    boolean stored = !enabled;
+                    try { stored = ui.adblock.storedSiteEnabled(site); } catch (Exception ignored) { }
+                    view.setChecked(stored);
+                    ui.toast(context, io.github.chromix.core.DiagnosticMessages.display(
+                            ModuleStrings.forHost(context), error.getMessage()));
+                    return;
+                }
+                ui.attempt(context, () -> changed.accept(enabled));
+            });
+        } catch (Exception error) { ui.toast(context, error.getMessage()); }
+    }
+
     static void showPanel(NativeScriptUi ui, Activity activity) {
         Object tab = ui.activeTab(activity);
         if (tab == null) { ui.pages.open(activity, "adblock"); return; }
@@ -112,15 +134,10 @@ final class AdBlockPanels {
             status.setIncludeFontPadding(false);
             status.setPadding(0, NativeUi.dp(ctx, 4), 0, 0);
 
-            try {
-                ui.panelSwitch(statusCard, string(activity, R.string.enable_ad_blocking_on_this_site), ui.adblock.siteEnabled(site), value -> {
-                    try {
-                        ui.adblock.siteEnabled(site, value);
-                        host.notifyChanged((value ? string(activity, R.string.resumed) : string(activity, R.string.paused)) + string(activity, R.string.ad_blocking_on_this_site),
-                                () -> ui.reloadTab(activity, tab, contents, host::dismiss));
-                    } catch (Exception error) { ui.toast(activity, error.getMessage()); }
-                });
-            } catch (Exception error) { ui.toast(activity, error.getMessage()); }
+            siteSwitch(ui, statusCard, site, value -> host.notifyChanged(
+                    (value ? string(activity, R.string.resumed) : string(activity, R.string.paused))
+                            + string(activity, R.string.ad_blocking_on_this_site),
+                    () -> ui.reloadTab(activity, tab, contents, host::dismiss)));
             if (host.embedded()) {
                 ui.iconAction(statusCard, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             }

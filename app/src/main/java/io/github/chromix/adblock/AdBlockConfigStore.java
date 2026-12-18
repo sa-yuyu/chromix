@@ -8,5 +8,6 @@ import org.json.JSONException;
 public interface AdBlockConfigStore {
     AdBlockConfig adBlockConfig() throws JSONException;
     long adBlockRevision();
+    void setAdBlockSiteEnabled(String site, boolean enabled) throws JSONException;
     void updateAdBlockField(String field, Object value, String expected, BooleanSupplier active) throws JSONException;
 }

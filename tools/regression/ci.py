@@ -22,7 +22,7 @@ def run_python_tests():
     if os.getenv('GITHUB_OUTPUT'):
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as out:
             print('counts=' + json.dumps(counts), file=out)
-    return 0 if result.testsRun and result.wasSuccessful() else 1
+    return 0 if counts[0] and result.wasSuccessful() else 1
 
 
 def junit_counts(files):
@@ -70,7 +70,7 @@ def summary(env, directory):
             if not all(type(n) is int and n >= 0 for n in counts) or not sum(counts):
                 raise ValueError
             lines.append(f'| {name} | {passed} | {failed} | {skipped} |')
-            if failed:
+            if failed or not passed:
                 valid = False
         except (ValueError, TypeError, KeyError, OSError, ElementTree.ParseError):
             lines.append(f'| {name} | No valid report | — | — |')
@@ -83,7 +83,7 @@ def summary(env, directory):
                        ('CI_APK', 'APK contents')]:
         status = {'success': 'Passed', 'failure': 'Failed', 'cancelled': 'Cancelled'}.get(env.get(key), 'Not run')
         lines.append(f'| {title} | {status} |')
-        if status in ('Failed', 'Cancelled'):
+        if status != 'Passed':
             valid = False
     try:
         lines.extend(['', plan_summary()])

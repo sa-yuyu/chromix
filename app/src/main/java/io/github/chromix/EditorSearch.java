@@ -26,6 +26,7 @@ final class EditorSearch {
     private LinearLayout searchBar;
     private EditText findInput, replaceInput;
     private TextView searchCount;
+    private Button previous, next, replaceOne, replaceAll;
 
     EditorSearch(Activity activity, Context strings, CodeEditor editor, EditorControls controls) {
         this.activity = activity;
@@ -73,10 +74,12 @@ final class EditorSearch {
         regexBtn.setTextColor(fgSub);
         findRow.addView(regexBtn, controls.chipParams());
 
-        findRow.addView(controls.toolbarButton(EditorIcon.PREV, strings.getString(R.string.previous_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoPrevious(); }),
-                new LinearLayout.LayoutParams(controls.dp(48), controls.dp(48)));
-        findRow.addView(controls.toolbarButton(EditorIcon.NEXT, strings.getString(R.string.next_match), fg, () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoNext(); }),
-                new LinearLayout.LayoutParams(controls.dp(48), controls.dp(48)));
+        previous = controls.toolbarButton(EditorIcon.PREV, strings.getString(R.string.previous_match), fg,
+                () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoPrevious(); });
+        next = controls.toolbarButton(EditorIcon.NEXT, strings.getString(R.string.next_match), fg,
+                () -> { if (editor.getSearcher().hasQuery()) editor.getSearcher().gotoNext(); });
+        findRow.addView(previous, new LinearLayout.LayoutParams(controls.dp(48), controls.dp(48)));
+        findRow.addView(next, new LinearLayout.LayoutParams(controls.dp(48), controls.dp(48)));
 
         LinearLayout replaceRow = new LinearLayout(activity);
         replaceRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -87,13 +90,13 @@ final class EditorSearch {
         replaceInput = controls.compactInput(strings.getString(R.string.replace_with), fg, fgSub, inputBg, dividerColor);
         replaceRow.addView(replaceInput, new LinearLayout.LayoutParams(0, -2, 1));
 
-        Button replaceOne = controls.chipButton(strings.getString(R.string.replace), strings.getString(R.string.replace_match), fg, barBg, dividerColor);
+        replaceOne = controls.chipButton(strings.getString(R.string.replace), strings.getString(R.string.replace_match), fg, barBg, dividerColor);
         replaceOne.setOnClickListener(v -> {
             if (editor.getSearcher().hasQuery()) editor.getSearcher().replaceCurrentMatch(replaceInput.getText().toString());
         });
         replaceRow.addView(replaceOne, controls.chipParams());
 
-        Button replaceAll = controls.chipButton(strings.getString(R.string.all), strings.getString(R.string.replace_all), fg, barBg, dividerColor);
+        replaceAll = controls.chipButton(strings.getString(R.string.all), strings.getString(R.string.replace_all), fg, barBg, dividerColor);
         replaceAll.setOnClickListener(v -> {
             if (editor.getSearcher().hasQuery()) editor.getSearcher().replaceAll(replaceInput.getText().toString());
         });
@@ -115,24 +118,37 @@ final class EditorSearch {
             findInput.requestFocus();
             triggerSearch();
         } else {
-            editor.getSearcher().stopSearch();
-            searchCount.setText("");
+            clearQuery("");
         }
+    }
+
+    private void enableActions(boolean enabled) {
+        for (Button button : new Button[]{previous, next, replaceOne, replaceAll}) {
+            button.setEnabled(enabled);
+            button.setAlpha(enabled ? 1f : .38f);
+        }
+    }
+
+    private void clearQuery(String message) {
+        editor.getSearcher().stopSearch();
+        enableActions(false);
+        searchCount.setText(message);
     }
 
     private void triggerSearch() {
         String query = findInput.getText().toString();
         if (query.isEmpty()) {
-            editor.getSearcher().stopSearch();
-            searchCount.setText("");
+            clearQuery("");
             return;
         }
         try {
             int type = searchRegex ? EditorSearcher.SearchOptions.TYPE_REGULAR_EXPRESSION
                     : EditorSearcher.SearchOptions.TYPE_NORMAL;
             editor.getSearcher().search(query, new EditorSearcher.SearchOptions(type, searchCaseInsensitive));
-        } catch (Exception invalidRegex) {
-            searchCount.setText(strings.getString(R.string.invalid_regex));
+            enableActions(true);
+        } catch (java.util.regex.PatternSyntaxException invalidRegex) {
+            // Sora validates the new expression before replacing the previous query.
+            clearQuery(strings.getString(R.string.invalid_regex));
         }
     }
 

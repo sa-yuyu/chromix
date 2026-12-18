@@ -555,9 +555,8 @@ public final class AdBlockService {
         return null;
     }
     public void siteEnabled(String site, boolean enabled) throws Exception {
-        JSONArray next = new JSONArray(), sites = config().getJSONArray("disabledSites");
-        for (int i = 0; i < sites.length(); i++) if (!site.equalsIgnoreCase(sites.getString(i))) next.put(sites.getString(i));
-        if (!enabled) next.put(site); save("disabledSites", next);
+        store.setAdBlockSiteEnabled(site, enabled);
+        reload(false);
     }
     public void saveCustomSubscription(JSONObject previous, JSONObject replacement) throws Exception {
         JSONObject current = config();
@@ -581,7 +580,13 @@ public final class AdBlockService {
     public boolean enabled() { return config != null && config.optBoolean("enabled"); }
     public boolean siteEnabled(String site) throws Exception {
         JSONObject current = config;
-        JSONArray sites = (current != null ? current : config()).optJSONArray("disabledSites");
+        return siteEnabled(current != null ? current : config(), site);
+    }
+    public boolean storedSiteEnabled(String site) throws Exception {
+        return siteEnabled(config(), site);
+    }
+    private static boolean siteEnabled(JSONObject config, String site) {
+        JSONArray sites = config.optJSONArray("disabledSites");
         if (sites == null) return true;
         for (int i = 0; i < sites.length(); i++) if (site.equalsIgnoreCase(sites.optString(i))) return false;
         return true;

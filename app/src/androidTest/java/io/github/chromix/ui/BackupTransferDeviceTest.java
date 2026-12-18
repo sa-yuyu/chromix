@@ -3,6 +3,7 @@ package io.github.chromix.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.test.InstrumentationTestCase;
 import io.github.chromix.core.BackupArchive;
 import io.github.chromix.script.ScriptStore;
@@ -24,10 +25,60 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
 
         @Override public void startActivityForResult(Intent intent, int code) {
             if (failLaunch) throw new android.content.ActivityNotFoundException();
-            assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.getAction());
-            assertEquals(BackupTransferController.EXPORT, code);
+            assertEquals(code == BackupTransferController.EXPORT
+                    ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT, intent.getAction());
             launches++;
         }
+    }
+
+    public void testExportResultFollowsOnlyRecreatedOwner() throws Throwable {
+        var context = getInstrumentation().getTargetContext();
+        runTestOnUiThread(() -> {
+            var ui = new NativeScriptUi(context.getClassLoader(), null, null, null, null);
+            try {
+                Host first = new Host(context), next = new Host(context);
+                var state = new Bundle();
+                ui.export(first, "x".repeat(500000), "a.txt", "text/plain");
+                ui.saveHostState(first, state);
+                assertEquals(1, state.size());
+                assertTrue(state.getString(state.keySet().iterator().next()).length() < 100);
+                ui.destroy(first);
+                ui.restoreHostState(next, state);
+                assertFalse(ui.activityResult(first, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
+                assertFalse(ui.activityResult(next, BackupTransferController.IMPORT_SCRIPT, Activity.RESULT_CANCELED, null));
+                assertTrue(ui.activityResult(next, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
+                assertFalse(ui.activityResult(next, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
+                assertEquals(0, next.launches);
+            } finally { ui.close(); }
+        });
+    }
+
+    public void testRecreatedPickerAcceptsOnlyMatchingImportOnce() throws Throwable {
+        var context = getInstrumentation().getTargetContext();
+        runTestOnUiThread(() -> {
+            var ui = new NativeScriptUi(context.getClassLoader(), null, null, null, null);
+            var transfers = new BackupTransferController(ui, null, null, null);
+            try {
+                for (int code : new int[]{BackupTransferController.IMPORT_SCRIPT, BackupTransferController.IMPORT_BACKUP}) {
+                    int other = code == BackupTransferController.IMPORT_SCRIPT
+                            ? BackupTransferController.IMPORT_BACKUP : BackupTransferController.IMPORT_SCRIPT;
+                    Host first = new Host(context), next = new Host(context);
+                    transfers.selectFile(first, code);
+                    transfers.selectFile(first, other);
+                    assertEquals(1, first.launches);
+                    Bundle state = new Bundle();
+                    transfers.saveState(first, state);
+                    transfers.destroy(first);
+                    transfers.restoreState(next, state);
+                    assertFalse(transfers.handleActivityResult(first, code, Activity.RESULT_CANCELED, null));
+                    assertFalse(transfers.handleActivityResult(next, other, Activity.RESULT_CANCELED, null));
+                    assertTrue(transfers.handleActivityResult(next, code, Activity.RESULT_CANCELED, null));
+                    transfers.restoreState(next, state);
+                    assertFalse(transfers.handleActivityResult(next, code, Activity.RESULT_CANCELED, null));
+                    assertEquals(0, next.launches);
+                }
+            } finally { transfers.close(); ui.close(); }
+        });
     }
 
     public void testSecondExportCannotReplacePendingPicker() throws Throwable {
@@ -62,6 +113,7 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
             var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, null);
             var transfers = new BackupTransferController(ui, store, null, null);
             Host[] hosts = new Host[1];
+            Bundle state = new Bundle();
             try {
                 runTestOnUiThread(() -> {
                     Host host = hosts[0] = new Host(context);
@@ -69,6 +121,8 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
                     transfers.startBackupExport(host, EnumSet.of(BackupArchive.Part.CHROME));
                     transfers.export(host, "other", "other.txt", "text/plain");
                     transfers.startBackupExport(host, EnumSet.of(BackupArchive.Part.USERSCRIPTS));
+                    transfers.saveState(host, state);
+                    transfers.destroy(host);
                     transfers.runFile(done::countDown);
                 });
                 assertTrue(done.await(5, TimeUnit.SECONDS));
@@ -80,11 +134,25 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
                     assertEquals(EnumSet.of(BackupArchive.Part.CHROME), BackupArchive.read(in).sections().keySet());
                 }
                 runTestOnUiThread(() -> {
+                    assertEquals(0, hosts[0].launches);
+                    hosts[0] = new Host(context);
+                    transfers.restoreState(hosts[0], state);
+                });
+                getInstrumentation().waitForIdleSync();
+                runTestOnUiThread(() -> {
                     assertEquals(1, hosts[0].launches);
-                    assertTrue(transfers.handleActivityResult(hosts[0], BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
+                    Host next = new Host(context);
+                    state.clear();
+                    transfers.saveState(hosts[0], state);
+                    transfers.destroy(hosts[0]);
+                    assertTrue(backups[0].exists());
+                    transfers.restoreState(next, state);
+                    assertFalse(transfers.handleActivityResult(hosts[0], BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
+                    assertTrue(transfers.handleActivityResult(next, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
                     assertFalse(backups[0].exists());
-                    transfers.export(hosts[0], "retry", "retry.txt", "text/plain");
-                    assertEquals(2, hosts[0].launches);
+                    transfers.export(next, "retry", "retry.txt", "text/plain");
+                    assertEquals(1, next.launches);
+                    hosts[0] = next;
                 });
             } finally {
                 runTestOnUiThread(() -> { transfers.destroy(hosts[0]); transfers.close(); ui.close(); });

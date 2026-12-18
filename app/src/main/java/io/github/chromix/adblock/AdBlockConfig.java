@@ -147,6 +147,16 @@ public final class AdBlockConfig {
         return "customRules".equals(field) ? parse(updated) : fromStorage(updated);
     }
 
+    public AdBlockConfig withSiteEnabled(String site, boolean enabled) throws JSONException {
+        JSONObject updated = toJson();
+        JSONArray sites = updated.getJSONArray("disabledSites");
+        for (int i = sites.length() - 1; i >= 0; i--) {
+            if (site.equalsIgnoreCase(sites.getString(i))) sites.remove(i);
+        }
+        if (!enabled) sites.put(site);
+        return fromStorage(updated);
+    }
+
     public static AdBlockConfig defaults() throws JSONException {
         return parse(new JSONObject().put("version", 2).put("enabled", false)
                 .put("subscriptions", new JSONArray())

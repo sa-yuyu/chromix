@@ -3,9 +3,9 @@ package io.github.chromix.ui;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-public final class EditorSessionsTest {
+public final class HostSessionsTest {
     @Test public void recreatedHostConsumesOnlyItsOwnResultOnce() {
-        var sessions = new EditorSessions<Object, String>();
+        var sessions = new HostSessions<Object, String>();
         Object host = new Object(), recreated = new Object(), other = new Object();
         sessions.start(host, "a", "first");
         sessions.start(other, "b", "second");
@@ -20,16 +20,20 @@ public final class EditorSessionsTest {
     }
 
     @Test public void replacementHostCanAttachBeforeOldHostIsDestroyed() {
-        var sessions = new EditorSessions<Object, String>();
+        var sessions = new HostSessions<Object, String>();
         Object old = new Object(), next = new Object();
         sessions.start(old, "draft", "content");
         sessions.attach(next, sessions.token(old));
+        assertNull(sessions.get(old));
+        assertSame(next, sessions.owner("draft"));
+        assertEquals("content", sessions.get(next));
         assertNull(sessions.detach(old, true));
         assertEquals("content", sessions.take(next, "draft"));
+        assertNull(sessions.owner("draft"));
     }
 
     @Test public void finishingOrClosingReleasesDraftWithoutReplacingPendingRequest() {
-        var sessions = new EditorSessions<Object, String>();
+        var sessions = new HostSessions<Object, String>();
         Object host = new Object();
         sessions.start(host, "a", "first");
         assertThrows(IllegalStateException.class, () -> sessions.start(host, "b", "second"));

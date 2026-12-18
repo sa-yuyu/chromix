@@ -16,6 +16,32 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
+    public void testSiteToggleMergesWithLatestStoredExceptions() throws Exception {
+        String db = "adblock-sites-" + System.nanoTime() + ".db";
+        try {
+            try (var store = new ScriptStore(getContext(), db); var log = new ModuleLog()) {
+                var service = onMain(() -> new AdBlockService(getContext(), store, log, getContext().getApplicationInfo()));
+                try {
+                    assertTrue(service.siteEnabled("page.test"));
+                    // Keep the first reader's cached snapshot while another writer commits.
+                    try (var writer = new ScriptStore(getContext(), db)) {
+                        writer.updateAdBlockField("disabledSites", new JSONArray().put("other.test"), null, () -> true);
+                    }
+                    onMain(() -> { service.siteEnabled("page.test", false); return null; });
+                    assertFalse(service.siteEnabled("other.test"));
+                    assertFalse(service.siteEnabled("page.test"));
+                    onMain(() -> { service.siteEnabled("PAGE.test", true); return null; });
+                    assertTrue(service.siteEnabled("page.test"));
+                } finally { onMain(() -> { service.close(); return null; }); }
+            }
+            try (var reopened = new ScriptStore(getContext(), db)) {
+                JSONArray sites = reopened.adBlockConfig().toJson().getJSONArray("disabledSites");
+                assertEquals(1, sites.length());
+                assertEquals("other.test", sites.getString(0));
+            }
+        } finally { getContext().deleteDatabase(db); }
+    }
+
     public void testStaleAndCancelledConfigEditsPreserveCommittedRevision() throws Exception {
         String db = "adblock-edit-" + System.nanoTime() + ".db";
         try {

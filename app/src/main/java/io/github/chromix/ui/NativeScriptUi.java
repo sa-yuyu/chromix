@@ -305,8 +305,15 @@ public final class NativeScriptUi {
         icons.close(); transfers.close(); network.shutdownNow();
     }
 
-    void saveEditorState(Activity activity, android.os.Bundle state) { managerPage.saveEditorState(activity, state); }
-    void restoreEditorState(Activity activity, android.os.Bundle state) { managerPage.restoreEditorState(activity, state); }
+    void saveHostState(Activity activity, android.os.Bundle state) {
+        managerPage.saveEditorState(activity, state);
+        transfers.saveState(activity, state);
+    }
+
+    void restoreHostState(Activity activity, android.os.Bundle state) {
+        managerPage.restoreEditorState(activity, state);
+        transfers.restoreState(activity, state);
+    }
 
     public void destroy(Activity activity) {
         List<WeakReference<Dialog>> list = windows.remove(activity);
@@ -563,12 +570,17 @@ public final class NativeScriptUi {
         view.clearFocus();
     }
 
-    void panelSwitch(LinearLayout parent, String label, boolean checked, java.util.function.Consumer<Boolean> change) {
+    CompoundButton panelSwitch(LinearLayout parent, String label, boolean checked) {
         CompoundButton toggle = material.toggle(parent.getContext());
         toggle.setChecked(checked); toggle.setMinHeight(dp(parent.getContext(), 48));
         toggle.setContentDescription(label); toggle.setTooltipText(label);
-        toggle.setOnCheckedChangeListener((view, enabled) -> attempt(parent.getContext(), () -> change.accept(enabled)));
         parent.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+        return toggle;
+    }
+
+    void panelSwitch(LinearLayout parent, String label, boolean checked, java.util.function.Consumer<Boolean> change) {
+        panelSwitch(parent, label, checked).setOnCheckedChangeListener(
+                (view, enabled) -> attempt(parent.getContext(), () -> change.accept(enabled)));
     }
 
     void selectable(View view) {

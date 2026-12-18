@@ -43,6 +43,40 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
         return null;
     }
 
+    public void testRejectedSiteExceptionRevertsSwitchWithoutAnotherWrite() throws Throwable {
+        Context context = getInstrumentation().getTargetContext();
+        try (var store = new ScriptStore(context, null); var log = new io.github.chromix.core.ModuleLog()) {
+            var sites = new org.json.JSONArray();
+            for (int i = 0; i < 1000; i++) sites.put("s" + i + ".test");
+            store.updateAdBlockField("disabledSites", sites, null, () -> true);
+            long revision = store.adBlockRevision();
+            runTestOnUiThread(() -> {
+                var service = new io.github.chromix.adblock.AdBlockService(context, store, log, context.getApplicationInfo());
+                var ui = new NativeScriptUi(context.getClassLoader(), store, null, service, log);
+                try {
+                    var row = new android.widget.LinearLayout(context);
+                    var changes = new java.util.ArrayList<Boolean>();
+                    AdBlockPanels.siteSwitch(ui, row, "overflow.test", changes::add);
+                    CompoundButton toggle = find(row, CompoundButton.class, v -> true);
+                    assertNotNull(toggle);
+                    assertTrue(toggle.isChecked());
+                    toggle.performClick();
+                    assertTrue(toggle.isChecked());
+                    assertTrue(changes.isEmpty());
+                    assertEquals(revision, store.adBlockRevision());
+                    row.removeAllViews();
+                    AdBlockPanels.siteSwitch(ui, row, "s1.test", changes::add);
+                    toggle = find(row, CompoundButton.class, v -> true);
+                    assertFalse(toggle.isChecked());
+                    toggle.performClick();
+                    assertTrue(toggle.isChecked());
+                    assertEquals(java.util.List.of(true), changes);
+                    assertEquals(revision + 1, store.adBlockRevision());
+                } finally { ui.close(); service.close(); }
+            });
+        }
+    }
+
     public void testScriptToggleRefreshesFilterCountAndRecycledRows() throws Throwable {
         runTestOnUiThread(() -> {
             ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());

@@ -155,15 +155,16 @@ final class ModuleSettings {
         publishAdBlock(validated);
     }
 
-    /** Compare and update under the same SQLite transaction as backup restoration. */
-    void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
+    interface AdBlockEdit {
+        AdBlockConfig apply(AdBlockConfig latest) throws JSONException;
+    }
+
+    /** Read and modify the committed configuration inside one write transaction. */
+    void editAdBlock(AdBlockEdit edit) throws JSONException {
         SQLiteDatabase db = database.getWritableDatabase(); db.beginTransaction();
         AdBlockConfig next;
         try {
-            AdBlockConfig latest = readAdBlockInTx(db);
-            if (expected != null && !expected.equals(latest.toJson().toString())) throw new IllegalStateException("广告配置已变化，请重新保存");
-            if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-            next = latest.withField(field, value);
+            next = edit.apply(readAdBlockInTx(db));
             writeAdBlockInTx(db, next);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }

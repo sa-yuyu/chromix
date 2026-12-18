@@ -227,8 +227,16 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         settings.saveAdBlockConfig(config);
     }
 
-    public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
-        settings.updateAdBlockField(field, value, expected, active);
+    @Override public synchronized void setAdBlockSiteEnabled(String site, boolean enabled) throws JSONException {
+        settings.editAdBlock(latest -> latest.withSiteEnabled(site, enabled));
+    }
+
+    @Override public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
+        settings.editAdBlock(latest -> {
+            if (expected != null && !expected.equals(latest.toJson().toString())) throw new IllegalStateException("广告配置已变化，请重新保存");
+            if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+            return latest.withField(field, value);
+        });
     }
 
     public boolean chrome(ChromeFlag flag) {

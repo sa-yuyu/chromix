@@ -71,11 +71,11 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
                     String draftId = first.launched.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN);
                     var draft = new ScriptDraft(context, draftId);
                     Bundle state = new Bundle();
-                    ui.saveEditorState(first, state);
+                    ui.saveHostState(first, state);
                     ui.destroy(first);
                     assertTrue(draft.contentFile().isFile());
                     EditorHost rebuilt = new EditorHost(context);
-                    ui.restoreEditorState(rebuilt, state);
+                    ui.restoreHostState(rebuilt, state);
                     store.enable(id, false);
                     String changed = SOURCE + "// after recreation";
                     Intent data = new Intent().putExtra(ScriptEditorActivity.EXTRA_TOKEN, draftId)
@@ -156,6 +156,16 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
                     query.setText("first");
                     assertTrue(code.getSearcher().hasQuery());
                     assertTrue(control(root, strings.getString(R.string.match_case)).performClick());
+                    assertTrue(control(root, strings.getString(R.string.regex)).performClick());
+                    query.setText("first[");
+                    assertFalse("invalid regex retained the old query", code.getSearcher().hasQuery());
+                    for (int id : new int[]{R.string.replace_match, R.string.replace_all,
+                            R.string.previous_match, R.string.next_match}) {
+                        assertFalse(control(root, strings.getString(id)).isEnabled());
+                    }
+                    query.setText("first");
+                    assertTrue(code.getSearcher().hasQuery());
+                    assertTrue(control(root, strings.getString(R.string.replace_all)).isEnabled());
                     assertTrue(toggle.performClick());
                     assertFalse(query.isShown());
                     assertFalse(code.getSearcher().hasQuery());
@@ -172,6 +182,74 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
                 if (last != null) last.finish();
                 host.finish();
             });
+        }
+    }
+
+    public void testPendingConfirmationSurvivesHostRecreationAndSavesOnce() throws Throwable {
+        verifyRecreatedConfirmation(false);
+    }
+
+    public void testRecreatedConfirmationRejectsChangedDuplicateAndKeepsDraft() throws Throwable {
+        verifyRecreatedConfirmation(true);
+    }
+
+    private void verifyRecreatedConfirmation(boolean changeDuplicate) throws Throwable {
+        Activity host = openHost();
+        var context = getInstrumentation().getTargetContext();
+        try (var store = new ScriptStore(context, null); var log = new ModuleLog()) {
+            var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, log);
+            String id = store.save(null, SOURCE, false);
+            String edited = SOURCE + "// keep inline edits";
+            String concurrent = SOURCE + "// changed in another window";
+            var state = new Bundle();
+            var monitor = getInstrumentation().addMonitor(ScriptEditorActivity.class.getName(),
+                    new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+            try {
+                runTestOnUiThread(() -> {
+                    ui.openEditor(host, null, SOURCE);
+                    ui.saveHostState(host, state);
+                    assertEquals(1, state.size());
+                    String draft = state.getString(state.keySet().iterator().next());
+                    Intent result = new Intent().putExtra(ScriptEditorActivity.EXTRA_TOKEN, draft)
+                            .putExtra(ScriptEditorActivity.RESULT_SAVED_INLINE, edited);
+                    assertTrue(ui.activityResult(host, ScriptManagerPage.EDIT_SCRIPT, Activity.RESULT_OK, result));
+                    assertFalse(ui.activityResult(host, ScriptManagerPage.EDIT_SCRIPT, Activity.RESULT_OK, result));
+                    assertEquals(SOURCE, store.find(id).script.source);
+                    state.clear();
+                    ui.saveHostState(host, state);
+                    ui.destroy(host);
+                    assertEquals("missing confirmation after save", 1, state.size());
+                    assertEquals(draft, state.getString(state.keySet().iterator().next()));
+                    if (changeDuplicate) store.save(id, concurrent, false);
+                    ui.restoreHostState(host, state);
+                });
+                getInstrumentation().waitForIdleSync();
+                assertEquals(changeDuplicate ? concurrent : SOURCE, store.find(id).script.source);
+                clickDialogButton(host, R.string.save);
+                getInstrumentation().waitForIdleSync();
+                String token = state.getString(state.keySet().iterator().next());
+                var draft = new ScriptDraft(context, token);
+                if (changeDuplicate) {
+                    assertEquals(2, monitor.getHits());
+                    assertEquals(concurrent, store.find(id).script.source);
+                    assertEquals(edited, draft.read());
+                    runTestOnUiThread(() -> assertTrue(ui.activityResult(host, ScriptManagerPage.EDIT_SCRIPT,
+                            Activity.RESULT_CANCELED, new Intent().putExtra(ScriptEditorActivity.EXTRA_TOKEN, token))));
+                } else {
+                    assertEquals("unexpected editor retry", 1, monitor.getHits());
+                    assertEquals(edited, store.find(id).script.source);
+                }
+                assertFalse(draft.contentFile().exists());
+                assertFalse(store.find(id).enabled);
+                runTestOnUiThread(() -> {
+                    state.clear();
+                    ui.saveHostState(host, state);
+                    assertTrue(state.isEmpty());
+                });
+            } finally {
+                getInstrumentation().removeMonitor(monitor);
+                runTestOnUiThread(() -> { ui.destroy(host); ui.close(); host.finish(); });
+            }
         }
     }
 
