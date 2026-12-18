@@ -325,7 +325,7 @@ jobs:
               echo "> **开发版预发布（Pre-release）** · 基于提交 \`${GITHUB_SHA::7}\` 构建"
               echo ">"
               echo "> - \`chromix-${BUILD_VERSION_NAME}-release.apk\`：正式构建，日常使用"
-              echo "> - \`chromix-${BUILD_VERSION_NAME}-debug.apk\`：测试构建，含内置「自动测试」入口"
+              echo "> - \`chromix-${BUILD_VERSION_NAME}-debug.apk\` 用于调试和电脑端驱动的真机回归"
               echo "> - 两个包均使用正式版签名，可直接覆盖安装"
               echo "RELEASE_BODY_EOF"
             } >> "$GITHUB_OUTPUT"

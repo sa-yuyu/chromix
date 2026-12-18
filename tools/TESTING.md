@@ -41,18 +41,30 @@ For func, --restore-release backs up the installed single APK for each package i
 
 ## Updating the GM runtime
 
-The APK and desktop tests load the same generated [GM script](../app/src/main/resources/io/github/chromix/userscripts/gm.js).
-Edit [Android adapters](../userscripts/src/) and keep [upstream files](../userscripts/vendor/violentmonkey/) unchanged.
-Run the following commands from the repository root.
+Gradle and the desktop tests both load [gm.js](../app/src/main/resources/io/github/chromix/userscripts/gm.js). The Android build packages the checked-in file directly. Run these commands from the repository root. CI uses Node.js 24.
+
+Install the build dependencies once and repeat when the [lockfile](../userscripts/package-lock.json) changes.
 
 ```bash
 npm ci --prefix userscripts --ignore-scripts --no-audit --no-fund
+```
+
+Edit the [Android adapters](../userscripts/src/). After changing a build input, regenerate the script and check it before building the APK.
+
+```bash
 npm --prefix userscripts run build
 npm --prefix userscripts run check
 node tools/test_userscripts_timing.mjs --chrome
 ```
 
-For an upstream update, run `npm --prefix userscripts run sync -- /path/to/violentmonkey v2.50.0` with the desired tag before building.
-Review the source, license and build plugin changes. The importer reads the committed files from the tag.
-CI checks source hashes, bundled modules, unbound names and reproducibility of the generated script.
-After changing the bridge, run the device suites listed above and compare the same probe with the pinned Chrome extension.
+To verify an existing checkout, run `check` first. The [build script](../userscripts/scripts/build.cjs) verifies upstream hashes, imported web modules and unbound names. In check mode it compares the output with the tracked script without writing it. Commit the changed inputs and generated script together. CI runs the check and the Node.js tests. The desktop Chrome run is a separate local check.
+
+**Updating Violentmonkey.** Use a local upstream Git checkout and a reviewed version tag. Replace the example path and tag when upgrading.
+
+```bash
+npm --prefix userscripts run sync -- /path/to/violentmonkey v2.50.0
+```
+
+The importer reads the paths listed in [SHA256SUMS](../userscripts/vendor/violentmonkey/SHA256SUMS) from the tagged commit and updates the files, hashes and [revision](../userscripts/vendor/violentmonkey/REVISION). Review the changes to the Babel plugin, common utilities and license before rebuilding. Check the [third-party notices](../THIRD_PARTY_NOTICES.md), [bundled license](../app/src/main/assets/licenses/violentmonkey.txt) and both READMEs against the imported version.
+
+After changing the bridge, run the three device groups above on the same APK. Compare the same probe and grants with the matching Chrome extension. Record the injection world, run phase, differences and missing observations.

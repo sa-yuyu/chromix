@@ -1,68 +1,68 @@
 # chromix
 
-**简体中文** | [English](README.en.md)
+**简体中文** · [English](README.en.md)
 
-**让官方 Android Chrome 用上桌面级扩展体验的 LSPosed 模块。**
+chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直接在 Chrome 里安装用户脚本、拦截广告、将下载交给外部下载器，还能自定义主页、快捷方式和网络设置。
 
-无需更换魔改浏览器，直接在原版 Google Chrome（`com.android.chrome`）中原生集成 **油猴用户脚本、Rust 广告拦截、外部下载器接管、原生网络隐私增强**。
+[Releases](https://github.com/sa-yuyu/chromix/releases) · [快速上手](#快速上手) · [Chrome 版本适配](#chrome-版本适配) · [脚本兼容性](#脚本兼容性) · [从源码构建](#从源码构建)
 
-**当前真机验证版本：Android Chrome 稳定版 `159.0.8154.107`（`arm64-v8a`）。** 其他版本见[适配说明](#chrome-版本适配)。
+## 快速上手
 
----
+需要 Android 9 或更高版本（`arm64-v8a`）、LSPosed（API 102）和 Google Chrome 稳定版（`com.android.chrome`）。当前适配并通过真机验证的 Chrome 版本为 **`159.0.8154.107`**。安装前请核对[完整版本号](#chrome-版本适配)。
+
+1. 从 [Releases](https://github.com/sa-yuyu/chromix/releases) 下载并安装 APK。日常使用选正式版，体验开发中的功能可选 Pre-release。
+2. 在 **LSPosed 管理器**中启用 **chromix**，作用域只勾选 **Chrome**（`com.android.chrome`）。
+3. 首次启用或更新模块后，强行停止 Chrome，再重新打开。
+4. 打开 **⋮ → 设置 → chromix** 管理全部功能。要调整当前网站，点按地址栏左侧的**网站控件**或右上角 **⋮**，选择**用户脚本**或**广告拦截**。
+
+**广告拦截默认关闭。** 需要过滤广告时，请在 chromix 的广告拦截设置中打开总开关。
 
 ## 核心功能
 
-### 1. 油猴用户脚本（Userscripts）
-- **一键安装与管理**：浏览 Greasy Fork 等脚本站时直接拦截 `.user.js` 链接预览安装；支持本地导入、内置语法高亮编辑器、按站点开关与自定义排除规则。
-- **脚本运行**：直接复用 [Violentmonkey 2.50.0 的 JS 源码](userscripts/vendor/violentmonkey/src/injected/web)，通过 Android 适配层提供常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end` / `document-idle`、页面和隔离环境以及同源和跨源 iframe。
-- 用 `GM.setValue('key', undefined)` 清除设置后，`GM.getValue('key', 默认值)` 会返回默认值。批量写入和传统 `GM_*` 接口遵循相同规则。`null` 会作为值保存。批量写入按顺序更新当前页并通知监听器。若后续值无法序列化，本批不落盘，已更新的当前页值仍可见。
-- `GM.xmlHttpRequest` 和 `GM.download` 在加载成功或出错时兑现或拒绝 Promise。取消和超时请使用 `onabort`、`ontimeout` 或 `onloadend`，此时 Promise 保持待定。`GM.xmlhttpRequest` 和 `GM_xmlhttpRequest` 返回带 `abort()` 的普通对象。
-- 沙箱脚本可直接使用 `cloneInto`、`createObjectIn` 和 `exportFunction`。与 Chrome 版暴力猴一致，`cloneInto` 返回原引用。声明 `@grant none` 时不注入这三个函数。
-- **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。省略 `@inject-into` 时默认使用 `auto`，优先在页面环境运行，页面环境不可用时按条件回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
-- **请求限制**：XHR 和 HTTP(S) 下载的请求正文上限为 16 MiB，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。暂不支持 `cookiePartition`，传入除 `null`、`undefined` 外的值会在发送前报错。只有脚本不依赖分区选择时才可省略该选项。
-- **脚本下载**：`GM_download` 和 `GM.download` 的单文件上限为 256 MiB（含本地 Blob 和 File）。重名默认保留原文件并另存一份，支持 `uniquify`；`saveAs` 打开系统选择器，`prompt` 和 `overwrite` 不支持。
-- **名称与依赖**：按界面语言显示脚本名称和描述，不改变脚本身份。相对的 `@require` 和 `@resource` 地址以保存的安装网址为准；没有安装网址时请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
+### 用户脚本
 
-### 2. 广告拦截
+在 Greasy Fork 等脚本站点打开 `.user.js` 链接，即可预览并安装脚本。也可以导入本地文件，用内置编辑器查看语法高亮、修改脚本，并按站点启用脚本或添加排除规则。脚本名称和描述跟随界面语言，切换语言不影响脚本身份。
 
-使用 adblock-rust 0.13.6 进行网络匹配、参数清理、文档 CSP 和静态元素隐藏。支持元素选择器和 Brave 主世界脚本资源，包括 `set-constant`、`json-prune` 和 `abort-on-property-read`。[资源范围与版本](adblock-rust/resources/brave/README.md)。升级到 Rust 版会清空旧引擎的订阅和下载缓存。
+运行时复用 [Violentmonkey 2.50.0 的 JavaScript 源码](userscripts/vendor/violentmonkey/src/injected/web)，通过 Android 适配层提供存储、跨域请求、下载、剪贴板、通知、标签页、菜单和 Cookie 等常用 GM 接口。支持页面环境、隔离环境以及同源和跨源 iframe。脚本作者可查看[执行时机和 API 限制](#脚本兼容性)。
 
-首次创建广告配置时按 Android 系统首选语言环境的地区选择内置订阅。所有地区默认选中 EasyList、AdGuard Mobile Ads 和 uBlock filters，中国大陆（CN）额外选中 AdGuard Chinese。EasyPrivacy 和 AdGuard Cookie Notices 可手动启用。广告拦截总开关默认关闭，内置订阅中仅 uBlock filters 受信任。「重置内置订阅」恢复本地区的默认列表和设置，并保留自定义订阅。备份只导出自定义订阅，合并和覆盖恢复都保留本机的内置订阅设置。
+### 广告拦截
 
-Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP 请求可清理查询参数。该版本的 WebSocket 握手不会触发 CDP Fetch 暂停事件，模块无法在握手阶段执行 `$websocket` 规则。
+使用 adblock-rust 0.13.6 过滤网络请求、移除网址查询参数、应用文档内容安全策略（CSP）和隐藏页面元素。可用元素选择器手动隐藏内容。支持在页面主环境运行 [Brave 脚本资源](adblock-rust/resources/brave/README.md)，包括 `set-constant`、`json-prune` 和 `abort-on-property-read`。
 
-### 3. Chrome 原生增强
+首次配置时，chromix 按 Android 系统首选语言的地区选择内置订阅。
 
-在 Chrome 的 **⋮ → 设置 → 主页** 中设置主页地址，再到 **⋮ → 设置 → chromix → Chrome 设置** 按需开启以下选项。启动和点按「＋」共用 Chrome 的主页设置，无需在 chromix 里另填网址。
+| 范围 | 订阅 |
+| --- | --- |
+| 所有地区默认选中 | EasyList、AdGuard Mobile Ads、uBlock filters |
+| 中国大陆（CN）额外选中 | AdGuard Chinese |
+| 可手动启用 | EasyPrivacy、AdGuard Cookie Notices |
 
-- **启动时打开主页**：Chrome 未运行时，从桌面图标启动会打开主页。若已关闭 Chrome 主页，则打开新标签页。从其他应用打开链接时仍访问原链接。
-- **保留上次的标签页**：仅在开启「启动时打开主页」后生效。**默认不恢复上次的普通标签页**，但不会清除浏览记录。想在打开主页的同时保留原有标签页，请开启此项。
-- **点按加号打开主页**：点按网址栏旁、标签页列表顶部或标签组内的「＋」，在新标签页中打开主页。此选项可单独开启，不影响无痕标签页。
-- **仅显示手动快捷方式**默认关闭。开启后，新标签页隐藏自动推荐的网站和快捷方式旁的图钉，保留固定状态和 Chrome 的添加入口。关闭后恢复图钉。浏览记录和地址栏建议不受影响。
+内置订阅中仅 uBlock filters 默认受信任。「重置内置订阅」会恢复本地区的默认列表和设置，保留自定义订阅。从旧引擎升级到 Rust 引擎时，旧引擎的订阅和下载缓存会被清空。
 
-- **外部下载器接管**：拦截网页下载并转发给 ADM、1DM、Aria2 等第三方下载器，也可随时切回系统下载。
-- **禁用 WebRTC / 禁用 QUIC**：直接通过 Chromium 原生配置生效（阻止 WebRTC 非代理 UDP 泄露真实 IP，覆盖普通与无痕标签页；禁用 HTTP/3 QUIC 强制回退 TCP），不依赖脚本注入。
-- **原生界面融入**：所有入口直接嵌入 Chrome 设置、地址栏左侧网站控件与网页右上角 `⋮` 菜单，适配深浅色与 Material Design 3 风格。
+### 主页和新标签页
 
-### 4. 分区备份与恢复
-- 将「用户脚本」「广告拦截」「Chrome 设置」打包导出为带清单的 ZIP 备份文件；恢复时支持先预览包内内容、按分区勾选，并自由选择**覆盖替换**或**合并导入**。
+先在 **⋮ → 设置 → 主页** 填写网址，再到 **⋮ → 设置 → chromix → Chrome 设置** 选择打开方式。启动和点按「＋」共用 Chrome 的主页地址。
 
----
+- **启动时打开主页**。Chrome 未运行时，点按桌面图标会打开主页。若已关闭 Chrome 主页，则打开新标签页。其他应用发来的链接仍会打开原网址。
+- **保留上次的标签页**。开启「启动时打开主页」后，**默认不恢复上次的普通标签页**。要同时保留这些标签页，请开启此项。浏览记录不受影响。
+- **点按加号打开主页**。点按地址栏旁、标签页列表顶部或标签组内的「＋」即可在新标签页打开主页。此项可独立启用，不影响无痕标签页。
+- **仅显示手动快捷方式**。默认关闭。开启后，新标签页隐藏推荐网站和图钉，保留已固定的快捷方式和添加入口。关闭后恢复图钉。浏览记录和地址栏建议不受影响。
 
-## 运行环境
+### 下载与网络
 
-| 项目 | 要求 |
-| :--- | :--- |
-| 目标浏览器 | Google Chrome 稳定版（`com.android.chrome`） |
-| 设备架构 | `arm64-v8a` |
-| 系统版本 | Android 9.0 及以上（`minSdk 28`） |
-| Xposed 框架 | LSPosed（API 102） |
+网页下载可交给 ADM、1DM、Aria2 等外部下载器，也可随时切回系统下载。脚本发起的下载另有[文件大小与重名处理规则](#脚本兼容性)。
 
-### Chrome 版本适配
+「禁用 WebRTC」会限制 WebRTC 使用未经代理的 UDP，降低暴露本机 IP 的风险。「禁用 QUIC」会让 Chrome 回退到 TCP。两项设置直接写入 Chromium 原生配置，对普通和无痕标签页都生效。
 
-只为 Android Chrome 最新稳定版新增适配。已验证的旧版保留现有支持，不再补做新功能。Beta 和 Dev 仅用于开发测试。
+**停用或卸载模块前**，请先到 **设置 → chromix → Chrome 设置** 关闭已启用的「禁用 WebRTC」和「禁用 QUIC」，恢复 Chrome 默认配置。
 
-下表中的版本均已通过真机验证，支持冷启动标签页恢复、下载确认和跨进程 iframe 用户脚本继承。
+### 备份与恢复
+
+用户脚本、广告拦截和 Chrome 设置可导出为带清单的 ZIP 文件。恢复前可预览内容，勾选需要的分区，再选择合并或覆盖。广告订阅只导出自定义列表，两种恢复方式都会保留本机的内置订阅设置。
+
+## Chrome 版本适配
+
+以下版本均在 Android 真机上验证过冷启动标签页恢复、下载确认和跨进程 iframe 用户脚本继承。新增适配只面向 Android Chrome 最新稳定版。旧版保留已验证的功能，Beta 和 Dev 仅用于开发测试。
 
 | Chrome 完整版本 | 维护状态 | 跨进程 iframe 广告脚本的 Page 状态恢复 |
 | :--- | :--- | :--- |
@@ -72,40 +72,51 @@ Chrome 158.0.8127.107（Android arm64）已验证专用 Worker 发起的 HTTP �
 | `158.0.8127.125` | 历史适配 | 支持 |
 | `158.0.8127.107` | 历史适配 | 不启用 |
 
-**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 会自动查找 Java 入口，但原生功能需逐项校验 Chrome 原生库的构建标识（Build ID）和内部结构。校验未通过时，仅对应功能回退或停用。例如，没有 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
+**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动查找 Java 入口，并按功能校验 Chrome 原生库的 Build ID 和内部结构。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
 
----
-
-## 快速上手
-
-1. 前往 **Releases** 下载安装 APK（正式版或开发版 Pre-release）。
-2. 打开 **LSPosed 管理器** → 启用 `chromix` → 作用域仅勾选 **Chrome（`com.android.chrome`）**。
-3. 首次启用或更新模块 APK 后，强行停止并重新打开 Chrome 以加载模块。
-4. 在 Chrome 中使用：
-   - **全部设置与管理**：右上角 `⋮` → **设置** → **chromix**
-   - **当前网页快捷控制**：点击地址栏左侧的**网站控件**图标（或右上角 `⋮` 菜单）→ **用户脚本** / **广告拦截**
-
----
+在 Chrome `158.0.8127.107` 的 Android arm64 真机测试中，专用 Worker 的 HTTP 请求可以清理查询参数。该版本的 WebSocket 握手不会触发 CDP Fetch 暂停事件，因此握手阶段无法执行 `$websocket` 规则。
 
 ## 使用提示
 
-- **停用或卸载模块前**：如果你开启了「禁用 WebRTC」或「禁用 QUIC」，因为它们直接写入了 Chrome 原生配置，停用或卸载模块前请先在 **设置 → chromix → Chrome 设置** 中关闭对应开关以恢复默认。
-- **无痕模式**：用户脚本与广告拦截默认仅在普通标签页生效；原生「禁用 WebRTC」「禁用 QUIC」对普通与无痕标签页同时有效。
-- **排查问题**：Chrome 更新后如遇到入口异常，可在 **设置 → chromix → 调试** 中查看 **Hook 状态** 与 **模块日志**。
+- **找不到入口或更新后功能异常**。核对 Chrome 完整版本和 LSPosed 作用域，强行停止并重开 Chrome。可在 **设置 → chromix → 调试** 查看 **Hook 状态** 和 **模块日志**。
+- **无痕模式**。用户脚本与广告拦截默认仅在普通标签页生效。
+- **新窗口注入时机**。在 Chrome `159.0.8154.107` 上，保留 `opener` 的新窗口可能先执行网页的首段脚本，再运行 `document-start` 用户脚本。
 
----
+## 脚本兼容性
+
+<details>
+<summary>执行时机、沙箱与依赖</summary>
+
+- 支持 `document-start`、`document-body`、`document-end` 和 `document-idle`。省略 `@run-at` 时使用 `document-end`。需要异步调度时声明 `@run-at document-idle`。
+- 默认注入方式为 `auto`，优先使用页面环境，在条件允许时回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
+- 沙箱提供 `cloneInto`、`createObjectIn` 和 `exportFunction`。与 Chrome 版暴力猴一致，`cloneInto` 返回原引用。声明 `@grant none` 时不注入这三个函数。
+- 相对的 `@require` 和 `@resource` 地址基于保存的安装网址解析。没有安装网址时，请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
+
+</details>
+
+<details>
+<summary>存储、网络请求与下载</summary>
+
+- `GM.setValue('key', undefined)` 清除值，之后 `GM.getValue('key', fallback)` 返回默认值。`null` 会作为值保存。批量写入和传统 `GM_*` 接口遵循相同规则。
+- 批量写入按顺序更新当前页并通知监听器。若后续值无法序列化，本批不会写入数据库，当前页仍能读到之前已更新的值。
+- `GM.xmlHttpRequest` 和 `GM.download` 的 Promise 在加载成功时兑现，出错时拒绝。取消或超时会让 Promise 保持待定，请使用 `onabort`、`ontimeout` 或 `onloadend`。小写 h 的 `GM.xmlhttpRequest` 和 `GM_xmlhttpRequest` 返回带 `abort()` 的普通对象。
+- XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。`cookiePartition` 暂不支持，传入除 `null`、`undefined` 外的值会在发送前报错。仅在脚本不依赖分区选择时省略该选项。
+- `GM_download` 和 `GM.download` 的单文件上限为 **256 MiB**，包括本地 Blob 和 File。默认的 `uniquify` 保留原文件并另存一份。`saveAs` 打开系统选择器。暂不支持 `prompt` 和 `overwrite`。
+
+</details>
 
 ## 从源码构建
 
+Android 构建需要 JDK 21、Android SDK、NDK 27.2.12479018 和 Rust arm64 目标。Gradle 直接打包仓库中的 [GM 运行时](app/src/main/resources/io/github/chromix/userscripts/gm.js)，常规构建无需安装 Node.js。
+
 ```bash
-# Android 构建需要 JDK 21、Android SDK、NDK 27.2.12479018 和 Rust arm64 目标
 rustup target add aarch64-linux-android
 cargo test --locked --manifest-path adblock-rust/Cargo.toml
 ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
----
+[用户脚本工程](userscripts/)将暴力猴原文件和 Android 适配代码分开维护。修改 GM 运行时后，按[构建与测试指南](tools/TESTING.md#updating-the-gm-runtime)重新生成脚本，再构建 APK。真机回归由电脑端的 [tools/test](tools/test) 驱动。
 
 ## 开源许可
 
