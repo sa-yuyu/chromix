@@ -64,6 +64,7 @@ public final class ScriptEditorActivity extends Activity {
     private boolean dark;
     private CodeEditor editor;
     private OnBackInvokedCallback backCallback;
+    private boolean closeAfterLoad;
     // A recreated Activity must read after the previous Activity's queued save.
     private static final java.util.concurrent.ExecutorService FILES =
             java.util.concurrent.Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-editor-files"));
@@ -113,6 +114,7 @@ public final class ScriptEditorActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     state = new EditorState(original, intent.getBooleanExtra(EXTRA_RETRY, false));
                     finishCreate(title, loaded);
+                    if (closeAfterLoad) confirmClose();
                 });
             } catch (Exception failure) {
                 runOnUiThread(() -> {
@@ -283,6 +285,11 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     private void confirmClose() {
+        // Restored drafts and failed saves may already contain unsaved edits.
+        if (editor == null && (session != null || getIntent().getBooleanExtra(EXTRA_RETRY, false))) {
+            closeAfterLoad = true;
+            return;
+        }
         if (editor == null || !state.dirty(editor.getText().toString())) {
             finish();
             return;

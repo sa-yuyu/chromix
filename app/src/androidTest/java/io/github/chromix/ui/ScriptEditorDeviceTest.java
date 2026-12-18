@@ -175,6 +175,76 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
         }
     }
 
+    private void clickDialogButton(Activity host, int label) throws InterruptedException {
+        String text = host.getString(label);
+        long until = SystemClock.uptimeMillis() + 4000;
+        do {
+            var root = getInstrumentation().getUiAutomation().getRootInActiveWindow();
+            if (root != null && host.getPackageName().contentEquals(root.getPackageName())) {
+                for (var node : root.findAccessibilityNodeInfosByText(text)) {
+                    if (node.isClickable() && text.contentEquals(node.getText())
+                            && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return;
+                }
+            }
+            Thread.sleep(30);
+        } while (SystemClock.uptimeMillis() < until);
+        fail("Missing dialog button " + text);
+    }
+
+    @SuppressWarnings("deprecation")
+    public void testBackDuringDraftRestoreKeepsEditsUntilConfirmed() throws Throwable {
+        var instrumentation = getInstrumentation();
+        Activity host = openHost();
+        var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+        String edited = SOURCE + "// pending edits";
+        try {
+            var intent = new Intent(host, ScriptEditorActivity.class)
+                    .putExtra(ScriptEditorActivity.EXTRA_FALLBACK_SOURCE, SOURCE);
+            runTestOnUiThread(() -> host.startActivityForResult(intent, 791));
+            Activity first = awaitEditor(monitor, null);
+            // Resume runs before the main thread can dispatch the queued draft read result.
+            var back = new android.app.Application.ActivityLifecycleCallbacks() {
+                final java.util.concurrent.CountDownLatch pressed = new java.util.concurrent.CountDownLatch(1);
+                Activity restored;
+                @Override public void onActivityResumed(Activity activity) {
+                    if (restored == null && activity instanceof ScriptEditorActivity && activity != first
+                            && editor(activity.getWindow().getDecorView()) == null) {
+                        restored = activity;
+                        activity.onBackPressed();
+                        pressed.countDown();
+                    }
+                }
+                @Override public void onActivityCreated(Activity a, Bundle b) {}
+                @Override public void onActivityStarted(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityStopped(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+                @Override public void onActivityDestroyed(Activity a) {}
+            };
+            host.getApplication().registerActivityLifecycleCallbacks(back);
+            try {
+                runTestOnUiThread(() -> {
+                    editor(first.getWindow().getDecorView()).setText(edited);
+                    first.recreate();
+                });
+                assertTrue("Back was not sent during restoration", back.pressed.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertFalse("Back discarded the pending draft", back.restored.isFinishing());
+                clickDialogButton(host, R.string.keep_editing);
+                runTestOnUiThread(() -> assertEquals(edited,
+                        editor(back.restored.getWindow().getDecorView()).getText().toString()));
+            } finally {
+                host.getApplication().unregisterActivityLifecycleCallbacks(back);
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            runTestOnUiThread(() -> {
+                Activity last = monitor.getLastActivity();
+                if (last != null) last.finish();
+                host.finish();
+            });
+        }
+    }
+
     public void testLargeDraftRecreationAndFailedSave() throws Throwable {
         Instrumentation instrumentation = getInstrumentation();
         var context = instrumentation.getTargetContext();
