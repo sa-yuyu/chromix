@@ -146,10 +146,17 @@ forEach([SafeEventTarget, Object], src => {
 });
 builtinGlobals = null; // eslint-disable-line no-global-assign
 
-/**
- * @desc Wrap helpers to prevent unexpected modifications.
- */
+// Violentmonkey 2.50.0 web/util.js (MIT) uses same-world references on Chromium.
+function defineIn(target, options, value) {
+  const name = getOwnProp(options, 'defineAs');
+  if (name) setOwnProp(target, name, value);
+  return value;
+}
+
 function makeGlobalWrapper(local, grantless) {
+  local.cloneInto = value => value;
+  local.createObjectIn = (target, options) => defineIn(target, options, {});
+  local.exportFunction = (fn, target, options) => defineIn(target, options, fn);
   let globals = globalKeysSet; // will be copied only if modified
   /* Browsers may return [object Object] for Object.prototype.toString(window)
      on our `window` proxy so jQuery libs see it as a plain object and throw

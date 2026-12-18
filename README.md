@@ -15,6 +15,7 @@
 ### 1. 油猴用户脚本（Userscripts）
 - **一键安装与管理**：浏览 Greasy Fork 等脚本站时直接拦截 `.user.js` 链接预览安装；支持本地导入、内置语法高亮编辑器、按站点开关与自定义排除规则。
 - **脚本运行**：参考 Violentmonkey 语义实现常用 `GM_*` / `GM.*` API（数据存储、跨域请求、文件下载、剪贴板、通知、标签页、菜单、Cookie 等），支持 `document-start` / `document-body` / `document-end` / `document-idle`、页面和隔离环境以及同源和跨源 iframe。
+- 沙箱脚本可直接使用 `cloneInto`、`createObjectIn` 和 `exportFunction`。与 Chrome 版暴力猴一致，`cloneInto` 返回原引用。声明 `@grant none` 时不注入这三个函数。
 - **默认行为**：省略 `@run-at` 时使用 `document-end`。如需保留原来的异步调度，请声明 `@run-at document-idle`。省略 `@inject-into` 时默认使用 `auto`，优先在页面环境运行，页面环境不可用时按条件回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
 - **请求限制**：XHR 和 HTTP(S) 下载的请求正文上限为 16 MiB，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。暂不支持 `cookiePartition`，传入除 `null`、`undefined` 外的值会在发送前报错。只有脚本不依赖分区选择时才可省略该选项。
 - **脚本下载**：`GM_download` 和 `GM.download` 的单文件上限为 256 MiB（含本地 Blob 和 File）。重名默认保留原文件并另存一份，支持 `uniquify`；`saveAs` 打开系统选择器，`prompt` 和 `overwrite` 不支持。

@@ -48,10 +48,10 @@ export function inventory() {
     const key = name.replace(/^GM[_.]/, '');
     const batch = byName.get(key);
     assert(batch, `unassigned: ${name}`);
-    return { name, batch, local: exposed.has(name), upstream: vm.has(name) };
+    return { name, batch, local: exposed.has(name) || extras.includes(name), upstream: vm.has(name) };
   });
   assert.deepEqual(new Set(rows.filter(row => !row.local).map(row => row.name)),
-    new Set([...extras, 'GM_mcp', 'GM.mcp']));
+    new Set(['GM_mcp', 'GM.mcp']));
   assert.deepEqual(new Set(rows.filter(row => !row.upstream).map(row => row.name)),
     new Set([...paired(['GM_getTab', 'GM_getTabs', 'GM_saveTab']), 'GM_getResourceUrl', 'window.onurlchange']));
   unique(rows.map(row => row.name), 'probe');
@@ -83,8 +83,10 @@ function checkExposure(createHarness, row) {
   assert.deepEqual(granted.exchange(), []);
   for (const control of [[], ['none']]) {
     const result = execute(createHarness, control, source);
-    const visible = free || (expr === 'unsafeWindow' && !control.length);
-    assert.equal(result.value, visible ? 'object' : 'undefined', `${name} control ${control}`);
+    let controlType = 'undefined';
+    if (free || (!control.length && expr === 'unsafeWindow')) controlType = 'object';
+    if (!control.length && extras.includes(name)) controlType = 'function';
+    assert.equal(result.value, controlType, `${name} control ${control}`);
     assert.deepEqual(result.exchange(), []);
   }
   const off = execute(createHarness, [name], source, false);
@@ -235,17 +237,42 @@ async function checkPageResources(createHarness) {
   }
 }
 
-function checkHelperVisibility(createHarness) {
+function checkSandboxHelpers(createHarness) {
   for (const realm of ['content', 'page']) {
-    for (const grants of [[], ['none'], ['GM.addStyle'], extras]) {
-      const h = createHarness({ readyState: 'complete', documentElement: {} });
-      const rt = h.runScript(false, { realm, runAt: 'document-end', grants, source: `
-        const visible = [typeof cloneInto, typeof createObjectIn, typeof exportFunction];
-        { const cloneInto = 1, createObjectIn = 2, exportFunction = 3;
-          __onScriptRun(visible.join(',') + ':' + (cloneInto + createObjectIn + exportFunction)); }
+    for (const grants of [[], ['GM.addStyle'], ['none'], ['none', 'GM.addStyle']]) {
+      const pageGlobals = Object.fromEntries(extras.map(name => [name, 'site']));
+      const h = createHarness({ readyState: 'complete', pageGlobals });
+      const rt = h.runScript(realm === 'page', { realm, runAt: 'document-end', grants, source: `
+        if (typeof cloneInto === 'string') {
+          __onScriptRun([cloneInto, createObjectIn, exportFunction].join(','));
+        } else {
+          const target = { set api(value) { throw Error('setter'); } };
+          const api = createObjectIn(target, { defineAs: 'api' });
+          const descriptor = Object.getOwnPropertyDescriptor(target, 'api');
+          const fn = function (x) { return x + this.n; };
+          const exported = exportFunction(fn, api, { defineAs: 'sum' });
+          api.n = 2;
+          const copy = cloneInto(api, target, { cloneFunctions: true });
+          const unused = {};
+          createObjectIn(unused, Object.create({ defineAs: 'inherited' }));
+          exportFunction(fn, unused, { defineAs: '' });
+          let rejected = false;
+          try { createObjectIn(Object.freeze({}), { defineAs: 'blocked' }); }
+          catch (error) { rejected = error instanceof TypeError; }
+          __onScriptRun([
+            unsafeWindow.cloneInto === 'site', unsafeWindow.createObjectIn === 'site',
+            unsafeWindow.exportFunction === 'site', window.cloneInto === cloneInto,
+            api === target.api, api !== createObjectIn(target), Object.getPrototypeOf(api) === Object.prototype,
+            descriptor.writable, descriptor.enumerable, descriptor.configurable,
+            exported === fn, api.sum === fn, api.sum(3) === 5, copy === api,
+            exportFunction(fn, unused) === fn, !Reflect.ownKeys(unused).length, rejected,
+            typeof GM.cloneInto === 'undefined', typeof GM_getValue === 'undefined',
+          ].every(Boolean));
+        }
       ` });
       assert.equal(rt.snapshot().error, '');
-      assert.equal(h.counts().lastSeenTag, 'undefined,undefined,undefined:6');
+      assert.equal(h.counts().lastSeenTag, grants.includes('none') ? 'site,site,site' : true, realm + ':' + grants);
+      assert.deepEqual(rt.exchange(), []);
     }
   }
 }
@@ -1106,8 +1133,8 @@ export async function runGmBaseline(createHarness) {
   checkResults(createHarness);
   await checkPendingElements(createHarness);
   await checkPageResources(createHarness);
-  checkHelperVisibility(createHarness);
-  console.log('PASS GM DOM lifecycle, resource modes and helper visibility');
+  checkSandboxHelpers(createHarness);
+  console.log('PASS GM DOM lifecycle, resource modes and sandbox helpers');
   checkMembers(createHarness);
   for (const prefix of ['GM_', 'GM.']) {
     checkTabLifecycle(createHarness, prefix);
