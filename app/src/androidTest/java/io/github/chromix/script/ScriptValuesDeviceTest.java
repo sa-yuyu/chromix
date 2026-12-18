@@ -90,6 +90,32 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         assertEquals("{\"value\":2}", next.changes().getJSONObject(id).getString("k"));
     }
 
+    public void testConcurrentRevertAndDeletionReachWriterWithAnOlderSnapshot() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        var ids = java.util.Set.of(id);
+        var sync = new ScriptValueSync();
+        String zero = "{\"value\":0}", one = "{\"value\":1}";
+        store.changeValues(id, new JSONObject().put("counter", zero), new JSONArray());
+        var initial = sync.pending(store, ids, key -> true);
+        // A peer writes while the first exchange is in flight.
+        store.changeValues(id, new JSONObject().put("peer", one), new JSONArray());
+        sync.acknowledge(initial.revision(), initial.pending());
+        var reply = new JSONObject();
+        sync.write(store, id, new JSONObject().put("counter", one).put("temporary", one),
+                new JSONArray(), reply);
+        long written = store.valuesRevision();
+        sync.awaitPublication(reply, written);
+        store.changeValues(id, new JSONObject().put("counter", zero), new JSONArray().put("temporary"));
+        sync.publish(written, delivered -> assertSame(reply, delivered));
+        var next = sync.pending(store, ids, key -> true);
+        var changes = next.changes().getJSONObject(id);
+        assertEquals(one, changes.getString("peer"));
+        assertEquals(zero, changes.getString("counter"));
+        assertSame(JSONObject.NULL, changes.get("temporary"));
+        sync.acknowledge(next.revision(), next.pending());
+        assertEquals(0, sync.pending(store, ids, key -> true).changes().length());
+    }
+
     public void testReenabledSiteReceivesMissedValuesWithoutAnotherWrite() throws Exception {
         String id = store.save(null, SOURCE, true);
         var ids = java.util.Set.of(id);

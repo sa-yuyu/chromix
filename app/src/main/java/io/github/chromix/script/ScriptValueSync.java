@@ -71,10 +71,16 @@ final class ScriptValueSync {
         }
         for (int i = 0; i < remove.length(); i++) patch.put(remove.getString(i), JSONObject.NULL);
         reply.put("valuePatch", patch);
-        // The reply covers only this write. Preserve unseen writes from other documents for the next diff.
-        if (revision == beforeRevision && store.valuesRevision() == beforeRevision + 1
-                && snapshots.containsKey(scriptId)) {
-            snapshots.put(scriptId, saved);
+        // The renderer applies this reply before the next diff. Mirror only its keys:
+        // the rest of 'saved' may contain peer changes this frame has never seen.
+        JSONObject snapshot = snapshots.get(scriptId);
+        if (snapshot == null) return; // The next exchange sends a full snapshot.
+        for (var keys = patch.keys(); keys.hasNext();) {
+            String name = keys.next();
+            if (patch.isNull(name)) snapshot.remove(name);
+            else snapshot.put(name, patch.get(name));
+        }
+        if (revision == beforeRevision && store.valuesRevision() == beforeRevision + 1) {
             revision = beforeRevision + 1;
         }
     }

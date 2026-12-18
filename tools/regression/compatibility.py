@@ -65,7 +65,7 @@ def validate(kind, loads, rows):
         raise Failure('documents not distinct')
 
 
-def run(ctx, kind, run_at=None):
+def run(ctx, kind, run_at=None, *, broken_dependency=False):
     from test_cold_start import adb, CHROME, stop
     prefix = '/'+uuid.uuid4().hex+'/'
     loads, rows, lifecycle = Counter(), [], []
@@ -148,7 +148,15 @@ def run(ctx, kind, run_at=None):
     source = (ASSETS/(kind+'.user.js')).read_text().replace('// ==/UserScript==','// ==/UserScript=='+REPORT)
     if run_at:
         source = source.replace('__RUN_AT__', run_at)
-    pid, width, height, query = prepare_browser(ctx, [(kind,meta+source)], filtering=False)
+    fixtures = [(kind, meta+source)]
+    if broken_dependency:
+        # Invalid UTF-8 triggers a deterministic @require failure without a network request.
+        fixtures.append(('unrelated', '''// @include https://unrelated.example.invalid/*
+// @grant none
+// @require data:application/javascript;base64,/w==
+// ==/UserScript==
+void 0;'''))
+    pid, width, height, query = prepare_browser(ctx, fixtures, filtering=False)
 
     def targets():
         return [x['id'] for x in json.loads(query('list')) if x.get('type') == 'page'

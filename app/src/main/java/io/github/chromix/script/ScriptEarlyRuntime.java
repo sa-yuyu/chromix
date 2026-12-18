@@ -462,6 +462,10 @@ public final class ScriptEarlyRuntime {
         volatile boolean busy, disposed;
         volatile String failure;
         volatile long revision = -1, appliedConfigRevision = -1, appliedValuesRevision = -1, valuesDirtySince, retryAfter;
+        // A dependency failure belongs to the affected scripts. Keep its retry schedule
+        // independent of transport failures and publication of healthy scripts' values.
+        private record PreparationFailure(Set<String> ids, String message, int attempts, long retryAt) {}
+        private volatile PreparationFailure preparationFailure;
         volatile int disconnectStreak;
         volatile long startupDeadline;
         final long createdAt = android.os.SystemClock.uptimeMillis();
@@ -568,7 +572,9 @@ public final class ScriptEarlyRuntime {
 
         private void publishValues() {
             if (closed || disposed || busy || writers.isEmpty()) return;
+            PreparationFailure failed = preparationFailure;
             writers.removeIf(writer -> {
+                if (failed != null && failed.ids.contains(writer.earlyHandle.entry.id)) return false;
                 writer.values.publish(appliedValuesRevision, reply -> {
                     main.removeCallbacksAndMessages(reply);
                     engine.enqueueReply(writer, reply);
@@ -606,18 +612,21 @@ public final class ScriptEarlyRuntime {
                 return;
             }
             boolean connected = client != null && !client.isClosed();
-            if (connected && revision == next && targets.values().stream().noneMatch(Target::needsRepair)) {
+            long nowMs = System.currentTimeMillis();
+            boolean configChanged = !connected || appliedConfigRevision != configRevision;
+            PreparationFailure previous = configChanged ? null : preparationFailure;
+            boolean retryScripts = previous != null && nowMs >= previous.retryAt;
+            if (connected && revision == next && !retryScripts && targets.values().stream().noneMatch(Target::needsRepair)) {
                 valuesDirtySince = 0;
                 return;
             }
-            long nowMs = System.currentTimeMillis();
             if (nowMs < retryAfter) return;
             if (!connected && connectionGeneration != 0 && connections.size() >= 32
                     && android.os.SystemClock.uptimeMillis() >= startupDeadline
                     && ScriptBrowser.hiddenTab(contents.get())) return;
-            boolean configChanged = !connected || appliedConfigRevision != configRevision;
             boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
-            if (connected && !configChanged && valuesChanged && writers.isEmpty()) {
+            boolean deferFailed = previous != null && (!retryScripts || valuesChanged && !writers.isEmpty());
+            if (connected && !configChanged && !retryScripts && valuesChanged && writers.isEmpty()) {
                 if (valuesDirtySince == 0) valuesDirtySince = nowMs;
                 if (shouldDeferValuesRefresh(false, true, nowMs - valuesDirtySince)) return;
             }
@@ -653,7 +662,12 @@ public final class ScriptEarlyRuntime {
                     }
                     List<Prepared> toInstall = new ArrayList<>();
                     Set<String> failedIds = new HashSet<>();
-                    String lastFailure = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    if (deferFailed) {
+                        failedIds.addAll(previous.ids);
+                        selected.keySet().removeAll(previous.ids);
+                    }
+                    String preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    String lastFailure = null;
                     if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
 
                     // Phase 3 (short lock): include targets attached during preparation.
@@ -750,12 +764,21 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         if (lastFailure == null) {
+                            if (preparationError != null) {
+                                int attempts = previous == null ? 1 : previous.attempts + 1;
+                                long delay = reconnectBackoffMs(false, false, attempts);
+                                preparationFailure = new PreparationFailure(Set.copyOf(failedIds), preparationError,
+                                        attempts, System.currentTimeMillis() + delay);
+                                if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
+                            } else if (!deferFailed) {
+                                preparationFailure = null;
+                            }
                             revision = next;
                             appliedConfigRevision = configRevision;
                             appliedValuesRevision = valuesRevision;
                             valuesDirtySince = 0;
                             disconnectStreak = 0;
-                            failure = null;
+                            failure = preparationFailure == null ? null : preparationFailure.message;
                         } else {
                             revision = -1;
                             failure = lastFailure;
