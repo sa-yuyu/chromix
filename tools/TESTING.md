@@ -19,6 +19,12 @@ python3 tools/test check --tag phase3
 
 Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for stable Chrome. A dry run does not contact the device.
 
+## CI results
+
+GitHub Actions runs the JavaScript VM and GM tests, Python regression tests, README link checks, migration inventory, Rust tests, native bridge checks, JVM tests, Lint and APK checks. It builds the Debug Android test APK for compilation coverage. Device tests and Chrome host scenarios run separately on an authorized phone.
+
+The job summary shows Python and JVM counts from the current run, step outcomes and a separate inventory of registered scenarios. Missing or invalid reports from completed test steps fail the summary. A missing historical Chrome APK counts as a skipped JVM test. Run `PYTHONPATH=tools python3 -B -m regression.ci --python-tests` to reproduce the Python step locally.
+
 For func, --restore-release backs up the installed single APK for each package it will replace and checks the SHA-256 after reinstalling it, including on test failure. It does not build a replacement Release. Missing or split original packages are refused. Without this option installed APKs may remain changed. Restoration does not restore tabs or navigation history. Do not disconnect the phone during a run.
 
 `tabs.pages.isolated` temporarily enables site isolation and checks nested cross-process frames. The filtering matrix runs with `python3 tools/test check --tag phase3`. Device cases require an installed Debug APK matching the local build. Review sanitized reports in `build/reports/regression/<run-id>/`, including cleanup failures and cases that did not run.

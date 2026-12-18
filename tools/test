@@ -251,16 +251,13 @@ def step_rust(*, dry_run: bool, verbose: bool) -> StepResult:
 
 
 def parse_gradle_unit_counts() -> str:
+    from regression.ci import junit_counts
+
     xmls = sorted((ROOT / "app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
     if not xmls:
         return "PASS"
-    import xml.etree.ElementTree as ET
-    total = fail = skip = 0
-    for f in xmls:
-        r = ET.parse(f).getroot()
-        total += int(r.attrib.get("tests", 0))
-        fail += int(r.attrib.get("failures", 0)) + int(r.attrib.get("errors", 0))
-        skip += int(r.attrib.get("skipped", 0))
+    passed, fail, skip = junit_counts(xmls)
+    total = passed + fail + skip
     return f"{len(xmls)} suites, {total} tests ({fail} fail, {skip} skip)"
 
 

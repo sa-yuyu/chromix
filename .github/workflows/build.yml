@@ -36,10 +36,17 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Run C++ ASan/UBSan native bridge tests
+        id: native
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -Wall -Wextra \
             app/src/test/cpp/devtools_native_test.cpp -o /tmp/devtools_native_test
           /tmp/devtools_native_test
+
+      - name: Summarize native tests
+        if: always()
+        run: |
+          echo "C++ native bridge (ASan/UBSan) — **${{ steps.native.outcome }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Real Chrome library checks skipped. CI has no archived libraries." >> "$GITHUB_STEP_SUMMARY"
 
   android-build:
     name: Android Build, Tests & Lint
@@ -133,10 +140,34 @@ jobs:
           PACKAGES="platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018"
           "${SDKMANAGER}" ${PACKAGES}
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Run userscript timing and GM tests in the Node.js VM
+        id: javascript
+        run: node tools/test_userscripts_timing.mjs
+
+      - name: Run Python regression tests
+        id: python_tests
+        run: PYTHONPATH=tools python3 -B -m regression.ci --python-tests
+
+      - name: Check local links in both READMEs
+        id: docs
+        run: python3 -B tools/test case host.docs.links
+
+      - name: Check the legacy regression inventory
+        id: inventory
+        run: python3 -B tools/test case host.migration.inventory
+
       - name: Prepare Rust filter toolchain
-        run: |
-          rustup target add aarch64-linux-android
-          cargo test --locked --manifest-path adblock-rust/Cargo.toml
+        run: rustup target add aarch64-linux-android
+
+      - name: Run Rust filter tests
+        id: rust
+        run: cargo test --locked --manifest-path adblock-rust/Cargo.toml
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
@@ -161,13 +192,8 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check regression runner and collect plans without a device
-        run: |
-          python3 -B -m unittest discover -s tools -p 'test_*_*.py'
-          python3 -B tools/test case host.migration.inventory
-          PYTHONPATH=tools python3 -B -m regression.ci
-
-      - name: Run JVM unit tests, Lint, and assemble APK
+      - name: Run JVM tests and Lint, assemble app and Android test APKs
+        id: android
         env:
           CHROMIX_STORE_FILE: ${{ steps.signing.outputs.enabled == 'true' && format('{0}/release.keystore', runner.temp) || '' }}
           CHROMIX_STORE_PASSWORD: ${{ secrets.CHROMIX_STORE_PASSWORD }}
@@ -176,11 +202,15 @@ jobs:
           CHROMIX_VERSION_NAME_OVERRIDE: ${{ steps.release_meta.outputs.version_name_override }}
         run: |
           chmod +x gradlew
-          TASKS=":app:testDebugUnitTest :app:lintDebug :app:assembleDebug"
+          TASKS=":app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest"
           if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
             TASKS="${TASKS} :app:assembleRelease"
           fi
           ./gradlew ${TASKS}
+
+      - name: Verify packaged libraries and assets
+        id: apk
+        run: |
           python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/*.apk
           if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
             python3 tools/check_adblock_apk.py app/build/outputs/apk/release/*.apk
@@ -189,6 +219,19 @@ jobs:
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Summarize CI results and registered scenarios
+        if: always()
+        env:
+          CI_JS: ${{ steps.javascript.outcome }}
+          CI_PYTHON: ${{ steps.python_tests.outcome }}
+          CI_PYTHON_COUNTS: ${{ steps.python_tests.outputs.counts }}
+          CI_DOCS: ${{ steps.docs.outcome }}
+          CI_INVENTORY: ${{ steps.inventory.outcome }}
+          CI_RUST: ${{ steps.rust.outcome }}
+          CI_ANDROID: ${{ steps.android.outcome }}
+          CI_APK: ${{ steps.apk.outcome }}
+        run: PYTHONPATH=tools python3 -B -m regression.ci
 
       - name: Collect APK artifacts and checksums
         id: artifacts
