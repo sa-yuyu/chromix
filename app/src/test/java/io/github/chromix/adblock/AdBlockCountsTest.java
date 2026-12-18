@@ -1,6 +1,10 @@
 package io.github.chromix.adblock;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.Test;
@@ -77,25 +81,33 @@ public class AdBlockCountsTest {
     }
     @Test public void repeatedFailuresBackOffAndRecoverWithoutDroppingPendingBlocks() throws Exception {
         AtomicLong database = new AtomicLong();
-        AtomicLong failures = new AtomicLong(), reports = new AtomicLong();
+        AtomicLong reports = new AtomicLong();
         CountDownLatch recovered = new CountDownLatch(1);
+        var delays = new ArrayList<Long>();
+        var writer = new ScheduledThreadPoolExecutor(1) {
+            @Override public ScheduledFuture<?> schedule(Runnable job, long delay, TimeUnit unit) {
+                if (delay > 0) delays.add(unit.toMillis(delay));
+                return super.schedule(job, 0, unit);
+            }
+        };
         Store store = new Store(database) {
+            int attempts;
             @Override public long add(long delta) {
-                if (delta > 0 && failures.incrementAndGet() <= 2) throw new IllegalStateException("Busy");
+                if (delta > 0 && ++attempts <= 8) throw new IllegalStateException("Busy");
                 long total = super.add(delta);
                 if (total > 0) recovered.countDown();
                 return total;
             }
         };
-        try (var counts = new AdBlockCounts(store, failure -> reports.incrementAndGet())) {
-            long start = System.nanoTime();
+        try (var counts = new AdBlockCounts(store, failure -> reports.incrementAndGet(), writer)) {
             counts.new Tab().completed("blocked");
-            assertTrue(recovered.await(8, TimeUnit.SECONDS));
-            assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(2900));
-            assertEquals(1, reports.get());
-            assertEquals(1, database.get());
-            assertEquals(60000L, AdBlockCounts.retryDelayMs(40));
+            assertTrue(recovered.await(2, TimeUnit.SECONDS));
         }
+        assertTrue(writer.isTerminated());
+        assertTrue(store.closed);
+        assertEquals(List.of(1000L, 2000L, 4000L, 8000L, 16000L, 32000L, 60000L, 60000L), delays);
+        assertEquals(1, reports.get());
+        assertEquals(1, database.get());
     }
     @Test public void overlappingInstancesAddTheirOwnDeltasAndNeverOverwriteEachOther() {
         AtomicLong database = new AtomicLong(100);

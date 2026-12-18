@@ -2,7 +2,8 @@ from regression.plan import case
 from regression.pages import run
 
 
-@case(id='tabs.pages.both', name='Three-level navigation: both', tags=['matrix'],
+@case(id='tabs.pages.both', name='Three-level navigation: both, without opener',
+      tags=['matrix', 'window'], aliases=['tabs.newwindow.noopener'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_both(ctx):
     run(ctx, 4, opener='noopener')
@@ -32,7 +33,8 @@ def test_isolated(ctx):
     run(ctx, 8, isolated=True, opener='noopener')
 
 
-@case(id='tabs.pages.switch', name='Three-level navigation: switch', tags=['smoke'],
+@case(id='tabs.pages.switch', name='Switch back to the same document, without opener',
+      tags=['smoke', 'return'], aliases=['tabs.return.original'],
       requires=['device', 'chrome', 'debug'], timeout=180)
 def test_switch(ctx):
     run(ctx, 4, switch=True, opener='noopener')
@@ -74,22 +76,10 @@ def test_mixed(ctx):
     run(ctx, 4, opener='mixed')
 
 
-@case(id='tabs.newwindow.noopener', name='New tabs without opener', tags=['window'],
-      requires=['device', 'chrome', 'debug'], timeout=180)
-def test_noopener(ctx):
-    run(ctx, 4, opener='noopener')
-
-
 @case(id='tabs.pages.preflight', name='One page and two isolated subframes', tags=['smoke'],
       requires=['device', 'chrome', 'debug'], timeout=90)
 def test_preflight(ctx):
     run(ctx, 1, isolated=True, opener='noopener')
-
-
-@case(id='tabs.return.original', name='Switch back with the same document, without opener',
-      tags=['return'], requires=['device', 'chrome', 'debug'], timeout=150)
-def test_original(ctx):
-    run(ctx, 4, switch=True, opener='noopener')
 
 
 @case(id='tabs.pages.pressure_noopener', name='Limited processes, 106 pages without opener',

@@ -16,14 +16,18 @@ final class AdBlockCounts implements AutoCloseable {
     }
     private final Store store;
     private final Consumer<RuntimeException> failure;
-    private final ScheduledThreadPoolExecutor writer = new ScheduledThreadPoolExecutor(1,
-            ReloadWorkers.named("Adblock-statistics"));
+    private final ScheduledThreadPoolExecutor writer;
     private long saved, pending;
     private boolean loaded, queued, closing;
     private int failures;
 
     AdBlockCounts(Store store, Consumer<RuntimeException> failure) {
-        this.store = store; this.failure = failure;
+        this(store, failure, new ScheduledThreadPoolExecutor(1, ReloadWorkers.named("Adblock-statistics")));
+    }
+
+    // The counter owns this single-threaded writer and shuts it down after the final flush.
+    AdBlockCounts(Store store, Consumer<RuntimeException> failure, ScheduledThreadPoolExecutor writer) {
+        this.store = store; this.failure = failure; this.writer = writer;
         writer.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         schedule(0);
     }

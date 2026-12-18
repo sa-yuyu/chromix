@@ -21,6 +21,7 @@ class Case:
     paths: tuple[str, ...] = ()
     source: str = ''
     function: str = ''
+    aliases: tuple[str, ...] = ()
 
     @property
     def group(self):
@@ -42,18 +43,17 @@ def declaration(node, path):
         raise ValueError('expected a synchronous function taking ctx')
     args = {k.arg: ast.literal_eval(k.value) for k in annotations[0].keywords}
     if len(args) != len(annotations[0].keywords) or not args.keys() <= {
-            'id', 'name', 'tags', 'requires', 'timeout', 'depends', 'paths'}:
+            'id', 'name', 'tags', 'requires', 'timeout', 'depends', 'paths', 'aliases'}:
         raise ValueError('duplicate or unknown field')
-    for key in ('tags', 'requires', 'depends', 'paths'):
-        if key not in args and key in ('depends', 'paths'):
-            continue
-        values = args.get(key)
+    for key in ('tags', 'requires', 'depends', 'paths', 'aliases'):
+        values = args.get(key, None if key in ('tags', 'requires') else ())
         if not isinstance(values, (tuple, list)) or not all(isinstance(x, str) and x for x in values):
             raise ValueError(f'invalid {key}')
         args[key] = tuple(values)
     c = Case(**args, source=path.as_posix(), function=node.name)
-    if not re.fullmatch(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}', c.id) or c.group != path.parts[0]:
-        raise ValueError(f'invalid ID or group: {c.id}')
+    for key in (c.id, *c.aliases):
+        if not re.fullmatch(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}', key) or key.split('.')[0] != path.parts[0]:
+            raise ValueError(f'invalid ID or group: {key}')
     if type(c.timeout) is not int or c.timeout <= 0 or not isinstance(c.name, str) or not c.name.strip():
         raise ValueError('invalid name or timeout')
     if not c.tags or {'release', 'debug'} <= set(c.requires):
@@ -67,6 +67,7 @@ def declaration(node, path):
 
 def discover(root=SUITES):
     catalog = {}
+    sources = {}
     for file in sorted(root.rglob('test_*.py')):
         source = file.read_text(encoding='utf-8')
         tree = ast.parse(source, filename=str(file))
@@ -82,8 +83,10 @@ def discover(root=SUITES):
                 c = declaration(node, file.relative_to(root))
                 if not c:
                     continue
-                if c.id in catalog:
-                    raise ValueError(f'duplicate {c.id} from {catalog[c.id].source}')
+                for key in (c.id, *c.aliases):
+                    if key in sources:
+                        raise ValueError(f'duplicate {key} from {sources[key]}')
+                    sources[key] = c.source
                 catalog[c.id] = c
             except (ValueError, TypeError) as error:
                 raise ValueError(f'{file}:{node.lineno}: {error}') from error
@@ -152,9 +155,10 @@ def select(catalog, mode, target=None, paths=None, tag=None):
             reasons[c.id].append(why)
 
     if mode == 'case':
-        if target not in catalog:
+        requested = catalog.get(target) or next((c for c in catalog.values() if target in c.aliases), None)
+        if requested is None:
             raise ValueError('unknown case')
-        include(catalog[target], 'requested')
+        include(requested, 'requested')
     elif mode == 'suite':
         for c in normal:
             if c.group == target:

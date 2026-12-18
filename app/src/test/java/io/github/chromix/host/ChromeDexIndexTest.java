@@ -18,6 +18,7 @@ import org.junit.Test;
 
 import java.nio.file.Files;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.*;
@@ -494,7 +495,7 @@ public class ChromeDexIndexTest {
         assertEquals("c", result.members().get("settings_back_activity").name());
     }
 
-    @Test public void missingMenuDoesNotSuppressIndependentPageInfoAndReportsEveryCacheKey() {
+    @Test public void independentPageInfoIsResolvedOnlyInTheScanThatContainsIt() {
         String owner = ChromeDexIndex.PAGE_INFO;
         var update = new ImmutableMethod(owner, "updatePermissionDisplay", List.of(), "V",
                 1, Set.of(), Set.of(), null);
@@ -505,12 +506,13 @@ public class ChromeDexIndexTest {
         for (String key : ChromeDexIndex.KEYS) {
             assertTrue(key, result.members().containsKey(key) ^ result.failures().containsKey(key));
         }
-    }
-
-    @Test public void incompleteScanAccountsForEveryKeyWithoutLeakingPriorResults() {
-        var result = ChromeDexIndex.scanClasses(List.of());
-        assertTrue(result.members().isEmpty());
-        assertEquals(java.util.Set.of(ChromeDexIndex.KEYS), result.failures().keySet());
-        assertTrue(result.failures().values().stream().allMatch(reason -> !reason.isEmpty()));
+        var members = Map.copyOf(result.members());
+        var failures = Map.copyOf(result.failures());
+        var empty = ChromeDexIndex.scanClasses(List.of());
+        assertTrue(empty.members().isEmpty());
+        assertEquals(Set.of(ChromeDexIndex.KEYS), empty.failures().keySet());
+        assertTrue(empty.failures().values().stream().allMatch(reason -> !reason.isBlank()));
+        assertEquals(members, result.members());
+        assertEquals(failures, result.failures());
     }
 }

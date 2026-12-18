@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
 public final class ChromeThemeAttrsTest {
     private static final int[] DARK_ANDROID_COLORS = {
@@ -141,9 +142,9 @@ public final class ChromeThemeAttrsTest {
         assertTrue(ChromeThemeAttrs.scanTable(garbage).isEmpty());
     }
 
-    @Test public void scansRealChromeApkWhenPresent() {
-        File apk = new File("/home/i/.cache/chrome-probe-tools/chrome-158.0.8127.107/base.apk");
-        if (!apk.isFile()) return;
+    @Test public void scansArchivedChrome158Theme() {
+        File apk = new File(System.getProperty("chromix.themeApk", ""));
+        assumeTrue("Missing archived Chrome 158.0.8127.107 arm64 base.apk", apk.isFile());
         Map<String, Integer> resolved = ChromeThemeAttrs.scan(List.of(apk));
         assertEquals(ChromeThemeAttrs.ROLES.length, resolved.size());
         assertEquals(Integer.valueOf(0x7f0501f7), resolved.get("colorSurfaceContainerHigh"));

@@ -24,7 +24,7 @@ class Regression(unittest.TestCase):
         path = self.group / ('test_' + name + '.py')
         path.write_text(f'''raise RuntimeError('preview must not execute module code')
 @case(id="demo.sample.{name}", name="example", tags=["sample"], requires=[], timeout=5,
-      depends={attrs.get('depends', [])!r})
+      depends={attrs.get('depends', [])!r}, aliases={attrs.get('aliases', [])!r})
 def test_example(ctx): pass
 ''')
         return path
@@ -47,8 +47,25 @@ def test_example(ctx): pass
             daily = {c.id for c, _ in select(catalog, mode, **kwargs)}
             self.assertFalse(daily & special)
             self.assertTrue({'tabs.pages.both', 'tabs.pages.filter', 'tabs.pages.neither',
-                             'tabs.pages.scripts', 'tabs.pages.isolated', 'tabs.pages.switch',
-                             'tabs.return.original', 'tabs.newwindow.noopener'} <= daily)
+                             'tabs.pages.scripts', 'tabs.pages.isolated', 'tabs.pages.switch'} <= daily)
+
+    def test_merged_pages_keep_explicit_ids_and_tags_without_duplicate_runs(self):
+        catalog = discover()
+        for old, current, tag in [('tabs.newwindow.noopener', 'tabs.pages.both', 'window'),
+                                  ('tabs.return.original', 'tabs.pages.switch', 'return')]:
+            self.assertNotIn(old, catalog)
+            self.assertEqual(select(catalog, 'case', old), select(catalog, 'case', current))
+            self.assertIn(current, {c.id for c, _ in select(catalog, 'check', tag=tag)})
+
+    def test_aliases_must_be_valid_and_unique_across_all_ids(self):
+        self.add('first', aliases=['demo.sample.legacy'])
+        for alias in ['bad', 'demo.sample.first', 'demo.sample.legacy', 'demo.sample.second']:
+            self.add('second', aliases=[alias])
+            with self.subTest(alias=alias), self.assertRaises(ValueError):
+                discover(self.root)
+        self.add('second')
+        with self.assertRaises(ValueError):
+            select(discover(self.root), 'case', 'demo.sample.unknown')
 
     def test_invalid_catalog(self):
         bad = self.group/'test_bad.py'

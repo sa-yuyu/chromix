@@ -35,12 +35,13 @@ public class ReloadWorkersTest {
     }
 
     @Test public void idleWriterRestartsUntilConnectionCloses() throws Exception {
-        ExecutorService writer = ReloadWorkers.connectionWriter();
+        ThreadPoolExecutor writer = (ThreadPoolExecutor) ReloadWorkers.connectionWriter();
         try {
+            writer.setKeepAliveTime(20, TimeUnit.MILLISECONDS);
             Thread first = writer.submit(Thread::currentThread).get(2, SECONDS);
-            first.join(6000);
+            first.join(2000);
             assertFalse(first.isAlive());
-            writer.submit(() -> {}).get(2, SECONDS);
+            assertNotSame(first, writer.submit(Thread::currentThread).get(2, SECONDS));
             writer.shutdownNow();
             assertTrue(writer.awaitTermination(2, SECONDS));
             assertThrows(RejectedExecutionException.class, () -> writer.execute(() -> {}));

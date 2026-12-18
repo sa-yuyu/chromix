@@ -25,12 +25,12 @@ public final class ScriptValueBatchTest {
 
     @Test public void keyLimitAppliesAfterDeletesAndToWholeBackups() throws Exception {
         var full = new JSONObject();
-        for (int i = 0; i < ScriptValues.MAX_KEYS; i++) full.put("key" + i, "{}");
+        for (int i = 0; i < 1024; i++) full.put("key" + i, "{}");
         var base = ScriptValueBatch.stored(ScriptValues.validate(full));
         var extra = new JSONObject().put("extra", "{}");
         assertThrows(IllegalArgumentException.class, () -> base.change(extra, null));
         var swapped = base.change(extra, new JSONArray().put("key0"));
-        assertEquals(ScriptValues.MAX_KEYS, swapped.json().length());
+        assertEquals(1024, swapped.json().length());
         assertTrue(swapped.json().has("extra"));
         assertFalse(swapped.json().has("key0"));
         full.put("extra", "{}");
@@ -48,18 +48,20 @@ public final class ScriptValueBatchTest {
     }
 
     @Test public void byteLimitCountsUtf8AndAllowsAnEqualSizeReplacement() throws Exception {
-        String prefix = "{\"value\":\"";
-        String suffix = "\"}";
-        int remaining = ScriptValues.MAX_TOTAL_BYTES - 3 - prefix.length() - suffix.length();
-        String large = prefix + "a".repeat(remaining) + suffix;
-        var data = new JSONObject().put("猫", large);
-        var base = ScriptValueBatch.stored(data);
-        assertEquals(ScriptValues.MAX_TOTAL_BYTES, base.totalBytes);
-        assertSame(base, base.change(data, null));
+        String key = "键😀"; // 7 UTF-8 bytes
+        int limit = 8 * 1024 * 1024;
+        String small = "{\"value\":1}";
+        int padding = limit - 7 - "{\"value\":\"\"}".length() - 1 - small.length();
+        var data = new JSONObject().put(key, "{\"value\":\"" + "x".repeat(padding) + "\"}").put("k", small);
+        var base = ScriptValueBatch.stored(ScriptValues.validate(data));
+        assertEquals(limit, base.totalBytes);
+        var replaced = base.change(new JSONObject().put("k", "{\"value\":2}"), null);
+        assertEquals(limit, replaced.totalBytes);
+        assertEquals("{\"value\":2}", replaced.json().getString("k"));
         var extra = new JSONObject().put("a", "{}");
         assertThrows(IllegalArgumentException.class, () -> base.change(extra, null));
-        assertEquals(3, base.change(extra, new JSONArray().put("猫")).totalBytes);
-        data.put("a", "{}");
+        assertEquals(limit - 1 - small.length() + 3, base.change(extra, new JSONArray().put("k")).totalBytes);
+        data.put(key + "x", data.remove(key));
         assertThrows(IllegalArgumentException.class, () -> ScriptValues.validate(data));
     }
 }

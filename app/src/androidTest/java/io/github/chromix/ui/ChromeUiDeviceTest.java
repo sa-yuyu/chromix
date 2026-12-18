@@ -3,6 +3,7 @@ package io.github.chromix.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.test.InstrumentationTestCase;
@@ -22,8 +23,10 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
     private static final class Host extends Activity {
         Host(Context context) {
             attachBaseContext(context);
-            setTheme(NativeUi.dark(context) ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
         }
+        // This detached activity has no window. The base context already carries the test theme.
+        @Override public Resources.Theme getTheme() { return getBaseContext().getTheme(); }
+        @Override public String getPackageName() { return "com.android.chrome"; }
         @Override public Object getSystemService(String name) {
             return getBaseContext().getSystemService(name);
         }
@@ -42,8 +45,11 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
 
     public void testScriptToggleRefreshesFilterCountAndRecycledRows() throws Throwable {
         runTestOnUiThread(() -> {
-            checkScriptFilter(narrowTheme(Locale.ENGLISH, false));
-            checkScriptFilter(narrowTheme(Locale.SIMPLIFIED_CHINESE, true));
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                checkScriptFilter(narrowTheme(Locale.ENGLISH, false));
+                checkScriptFilter(narrowTheme(Locale.SIMPLIFIED_CHINESE, true));
+            } finally { ModuleStrings.initialize(null); }
         });
     }
 
