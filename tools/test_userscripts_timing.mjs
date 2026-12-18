@@ -23,9 +23,9 @@ function assertAscii(text, name) {
   }
 }
 
-function checkOverlappingRegistrations() {
-  const template = name => readRes(name)
-    .replaceAll('__PAGE_PRIM_KEY__', '"testPrim"')
+function checkEarlyMatching() {
+  const template = (name, key = 'testPrim') => readRes(name)
+    .replaceAll('__PAGE_PRIM_KEY__', JSON.stringify(key))
     .replaceAll('__PAGE_STAGE_SECRET__', '"testStage"')
     .replaceAll('__WAKE_BINDING__', '""');
   for (const page of [false, true]) {
@@ -33,10 +33,10 @@ function checkOverlappingRegistrations() {
       location: new URL('https://example.test/'), performance: { timeOrigin: 1 }, runs: [] });
     vm.runInContext('window = top = globalThis', ctx);
     if (page) vm.runInContext(template('page-prim.js'), ctx);
-    const install = (id, value) => {
-      const config = { id, value, info: { match: ['<all_urls>'], exclude: [], excludeMatch: [] },
-        disabledSites: [], excludeMatch: [] };
-      const source = template('early-bootstrap.js')
+    const install = (id, value, rule = '<all_urls>', excludeMatch = [], custom = []) => {
+      const config = { id, value, info: { match: [rule], include: [], exclude: [], excludeMatch },
+        disabledSites: [], excludeMatch: custom, publicSuffixes: ' co.uk github.io *.ck !www.ck ' };
+      const source = template('early-bootstrap.js', page ? 'testPrim' : id)
         .replaceAll('__PAGE_WORLD__', String(page))
         .replaceAll('__PLAIN_POPUP__', 'false')
         .replaceAll('__OPENED_WITH_OPENER__', 'false')
@@ -48,12 +48,30 @@ function checkOverlappingRegistrations() {
     };
     install('first', 1);
     install('first', 2);
+    const expected = [1];
+    const cases = [
+      ['example.co.uk', 'example.tld', true], ['example.xyz123', 'example.tld', true],
+      ['example.github.io', 'example.tld', true], ['example.b.ck', 'example.tld', true],
+      ['example.www.ck', 'example.tld', false], ['example.other.com', 'example.tld', false],
+      ['sub.example.co.uk', '*.example.tld', true], ['sub.example.other.com', '*.example.tld', false],
+      ['example.other.com', 'example.*', true], ['example.other.com', 'example*', true],
+    ];
+    for (const [i, [host, pattern, matches]] of cases.entries()) {
+      ctx.location.href = 'https://' + host + '/';
+      const id = 'match' + i;
+      install(id, id, '*://' + pattern + '/*');
+      if (matches) expected.push(id);
+    }
+    ctx.location.href = 'https://example.co.uk/';
+    install('meta', 'meta', '<all_urls>', ['*://example.tld/*']);
+    install('custom', 'custom', '<all_urls>', [], ['*://example.tld/*']);
     if (page) {
       install('second', 3);
+      expected.push(3);
       vm.runInContext(template('page-flush.js'), ctx);
       vm.runInContext(template('page-flush.js'), ctx);
     }
-    assert.deepEqual(ctx.runs, page ? [1, 3] : [1]);
+    assert.deepEqual(ctx.runs, expected);
   }
 }
 
@@ -783,7 +801,7 @@ async function runChromeTests() {
 
 const chromeOnly = process.argv.includes('--chrome-only');
 if (!chromeOnly) {
-  checkOverlappingRegistrations();
+  checkEarlyMatching();
   await runVmTests();
   await runGmBaseline(createHarness);
 }

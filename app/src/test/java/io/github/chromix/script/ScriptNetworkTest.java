@@ -317,9 +317,23 @@ public final class ScriptNetworkTest {
             for (int i = 0; i < 2; i++) {
                 ScriptNetwork.Response result = ScriptNetwork.fetch(server.url("/anonymous"), "GET", Map.of(), null,
                         3000, url -> true, new ScriptNetwork.Cancellation());
-                assertFalse(server.requests.get(i + 1).contains("server=value"));
+                assertFalse(server.requests.get(i + 1).toLowerCase(Locale.ROOT).contains("\ncookie:"));
                 assertFalse(result.headers.contains("server=value"));
             }
+        }
+    }
+
+    @Test public void emptyCookieJarOmitsHeaderOnRedirect() throws Exception {
+        try (Server target = new Server(line -> response(200, "", "ok"));
+             Server origin = new Server(line -> response(302, "Location: " + target.url("/target") + "\r\n", ""))) {
+            ScriptNetwork.CookieAccess jar = new ScriptNetwork.CookieAccess() {
+                @Override public String load(String url, long deadline) { return url.endsWith("/start") ? "a=b" : ""; }
+                @Override public void save(String url, List<String> headers, long deadline) { }
+            };
+            ScriptNetwork.fetch(origin.url("/start"), "GET", Map.of(), null, 3000, url -> true,
+                    new ScriptNetwork.Cancellation(), ScriptNetwork.MAX_BYTES, null, null, jar);
+            assertTrue(origin.requests.get(0).contains("Cookie: a=b"));
+            assertFalse(target.requests.get(0).toLowerCase(Locale.ROOT).contains("\ncookie:"));
         }
     }
 

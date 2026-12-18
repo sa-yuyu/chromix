@@ -44,6 +44,7 @@ public final class UserScript {
     public final List<String> limitations;
     private final List<ScriptUrlPattern> includes = new ArrayList<>(), excludes = new ArrayList<>();
     private final boolean validPatterns;
+    final boolean usesTld;
     private final Map<String, int[][]> regexPrograms = new LinkedHashMap<>();
 
     private record Header(String source, Map<String, List<String>> fields, int start, int end) {}
@@ -65,9 +66,11 @@ public final class UserScript {
         if (values("match").isEmpty() && values("include").isEmpty()) {
             throw new IllegalArgumentException("必须声明 @match 或 @include，避免意外作用于所有网站");
         }
+        boolean tld = false;
         for (String key : Arrays.asList("match", "exclude-match")) {
-            for (String value : values(key)) validateMatch(value);
+            for (String value : values(key)) tld |= validateMatch(value);
         }
+        usesTld = tld;
         List<String> unsupported = new ArrayList<>();
         if (!Arrays.asList("document-start", "document-body", "document-end", "document-idle").contains(runAt)) unsupported.add("@run-at " + runAt);
         for (String key : Arrays.asList("unwrap")) {
@@ -280,13 +283,14 @@ public final class UserScript {
         } catch (StackOverflowError excessive) { return false; }
     }
 
-    private static void validateMatch(String rule) {
-        if (rule.equals("<all_urls>")) return;
+    /** Validate the rule and tell the early bootstrap whether it needs the PSL. */
+    private static boolean validateMatch(String rule) {
+        if (rule.equals("<all_urls>")) return false;
         if (rule.length() > 4096) throw new IllegalArgumentException("@match 规则过长: " + rule.length());
         Matcher m = MATCH.matcher(rule);
         if (!m.matches()) throw new IllegalArgumentException("无效的 @match: " + rule);
         String host = m.group(2);
-        if (host.equals("*")) return;
+        if (host.equals("*")) return false;
         String base = host.startsWith("*.") ? host.substring(2) : host;
         if (base.endsWith(".*")) base = base.substring(0, base.length() - 2);
         else if (base.endsWith("*")) base = base.substring(0, base.length() - 1);
@@ -295,31 +299,31 @@ public final class UserScript {
                 || base.contains("?") || base.contains("#")) {
             throw new IllegalArgumentException("@match 主机不支持端口或此通配方式: " + host);
         }
+        return host.toLowerCase(Locale.ROOT).endsWith(".tld");
     }
 
-    private static boolean matchHost(String expected, String host) {
+    static boolean matchHost(String expected, String host) {
         if (expected.equals("*")) return true;
         boolean anySub = expected.startsWith("*.");
         String base = anySub ? expected.substring(2) : expected;
-        boolean anyTld = base.endsWith(".*");
-        boolean anySuffix = !anyTld && base.endsWith("*");
-        if (anyTld) base = base.substring(0, base.length() - 2);
-        else if (anySuffix) base = base.substring(0, base.length() - 1);
-        if (base.isEmpty()) return false;
-        if (matchesHostTail(host, base, anyTld, anySuffix)) return true;
+        if (matchesHostTail(host, base)) return true;
         if (!anySub) return false;
         int dot = host.indexOf('.');
         while (dot >= 0) {
-            if (matchesHostTail(host.substring(dot + 1), base, anyTld, anySuffix)) return true;
+            if (matchesHostTail(host.substring(dot + 1), base)) return true;
             dot = host.indexOf('.', dot + 1);
         }
         return false;
     }
 
-    private static boolean matchesHostTail(String candidate, String base, boolean anyTld, boolean anySuffix) {
-        if (anyTld) return candidate.length() > base.length() + 1
-                && candidate.startsWith(base) && candidate.charAt(base.length()) == '.';
-        if (anySuffix) return candidate.startsWith(base);
+    private static boolean matchesHostTail(String candidate, String base) {
+        if (base.endsWith(".tld")) {
+            int start = base.length() - 3;
+            return candidate.regionMatches(0, base, 0, start)
+                    && ScriptDomains.isPublicSuffix(candidate.substring(start));
+        }
+        if (base.endsWith("*")) return candidate.regionMatches(0, base, 0, base.length() - 1)
+                && (!base.endsWith(".*") || candidate.length() >= base.length());
         return candidate.equals(base);
     }
 

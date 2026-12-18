@@ -6,6 +6,15 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class ScriptExclusionsTest {
+    @Test public void tldExclusionsRetainSubdomainPathAndPortConstraints() {
+        var exclusions = new ScriptExclusions(List.of("*://*.sample.tld:444/private*"));
+        assertTrue(exclusions.matches("https://sample.co.uk:444/private"));
+        assertTrue(exclusions.matches("https://sub.sample.github.io:444/private"));
+        assertFalse(exclusions.matches("https://sample.other.com:444/private"));
+        assertFalse(exclusions.matches("https://sample.co.uk/private"));
+        assertFalse(exclusions.matches("https://sample.co.uk:444/public"));
+    }
+
     @Test public void regexRulesPreserveTextMatchFragmentsAndConstrainCookieQueries() {
         String expression = "/^https?:\\/\\/(?:[^/]+\\.)?example\\.com\\/private(?:[/?#]|$)/";
         ScriptExclusions exclusions = new ScriptExclusions(List.of(" " + expression + " ", expression, "/#blocked$/"));

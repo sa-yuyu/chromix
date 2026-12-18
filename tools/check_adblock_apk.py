@@ -2,6 +2,7 @@
 
 from collections import Counter
 from pathlib import Path
+import struct
 import sys
 from zipfile import ZipFile
 
@@ -15,6 +16,16 @@ SCRIPTS = (
     "adblock/scriptlet-bootstrap.js",
 )
 LICENSES = ("adblock-mpl.txt", "brave-scriptlets-gpl.txt", "violentmonkey.txt")
+NATIVE = ("lib/arm64-v8a/libchromix_filter.so", "lib/arm64-v8a/libchromix_devtools.so")
+
+
+def android_toolchain(data):
+    # .note.android.ident records the target API, NDK release and build number.
+    header = struct.pack("<III8s", 8, 132, 1, b"Android")
+    offset = data.find(header)
+    if offset < 0 or offset + len(header) + 132 > len(data):
+        raise SystemExit("missing Android NDK identification")
+    return struct.unpack_from("<I64s64s", data, offset + len(header))
 
 
 def check(path):
@@ -23,11 +34,7 @@ def check(path):
     for name in LICENSES:
         asset = "assets/licenses/" + name
         sources[asset] = MAIN / asset
-    required = {
-        "lib/arm64-v8a/libchromix_filter.so",
-        "lib/arm64-v8a/libchromix_devtools.so",
-        *sources,
-    }
+    required = {*NATIVE, *sources}
     retired = {
         "assets/licenses/ublock.txt", "assets/licenses/javascriptengine.txt",
         *(page + name for name in (
@@ -49,6 +56,8 @@ def check(path):
         ) if names]
         if problems:
             raise SystemExit(f"{path}: " + ", ".join(problems))
+        if len({android_toolchain(apk.read(name)) for name in NATIVE}) != 1:
+            raise SystemExit(f"{path}: native libraries use different Android API levels or NDK builds")
     print(f"{path}: native libraries present, {len(SCRIPTS)} scripts and {len(LICENSES)} licenses verified")
 
 

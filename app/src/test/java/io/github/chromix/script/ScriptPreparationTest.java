@@ -1,10 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.script;
 
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptPreparationTest {
+    @Test public void preparedPoliciesOnlyCarrySuffixDataForTldRules() throws Exception {
+        var none = new ScriptExclusions(List.of());
+        var custom = new ScriptExclusions(List.of("*://custom.tld/*"));
+        for (String rules : List.of("// @match *://example.*/*", "// @match *://sample.tld/*",
+                "// @match <all_urls>\n// @exclude-match *://sample.tld/*")) {
+            var entry = new ScriptStore.Entry("one", "// ==UserScript==\n// @name Test\n" + rules
+                    + "\n// ==/UserScript==\nvoid 0;", true, "", 1);
+            for (var exclusions : List.of(none, custom)) {
+                var config = new JSONObject();
+                ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, new JSONArray());
+                if (exclusions == none && !rules.contains(".tld/")) {
+                    assertFalse(config.has("publicSuffixes"));
+                } else {
+                    String data = config.getString("publicSuffixes");
+                    for (String rule : List.of("co.uk", "github.io", "*.ck", "!www.ck"))
+                        assertTrue(rule, data.contains(" " + rule + " "));
+                }
+            }
+        }
+    }
+
     @Test public void reuseRequiresIdenticalCodePolicyAndValues() throws Exception {
         String source = "// ==UserScript==\n// @name Test\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
         var entry = new ScriptStore.Entry("one", source, true, "", 1);

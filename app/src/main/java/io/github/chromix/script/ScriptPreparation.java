@@ -78,6 +78,7 @@ final class ScriptPreparation {
             ScriptExclusions exclusions, JSONArray disabledSites) throws Exception {
         config.put("excludeMatch", new JSONArray(exclusions.rules))
                 .put("disabledSites", disabledSites);
+        if (entry.script.usesTld || exclusions.usesTld()) config.put("publicSuffixes", ScriptDomains.matchRules());
         Map<String, int[][]> patterns = entry.script.regexPrograms();
         patterns.putAll(exclusions.regexPrograms());
         config.put("regexPrograms", new JSONObject(patterns));

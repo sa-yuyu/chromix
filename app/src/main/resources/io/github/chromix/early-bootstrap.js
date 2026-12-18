@@ -47,6 +47,15 @@
     }
     return parts.length > 1 || offset === value.length;
   };
+  const publicSuffix = suffix => {
+    if (!suffix || endsWith(suffix, '.')) return false;
+    const dot = indexOf(suffix, '.');
+    if (dot < 0) return true;
+    const rules = config.publicSuffixes;
+    if (!rules) throw new Error('Missing public suffix list');
+    const has = rule => indexOf(rules, ' ' + rule + ' ') >= 0;
+    return !has('!' + suffix) && (has(suffix) || has('*' + slice(suffix, dot)));
+  };
   const match = rule => {
     if (rule === '<all_urls>') return true;
     const parts = reExec(/^(\*|https?):\/\/([^/]+)(\/.*)$/i, rule);
@@ -56,13 +65,13 @@
     if (colon > lastIndexOf(host, ']')) { port = slice(host, colon + 1); host = slice(host, 0, colon); }
     const hostMatch = (() => {
       if (host === '*') return true;
-      let anySub = false, anyTld = false, anySuffix = false, base = host;
-      if (startsWith(base, '*.')) { anySub = true; base = slice(base, 2); }
-      if (endsWith(base, '.*')) { anyTld = true; base = slice(base, 0, base.length - 2); }
-      else if (endsWith(base, '*')) { anySuffix = true; base = slice(base, 0, base.length - 1); }
-      if (!base) return false;
-      const tail = candidate => anyTld ? (candidate.length > base.length + 1 && startsWith(candidate, base + '.'))
-        : anySuffix ? startsWith(candidate, base) : candidate === base;
+      const anySub = startsWith(host, '*.');
+      const base = anySub ? slice(host, 2) : host;
+      const tld = endsWith(base, '.tld'), star = endsWith(base, '*');
+      const prefix = tld ? slice(base, 0, -3) : star ? slice(base, 0, -1) : base;
+      const tail = candidate => tld ? startsWith(candidate, prefix) && publicSuffix(slice(candidate, prefix.length))
+        : star ? startsWith(candidate, prefix) && (!endsWith(base, '.*') || candidate.length >= base.length)
+        : candidate === base;
       if (tail(uHost)) return true;
       if (!anySub) return false;
       let dot = indexOf(uHost, '.');

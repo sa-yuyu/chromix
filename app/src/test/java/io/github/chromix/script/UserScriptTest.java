@@ -47,6 +47,21 @@ public class UserScriptTest {
         }
     }
 
+    @Test public void tldUsesPublicSuffixesWhileStarRemainsAGlob() {
+        UserScript exact = parse("// @match *://sample.tld/*");
+        for (String suffix : java.util.List.of("com", "co.uk", "github.io", "b.ck", "x.kawasaki.jp", "xyz123"))
+            assertTrue(suffix, exact.matches("https://sample." + suffix + "/"));
+        for (String suffix : java.util.List.of("other.com", "user.github.io", "www.ck", "city.kawasaki.jp", "unknown.test"))
+            assertFalse(suffix, exact.matches("https://sample." + suffix + "/"));
+        assertFalse(exact.matches("https://sub.sample.com/"));
+        UserScript group = parse("// @match *://*.sample.tld/*\n// @exclude-match *://private.sample.tld/*");
+        assertTrue(group.matches("https://a.sample.co.uk/"));
+        assertFalse(group.matches("https://private.sample.co.uk/"));
+        assertFalse(group.matches("https://a.sample.other.com/"));
+        assertTrue(parse("// @match *://sample.*/*").matches("https://sample.other.com/"));
+        assertTrue(parse("// @match *://sample*/*").matches("https://sample.other.com/"));
+    }
+
     @Test public void matchesOnlyHostBoundariesAndWebSchemes() {
         UserScript script = parse("// @match *://*.example.com/*");
         for (String url : new String[]{"https://example.com/", "http://a.example.com/path?q=1#part", "https://example.com:8443/"}) assertTrue(url, script.matches(url));

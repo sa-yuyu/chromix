@@ -35,6 +35,11 @@ public final class ScriptExclusions {
 
     public static String normalize(String rule) { return new Rule(rule).text; }
 
+    boolean usesTld() {
+        for (Rule rule : compiled) if (rule.host.endsWith(".tld")) return true;
+        return false;
+    }
+
     java.util.Map<String, int[][]> regexPrograms() {
         java.util.Map<String, int[][]> programs = new java.util.LinkedHashMap<>();
         for (Rule rule : compiled) if (rule.regex != null) programs.put(rule.text, rule.regex.program());
@@ -112,7 +117,7 @@ public final class ScriptExclusions {
             if (regex != null) return regex.matches(uri.toString());
             if (!scheme.equals("*") && !scheme.equalsIgnoreCase(uri.getScheme())) return false;
             String target = uri.getHost().toLowerCase(Locale.ROOT);
-            if (!host.equals("*") && !host.equals(target) && !(subdomains && target.endsWith("." + host))) return false;
+            if (!UserScript.matchHost(subdomains ? "*." + host : host, target)) return false;
             int actualPort = uri.getPort();
             if (actualPort == -1) actualPort = "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
             if (port != -1 && port != actualPort) return false;

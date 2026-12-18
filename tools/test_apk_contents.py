@@ -1,5 +1,6 @@
 import contextlib
 import io
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -21,7 +22,8 @@ class ApkContentsTest(unittest.TestCase):
             path = f'assets/licenses/{name}.txt'
             self.files[path] = (main / path).read_bytes()
         for name in ('filter', 'devtools'):
-            self.files[f'lib/arm64-v8a/libchromix_{name}.so'] = b'library'
+            self.files[f'lib/arm64-v8a/libchromix_{name}.so'] = struct.pack(
+                '<III8sI64s64s', 8, 132, 1, b'Android', 28, b'r27c', b'12479018')
 
     def verify(self):
         with ZipFile(self.apk, 'w') as apk:
@@ -32,6 +34,12 @@ class ApkContentsTest(unittest.TestCase):
 
     def test_current_package(self):
         self.verify()
+
+    def test_mixed_ndk_builds_are_rejected(self):
+        name = 'lib/arm64-v8a/libchromix_filter.so'
+        self.files[name] = self.files[name].replace(b'12479018', b'12345678')
+        with self.assertRaisesRegex(SystemExit, 'NDK'):
+            self.verify()
 
     def test_missing_or_changed_runtime_resources(self):
         for name in ('io/github/chromix/userscripts/gm.js', 'io/github/chromix/sandbox-safe.js',

@@ -35,6 +35,31 @@ public final class ScriptDomains {
 
     static boolean ip(String host) { return host.contains(":") || host.matches("[0-9.]+"); }
 
+    // VM tests the captured suffix itself. The PSL default rule accepts one label.
+    static boolean isPublicSuffix(String suffix) {
+        if (suffix.isEmpty() || suffix.endsWith(".")) return false;
+        int dot = suffix.indexOf('.');
+        if (dot < 0) return true;
+        Set<String> rules = Rules.ALL;
+        return !rules.contains("!" + suffix)
+                && (rules.contains(suffix) || rules.contains("*" + suffix.substring(dot)));
+    }
+
+    // Only scripts with .tld need a renderer copy. Skip implicit single-label rules.
+    private static final class MatchRules {
+        static final String TEXT = encode();
+        private static String encode() {
+            StringBuilder out = new StringBuilder(" ");
+            for (String rule : Rules.ALL) if (rule.indexOf('.') >= 0) out.append(rule).append(' ');
+            return out.toString();
+        }
+    }
+
+    static String matchRules() {
+        if (Rules.ALL.isEmpty()) throw new IllegalStateException("公共后缀列表不可用");
+        return MatchRules.TEXT;
+    }
+
     /** Empty means no safe domain-wide shortcut (IP, localhost, public suffix, or missing data). */
     public static String registrable(String input) {
         if (input == null || ip(input)) return "";

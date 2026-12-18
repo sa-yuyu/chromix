@@ -295,11 +295,12 @@ public final class ScriptNetwork {
         while (true) {
             cancel.check();
             if (!allowed.test(target)) throw new IOException("@connect 未允许目标主机");
-            String browserCookies = cookies == null ? "" : cookies.load(target, deadline);
+            String browserCookies = cookies == null ? null : cookies.load(target, deadline);
             cancel.check();
             long remaining = remaining(deadline);
             Request.Builder request = new Request.Builder().url(target)
-                    .header("Cookie", browserCookies).header("User-Agent", "Chrome-Userscripts/" + BuildConfig.VERSION_NAME);
+                    .header("User-Agent", "Chrome-Userscripts/" + BuildConfig.VERSION_NAME);
+            if (browserCookies != null && !browserCookies.isEmpty()) request.header("Cookie", browserCookies);
             requestHeaders.forEach(request::header);
             RequestBody payload = null;
             if (!method.equals("GET") && !method.equals("HEAD")) {

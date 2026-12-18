@@ -5,6 +5,7 @@ plugins {
 android {
     namespace 'io.github.chromix'
     compileSdk 37
+    ndkVersion '27.2.12479018'
     buildToolsVersion '37.0.0'
     buildFeatures { buildConfig true }
     useLibrary 'android.test.runner'
@@ -74,27 +75,36 @@ android {
     }
 }
 
+// AGP resolves the pinned side-by-side NDK lazily for both native tasks.
+def nativeTarget = 'aarch64-linux-android28'
+def hostOs = providers.systemProperty('os.name')
+def ndkBin = androidComponents.sdkComponents.ndkDirectory.map { ndk ->
+    def os = hostOs.get().toLowerCase(Locale.ROOT)
+    def tag = os.startsWith('windows') ? 'windows-x86_64' :
+            os.startsWith('mac') || os.startsWith('darwin') ? 'darwin-x86_64' :
+            os.startsWith('linux') ? 'linux-x86_64' : null
+    if (!tag) throw new GradleException("Unsupported NDK host: " + os)
+    ndk.dir("toolchains/llvm/prebuilt/${tag}/bin")
+}
+def ndkCompiler = { name ->
+    ndkBin.map { bin -> bin.file(name + (hostOs.get().startsWith('Windows') ? '.exe' : '')) }
+}
+
 tasks.register('buildNativeDevToolsLib', Exec) {
     def cppDir = file('src/main/cpp')
     def pageRestore = providers.gradleProperty('chromixPageRestore').getOrElse('true') == 'true'
     inputs.property('pageRestore', pageRestore)
+    def clang = ndkCompiler('clang++')
+    inputs.property('nativeTarget', nativeTarget)
+    inputs.file(clang)
     def outDir = layout.buildDirectory.dir('generated/devToolsJniLibs/arm64-v8a').get().asFile
     def outSo = new File(outDir, 'libchromix_devtools.so')
     inputs.files(fileTree(cppDir) { include '*.cpp', '**/*.h' })
     outputs.file(outSo)
     doFirst {
         outDir.mkdirs()
-        def props = new Properties()
-        def localProps = rootProject.file('local.properties')
-        if (localProps.isFile()) localProps.withInputStream { props.load(it) }
-        def sdkPath = props.getProperty('sdk.dir') ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
-        def ndkBase = sdkPath ? new File(sdkPath, 'ndk') : null
-        def dirs = ndkBase?.listFiles()?.findAll { it.isDirectory() }?.sort { it.name }
-        def ndkRoot = (dirs != null && !dirs.isEmpty()) ? dirs.last() : null
-        def clang = ndkRoot ? new File(ndkRoot, 'toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++') : null
-        if (clang == null || !clang.isFile()) throw new GradleException("Missing NDK clang++ under sdk.dir=${sdkPath}")
         commandLine(
-                clang.absolutePath,
+                clang.get().asFile.absolutePath, "--target=${nativeTarget}",
                 '-std=c++20', '-O2', '-Wall', '-Wextra',
                 "-DCHROMIX_PAGE_RESTORE=${pageRestore ? 1 : 0}",
                 '-fno-exceptions', '-fno-rtti', '-fvisibility=hidden',
@@ -117,13 +127,16 @@ tasks.register('buildRustFilter', Exec) {
     def targetDir = layout.buildDirectory.dir('cargo').get().asFile
     def abiDir = layout.buildDirectory.dir('generated/rustJniLibs/arm64-v8a').get().asFile
     def triple = 'aarch64-linux-android'
-    def linker = new File(androidComponents.sdkComponents.sdkDirectory.get().asFile,
-            'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang')
+    def linker = ndkCompiler('clang')
+    inputs.property('nativeTarget', nativeTarget)
+    inputs.file(linker)
     inputs.files(fileTree(crate) { include 'Cargo.*', 'src/**', 'resources/**' })
     outputs.file(new File(abiDir, 'libchromix_filter.so'))
     workingDir crate
-    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', linker.absolutePath
-    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384'
+    doFirst {
+        environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', linker.get().asFile.absolutePath
+    }
+    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', "-C link-arg=--target=${nativeTarget} -C link-arg=-Wl,-z,max-page-size=16384"
     commandLine 'cargo', 'build', '--locked', '--lib', '--release', '--target', triple, '--target-dir', targetDir
     doLast {
         project.copy { from new File(targetDir, "${triple}/release/libchromix_filter.so"); into abiDir }
