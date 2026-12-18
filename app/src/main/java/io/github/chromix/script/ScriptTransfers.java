@@ -103,14 +103,14 @@ final class ScriptTransfers {
         byte[] body = null;
         if (data.has("body")) {
             String rawBody = data.getString("body");
-            if (rawBody.length() > 22 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
+            if (rawBody.length() > ScriptBridgeWire.MAX_BASE64_CHARS) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
             body = java.util.Base64.getDecoder().decode(rawBody);
         } else if (data.has("data") && !data.isNull("data")) {
             String rawText = data.getString("data");
-            if (rawText.length() > 16 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
+            if (rawText.length() > ScriptBridgeWire.MAX_BODY_BYTES) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
             body = rawText.getBytes(StandardCharsets.UTF_8);
         }
-        if (body != null && body.length > 16 * 1024 * 1024) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
+        if (body != null && body.length > ScriptBridgeWire.MAX_BODY_BYTES) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
         return body;
     }
 

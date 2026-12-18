@@ -185,6 +185,20 @@ public final class ScriptNetworkTest {
         }
     }
 
+    @Test public void notModifiedLengthDescribesTheCachedRepresentationOnly() throws Exception {
+        for (String length : List.of("", "Content-Length: 5\r\n", "Content-Length: 999999999\r\n")) {
+            try (Server server = new Server(line -> "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\n"
+                    + length + "Connection: close\r\n\r\n")) {
+                ScriptNetwork.Response result = ScriptNetwork.fetch(server.url("/cached"), "GET",
+                        Map.of("If-None-Match", "\"v1\""), null, 1500, url -> true, new ScriptNetwork.Cancellation());
+                assertEquals(304, result.status);
+                assertTrue(result.headers.contains("ETag: \"v1\""));
+                assertEquals(0, result.loaded);
+                assertEquals(0, result.bytes.length);
+            }
+        }
+    }
+
     @Test public void headReportsHeadersWithoutInventingBodyProgress() throws Exception {
         List<String> events = new ArrayList<>();
         try (Server server = new Server(line -> "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n")) {

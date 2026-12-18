@@ -376,13 +376,16 @@ public final class ScriptNetwork {
                             target = next; continue;
                         }
                     }
-                    long total = response.body() == null ? -1 : response.body().contentLength();
+                    // A 304 can describe the cached representation's length without sending any bytes.
+                    boolean hasBody = !method.equals("HEAD") && status != 304 && status != 204 && status != 205;
+                    long total = 0;
+                    if (hasBody) total = response.body() == null ? -1 : response.body().contentLength();
                     if (method.equals("HEAD")) {
                         total = -1;
                         try { total = Long.parseLong(response.header("Content-Length", "-1")); }
                         catch (NumberFormatException ignored) { }
                     }
-                    if (!method.equals("HEAD") && total > maxBytes) throw new IOException("响应超过大小上限：" + maxBytes + " bytes");
+                    if (hasBody && total > maxBytes) throw new IOException("响应超过大小上限：" + maxBytes + " bytes");
                     Response result = new Response(); result.total = total;
                     result.status = status; result.statusText = response.message(); result.url = target;
                     result.mime = response.header("Content-Type", "application/octet-stream");
@@ -396,10 +399,11 @@ public final class ScriptNetwork {
                     }
                     result.headers = responseHeaders.toString();
                     if (observer != null) observer.headers(result);
+                    if (!hasBody) return result;
                     InputStream stream = response.body() == null ? null : response.body().byteStream();
                     byte[] buffer = new byte[8192];
                     long loaded = 0, lastProgress = 0;
-                    while (stream != null && !method.equals("HEAD")) {
+                    while (stream != null) {
                         cancel.check(); remaining(deadline);
                         int size = stream.read(buffer); if (size == -1) break;
                         if (loaded > maxBytes - size) throw new IOException("响应超过大小上限：" + maxBytes + " bytes");
@@ -411,7 +415,7 @@ public final class ScriptNetwork {
                             lastProgress = now;
                         }
                     }
-                    if (!method.equals("HEAD") && total >= 0 && loaded != total) throw new IOException("响应传输不完整");
+                    if (total >= 0 && loaded != total) throw new IOException("响应传输不完整");
                     cancel.check();
                     if (progress != null) progress.update(loaded, total);
                     if (observer != null && loaded > 0) observer.progress(result, loaded, total);

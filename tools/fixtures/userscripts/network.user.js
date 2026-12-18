@@ -18,6 +18,11 @@ __CHECK__
     const text = '容量😀'.repeat(70000);
     const echoed = await GM.xmlHttpRequest({ method: 'POST', url: root + 'echo-large', data: text, anonymous: true });
     assert(echoed.responseText === text && echoed.response === text, '大正文或 UTF-8 分块响应错误');
+    const block = new Uint8Array(1024 * 1024).fill(0xa5);
+    const upload = new Blob(Array(16).fill(block));
+    const accepted = await GM.xmlHttpRequest({ method: 'POST', url: root + 'upload-limit',
+      data: upload, anonymous: true, timeout: 30000 });
+    assert(accepted.status === 200 && accepted.responseText === 'ok', '16 MiB 二进制上传不完整');
     const binary = await GM.xmlHttpRequest({ url: root + 'large-binary', responseType: 'arraybuffer', anonymous: true });
     const bytes = new Uint8Array(binary.response);
     assert(bytes.length === 1024 * 1024 + 3, '大二进制响应长度错误');
@@ -114,8 +119,33 @@ __CHECK__
     task.abort(); await settled;
     await new Promise(resolve => setTimeout(resolve, 20));
     assert(cancelled && !pendingBody.locked, '取消请求没有释放正文流');
+    cancelled = false;
+    const stalled = new ReadableStream({ cancel() { cancelled = true; } });
+    const events = [];
+    const request = GM.xmlHttpRequest({ url: root + 'rejected-upload', method: 'POST', data: stalled,
+      anonymous: true, timeout: 250, ontimeout() { events.push('timeout'); }, onloadend() { events.push('end'); } });
+    const guard = setTimeout(() => request.abort(), 2000);
+    try { await request.catch(() => {}); } finally { clearTimeout(guard); }
+    assert(events.join() === 'timeout,end' && cancelled && !stalled.locked, '流准备超时未终止请求');
+    cancelled = false;
+    const overflow = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(16 * 1024 * 1024));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel() { cancelled = true; }
+    });
+    const tooLarge = GM.xmlHttpRequest({ url: root + 'rejected-upload', method: 'POST', data: overflow, anonymous: true });
+    const stop = setTimeout(() => tooLarge.abort(), 3000);
+    try {
+      const error = await tooLarge.then(() => null, e => e.error);
+      assert(error?.includes('16 MiB') && cancelled && !overflow.locked, '上传流超限未及时取消');
+    } finally { clearTimeout(stop); }
   });
   await check('xhr_error', async () => {
+    const cached = await GM.xmlHttpRequest({ url: root + 'unchanged', anonymous: true,
+      headers: { 'If-None-Match': '"rev1"' }, timeout: 2000 });
+    assert(cached.status === 304 && !cached.loaded && cached.responseText === '', '304 不应读取缓存正文');
     const response = await GM.xmlHttpRequest({ url: root + 'missing', anonymous: true });
     assert(response.status === 404, 'HTTP 404 应通过 onload/resolve 返回');
   });

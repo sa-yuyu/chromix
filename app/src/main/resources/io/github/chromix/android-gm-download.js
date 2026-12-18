@@ -42,7 +42,7 @@
     try {
       prepared = prepareDownload(details);
     } catch (error) { return requestInitError(backend, details, error, modern); }
-    const { data, preparation } = prepared;
+    const { data } = prepared;
     data.returnBody = !prepared.local && (modern || typeof details.onload === 'function' || typeof details.onloadend === 'function');
     let id, chunkId, localBlob, controller, timer, ready = false, offset = 0;
     let received = 0, parts = S.array([]);
@@ -167,9 +167,7 @@
         data.streamSize = size; data.mime = S.blobType(blob);
         send();
       }).catch(localFailure);
-    } else if (preparation) Promise.resolve().then(() => { if (!finished) return preparation(); }).then(send,
-      error => { start(); finish({ __proto__: null, error: describeError(error) }); });
-    else send();
+    } else prepared.submit(send, reply => { start(); finish(reply); });
     Promise.resolve().then(start);
     const abort = () => {
       if (finished) return;

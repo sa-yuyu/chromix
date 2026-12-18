@@ -627,6 +627,41 @@ async function checkRequestValidation(createHarness) {
   assert.deepEqual(sent, [], 'invalid requests reached the host');
 }
 
+async function checkUploadPreparation(createHarness) {
+  for (const name of ['GM.xmlHttpRequest', 'GM.download']) {
+    const rt = execute(createHarness, [name], `
+      __onScriptRun((data, timeout, events) => {
+        const task = ${name}({url:'/upload', method:'POST', name:'test.bin', data, timeout,
+          ontimeout(){events.push('timeout')}, onerror(){events.push('error')},
+          onabort(){events.push('abort')}, onloadend(){events.push('end')}});
+        task.then(() => events.push('success'), () => events.push('rejected'));
+        return task;
+      });
+    `);
+    for (const overflow of [false, true]) {
+      let cancelled = false;
+      const events = [];
+      const body = new ReadableStream({
+        start(c) {
+          if (overflow) {
+            c.enqueue(new Uint8Array(16 * 1024 * 1024));
+            c.enqueue(new Uint8Array(1));
+          }
+        },
+        cancel() { cancelled = true; },
+      });
+      const task = rt.value(body, overflow ? 0 : 30, events);
+      await new Promise(resolve => setTimeout(resolve, 90));
+      assert.deepEqual(events, [overflow ? 'error' : 'timeout', 'end', 'rejected'], name);
+      assert(cancelled && !body.locked, name);
+      task.abort();
+      await tick();
+      assert.equal(events.length, 3);
+      expectOps(rt.exchange(), []);
+    }
+  }
+}
+
 // R04/R06/R07: deliver both orders explicitly, including a duplicate completion and late progress.
 async function checkTerminals(createHarness, name) {
   const rt = execute(createHarness, [name], `
@@ -946,6 +981,7 @@ export async function runGmBaseline(createHarness) {
   }
   for (const row of rows) checkExposure(createHarness, row);
   await checkRequestValidation(createHarness);
+  await checkUploadPreparation(createHarness);
   await checkDownloadResults(createHarness);
   console.log('PASS GM download validation, publication, failure and cancellation');
   checkGrants(createHarness);

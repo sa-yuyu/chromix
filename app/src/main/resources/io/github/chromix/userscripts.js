@@ -13,7 +13,7 @@
   if (execution.deferInstall) new S.NativeFunction('return 1')();
   const valueCore = (__GM_VALUES__)(S);
   const requestCore = (__GM_REQUESTS__)(S);
-  const android = (__GM_HOST__)(S, valueCore, requestCore);
+  const android = (__GM_HOST__)(S, valueCore, requestCore, __GM_BODY_LIMIT__);
   const page = (__GM_PAGE__)(S);
   const browser = (__GM_BROWSER__)(S, (__GM_TABS__)(S), (__GM_NOTIFICATIONS__)(S));
   const makeApi = (__GM_API__)(S), makeApiWrapper = (__GM_API_WRAPPER__)(S);
@@ -119,12 +119,14 @@
   const own = S.own;
   const describeError = error => S.slice(String(error && error.message || error), 0, 240);
   // Leave room for escaped logs, errors, drop counters and the batch envelope.
-  const requestLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
+  const requestLimit = 16 * 1024 * 1024 - 256 * 1024;
+  const uploadLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
   function request(script, op, data, done) {
     if (pending.size >= 64 || queue.length >= 64) throw new Error('Too many pending GM operations');
     const id = String(++sequence);
     const message = JSON.stringify({ __proto__: null, id, script: script.id, op, data });
-    if (message.length > requestLimit) throw new Error('GM request exceeds bridge size limit');
+    const upload = (op === 'xhr' || op === 'download') && data.body != null;
+    if (message.length > (upload ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
     queue.push({ __proto__: null, id, message });
     pending.set(id, { __proto__: null, script: script.id, done });
     wakeNative();

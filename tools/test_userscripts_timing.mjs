@@ -61,7 +61,8 @@ function buildRuntime(configArgsExpr) {
   const userscripts = fs.readFileSync(path.join(RES_DIR, 'userscripts.js'), 'utf8');
   assertAscii(userscripts, 'userscripts.js');
   return userscripts
-    .replace('__GM_WIRE_LIMIT__', String(16 * 1024 * 1024))
+    .replace('__GM_BODY_LIMIT__', String(16 * 1024 * 1024))
+    .replace('__GM_WIRE_LIMIT__', String(Math.ceil(16 * 1024 * 1024 / 3) * 4 + 512 * 1024))
     .replace('__SAFE_GLOBALS__', () => readRes('sandbox-safe.js'))
     .replace('__GLOBAL_WRAPPER__', () => readRes('sandbox-global.js'))
     .replace('__GM_VALUES__', () => readRes('violentmonkey/gm-values.js'))
@@ -161,7 +162,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
     DOMParser: MockDOMParser,
     MutationObserver: MockMutationObserver,
     URL, URLSearchParams, Blob, File, FormData, Response, Headers,
-    TextEncoder, TextDecoder, AbortController, ReadableStream, fetch,
+    TextEncoder, TextDecoder, AbortController, ReadableStream, ReadableStreamDefaultReader, performance, fetch,
     atob, btoa,
     document: doc,
     location: doc.location,

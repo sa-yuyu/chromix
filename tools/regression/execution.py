@@ -97,6 +97,19 @@ def run(ctx, page):
         def network(self, route):
             endpoints[(self.command,route)] += 1
             n = int(self.headers.get('Content-Length',0))
+            if route == 'upload-limit':
+                block = b'\xa5' * (1024 * 1024)
+                if n != 16 * len(block) or not all(self.rfile.read(len(block)) == block for _ in range(16)):
+                    return self.send_error(400)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'ok')
+                return
+            if route == 'unchanged' and self.headers.get('If-None-Match') == '"rev1"':
+                self.send_response(304)
+                self.send_header('Content-Length', '5')
+                self.end_headers()
+                return
             if not 0 <= n <= 2_000_000:
                 return self.send_error(413)
             body = self.rfile.read(n)
@@ -285,9 +298,12 @@ def run(ctx, page):
             if rejected:
                 raise Failure('unsupported option reached HTTP server')
             ctx.event('requests', counts={k+' '+v: n for (k,v),n in endpoints.items()
-                      if v in ('json','echo','echo-large','request-info','xml','invalid-json','large-binary','slow','missing')})
+                      if v in ('json','echo','echo-large','request-info','xml','invalid-json','large-binary','slow','missing',
+                               'upload-limit','unchanged','rejected-upload')})
         validate(document, evidence, CASES[document])
     if page == 'network':
+        if endpoints['POST','upload-limit'] != 1 or endpoints['GET','unchanged'] != 1 or endpoints['POST','rejected-upload']:
+            raise Failure('unexpected upload or revalidation request count')
         for method, route in [('GET','json'),('POST','echo-large'),('GET','large-binary'),('POST','echo'),
                               ('GET','request-info'), ('PROPFIND','request-info'), ('PATCH','echo'),
                               ('GET','xml'), ('GET','invalid-json'), ('GET','missing'), ('GET','slow')]:

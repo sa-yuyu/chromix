@@ -184,7 +184,7 @@
   const paramsString = method(NativeParams?.prototype, 'toString');
   const formEntries = method(NativeForm?.prototype, 'entries'), formAppend = method(NativeForm?.prototype, 'append');
   const formNext = NativeForm && method(getPrototype(formEntries(new NativeForm())), 'next');
-  const responseBuffer = method(global.Response?.prototype, 'arrayBuffer');
+  const responseBody = global.Response && find(global.Response.prototype, 'body')?.get;
   const responseHeaders = global.Response && find(global.Response.prototype, 'headers')?.get;
   const headerGet = method(global.Headers?.prototype, 'get');
   const encode = method(global.TextEncoder?.prototype, 'encode');
@@ -337,7 +337,9 @@
     streamClose: controller => streamCtrlClose ? streamCtrlClose(controller) : controller.close(),
     streamError: (controller, error) => streamCtrlError ? streamCtrlError(controller, error) : controller.error(error),
     publicBytes: value => new NativeBytes(value),
-    Math: freeze({ __proto__: null, max: global.Math.max }),
+    Math: freeze({ __proto__: null, max: global.Math.max, ceil: global.Math.ceil }),
+    now: global.performance?.now ? bind(global.performance.now, global.performance) : global.Date.now,
+    byteLength: bytes => call(typedLength, bytes), toBase64: method(NativeBytes.prototype, 'toBase64'),
     atob: nativeAtob, btoa: bind(global.btoa, global), fromBase64,
     call, apply, bind, own, put, descriptor, reader, nullObject, array, iterate, regex, string, clone,
     ownKeys: value => array(ownKeys(value)), then, nativeDocument, appendChild, setAttribute, publicData, publicObject,
@@ -370,7 +372,7 @@
       ? new SafeBytes(call(typedBuffer, value), call(typedOffset, value), call(typedLength, value))
       : new SafeBytes(call(viewBuffer, value), call(viewOffset, value), call(viewLength, value)),
     isForm: value => brand(formEntries, value), formEntries: value => wrapIterator(formEntries(value), formNext, true), formAppend,
-    responseBuffer, responseType: value => headerGet(call(responseHeaders, value), 'Content-Type'),
+    responseBody: value => call(responseBody, value), responseType: value => headerGet(call(responseHeaders, value), 'Content-Type'),
     encode: (encoder, value) => setPrototype(encode(encoder, value), byteProto), parseDocument
   });
 }

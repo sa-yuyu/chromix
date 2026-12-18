@@ -10,6 +10,7 @@ record ScriptTemplates(String runtime, String bootstrap, String urlPattern, Stri
     static ScriptTemplates load() throws IOException {
         String runtime = read("userscripts.js")
                 .replace("__GM_WIRE_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_TRANSFER_CHARS))
+                .replace("__GM_BODY_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_BODY_BYTES))
                 .replace("__SAFE_GLOBALS__", read("sandbox-safe.js"))
                 .replace("__GLOBAL_WRAPPER__", read("sandbox-global.js"))
                 .replace("__GM_VALUES__", read("violentmonkey/gm-values.js"))

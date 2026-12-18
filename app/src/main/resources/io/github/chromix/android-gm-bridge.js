@@ -1,6 +1,6 @@
 // Android adapter for the vendored GM API cores. No browser-extension API is assumed.
 // SQLite encoding, queue confirmation and Chrome lifecycle live here.
-(S, createValues, requests) => {
+(S, createValues, requests, bodyLimit) => {
   'use strict';
   const { Object, Array, Map, Set, JSON, Promise, String, Number, Boolean, Error, TypeError,
     URL, Uint8Array, Blob, FormData, Response, TextEncoder, DOMParser, console, location, atob, btoa } = S;
@@ -109,6 +109,7 @@
     return result;
   };
   const prepareRequest = details => {
+    const started = S.now();
     if (details.synchronous) throw new Error('Only asynchronous requests are supported');
     if (!('url' in details)) throw new TypeError('Request URL required');
     for (const field of S.iterate(S.array(['cookie', 'cookiePartition', 'fetch']))) {
@@ -167,21 +168,67 @@
           || S.encode(new TextEncoder(), data.user + data.password).length > 4096)
         throw new Error('Invalid HTTP credentials or exceeds 4 KiB');
     }
-    const textBytes = value => S.encode(new TextEncoder(), value);
-    // Overall values follow browser/memory capacity; the native bridge frames are bounded.
-    const checkSize = size => { if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid request body size'); };
+    const deadline = data.timeout && started + data.timeout;
+    const checkSize = size => {
+      if (!Number.isSafeInteger(size) || size < 0 || size > bodyLimit) throw new Error('Request body exceeds 16 MiB');
+    };
+    const textBytes = value => {
+      checkSize(value.length);
+      const bytes = S.encode(new TextEncoder(), value);
+      checkSize(S.byteLength(bytes));
+      return bytes;
+    };
     const setContentType = value => {
       if (value && !Object.keys(headers).some(key => S.toLowerCase(key) === 'content-type')) headers['Content-Type'] = value;
     };
     const encodeBytes = bytes => {
-      checkSize(bytes.length);
+      checkSize(S.byteLength(bytes));
+      if (S.toBase64) { data.body = S.toBase64(bytes); return; }
       let raw = '';
       for (let offset = 0; offset < bytes.length; offset += 8192) raw += String.fromCharCode(...S.iterate(bytes.subarray(offset, offset + 8192)));
       data.body = btoa(raw);
     };
-    // Response uses the browser's multipart encoder (including duplicate fields and file names).
-    // Snapshot entries before asynchronous encoding; the bridge sends bounded frames.
-    let preparation = null, cancelPreparation = () => {};
+    const encodeText = value => {
+      const bytes = textBytes(value);
+      // JSON control-character escaping can expand text sixfold.
+      if (value.length > 2 * 1024 * 1024) encodeBytes(S.viewBytes(bytes));
+      else data.data = value;
+    };
+    let preparation, timer, reader, settled = false;
+    const cancelPreparation = () => {
+      if (settled) return;
+      settled = true;
+      if (timer != null) S.unschedule(timer);
+      if (reader) {
+        S.then(S.streamCancel(reader), () => {}, () => {});
+        S.streamRelease(reader);
+        reader = null;
+      }
+    };
+    const readBody = async stream => {
+      reader = S.streamReader(stream);
+      let bytes = new Uint8Array(0), size = 0;
+      for (;;) {
+        const item = await S.streamRead(reader);
+        if (settled || deadline && S.now() >= deadline) return;
+        if (item.done) break;
+        if (!S.isBytes(item.value)) throw new TypeError('ReadableStream chunks must be Uint8Array');
+        const next = size + S.byteLength(item.value);
+        checkSize(next);
+        // Bound allocations even for streams producing many tiny chunks.
+        if (next > bytes.length) {
+          const capacity = S.Math.max(4096, next, bytes.length * 2);
+          const grown = new Uint8Array(capacity > bodyLimit ? bodyLimit : capacity);
+          grown.set(bytes);
+          bytes = grown;
+        }
+        bytes.set(item.value, size);
+        size = next;
+      }
+      S.streamRelease(reader);
+      reader = null;
+      encodeBytes(bytes.subarray(0, size));
+    };
     const body = details.data;
     if (body != null && !S.includes(S.array(['GET', 'HEAD']), data.method)) {
       if (typeof body === 'string' || typeof body !== 'object') {
@@ -191,65 +238,65 @@
           const bytes = new Uint8Array(value.length);
           for (let i = 0; i < value.length; i++) bytes[i] = S.charCodeAt(value, i) & 255;
           encodeBytes(bytes);
-        } else { checkSize(textBytes(value).length); data.data = value; setContentType('text/plain;charset=UTF-8'); }
+        } else { encodeText(value); setContentType('text/plain;charset=UTF-8'); }
       } else if (S.isParams(body)) {
-        const value = S.paramsString(body); checkSize(textBytes(value).length); data.data = value;
+        encodeText(S.paramsString(body));
         setContentType('application/x-www-form-urlencoded;charset=UTF-8');
       } else if (S.isBuffer(body) || S.isView(body)) {
         encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
       } else if (S.isBlob(body)) {
         checkSize(S.blobSize(body)); setContentType(S.blobType(body));
-        preparation = () => S.then(S.blobBuffer(body), value => encodeBytes(new Uint8Array(value)));
+        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
       } else if (S.isStream(body)) {
-        let reader, cancelled = false;
-        const release = () => { if (reader) { S.streamRelease(reader); reader = null; } };
-        cancelPreparation = () => {
-          cancelled = true;
-          if (reader) S.then(S.streamCancel(reader), release, release);
-        };
-        preparation = async () => {
-          if (cancelled) return;
-          reader = S.streamReader(body);
-          const chunks = S.array([]); let size = 0;
-          try {
-            while (!cancelled) {
-              const item = await S.streamRead(reader);
-              if (cancelled) return;
-              if (item.done) break;
-              if (!S.isBytes(item.value)) throw new TypeError('ReadableStream chunks must be Uint8Array');
-              const bytes = new Uint8Array(item.value);
-              size += bytes.length; checkSize(size); chunks.push(bytes);
-            }
-            if (cancelled) return;
-            const bytes = new Uint8Array(size); let offset = 0;
-            for (const chunk of S.iterate(chunks)) { bytes.set(chunk, offset); offset += chunk.length; }
-            encodeBytes(bytes);
-          } catch (error) {
-            if (reader) S.then(S.streamCancel(reader), () => {}, () => {});
-            throw error;
-          } finally { release(); }
-        };
+        preparation = () => S.then(readBody(body), () => {});
       } else if (S.isForm(body)) {
         let size = 0;
         const copy = new FormData();
         for (const [name, value] of S.iterate(S.formEntries(body))) {
-          size += 128 + textBytes(name).length + (typeof value === 'string' ? textBytes(value).length : S.blobSize(value) + textBytes(S.fileName(value)).length);
+          // Preflight a lower bound, then count the actual multipart framing in readBody.
+          size += S.byteLength(textBytes(name)) + (typeof value === 'string'
+            ? S.byteLength(textBytes(value)) : S.blobSize(value) + S.byteLength(textBytes(S.fileName(value))));
           checkSize(size);
           S.formAppend(copy, name, value);
         }
         preparation = () => {
           const response = new Response(copy); setContentType(S.responseType(response));
-          return S.then(S.responseBuffer(response), value => encodeBytes(new Uint8Array(value)));
+          return S.then(readBody(S.responseBody(response)), () => {});
         };
       } else throw new TypeError('Unsupported request body');
     }
-    return { __proto__: null, data, preparation, cancelPreparation, type };
+    // XHR and HTTP downloads share one timeout budget across preparation and transport.
+    const submit = (send, fail) => {
+      const timeout = () => {
+        if (settled) return;
+        cancelPreparation();
+        fail({ __proto__: null, error: 'Request timed out', timeout: true });
+      };
+      const ready = () => {
+        if (settled) return;
+        if (deadline) {
+          data.timeout = S.Math.ceil(deadline - S.now());
+          if (data.timeout <= 0) return timeout();
+        }
+        settled = true;
+        if (timer != null) S.unschedule(timer);
+        send();
+      };
+      if (!preparation) return ready();
+      if (deadline) timer = S.schedule(timeout, S.Math.max(0, S.Math.ceil(deadline - S.now())));
+      Promise.resolve().then(() => { if (!settled) return preparation(); }).then(ready, error => {
+        if (settled) return;
+        cancelPreparation();
+        fail({ __proto__: null, error: describeError(error) });
+      });
+    };
+    return { __proto__: null, data, submit, cancelPreparation, type };
   };
   const xhr = (backend, details, modern) => {
     let prepared;
     try { details = requestOptions(details); prepared = prepareRequest(details); }
     catch (error) { return requestInitError(backend, details, error, modern); }
-    const { data, preparation, type } = prepared;
+    const { data, type } = prepared;
     const callbacks = requests.createRequest(details, modern, type, {
       __proto__: null,
       callbackError: backend.callbackError,
@@ -438,9 +485,7 @@
       try { id = backend.request('xhr', data, receive); }
       catch (error) { start(); finish({ __proto__: null, error: describeError(error) }); }
     };
-    if (preparation) Promise.resolve().then(() => { if (!finished) return preparation(); }).then(send,
-      error => { start(); finish({ __proto__: null, error: describeError(error) }); });
-    else send();
+    prepared.submit(send, reply => { start(); finish(reply); });
     Promise.resolve().then(start);
     callbacks.result.abort = abort;
     return callbacks.result;

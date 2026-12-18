@@ -7,7 +7,10 @@ import java.util.function.Consumer;
 /** Bounded wire frames, independent of the size of a GM value or request body. */
 final class ScriptBridgeWire {
     static final int CHARS = 576 * 1024;
-    static final int MAX_TRANSFER_CHARS = 16 * 1024 * 1024;
+    static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
+    static final int MAX_BASE64_CHARS = (MAX_BODY_BYTES + 2) / 3 * 4;
+    // A full upload occupies its own batch. Reserve space for metadata and diagnostics.
+    static final int MAX_TRANSFER_CHARS = MAX_BASE64_CHARS + 512 * 1024;
     interface Evaluator { void call(String method, JSONArray args, Consumer<Object> callback); }
     static void exchange(String token, String id, JSONArray args, Evaluator evaluator, Consumer<Object> result) {
         new Transfer(token, id, args.toString(), evaluator, result).send();
