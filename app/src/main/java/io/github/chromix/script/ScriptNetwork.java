@@ -238,12 +238,27 @@ public final class ScriptNetwork {
 
     private static final class ConnectionAttempt extends EventListener {
         private boolean connecting, pooledHttp1, headersReceived;
+        private Connection connection;
+        private boolean closeAfterBody;
 
         @Override public void connectStart(Call call, InetSocketAddress address, Proxy proxy) { connecting = true; }
         @Override public void connectionAcquired(Call call, Connection connection) {
+            this.connection = connection;
             pooledHttp1 = !connecting && connection.protocol() == Protocol.HTTP_1_1;
         }
-        @Override public void responseHeadersEnd(Call call, okhttp3.Response response) { headersReceived = true; }
+        @Override public void responseHeadersEnd(Call call, okhttp3.Response response) {
+            headersReceived = true;
+            // OkHttp 4.12 handles explicit Connection: close but pools length-delimited
+            // HTTP/1.0 responses even when the peer never opted into keep-alive.
+            closeAfterBody = response.protocol() == Protocol.HTTP_1_0
+                    && !"keep-alive".equalsIgnoreCase(response.header("Connection"));
+        }
+        @Override public void responseBodyEnd(Call call, long byteCount) {
+            // This runs before OkHttp releases the connection, including for empty bodies.
+            if (closeAfterBody && connection != null && connection.protocol() == Protocol.HTTP_1_1) {
+                try { connection.socket().close(); } catch (IOException ignored) { }
+            }
+        }
 
         boolean stale(IOException failure) {
             return pooledHttp1 && !headersReceived && !(failure instanceof InterruptedIOException)
@@ -316,8 +331,8 @@ public final class ScriptNetwork {
             OkHttpClient.Builder builder = client.newBuilder().callTimeout(remaining, TimeUnit.MILLISECONDS)
                     .connectTimeout(remaining, TimeUnit.MILLISECONDS).readTimeout(remaining, TimeUnit.MILLISECONDS)
                     .writeTimeout(remaining, TimeUnit.MILLISECONDS);
-            ConnectionAttempt attempt = retryStale ? new ConnectionAttempt() : null;
-            if (attempt != null) builder.eventListener(attempt);
+            ConnectionAttempt attempt = new ConnectionAttempt();
+            builder.eventListener(attempt);
             if (freshConnection) {
                 // Bypass only this request's pool; other tabs may have healthy connections.
                 builder.connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS));
@@ -331,7 +346,7 @@ public final class ScriptNetwork {
                 try {
                     received = call.execute();
                 } catch (IOException failure) {
-                    if (attempt == null || !attempt.stale(failure) || call.isCanceled()) throw failure;
+                    if (!retryStale || !attempt.stale(failure) || call.isCanceled()) throw failure;
                     cancel.check();
                     remaining(deadline);
                     retryStale = false;

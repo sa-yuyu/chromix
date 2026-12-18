@@ -612,6 +612,22 @@ async function checkRequestValidation(createHarness) {
         }
       }
     }
+    const callbacks = execute(createHarness, [name], `
+      const calls = [];
+      for (const onerror of [
+        async () => { calls.push('async'); await 0; throw new TypeError('callback'); },
+        () => { calls.push('sync'); throw new RangeError('callback'); },
+      ]) {
+        const task = ${name}({ onerror });
+        task?.catch(() => {});
+      }
+      __onScriptRun(calls);
+    `);
+    assert.equal(callbacks.value.join(), 'async,sync', name);
+    await tick();
+    expectOps(callbacks.exchange(), []);
+    assert.deepEqual(callbacks.errors(), [['RangeError', 1], ['TypeError', 1]], name);
+    assert.equal(callbacks.snapshot().status, 'injected', name);
     for (const partition of ['', 'cookiePartition: null,']) {
       const rt = execute(createHarness, [name], `
         const task = ${name}({ url: '/fixture', name: 'fixture.txt', ${partition} });
@@ -638,6 +654,18 @@ async function checkUploadPreparation(createHarness) {
         return task;
       });
     `);
+    for (const reason of ['', Object.create(null), { get message() { throw Error('unreadable'); } }]) {
+      const events = [];
+      const body = new ReadableStream({ start(c) { c.error(reason); } });
+      const task = rt.value(body, 1000, events);
+      await tick();
+      assert.deepEqual(events, ['error', 'end', 'rejected'], name);
+      assert(!body.locked, name);
+      task.abort();
+      await tick();
+      assert.equal(events.length, 3);
+      expectOps(rt.exchange(), []);
+    }
     for (const overflow of [false, true]) {
       let cancelled = false;
       const events = [];

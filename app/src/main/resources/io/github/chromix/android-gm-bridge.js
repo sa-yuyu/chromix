@@ -5,7 +5,14 @@
   const { Object, Array, Map, Set, JSON, Promise, String, Number, Boolean, Error, TypeError,
     URL, Uint8Array, Blob, FormData, Response, TextEncoder, DOMParser, console, location, atob, btoa } = S;
   const own = S.own;
-  const describeError = error => S.slice(String(error && error.message || error), 0, 240);
+  // Stream rejection reasons can be arbitrary values. A missing error means success on the wire.
+  const describeError = error => {
+    try {
+      const message = S.slice(String(error && error.message || error), 0, 240);
+      if (message) return message;
+    } catch (_) {}
+    return 'Request failed';
+  };
   const encode = value => typeof value === 'number' && !Number.isFinite(value)
     ? 'n' + String(value) : JSON.stringify({ __proto__: null, value });
   const decode = value => value === 'nNaN' || value === 'nInfinity' || value === 'n-Infinity'
@@ -99,7 +106,7 @@
     return copy;
   };
   const requestInitError = (backend, options, error, modern) => {
-    if (!modern) return requests.onRequestInitError(options, error);
+    if (!modern) return requests.onRequestInitError(options, error, backend.callbackError);
     const result = new Promise((_, reject) => reject(error));
     result.abort = () => {};
     try {
@@ -491,5 +498,5 @@
     return callbacks.result;
   };
 
-  return { __proto__: null, storage, xhr, requestOptions, prepareRequest, requestInitError };
+  return { __proto__: null, storage, xhr, requestOptions, prepareRequest, requestInitError, describeError };
 }

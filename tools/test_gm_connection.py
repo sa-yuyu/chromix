@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from test_cold_start import CHROME, DB, ROOT, adb, ensure_test_apk, stop
 
 
-CASES = ['implicit10', 'implicit11', 'keep', 'close', 'HEAD', 'POST', 'PUT', 'download',
+CASES = ['implicit10', 'post10', 'keep10', 'implicit11', 'keep', 'close', 'HEAD', 'POST', 'PUT', 'download',
          'truncated', 'fresh', 'twice', 'timeout', 'abort']
 SCRIPT = r'''// ==UserScript==
 // @name __ID__
@@ -27,8 +27,10 @@ SCRIPT = r'''// ==UserScript==
   for (const mode of __CASES__) {
     for (let i = 0; i < 5; i++) {
       const path = location.href + '/' + mode + '/' + i;
-      const warm = await GM.xmlHttpRequest({url:path+'/warm', anonymous:true, timeout:3000});
-      const method = ['HEAD','POST','PUT'].includes(mode) ? mode : 'GET';
+      const post10 = mode==='post10' || mode==='keep10';
+      const warm = await GM.xmlHttpRequest({url:path+'/warm', anonymous:true, timeout:3000,
+        ...(post10 ? {method:'POST', data:'warm'} : {})});
+      const method = post10 ? 'POST' : ['HEAD','POST','PUT'].includes(mode) ? mode : 'GET';
       const options = {url:path+'/test', method, anonymous:true, timeout:mode==='timeout'?350:3000};
       if (method==='POST' || method==='PUT') options.data = 'test';
       let result = 'error';
@@ -133,6 +135,9 @@ def main():
             mode, i, phase = self.path.split('/')[-3:]
             seen.append([mode, int(i), phase, self.command, self.cid])
             self.close_connection = True
+            if mode in ('post10', 'keep10') and (self.command != 'POST' or body != phase.encode()):
+                self.send_error(400)
+                return
             if mode == 'hold':
                 with lock:
                     workers.add(i)
@@ -143,8 +148,8 @@ def main():
             if mode == 'queued':
                 return
             if phase == 'warm':
-                self.protocol_version = 'HTTP/1.0' if mode == 'implicit10' else 'HTTP/1.1'
-                self.close_connection = mode in ('implicit10', 'implicit11', 'fresh', 'close', 'HEAD')
+                self.protocol_version = 'HTTP/1.0' if mode in ('implicit10', 'post10', 'keep10') else 'HTTP/1.1'
+                self.close_connection = mode in ('implicit10', 'post10', 'implicit11', 'fresh', 'close', 'HEAD')
             elif mode in ('POST', 'PUT', 'download', 'fresh', 'twice'):
                 return  # Drop the connection after receiving the request, before sending headers.
             elif mode in ('timeout', 'abort'):
@@ -153,6 +158,8 @@ def main():
             self.send_response(200)
             if phase == 'test' or mode in ('close', 'fresh'):
                 self.send_header('Connection', 'close')
+            elif mode == 'keep10':
+                self.send_header('Connection', 'keep-alive')
             self.send_header('Content-Length', '100' if phase == 'test' and mode == 'truncated' else '2')
             self.end_headers()
             if self.command != 'HEAD':
@@ -202,13 +209,14 @@ def main():
     for row in rows:
         mode = row['mode']
         hits = [s for s in seen if s[:2] == [mode, row['i']]]
-        expected = 'ok' if mode in ('implicit10', 'implicit11', 'keep', 'close', 'HEAD') else 'error'
+        expected = 'ok' if mode in ('implicit10', 'post10', 'keep10', 'implicit11', 'keep', 'close', 'HEAD') else 'error'
         if mode in ('timeout', 'abort'):
             expected = mode
         assert row['warm'] == 200 and row['result'] == expected, row
         assert [s[2] for s in hits] == ['warm', 'test'] + (['test'] if mode == 'twice' else []), hits
-        assert hits[1][3] == (mode if mode in ('POST', 'PUT', 'HEAD') else 'GET'), hits
-        assert (hits[0][-1] != hits[1][-1]) == (mode in ('implicit10', 'implicit11', 'close', 'fresh', 'HEAD')), hits
+        method = 'POST' if mode in ('post10', 'keep10') else mode if mode in ('POST', 'PUT', 'HEAD') else 'GET'
+        assert hits[1][3] == method, hits
+        assert (hits[0][-1] != hits[1][-1]) == (mode in ('implicit10', 'post10', 'implicit11', 'close', 'fresh', 'HEAD')), hits
         if mode == 'twice':
             assert hits[1][-1] != hits[2][-1], hits
 

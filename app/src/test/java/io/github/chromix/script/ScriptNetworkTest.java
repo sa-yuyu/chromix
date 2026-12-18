@@ -73,6 +73,18 @@ public final class ScriptNetworkTest {
             assertTrue(server.requests.get(0).startsWith("POST /data")); assertTrue(server.requests.get(0).endsWith("body"));
         }
     }
+    @Test public void http10WithoutKeepAliveDoesNotBreakTheNextPost() throws Exception {
+        try (Server server = new Server(line -> line.contains("/empty")
+                ? "HTTP/1.0 204 No Content\r\n\r\n" : "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")) {
+            for (String path : List.of("/first", "/empty", "/last")) {
+                ScriptNetwork.Response result = ScriptNetwork.fetch(server.url(path), "POST", Map.of(),
+                        path.getBytes(StandardCharsets.UTF_8), 2000, url -> true, new ScriptNetwork.Cancellation());
+                assertEquals(path.equals("/empty") ? 204 : 200, result.status);
+                assertEquals(path.equals("/empty") ? "" : "ok", result.text());
+            }
+            assertEquals(3, server.requests.size());
+        }
+    }
     @Test public void redirectsRecheckPermissionAndDoNotLeakCredentials() throws Exception {
         try (Server destination = new Server(line -> response(200, "", "ok"));
                 Server origin = new Server(line -> response(302, "Location: " + destination.url("/target") + "\r\n", ""))) {

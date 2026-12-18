@@ -4,8 +4,7 @@
   'use strict';
   const { Object, String, Number, Promise, Error, TypeError, URL, Uint8Array, Blob, TextEncoder, Math, location, atob, btoa } = S;
   const CHUNK_BYTES = 192 * 1024;
-  const { requestInitError, prepareRequest } = android;
-  const describeError = error => S.slice(String(error && error.message || error), 0, 240);
+  const { requestInitError, prepareRequest, describeError } = android;
   const prepareDownload = details => {
     if (!('url' in details)) throw new TypeError('Download URL required');
     if (details.conflictAction && details.conflictAction !== 'uniquify') {

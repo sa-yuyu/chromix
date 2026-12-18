@@ -209,6 +209,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       },
       command: (key, script = 'ds-test') => rt.command(script, key),
       requestData: () => lastBatch.requests.map(item => item.data),
+      errors: () => Array.from(lastBatch.errors, ({ category, count }) => [category, count]),
       logCount: () => lastBatch.logs.length,
       snapshot: () => rt.snapshot(token).scripts[0],
     };

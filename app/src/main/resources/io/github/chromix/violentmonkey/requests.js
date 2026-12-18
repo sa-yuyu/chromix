@@ -58,9 +58,13 @@
       } });
     S.call(callback, undefined, S.publicObject(data));
   }
-  function onRequestInitError(options, error) {
+  function invokeCallback(fn, value, reportError) {
+    try { Promise.resolve(S.call(fn, undefined, value)).catch(reportError); }
+    catch (error) { reportError(error); }
+  }
+  function onRequestInitError(options, error, reportError) {
     const callback = options && options.onerror;
-    if (typeof callback === 'function') S.call(callback, undefined, error);
+    if (typeof callback === 'function') invokeCallback(callback, error, reportError);
     else throw error;
   }
   // Shared by XHR and native downloads, as in upstream onRequestCreate.
@@ -71,12 +75,7 @@
       if (!input || typeof input !== 'object') continue;
       for (const key of S.iterate(EVENTS_TO_NOTIFY)) {
         const fn = input['on' + key];
-        if (typeof fn === 'function') cb[i][key] = reportError ? value => {
-          // Android also contains rejected async user callbacks; this wrapper never
-          // controls the request Promise, which settles before the user callback.
-          try { Promise.resolve(S.call(fn, undefined, value)).catch(reportError); }
-          catch (error) { reportError(error); }
-        } : fn;
+        if (typeof fn === 'function') cb[i][key] = reportError ? value => invokeCallback(fn, value, reportError) : fn;
       }
     }
     let resolve, reject;
