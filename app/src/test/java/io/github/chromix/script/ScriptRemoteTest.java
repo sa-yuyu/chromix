@@ -22,6 +22,27 @@ public final class ScriptRemoteTest {
         assertEquals(0, ScriptVersion.compare("v1.0+build", "1.0.0"));
     }
 
+    @Test public void dateVersionsKeepMonthAndDayAheadOfPrereleaseLabels() throws Exception {
+        String origin = "https://example.com/date.user.js";
+        UserScript installed = UserScript.parse(source("2025-12-31", ""));
+        for (String version : new String[]{"2025.01.01", "2025.12.31", "2025-12-31-beta"}) {
+            ScriptRemote remote = new ScriptRemote(url -> source(version, ""));
+            assertFalse(version, remote.check(installed, origin).available());
+            assertThrows(IllegalArgumentException.class, () -> remote.downloadUpdate(installed,
+                    new ScriptRemote.Check(version, origin, "")));
+        }
+        ScriptRemote release = new ScriptRemote(url -> source("2025-12-31", ""));
+        for (String version : new String[]{"2025.1.1", "2025-12-31-beta"}) {
+            UserScript old = UserScript.parse(source(version, ""));
+            ScriptRemote.Check offer = release.check(old, origin);
+            assertTrue(version, offer.available());
+            assertEquals("2025-12-31", release.downloadUpdate(old, offer).version);
+        }
+        assertEquals(0, ScriptVersion.compare("v2025-1-9+build", "2025.01.09"));
+        assertTrue(ScriptVersion.compare("2025-12-31-rc10", "2025.12.31-rc2") > 0);
+        assertTrue(ScriptVersion.compare("1.2.3", "1.2.3-1") > 0);
+    }
+
     @Test public void checksMetadataThenDownloadsCodeFromInstalledEndpoint() throws Exception {
         UserScript old = UserScript.parse(source("1.0", "// @updateURL https://example.test/s.meta.js\n"
                 + "// @downloadURL https://example.test/s.user.js\n"));

@@ -839,6 +839,56 @@ async function checkTerminals(createHarness, name) {
   }
 }
 
+async function checkTextProgress(createHarness, name) {
+  // Count how often decoded chunks are consumed, independent of machine speed.
+  let consumed = 0;
+  class CountingDecoder extends TextDecoder {
+    decode(...args) {
+      const text = super.decode(...args);
+      return { toString() { consumed += text.length; return text; } };
+    }
+  }
+  const h = createHarness({ readyState: 'complete', documentElement: {}, pageGlobals: { TextDecoder: CountingDecoder } });
+  const rt = h.runScript(false, { runAt: 'document-end', grants: [name], source: `
+    const progress = [], states = [];
+    const task = ${name}({ url: '/fixture', responseType: 'json',
+      onreadystatechange(e) { if (e.readyState === 3) states.push(e); },
+      onprogress(e) { progress.push(e); },
+      onload(e) { states.push(e); } });
+    __onScriptRun({ task, progress, states });
+  ` });
+  const { task, progress, states } = h.counts().lastSeenTag;
+  const [id] = expectOps(rt.exchange(), ['xhr']);
+  const result = { status: 200, bodyStream: true, mime: 'application/json' };
+  expectOps(rt.exchange([{ id, more: true, event: 'xhrEvent', sequence: 1, phase: 'headers', result }]), []);
+  const text = '{"label":"大文本","n":12345}';
+  const bytes = Buffer.from(text);
+  // Single-byte chunks also split UTF-8 characters across callbacks.
+  for (let offset = 0; offset < bytes.length; offset++) {
+    expectOps(rt.exchange([{ id, more: true, event: 'xhrData', offset,
+      base64: bytes.subarray(offset, offset + 1).toString('base64') }]), []);
+  }
+  expectOps(rt.exchange([{ id, streamed: true, result: { ...result, loaded: bytes.length } }]), []);
+  if (name.startsWith('GM.')) assert.equal((await task).responseText, text);
+  assert.equal(progress.length, bytes.length);
+  assert.equal(states.length, bytes.length + 1);
+  assert.ok(consumed <= text.length, name + ': progress rebuilt earlier text chunks ' + consumed);
+  // Read saved events after completion, newest first, including partial JSON.
+  const decoder = new TextDecoder();
+  const prefixes = [];
+  let prefix = '';
+  for (const byte of bytes) prefixes.push(prefix += decoder.decode(Uint8Array.of(byte), { stream: true }));
+  for (let i = bytes.length - 1; i >= 0; i--) {
+    assert.equal(progress[i].loaded, i + 1);
+    assert.equal(progress[i].responseText, prefixes[i]);
+    assert.equal(states[i].responseText, prefixes[i]);
+    if (i < bytes.length - 1) assert.equal(progress[i].response, null);
+  }
+  assert.equal(states.at(-1).responseText, text);
+  assert.equal(JSON.stringify(states.at(-1).response), text);
+  assert.equal(progress.at(-1).response, states.at(-1).response);
+}
+
 async function checkResponseCancel(createHarness, name) {
   const rt = execute(createHarness, [name], `
     const events = [];
@@ -1155,6 +1205,7 @@ export async function runGmBaseline(createHarness) {
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlhttpRequest', 'GM.xmlHttpRequest']) {
     await checkAbort(createHarness, name);
     await checkTerminals(createHarness, name);
+    await checkTextProgress(createHarness, name);
     await checkResponseCancel(createHarness, name);
   }
   await checkCookieReplies(createHarness);

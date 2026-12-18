@@ -10,6 +10,9 @@ import java.util.regex.Pattern;
 /** Natural version ordering: dotted/date numbers, optional v, and prerelease labels. */
 final class ScriptVersion {
     private static final Pattern PART = Pattern.compile("[0-9]+|[a-z]+");
+    private static final Pattern DASHED_DATE = Pattern.compile("[0-9]{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])(?![0-9])");
+    private static final Pattern SUFFIX = Pattern.compile("[-a-z]");
+
     static int compare(String left, String right) {
         String[] a = split(left), b = split(right);
         int main = parts(a[0], b[0]);
@@ -19,8 +22,10 @@ final class ScriptVersion {
     }
     private static String[] split(String version) {
         String value = version.trim().toLowerCase(Locale.ROOT).replaceFirst("^v(?=[0-9])", "").split("\\+", 2)[0];
-        Matcher suffix = Pattern.compile("[-a-z]").matcher(value);
-        if (!suffix.find()) return new String[]{value, ""};
+        // Dashes within YYYY-MM-DD separate numeric parts. A following dash can still introduce a prerelease.
+        Matcher date = DASHED_DATE.matcher(value);
+        Matcher suffix = SUFFIX.matcher(value);
+        if (!suffix.find(date.lookingAt() ? date.end() : 0)) return new String[]{value, ""};
         int index = suffix.start();
         return new String[]{value.substring(0, index), value.substring(index).replaceFirst("^-", "")};
     }

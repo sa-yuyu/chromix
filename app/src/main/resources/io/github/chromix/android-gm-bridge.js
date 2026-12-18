@@ -111,7 +111,7 @@
     const streamResponse = type === 'stream';
     const binaryResponse = type === 'blob' || type === 'arraybuffer';
     let streaming = false, decoder;
-    let parts = S.array([]);
+    let binaryParts = S.array([]), text = '';
     let streamController = null, streamClosed = false, streamCancelled = false;
     let responseStream = null;
     const closeStream = () => {
@@ -158,9 +158,9 @@
     };
     const body = (result, streamed) => {
       if (streamed && !streamResponse) {
-        if (decoder) parts.push(S.decodeText(decoder));
+        if (decoder) text += S.decodeText(decoder);
         return { __proto__: null, ...result,
-          ...(binaryResponse ? { __proto__: null, base64: parts } : { __proto__: null, responseText: parts.join('') }) };
+          ...(binaryResponse ? { __proto__: null, base64: binaryParts } : { __proto__: null, responseText: text }) };
       }
       if (!streamed && streamResponse && !streamClosed && streamController && result) {
         const bytes = result.base64 ? S.fromBase64(result.base64)
@@ -181,7 +181,7 @@
       if (uploadStarted && !uploadDone) { uploadDone = true; uploadEvent(event); uploadEvent('onloadend'); }
       emit('onreadystatechange', response, success);
       emit(event, response, success); emit('onloadend', response, success);
-      parts = S.array([]); decoder = null; lastRaw = undefined;
+      binaryParts = S.array([]); text = ''; decoder = null; lastRaw = undefined;
     };
     if (streamResponse) {
       responseStream = S.createStream({
@@ -194,17 +194,18 @@
       streaming = true;
       if (streamResponse) {
         if (!streamClosed && streamController) S.streamEnqueue(streamController, S.publicBytes(bytes));
-      } else if (binaryResponse) parts.push(bytes);
+      } else if (binaryResponse) binaryParts.push(bytes);
       else {
         if (!decoder) {
           const match = S.regex(/charset\s*=\s*["']?([^;"'\s]+)/i).exec(latest.mime || '');
           try { decoder = S.textDecoder(match ? match[1] : 'utf-8'); } catch (_) { decoder = S.textDecoder('utf-8'); }
         }
-        parts.push(S.decodeText(decoder, bytes, { __proto__: null, stream: true }));
+        // Each event keeps its immutable prefix. Append only the newly decoded text.
+        text += S.decodeText(decoder, bytes, { __proto__: null, stream: true });
       }
       latest = { __proto__: null, ...latest, readyState: 3, loaded: flow.received };
       if (data.progress) {
-        const response = { __proto__: null, ...latest, responseText: binaryResponse || streamResponse ? '' : parts.join('') };
+        const response = { __proto__: null, ...latest, responseText: text };
         emit('onreadystatechange', response, streamResponse || !binaryResponse);
         if (!flow.finished) emit('onprogress', response, streamResponse || !binaryResponse);
       }
