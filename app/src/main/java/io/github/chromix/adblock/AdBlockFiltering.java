@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.adblock;
+
+import io.github.chromix.adblock.AdBlockRequests.Pending;
+import io.github.chromix.adblock.AdBlockRequests.RequestKey;
+import io.github.chromix.adblock.AdBlockSession.FrameTarget;
+import io.github.chromix.adblock.AdBlockSession.WorkerChild;
+import io.github.chromix.core.CdpErrors;
+import io.github.chromix.core.RemoteUrls;
+import io.github.chromix.core.ScriptDevTools;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.JSONObject;
+
+/** Runs on the session loop. Page and browser Fetch share one request budget and one completion path. */
+final class AdBlockFiltering {
+    private final AdBlockSession owner;
+    private final AdBlockRequestPolicy policy = new AdBlockRequestPolicy();
+    private final AdBlockRequests requests = new AdBlockRequests();
+    private final Map<RequestKey, EarlyResource> earlyResources = new HashMap<>();
+    record EarlyResource(String frameId, String networkId, JSONObject details, String origin,
+                                 ScheduledFuture<?> timeout) {}
+    int waitingForTree;
+
+    AdBlockFiltering(AdBlockSession owner) {
+        this.owner = owner;
+    }
+
+    boolean full() {
+        return requests.full(earlyResources.size() + waitingForTree);
+    }
+
+    boolean contains(RequestKey key) {
+        return requests.contains(key);
+    }
+
+    void close() {
+        for (EarlyResource resource : earlyResources.values()) resource.timeout().cancel(false);
+        earlyResources.clear();
+    }
+
+    void forgetRequests(String session) {
+        requests.drain(session, item -> {
+            if (item.needsRelease()) owner.browser.allow(item.id);
+            AdBlockLogDetails.complete(owner.log, item.logId, item.decision, "unknown");
+        });
+    }
+
+    void paused(String session, JSONObject params, FrameTarget target, WorkerChild worker) throws Exception {
+        AdBlockFrames context = target != null ? target.frames : owner.rootFrames;
+        String id = params.getString("requestId");
+        String networkId = params.optString("networkId");
+        if (params.has("responseStatusCode") || params.has("responseErrorReason")) {
+            response(session, id, networkId, params);
+            return;
+        }
+        owner.observedRequests++;
+        JSONObject rawRequest = params.optJSONObject("request");
+        String rawUrl = rawRequest == null ? "" : rawRequest.optString("url");
+        if (!(rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+                || rawUrl.startsWith("ws://") || rawUrl.startsWith("wss://"))) {
+            owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+            return;
+        }
+        if (owner.browser != null && target != null && !target.isRoot()
+                && owner.browser.owns(params.optString("frameId"), target.route)
+                && AdBlockFrameFetch.covers(params.optString("resourceType"))) {
+            // The browser interceptor handles this frame exactly once.
+            owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+            return;
+        }
+        RequestKey key = new RequestKey(session, id, false);
+        if (requests.contains(key) || earlyResources.containsKey(key)) return;
+        // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
+        if (full()) {
+            owner.failOpenRequests++;
+            owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+            return;
+        }
+        JSONObject details;
+        if (worker != null) {
+            JSONObject reqObj = params.getJSONObject("request");
+            String topUrl = owner.rootFrames.topUrl();
+            String workerOrigin = !worker.url.isEmpty() ? worker.url : topUrl;
+            details = new JSONObject().put("url", reqObj.getString("url"))
+                    .put("method", reqObj.optString("method", "GET"))
+                    .put("originURL", workerOrigin)
+                    .put("topURL", topUrl)
+                    .put("type", AdBlockFrames.subresourceType(params.optString("resourceType"), "other"));
+        } else {
+            details = context.request(params);
+        }
+        details.put("range", AdBlockRequestAction.responseControl(params.getJSONObject("request"), "Range"))
+                .put("ifRange", AdBlockRequestAction.responseControl(params.getJSONObject("request"), "If-Range"));
+        String frameId = params.optString("frameId");
+        boolean document = "Document".equals(params.optString("resourceType"));
+        String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
+        if (!document && session.isEmpty() && context.awaitingRootCommit(frameId, networkId)) {
+            // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
+            ScheduledFuture<?> timeout = owner.loop.schedule(() -> {
+                if (earlyResources.remove(key) == null || owner.closed) return;
+                owner.failOpenRequests++;
+                owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
+            }, 150, TimeUnit.MILLISECONDS);
+            earlyResources.put(key, new EarlyResource(frameId, networkId, details, origin, timeout));
+            return;
+        }
+        match(key, context, networkId, frameId, document, details, origin);
+    }
+
+    private void response(String session, String id, String networkId, JSONObject params) throws Exception {
+        AdBlockDecision saved = networkId.isEmpty() ? null : requests.response(session, networkId);
+        if (params.has("responseErrorReason") && !params.has("responseStatusCode")) {
+            owner.release(session, "Fetch.failRequest",
+                    new JSONObject().put("requestId", id)
+                            .put("errorReason", params.optString("responseErrorReason", "Failed")),
+                    1500, false);
+        } else {
+            AdBlockRequestAction mod = null;
+            if (saved != null) {
+                try {
+                    mod = AdBlockRequestAction.responseModify(id, params.optInt("responseStatusCode", 200),
+                            params.optString("responseStatusText", ""), params.optJSONArray("responseHeaders"),
+                            saved);
+                } catch (Exception ignored) { /* Nothing was sent; continue unmodified. */ }
+            }
+            if (mod == null) owner.release(session, "Fetch.continueResponse", AdBlockCosmetics.object("requestId", id), 3000, false);
+            else owner.release(session, mod.method, mod.params, 3000, true);
+        }
+    }
+
+    void resumeEarlyResources() throws Exception {
+        if (earlyResources.isEmpty()) return;
+        var iterator = earlyResources.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            EarlyResource resource = entry.getValue();
+            String url = owner.rootFrames.committedRootUrl(resource.frameId(), resource.networkId());
+            if (url.isEmpty()) continue;
+            RequestKey key = entry.getKey();
+            iterator.remove();
+            resource.timeout().cancel(false);
+            JSONObject details = resource.details().put("originURL", url).put("topURL", url);
+            match(key, owner.rootFrames, resource.networkId(), resource.frameId(), false, details, resource.origin());
+        }
+    }
+
+    void match(RequestKey key, AdBlockFrames context, String networkId, String frameId,
+                       boolean document, JSONObject details, String origin) {
+        try {
+            long logId = owner.log.begin(owner.tabId, details.optString("url"), details.optString("originURL"),
+                    details.optString("topURL"), details.optString("type"));
+            Pending item = new Pending(key, context, key.id(), networkId, frameId, document, logId,
+                    details, origin, owner.rootFrames.documentId());
+            if (!requests.begin(item)) return;
+            AdBlockEngine selected = owner.engine.get();
+            requests.arm(item, owner.loop.schedule(() -> {
+                if (owner.closed || !requests.matching(item)) return;
+                if (selected != null && selected == owner.engine.get()) selected.recordTimeout();
+                decide(item, AdBlockDecision.allow("match-timeout"));
+            }, 1200, TimeUnit.MILLISECONDS));
+            JSONObject config = owner.configuration.get();
+            AdBlockDecision exception = policy.exception(config, details);
+            if (exception != null) {
+                decide(item, exception);
+                return;
+            }
+            if (selected == null || selected.failed) { decide(item, AdBlockDecision.allow("not-ready")); return; }
+            selected.match(details, item.logId != 0).whenComplete((decision, error) -> owner.dispatch(() -> {
+                // Configuration changes invalidate in-flight decisions, even if the engine is unchanged.
+                if (selected != owner.engine.get() || config != owner.configuration.get()) decide(item, AdBlockDecision.allow("configuration-changed"));
+                else decide(item, error == null ? AdBlockDecision.from(decision) : AdBlockDecision.allow("match-failed"));
+            }));
+        } catch (Exception error) {
+            // A malformed pause still must be released. Detach is the bounded fallback.
+            owner.fail("请求上下文异常，已关闭拦截连接");
+        }
+    }
+    private void decide(Pending item, AdBlockDecision decision) {
+        if (owner.closed || !requests.decide(item)) return;
+        boolean mainFrame = "main_frame".equals(item.request.optString("type"));
+        if (!item.document.equals(owner.rootFrames.documentId()) || (!mainFrame && item.context.topUrl().isEmpty())) decision = AdBlockDecision.allow("document-changed");
+        item.decision = decision;
+        if (Set.of("match-timeout", "match-failed", "not-ready").contains(decision.reason())) owner.failOpenRequests++;
+        try {
+            AdBlockRequestAction action = mainFrame && decision.action() == AdBlockDecision.Action.BLOCK
+                    ? AdBlockRequestAction.strictBlock(item.id, item.request.optString("url"),
+                            policy.appendBypassParam(item.request.optString("url"), RemoteUrls.site(item.request.optString("url"))), decision)
+                    : AdBlockRequestAction.create(item.id, item.request, decision, item.origin);
+            item.decision = action.decision;
+            AdBlockDecision.Response respMods = decision.response();
+            boolean isDocument = mainFrame || "sub_frame".equals(item.request.optString("type"));
+            if (isDocument && respMods != null && !item.networkId.isEmpty() && !"blocked".equals(action.outcome) && !"substituted".equals(action.outcome)) {
+                requests.remember(item, decision);
+            }
+            Runnable sendAction = () -> {
+                // Scriptlet registration can outlive the paused request.
+                if (owner.closed || !requests.send(item)) return;
+                ScriptDevTools transport = item.key.browser() ? owner.browser.client : owner.cdp;
+                transport.commandAsync(item.key.browser() ? "" : item.key.session(), action.method, action.params, 3000, item.key.browser())
+                        .whenComplete((response, error) -> owner.dispatch(() -> {
+                    if (!requests.finish(item)) return;
+                    String outcome = error == null ? action.outcome : "failed";
+                    if (error == null) owner.confirmedRequests++;
+                    owner.counts.completed(outcome);
+                    AdBlockLogDetails.complete(owner.log, item.logId, action.decision, outcome);
+                    if ("blocked".equals(outcome)) {
+                        owner.pageLog.blocked(item.document, item.request.optString("url"), item.request.optString("type"),
+                                AdBlockLogDetails.primaryRule(action.decision),
+                                AdBlockLogDetails.primarySource(action.decision),
+                                AdBlockLogDetails.blockedDetails(action.decision));
+                    }
+                    if (error != null && item.key.browser()) {
+                        if (!CdpErrors.isStaleRequest(error)) owner.browser.allow(item.id);
+                    } else if (error != null) owner.releaseFailed(item.key.session(), action.method, error);
+                }));
+            };
+            AdBlockEngine selectedEngine = owner.engine.get();
+            FrameTarget root = owner.rootTarget;
+            if ((isDocument || item.isDocumentResource) && action.decision.action() != AdBlockDecision.Action.BLOCK
+                    && root != null && selectedEngine != null) {
+                String reqUrl = item.request.optString("url");
+                String reqHost = RemoteUrls.site(reqUrl);
+                FrameTarget rawLocal = item.key.session().isEmpty() ? root : owner.children.get(item.key.session());
+                FrameTarget local = rawLocal != null ? rawLocal : root;
+                if (!reqHost.isEmpty()) {
+                    boolean needPrep = mainFrame
+                            ? !local.scripts.matchesHost(reqHost)
+                            : needsSubframePrep(root, local, item.frameId, reqHost);
+                    if (needPrep) {
+                        java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
+                        Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) owner.dispatch(sendAction); };
+                        requests.arm(item, owner.loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS));
+                        CompletableFuture<Void> registration = mainFrame
+                                ? root.scripts.refreshForUrl(reqUrl, local == root ? dispatchOnce : null)
+                                : prepareSubframeScriptlets(root, local, item.frameId, reqUrl, reqHost);
+                        registration.whenComplete((v, e) -> dispatchOnce.run());
+                        return;
+                    }
+                }
+            }
+            sendAction.run();
+        } catch (Exception error) { owner.fail("请求动作失败：" + AdBlockService.message(error)); }
+    }
+
+    private boolean needsSubframePrep(FrameTarget root, FrameTarget local, String frameId, String reqHost) {
+        if (!root.scripts.hasFrameHost(reqHost) || !local.scripts.hasFrameHost(reqHost)) return true;
+        if (!frameId.isEmpty()) {
+            for (FrameTarget child : owner.children.values()) {
+                if (!child.stopping && !child.gone && frameId.equals(child.frames.attachedRoot())
+                        && !child.scripts.hasFrameHost(reqHost)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private CompletableFuture<Void> prepareSubframeScriptlets(FrameTarget root, FrameTarget local,
+                                                            String frameId, String reqUrl, String reqHost) {
+        return root.scripts.prepareFrame(reqUrl).thenComposeAsync(ignored -> {
+            if (owner.closed || root != owner.rootTarget) return CompletableFuture.completedFuture(null);
+            List<CompletableFuture<?>> pendingTargets = new ArrayList<>();
+            List<FrameTarget> targets = new ArrayList<>();
+            if (local != root && !local.stopping && !local.gone) targets.add(local);
+            for (FrameTarget child : owner.children.values()) {
+                if (!child.stopping && !child.gone && child != local
+                        && (frameId.isEmpty() || frameId.equals(child.frames.attachedRoot()))) {
+                    targets.add(child);
+                }
+            }
+            for (FrameTarget target : targets) {
+                if (target.scripts.hasFrameHost(reqHost)) continue;
+                pendingTargets.add(target.scripts.prepareFrameFrom(root.scripts, reqUrl, reqHost));
+            }
+            return pendingTargets.isEmpty()
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.allOf(pendingTargets.toArray(new CompletableFuture<?>[0]));
+        }, owner::dispatch);
+    }
+}

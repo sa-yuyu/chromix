@@ -55,7 +55,7 @@ public final class ScriptEngine {
         }
     }
 
-    private record PendingCookieRead(String requestId, String scriptId, JSONArray rawCookies,
+    record PendingCookieRead(String requestId, String scriptId, JSONArray rawCookies,
             ScriptCookieQuery query, boolean allowHttpOnlyAtRequest) {}
 
     /** Single script execution instance bound to one frame's CDP handle and GM bridge pump. */
@@ -75,7 +75,8 @@ public final class ScriptEngine {
         final java.util.List<PendingCookieRead> pendingCookieReads = new java.util.ArrayList<>();
         final java.util.List<JSONObject> replies = new java.util.ArrayList<>();
         final Map<String, OwnedTab> tabs = new HashMap<>();
-        long sequence, batch, navigation, wireSequence;
+        private long sequence;
+        long batch, navigation, wireSequence;
         boolean stopped, suspended, exchanging, wakePending;
         int epoch, missedCallbacks;
         Runnable scheduledPump;
@@ -88,10 +89,20 @@ public final class ScriptEngine {
             this.url = url;
             this.bridge = bridge;
         }
+        boolean active(int expectedEpoch) {
+            return epoch == expectedEpoch && !stopped && !suspended;
+        }
+
+        boolean accept(long next) {
+            if (next <= sequence) return false;
+            sequence = next;
+            return true;
+        }
+
         Object contents() { return parent == null ? null : parent.contents.get(); }
     }
 
-    private static final class OwnedTab {
+    static final class OwnedTab {
         final String script;
         final WeakReference<Object> tab;
         OwnedTab(String script, Object tab) { this.script = script; this.tab = new WeakReference<>(tab); }
@@ -101,7 +112,8 @@ public final class ScriptEngine {
     private final ScriptStore store;
     private final ModuleLog log;
     private final Context context;
-    private ScriptNotifications notifications;
+    private final ScriptRequests requests;
+    private final ScriptBridgePump bridgePump;
     java.util.function.BiConsumer<String, String> downloadObserver;
     java.util.function.BiConsumer<String, Object> tabObserver;
     java.util.function.BiConsumer<String, String> notificationObserver;
@@ -111,7 +123,6 @@ public final class ScriptEngine {
     private final ScriptPages pages = new ScriptPages(this);
 
     public String downloadUserAgent(Object contents) { return pages.downloadUserAgent(contents); }
-    private final ScriptTabData tabData = new ScriptTabData();
     private final ScriptEarlyRuntime early;
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
     private final ScriptTransfers transfers;
@@ -126,6 +137,8 @@ public final class ScriptEngine {
         this.context = application; this.store = store;
         this.cookies = new ScriptCookies();
         transfers = new ScriptTransfers(this, main, context, log, cookies);
+        requests = new ScriptRequests(this, store, transfers, context, log);
+        bridgePump = new ScriptBridgePump(this, main, store, requests, new ScriptDiagnostics(this, log));
         JSONObject platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
         String[] abis = android.os.Process.is64Bit() ? android.os.Build.SUPPORTED_64_BIT_ABIS : android.os.Build.SUPPORTED_32_BIT_ABIS;
         if (abis.length > 0) {
@@ -157,7 +170,7 @@ public final class ScriptEngine {
         for (Instance child : restored.children) if (!child.stopped) {
             child.suspended = false; child.epoch++; child.values.invalidate();
             int epoch = child.epoch;
-            main.post(() -> pump(child, epoch));
+            main.post(() -> bridgePump.pump(child, epoch));
         }
         if (restored.runtimeStarted) {
             if (!restored.deferred.isEmpty()) {
@@ -296,7 +309,7 @@ public final class ScriptEngine {
                 child.epoch++;
                 child.values.invalidate();
                 int epoch = child.epoch;
-                main.post(() -> pump(child, epoch));
+                main.post(() -> bridgePump.pump(child, epoch));
             }
         }
     }
@@ -434,13 +447,13 @@ public final class ScriptEngine {
         clearDeferredTimeout(session);
     }
 
-    private void suspendInstance(Instance instance) {
+    void suspendInstance(Instance instance) {
         if (instance.suspended || instance.stopped) return;
         instance.suspended = true; instance.epoch++;
         if (instance.exchanging) instance.values.reset();
-        clearPump(instance);
+        bridgePump.clearPump(instance);
         cancelCookies(instance);
-        if (notifications != null) notifications.leave(instance, false);
+        requests.leave(instance, false);
         transfers.suspend(instance);
     }
 
@@ -451,12 +464,12 @@ public final class ScriptEngine {
         session.deferred.clear();
     }
 
-    private void stopInstance(Instance instance) {
+    void stopInstance(Instance instance) {
         instance.stopped = true; instance.epoch++;
-        clearPump(instance);
+        bridgePump.clearPump(instance);
         cancelCookies(instance);
         instance.pendingCookieReads.clear();
-        if (notifications != null) notifications.leave(instance, true);
+        requests.leave(instance, true);
         transfers.stop(instance);
         instance.replies.clear(); instance.tabs.clear(); instance.values.reset();
     }
@@ -482,7 +495,7 @@ public final class ScriptEngine {
         instance.pendingCookieReads.clear();
     }
 
-    private JSONObject materializeCookieRead(Instance instance, PendingCookieRead pending) throws Exception {
+    JSONObject materializeCookieRead(Instance instance, PendingCookieRead pending) throws Exception {
         JSONObject reply = new JSONObject().put("id", pending.requestId);
         ScriptStore.Entry current = authorized(instance, pending.scriptId);
         if (current == null) {
@@ -494,7 +507,7 @@ public final class ScriptEngine {
         return reply;
     }
 
-    private void cookieRequest(Instance instance, ScriptStore.Entry entry, JSONObject data, JSONObject reply) throws Exception {
+    void cookieRequest(Instance instance, ScriptStore.Entry entry, JSONObject data, JSONObject reply) throws Exception {
         if (!grant(entry.script, "GM_cookie", "GM.cookie")) throw new IllegalArgumentException("未授权的 Cookie 操作");
         String method = data.getString("method");
         boolean read = "list".equals(method);
@@ -542,22 +555,9 @@ public final class ScriptEngine {
     }
 
     // All scheduling runs on the main thread. Keep one exchange per document runtime.
-    private void clearPump(Instance instance) {
-        if (instance.scheduledPump != null) main.removeCallbacks(instance.scheduledPump);
-        instance.scheduledPump = null; instance.exchanging = false; instance.wakePending = false;
-    }
-
-    private void schedulePump(Instance instance, int epoch, long delay) {
-        if (instance.epoch != epoch || instance.stopped || instance.suspended) return;
-        if (instance.scheduledPump != null) main.removeCallbacks(instance.scheduledPump);
-        instance.scheduledPump = () -> { instance.scheduledPump = null; pump(instance, epoch); };
-        main.postDelayed(instance.scheduledPump, delay);
-    }
-
     void wakePumpNow(Instance instance) {
         if (closed || instance == null || instance.stopped || instance.suspended || !instance.bridge) return;
-        if (instance.exchanging) instance.wakePending = true;
-        else schedulePump(instance, instance.epoch, 0);
+        bridgePump.wake(instance);
     }
 
     void enqueueReply(Instance instance, JSONObject reply) {
@@ -565,7 +565,7 @@ public final class ScriptEngine {
         wakePumpNow(instance);
     }
 
-    private void wakeSessionsForValues(String scriptId, Instance source) {
+    void wakeSessionsForValues(String scriptId, Instance source) {
         for (Session root : pages.activeSnapshot()) {
             if (root == null || root.stopped || root.suspended) continue;
             for (Instance child : root.children) {
@@ -581,153 +581,9 @@ public final class ScriptEngine {
         Session root = pages.active(contents);
         if (root == null) return; // Attachment will perform the first drain.
         for (Instance child : root.children) if (child.earlyHandle == handle && currentInstance(child)) {
-            if (child.exchanging) child.wakePending = true;
-            else schedulePump(child, child.epoch, 0);
+            bridgePump.wake(child);
             return;
         }
-    }
-
-    private void pump(Instance instance, int epoch) {
-        if (instance.epoch != epoch || instance.stopped || instance.suspended) return;
-        if (!store.allowed("global")) { stopInstance(instance); return; }
-        if (!currentInstance(instance)) { suspendInstance(instance); return; }
-        if (instance.exchanging) return;
-        if (instance.scheduledPump != null) main.removeCallbacks(instance.scheduledPump);
-        instance.scheduledPump = null;
-        instance.exchanging = true;
-        try {
-            if (!instance.bridge) {
-                exchange(instance, epoch, -1, new JSONObject(), java.util.Collections.emptyList());
-                return;
-            }
-            if (notifications != null) notifications.prune(id -> {
-                ScriptStore.Entry entry = store.find(id); return entry != null && entry.enabled;
-            });
-            transfers.drain(instance);
-            java.util.Iterator<Map.Entry<String, OwnedTab>> tabs = instance.tabs.entrySet().iterator();
-            while (tabs.hasNext()) {
-                Map.Entry<String, OwnedTab> tab = tabs.next();
-                if (ScriptBrowser.closed(tab.getValue().tab.get())) {
-                    instance.replies.add(new JSONObject().put("event", "tabClosed").put("tab", tab.getKey()));
-                    tabs.remove();
-                }
-            }
-            ScriptValueSync.Delta delta = instance.values.pending(store, instance.sources.keySet(),
-                    id -> authorized(instance, id) != null);
-            java.util.List<JSONObject> delivered = new java.util.ArrayList<>(instance.replies);
-            java.util.List<PendingCookieRead> deliveredCookies = new java.util.ArrayList<>(instance.pendingCookieReads);
-            for (PendingCookieRead pending : deliveredCookies) {
-                delivered.add(materializeCookieRead(instance, pending));
-            }
-            exchange(instance, epoch, delta.revision(), delta.changes(), delivered, deliveredCookies, delta.pending());
-        } catch (Exception failure) { instanceError(instance, "脚本通信失败"); stopInstance(instance); }
-    }
-
-    private void exchange(Instance instance, int epoch, long revision, JSONObject changes,
-            java.util.List<JSONObject> delivered) throws Exception {
-        exchange(instance, epoch, revision, changes, delivered, java.util.Collections.emptyList(), java.util.Collections.emptyMap());
-    }
-
-    private void exchange(Instance instance, int epoch, long revision, JSONObject changes,
-            java.util.List<JSONObject> delivered, java.util.List<PendingCookieRead> deliveredCookies,
-            Map<String, JSONObject> snapshots) throws Exception {
-        JSONArray replies = new JSONArray(delivered);
-        JSONArray fullValues = new JSONArray();
-        for (String id : snapshots.keySet()) if (!instance.values.known(id)) fullValues.put(id);
-        JSONArray arguments = new JSONArray().put(instance.token).put(replies).put(changes).put(instance.batch).put(true).put(fullValues);
-        long policyRevision = store.scriptConfigurationRevision();
-        ScriptBridgeWire.exchange(instance.token, Long.toString(++instance.wireSequence), arguments,
-                (method, args, callback) -> {
-                    if (instance.epoch != epoch || !currentInstance(instance)) { callback.accept(null); return; }
-                    if (store.scriptConfigurationRevision() != policyRevision) { callback.accept(null); return; }
-                    evaluateBridge(instance, method, args, true, callback);
-                }, value -> {
-            if (instance.epoch != epoch || instance.stopped || instance.suspended) return;
-            instance.exchanging = false;
-            if (!currentInstance(instance)) { suspendInstance(instance); return; }
-            if (value == null) {
-                // The renderer may already have applied the diff, even if its reply was lost.
-                // A later change back to the old value would disappear from the next diff.
-                instance.values.reset();
-                // Hidden/frozen renderers may not answer in five seconds. Retain replies and
-                // the last batch acknowledgement so requests can be replayed on recovery.
-                if (++instance.missedCallbacks >= 3) instance.failure = "等待页面恢复响应";
-                schedulePump(instance, epoch, 1000);
-                return;
-            }
-            try {
-                JSONObject result = value instanceof String ? new JSONObject((String) value) : null;
-                if (result == null || !instance.token.equals(result.optString("token"))) { stopInstance(instance); return; }
-                instance.replies.removeAll(delivered);
-                instance.pendingCookieReads.removeAll(deliveredCookies);
-                instance.values.acknowledge(revision, snapshots);
-                instance.missedCallbacks = 0; instance.failure = null;
-                JSONArray requests = result.getJSONArray("requests");
-                if (requests.length() > 16) throw new IllegalArgumentException("Too many bridge operations");
-                if (instance.bridge) for (int i = 0; i < requests.length(); i++) handle(instance, requests.getJSONObject(i));
-                long batch = result.getLong("batch");
-                if (batch > instance.batch) {
-                    recordErrors(instance, result.optJSONArray("errors"));
-                    recordLogs(instance, result.optJSONArray("logs"), false);
-                    recordLogs(instance, result.optJSONArray("logDrops"), true);
-                }
-                instance.batch = batch;
-                boolean hasOutbound = !instance.replies.isEmpty() || !instance.pendingCookieReads.isEmpty();
-                // Throttle background polling only when there is nothing ready to deliver.
-                boolean buffered = hasOutbound || instance.transfers.ready();
-                boolean busy = requests.length() > 0 || instance.transfers.busy();
-                long delay = instance.wakePending ? 0 : !instance.bridge ? 5000 : buffered ? 0
-                        : result.optBoolean("hidden") ? 2500 : busy ? 100 : 1000;
-                instance.wakePending = false;
-                schedulePump(instance, epoch, delay);
-            } catch (Exception failure) { instanceError(instance, "脚本通信中断，请刷新页面"); stopInstance(instance); }
-        });
-    }
-
-    private void recordErrors(Instance instance, JSONArray errors) {
-        if (errors == null) return;
-        for (int i = 0; i < Math.min(errors.length(), 16); i++) {
-            JSONObject error = errors.optJSONObject(i);
-            if (error == null) continue;
-            String id = error.optString("id");
-            if (!instance.sources.containsKey(id)) continue;
-            ScriptStore.Entry entry = authorized(instance, id);
-            if (entry == null) continue;
-            String category = switch (error.optString("category")) {
-                case "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError",
-                        "EvalError", "DOMException", "AggregateError" -> error.optString("category");
-                default -> "Error";
-            };
-            int count = error.optInt("count");
-            if (count > 0) scriptError(entry, category, count);
-        }
-    }
-    private void recordLogs(Instance instance, JSONArray outputs, boolean dropped) {
-        if (!instance.bridge || outputs == null) return;
-        int bytes = 0;
-        for (int i = 0; i < Math.min(outputs.length(), 100); i++) {
-            JSONObject output = outputs.optJSONObject(i);
-            if (output == null) continue;
-            String id = output.optString("id");
-            if (!instance.sources.containsKey(id)) continue;
-            ScriptStore.Entry entry = authorized(instance, id);
-            if (entry == null || !grant(entry.script, "GM_log", "GM.log")) continue;
-            if (dropped) {
-                long count = output.optLong("count");
-                if (count > 0) log.scriptOutputDropped(entry.script.name, instance.url, Math.min(count, Integer.MAX_VALUE));
-            } else if (output.opt("text") instanceof String text) {
-                if (text.length() > 8192 || (bytes += (id.length() + text.length()) * 2) > 32000) break;
-                log.scriptOutput(entry.script.name, instance.url, text);
-            }
-        }
-    }
-
-    private void scriptError(ScriptStore.Entry entry, String category, int count) {
-        log.error(ModuleLog.Source.SCRIPT, entry.id, ModuleLog.scriptName(entry.script.name), category, count);
-    }
-    private void instanceError(Instance instance, String reason) {
-        instance.failure = reason;
-        log.error(ModuleLog.Source.SCRIPT, "runtime", "脚本运行环境", reason, 1);
     }
 
     private static boolean needsBridge(UserScript script) {
@@ -745,116 +601,6 @@ public final class ScriptEngine {
     static boolean grant(UserScript script, String... names) {
         for (String name : names) if (script.values("grant").contains(name)) return true;
         return false;
-    }
-
-    private void handle(Instance session, JSONObject request) throws Exception {
-        String id = request.getString("id"), scriptId = request.getString("script"), op = request.getString("op");
-        long sequence = Long.parseLong(id);
-        if (sequence <= session.sequence) return;
-        session.sequence = sequence;
-        JSONObject reply = new JSONObject().put("id", id);
-        try {
-            ScriptStore.Entry entry = authorized(session, scriptId);
-            if (entry == null) throw new IllegalStateException("脚本已停用、修改或删除");
-            JSONObject data = request.getJSONObject("data");
-            if ("cookie".equals(op)) {
-                cookieRequest(session, entry, data, reply); return;
-            } else if ("values".equals(op)) {
-                JSONObject set = data.getJSONObject("set"); JSONArray remove = data.getJSONArray("remove");
-                if (set.length() > 0 && !grant(entry.script, "GM_setValue", "GM.setValue", "GM_setValues", "GM.setValues")
-                        || remove.length() > 0 && !grant(entry.script, "GM_deleteValue", "GM.deleteValue", "GM_deleteValues", "GM.deleteValues")) {
-                    throw new IllegalArgumentException("未授权的存储操作");
-                }
-                session.values.write(store, scriptId, set, remove, reply);
-                wakeSessionsForValues(scriptId, session);
-            } else if ("xhr".equals(op)) {
-                transfers.xhr(session, entry, id, data);
-                return;
-            } else if ("downloadChunk".equals(op)) {
-                transfers.chunk(session, entry, data);
-            } else if ("download".equals(op)) {
-                transfers.download(session, entry, id, data, reply);
-                return;
-            } else if ("notification".equals(op)) {
-                if (!grant(entry.script, "GM_notification", "GM.notification")) throw new IllegalArgumentException("未授权的通知操作");
-                if (notifications == null) notifications = new ScriptNotifications(context, script -> {
-                    ScriptStore.Entry candidate = store.find(script);
-                    return candidate != null && candidate.enabled && store.allowed("global")
-                            && grant(candidate.script, "GM_notification", "GM.notification");
-                });
-                notifications.published = notificationObserver;
-                WeakReference<Instance> owner = new WeakReference<>(session);
-                notifications.show(session, scriptId, id, entry.script.name, data, () -> {
-                    Instance active = owner.get();
-                    return active != null && authorized(active, scriptId) != null;
-                }, (clicked, link) -> {
-                    Instance active = owner.get();
-                    if (active == null || active.stopped) return;
-                    try { enqueueReply(active, new JSONObject().put("id", id).put("result", clicked).put("link", link)); }
-                    catch (Exception ignored) { }
-                });
-                return;
-            } else if ("notificationRemove".equals(op)) {
-                if (!grant(entry.script, "GM_notification", "GM.notification")) throw new IllegalArgumentException("未授权的通知操作");
-                if (notifications != null) notifications.remove(session, scriptId, data.getString("id"));
-            } else if ("notificationOpen".equals(op)) {
-                if (!grant(entry.script, "GM_notification", "GM.notification") || notifications == null) throw new IllegalArgumentException("未授权的通知操作");
-                String address = notifications.consumeLink(session, scriptId, data.getString("token"));
-                ScriptBrowser.open(session.contents(), address, true, true, true);
-            } else if ("getTab".equals(op) || "saveTab".equals(op) || "getTabs".equals(op)) {
-                if (!grant(entry.script, "GM_" + op, "GM." + op)) throw new IllegalArgumentException("未授权的标签页数据操作");
-                tabData.prune(ScriptBrowser::closed, idValue -> store.find(idValue) != null);
-                if ("getTabs".equals(op)) reply.put("result", tabData.all(scriptId));
-                else {
-                    Object tab = ScriptBrowser.findTab(session.contents());
-                    String tabId = String.valueOf(ChromeHost.tabId(tab));
-                    if ("saveTab".equals(op)) tabData.save(tab, tabId, scriptId, data.getJSONObject("value"));
-                    else reply.put("result", tabData.get(tab, tabId, scriptId));
-                }
-            } else if ("clipboard".equals(op)) {
-                if (!grant(entry.script, "GM_setClipboard", "GM.setClipboard")) throw new IllegalArgumentException("未授权的剪贴板操作");
-                ScriptBrowser.clipboard(session.contents(), entry.script.name, data.getString("text"), data.getString("mime"));
-                if (clipboardObserver != null) clipboardObserver.accept(scriptId);
-            } else if ("closeSelf".equals(op) || "focusSelf".equals(op)) {
-                boolean close = "closeSelf".equals(op);
-                if (!grant(entry.script, close ? "window.close" : "window.focus"))
-                    throw new IllegalArgumentException("未授权的当前标签页操作");
-                // The target always comes from this authenticated document, never the message.
-                Object contents = session.contents();
-                if (close) ScriptBrowser.close(ScriptBrowser.findTab(contents));
-                else ScriptBrowser.focus(contents);
-            } else if ("openTab".equals(op)) {
-                if (!grant(entry.script, "GM_openInTab", "GM.openInTab")) throw new IllegalArgumentException("未授权的标签页操作");
-                String handle = data.getString("tab");
-                if (handle.length() > 100 || session.tabs.containsKey(handle) || documentCount(session, s -> s.tabs.size()) >= 16) {
-                    throw new IllegalArgumentException("无效的标签页句柄或已达到 16 个标签页上限");
-                }
-                Object tab = ScriptBrowser.open(session.contents(), data.getString("url"),
-                        data.getBoolean("active"), data.getBoolean("insert"), data.getBoolean("setParent"));
-                session.tabs.put(handle, new OwnedTab(scriptId, tab));
-                if (tabObserver != null) tabObserver.accept(scriptId, tab);
-            } else if ("closeTab".equals(op)) {
-                if (!grant(entry.script, "GM_openInTab", "GM.openInTab")) throw new IllegalArgumentException("未授权的标签页操作");
-                String handle = data.getString("tab"); OwnedTab tab = session.tabs.get(handle);
-                if (tab != null) {
-                    if (!tab.script.equals(scriptId)) throw new IllegalArgumentException("不能关闭其他脚本的标签页");
-                    ScriptBrowser.close(tab.tab.get());
-                    session.tabs.remove(handle);
-                }
-                reply.put("event", "tabClosed").put("tab", handle);
-            } else if ("abort".equals(op)) {
-                transfers.abort(session, scriptId, data);
-            } else throw new IllegalArgumentException("未知脚本操作");
-        } catch (Exception failure) {
-            log.failure(ModuleLog.Source.SCRIPT, scriptId + ":" + op, "GM 操作失败",
-                    "操作　" + ModuleLog.scriptName(op) + "\n页面　" + ModuleLog.safeUrl(session.url), failure);
-            if ("xhr".equals(op) || "download".equals(op)) {
-                transfers.failed(session, scriptId, id);
-            }
-            reply.put("error", failure.getMessage() == null ? "脚本操作失败" : failure.getMessage());
-            if ("values".equals(op) && session.sources.containsKey(scriptId)) reply.put("values", store.values(scriptId));
-        }
-        session.replies.add(reply);
     }
 
     String earlyStatus(Object contents) { return early.status(contents); }
@@ -893,7 +639,7 @@ public final class ScriptEngine {
         pages.close();
         ScriptDownloadPicker.cancelOwner(this);
         cookies.close();
-        if (notifications != null) notifications.close();
+        requests.close();
         main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); transfers.shutdown();
         Thread cleanup = ReloadWorkers.thread(() -> {
             try {
@@ -920,7 +666,7 @@ public final class ScriptEngine {
     public Session session(Object contents) { return pages.active(contents); }
 
     public void notificationIntent(Intent intent) {
-        if (notifications != null) notifications.intent(intent);
+        requests.notificationIntent(intent);
     }
 
     public void snapshot(Session session, Consumer<JSONObject> callback) {
@@ -1072,7 +818,7 @@ public final class ScriptEngine {
         child.sources.put(entry.id, entry.script.source);
         root.children.add(child); root.sources.put(entry.id, entry.script.source);
         int epoch = child.epoch;
-        main.post(() -> pump(child, epoch));
+        main.post(() -> bridgePump.pump(child, epoch));
         return true;
     }
 
@@ -1116,7 +862,7 @@ public final class ScriptEngine {
         });
     }
 
-    private void evaluateBridge(Instance instance, String method, JSONArray arguments, boolean stringify, Consumer<Object> callback) {
+    void evaluateBridge(Instance instance, String method, JSONArray arguments, boolean stringify, Consumer<Object> callback) {
         early.evaluate(instance.earlyHandle, method, arguments, stringify, callback);
     }
 

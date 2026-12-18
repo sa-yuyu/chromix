@@ -9,7 +9,6 @@ import io.github.chromix.adblock.AdBlockPresets;
 import io.github.chromix.adblock.AdBlockConfigStore;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.core.BackupArchive;
-import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -25,7 +24,6 @@ import java.util.EnumSet;
 import java.util.Set;
 import java.io.InputStream;
 import java.io.IOException;
-import java.util.UUID;
 
 /** Stored only in Chrome's private data. Backups are explicit and imports are transactional. */
 public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetworkPolicy.PolicySource, AdBlockConfigStore {
@@ -388,7 +386,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public synchronized void policy(String key, boolean enabled) {
         policies.policy(key, enabled);
-        if (isScriptPolicyKey(key)) scriptRevision.incrementAndGet();
+        if (ScriptPolicies.isScriptPolicyKey(key)) scriptRevision.incrementAndGet();
     }
 
     public boolean runnable(Entry entry, String url) {
@@ -408,32 +406,8 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         backups.backupToFile(selected, target);
     }
 
-    private static boolean isScriptPolicyKey(String key) {
-        return key.equals("global") || key.equals(COOKIE_HTTP_ONLY)
-                || key.startsWith("site:") || key.startsWith("script:");
-    }
-
     static void requireSelection(Set<BackupArchive.Part> selected) {
         if (selected.isEmpty()) throw new IllegalArgumentException("请至少勾选一项备份内容");
-    }
-
-    JSONObject scriptBackup() throws JSONException {
-        JSONObject root = new JSONObject();
-        JSONArray scripts = new JSONArray();
-        for (Entry e : all()) scripts.put(new JSONObject().put("id", e.id)
-                .put("source", e.script.source).put("enabled", e.enabled).put("sourceUrl", e.sourceUrl)
-                .put("updatedAt", e.updatedAt).put("values", values(e.id))
-                .put("excludeMatch", new JSONArray(exclusions(e.id).rules)));
-        root.put("scripts", scripts);
-        JSONObject policies = new JSONObject();
-        try (Cursor c = getReadableDatabase().query("policy", null, null, null, null, null, null)) {
-            while (c.moveToNext()) {
-                String key = c.getString(c.getColumnIndexOrThrow("key"));
-                if (!isScriptPolicyKey(key)) continue;
-                policies.put(key, c.getInt(c.getColumnIndexOrThrow("enabled")) != 0);
-            }
-        }
-        return root.put("policies", policies);
     }
 
     public static final class BackupPreview {
@@ -453,13 +427,14 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         public final String moduleVersion;
         private BackupPreview(Backup backup, Set<BackupArchive.Part> selected) {
             this.backup = backup;
-            includesScripts = backup.includesScripts;
-            scriptCount = backup.scripts.size(); includesAdBlock = backup.adblock != null;
+            includesScripts = backup.scripts != null;
+            scriptCount = includesScripts ? backup.scripts.size() : 0;
+            includesAdBlock = backup.adblock != null;
             subscriptionCount = includesAdBlock ? backup.adblock.customSubscriptionCount : 0;
             customRuleCount = backup.customRuleCount;
             disabledSiteCount = backup.disabledSiteCount;
             includesChrome = backup.chrome != null;
-            strippedHttpOnlyPermissions = backup.strippedHttpOnlyPermissions;
+            strippedHttpOnlyPermissions = includesScripts ? backup.scripts.strippedHttpOnlyPermissions : 0;
             strippedTrustedSubscriptions = backup.strippedTrustedSubscriptions;
             exportedAt = backup.exportedAt;
             moduleVersion = backup.moduleVersion;
@@ -534,106 +509,11 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return backups.restore(preview.backup, chosenParts, mode);
     }
 
-    void restoreScriptsInTx(SQLiteDatabase db, Backup backup, boolean merge) throws JSONException {
-        if (merge) {
-            mergeScriptsInTx(db, backup);
-        } else {
-            db.delete("scripts", null, null);
-            // Preserve Chrome UI shortcut policies (ui:*) owned by the Chrome settings section.
-            db.delete("policy", "key NOT LIKE 'ui:%'", null);
-            db.delete("script_values", null, null);
-            db.delete("script_assets", null, null);
-            db.delete("script_rules", null, null);
-            for (Entry entry : backup.scripts) {
-                ContentValues row = new ContentValues(); row.put("id", entry.id);
-                row.put("source", entry.script.source); row.put("enabled", entry.enabled ? 1 : 0);
-                row.put("source_url", entry.sourceUrl);
-                row.put("updated_at", entry.updatedAt);
-                db.insertOrThrow("scripts", null, row);
-                ScriptValueStore.writeValues(db, entry.id, backup.values.get(entry.id));
-                ScriptPolicies.writeExclusions(db, entry.id, backup.exclusions.get(entry.id));
-            }
-            for (java.util.Map.Entry<String, Boolean> policy : backup.policies.entrySet()) {
-                ScriptPolicies.writePolicyInTx(db, policy.getKey(), policy.getValue());
-            }
-        }
-    }
-
     void restoredPolicies(boolean doScripts, boolean doChrome) {
         if (doScripts) invalidateScript(null);
         if (doChrome) {
             if (!doScripts) policies.invalidatePolicies();
             settings.invalidateChrome();
-        }
-    }
-
-    private void mergeScriptsInTx(SQLiteDatabase db, Backup backup) throws JSONException {
-        List<Entry> existing = all();
-        java.util.Map<List<String>, Entry> byIdentity = new java.util.HashMap<>();
-        java.util.Set<String> usedIds = new java.util.HashSet<>();
-        for (Entry item : existing) {
-            byIdentity.put(java.util.Arrays.asList(item.script.name, item.script.namespace), item);
-            usedIds.add(item.id);
-        }
-        java.util.Map<String, String> idRemap = new java.util.HashMap<>();
-        for (Entry incoming : backup.scripts) {
-            List<String> identity = java.util.Arrays.asList(incoming.script.name, incoming.script.namespace);
-            Entry matched = byIdentity.get(identity);
-            String targetId;
-            if (matched != null) {
-                targetId = matched.id;
-            } else {
-                if (usedIds.size() >= MAX_SCRIPTS) throw new IllegalArgumentException("合并后超过 100 个脚本上限");
-                targetId = usedIds.contains(incoming.id) ? UUID.randomUUID().toString() : incoming.id;
-                usedIds.add(targetId);
-            }
-            idRemap.put(incoming.id, targetId);
-
-            ContentValues row = new ContentValues();
-            row.put("id", targetId);
-            row.put("source", incoming.script.source);
-            row.put("enabled", incoming.enabled ? 1 : 0);
-            row.put("source_url", incoming.sourceUrl);
-            row.put("updated_at", incoming.updatedAt);
-            ScriptEntries.persistScript(db, row, matched);
-            db.delete("script_assets", "script_id = ?", new String[]{targetId});
-
-            // Merge script storage values (incoming keys overlay existing keys).
-            JSONObject mergedValues = matched != null ? values(targetId) : new JSONObject();
-            JSONObject incValues = backup.values.get(incoming.id);
-            if (incValues != null) {
-                java.util.Iterator<String> keys = incValues.keys();
-                while (keys.hasNext()) {
-                    String k = keys.next();
-                    mergedValues.put(k, incValues.get(k));
-                }
-            }
-            try {
-                ScriptValueStore.writeValues(db, targetId, ScriptValues.validate(mergedValues));
-            } catch (Exception failure) {
-                throw new IllegalArgumentException("合并后脚本存储无效或超过限制", failure);
-            }
-
-            // Union custom exclusions.
-            java.util.LinkedHashSet<String> mergedRules = new java.util.LinkedHashSet<>();
-            if (matched != null) mergedRules.addAll(exclusions(targetId).rules);
-            ScriptExclusions incExcl = backup.exclusions.get(incoming.id);
-            if (incExcl != null) mergedRules.addAll(incExcl.rules);
-            if (mergedRules.size() > ScriptExclusions.MAX_RULES) {
-                throw new IllegalArgumentException("合并后排除规则数量超过限制");
-            }
-            ScriptPolicies.writeExclusions(db, targetId, new ScriptExclusions(new ArrayList<>(mergedRules)));
-        }
-        for (java.util.Map.Entry<String, Boolean> pol : backup.policies.entrySet()) {
-            String key = pol.getKey();
-            if (key.startsWith("script:")) {
-                int secondColon = key.indexOf(':', 7);
-                if (secondColon <= 7) continue;
-                String remapped = idRemap.get(key.substring(7, secondColon));
-                if (remapped == null) continue;
-                key = "script:" + remapped + key.substring(secondColon);
-            }
-            ScriptPolicies.writePolicyInTx(db, key, pol.getValue());
         }
     }
 }

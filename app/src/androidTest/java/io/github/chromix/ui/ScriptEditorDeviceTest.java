@@ -10,6 +10,7 @@ import android.test.InstrumentationTestCase;
 import android.view.View;
 import android.view.ViewGroup;
 import io.github.chromix.MainActivity;
+import io.github.chromix.R;
 import io.github.chromix.ScriptEditorActivity;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.script.ScriptDraft;
@@ -89,7 +90,7 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
         }
     }
 
-    public void testLargeDraftRecreationAndFailedSave() throws Throwable {
+    private Activity openHost() throws Exception {
         Instrumentation instrumentation = getInstrumentation();
         var context = instrumentation.getTargetContext();
         var hostMonitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
@@ -104,6 +105,80 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
             host = hostMonitor.waitForActivityWithTimeout(5000);
             assertNotNull("host did not open", host);
         } finally { instrumentation.removeMonitor(hostMonitor); }
+        return host;
+    }
+
+    private static View control(View root, String description) {
+        var matches = new java.util.ArrayList<View>();
+        root.findViewsWithText(matches, description, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        for (View view : matches) {
+            if (description.equals(view.getContentDescription()) && view.isShown()) return view;
+        }
+        throw new AssertionError("Missing editor control " + description);
+    }
+
+    private static android.widget.EditText input(View view, String hint) {
+        if (view instanceof android.widget.EditText field && hint.equals(field.getHint())) return field;
+        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            var found = input(group.getChildAt(i), hint);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    public void testLocalizedSearchAndWrapKeepSourceIntact() throws Throwable {
+        var instrumentation = getInstrumentation();
+        Activity host = openHost();
+        var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+        try {
+            Activity previous = null;
+            for (String locale : new String[]{"en-US", "zh-CN"}) {
+                var config = new android.content.res.Configuration();
+                config.setLocales(android.os.LocaleList.forLanguageTags(locale));
+                var strings = host.createConfigurationContext(config);
+                var intent = new Intent(host, ScriptEditorActivity.class)
+                        .putExtra(ScriptEditorActivity.EXTRA_LOCALES, locale)
+                        .putExtra(ScriptEditorActivity.EXTRA_DARK, locale.equals("zh-CN"))
+                        .putExtra(ScriptEditorActivity.EXTRA_FALLBACK_SOURCE, SOURCE);
+                runTestOnUiThread(() -> host.startActivityForResult(intent, 791));
+                Activity current = awaitEditor(monitor, previous);
+                runTestOnUiThread(() -> {
+                    View root = current.getWindow().getDecorView();
+                    CodeEditor code = editor(root);
+                    View wrap = control(root, strings.getString(R.string.wrap));
+                    assertTrue(wrap.performClick());
+                    assertFalse(code.isWordwrap());
+                    View toggle = control(root, strings.getString(R.string.find_replace));
+                    assertTrue(toggle.performClick());
+                    var query = input(root, strings.getString(R.string.find_text));
+                    assertNotNull(query);
+                    assertTrue(query.isShown());
+                    query.setText("first");
+                    assertTrue(code.getSearcher().hasQuery());
+                    assertTrue(control(root, strings.getString(R.string.match_case)).performClick());
+                    assertTrue(toggle.performClick());
+                    assertFalse(query.isShown());
+                    assertFalse(code.getSearcher().hasQuery());
+                    assertEquals(SOURCE, code.getText().toString());
+                    current.finish();
+                });
+                instrumentation.waitForIdleSync();
+                previous = current;
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            runTestOnUiThread(() -> {
+                Activity last = monitor.getLastActivity();
+                if (last != null) last.finish();
+                host.finish();
+            });
+        }
+    }
+
+    public void testLargeDraftRecreationAndFailedSave() throws Throwable {
+        Instrumentation instrumentation = getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        Activity host = openHost();
         var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try (ScriptStore store = new ScriptStore(context, null); ModuleLog log = new ModuleLog()) {
             NativeScriptUi ui = new NativeScriptUi(context.getClassLoader(), store, null, null, log);

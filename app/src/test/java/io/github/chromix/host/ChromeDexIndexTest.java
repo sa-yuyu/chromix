@@ -506,4 +506,11 @@ public class ChromeDexIndexTest {
             assertTrue(key, result.members().containsKey(key) ^ result.failures().containsKey(key));
         }
     }
+
+    @Test public void incompleteScanAccountsForEveryKeyWithoutLeakingPriorResults() {
+        var result = ChromeDexIndex.scanClasses(List.of());
+        assertTrue(result.members().isEmpty());
+        assertEquals(java.util.Set.of(ChromeDexIndex.KEYS), result.failures().keySet());
+        assertTrue(result.failures().values().stream().allMatch(reason -> !reason.isEmpty()));
+    }
 }

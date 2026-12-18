@@ -28,7 +28,7 @@ final class ModuleBackup {
         db.beginTransaction();
         try {
             String json = new JSONObject().put("format", "chrome-enhancements").put("version", 2)
-                    .put("userscripts", store.scriptBackup()).put("adblock", settings.readAdBlockInTx(db).toBackupJson())
+                    .put("userscripts", ScriptBackup.export(db)).put("adblock", settings.readAdBlockInTx(db).toBackupJson())
                     .put("chrome", ChromeBackup.export(store)).toString(2);
             ScriptBackupReader.checkBackupSize(json);
             db.setTransactionSuccessful();
@@ -56,7 +56,7 @@ final class ModuleBackup {
         try {
             for (BackupArchive.Part part : selected) {
                 JSONObject data = switch (part) {
-                    case USERSCRIPTS -> store.scriptBackup();
+                    case USERSCRIPTS -> ScriptBackup.export(db);
                     case ADBLOCK -> settings.readAdBlockInTx(db).toBackupJson();
                     case CHROME -> ChromeBackup.export(store);
                 };
@@ -82,7 +82,7 @@ final class ModuleBackup {
 
     private RestorePlan plan(SQLiteDatabase db, Backup backup, Set<BackupArchive.Part> selected, RestoreMode mode)
             throws JSONException {
-        boolean scripts = backup.includesScripts && selected.contains(BackupArchive.Part.USERSCRIPTS);
+        boolean scripts = backup.scripts != null && selected.contains(BackupArchive.Part.USERSCRIPTS);
         boolean chrome = backup.chrome != null && selected.contains(BackupArchive.Part.CHROME);
         boolean merge = mode == RestoreMode.MERGE;
         AdBlockConfig adblock = null;
@@ -103,7 +103,7 @@ final class ModuleBackup {
         db.beginTransaction();
         try {
             plan = plan(db, backup, chosenParts, mode);
-            if (plan.scripts) store.restoreScriptsInTx(db, backup, plan.merge);
+            if (plan.scripts) backup.scripts.restoreInTx(db, plan.merge);
             if (plan.adblock != null) ModuleSettings.writeAdBlockInTx(db, plan.adblock);
             if (plan.chrome) backup.chrome.restoreInTx(db);
             db.setTransactionSuccessful();

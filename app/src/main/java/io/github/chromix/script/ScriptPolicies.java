@@ -28,11 +28,15 @@ final class ScriptPolicies {
     ScriptExclusions exclusions(String id) {
         ScriptExclusions cached = exclusions.get(id);
         if (cached != null) return cached;
-        try (Cursor c = store.getReadableDatabase().query("script_rules", new String[]{"exclude_match"},
+        ScriptExclusions loaded = readExclusions(store.getReadableDatabase(), id);
+        exclusions.put(id, loaded);
+        return loaded;
+    }
+
+    static ScriptExclusions readExclusions(SQLiteDatabase db, String id) {
+        try (Cursor c = db.query("script_rules", new String[]{"exclude_match"},
                 "script_id = ?", new String[]{id}, null, null, null)) {
-            cached = parseExclusions(c.moveToFirst() ? new JSONArray(c.getString(0)) : new JSONArray());
-            exclusions.put(id, cached);
-            return cached;
+            return parseExclusions(c.moveToFirst() ? new JSONArray(c.getString(0)) : new JSONArray());
         } catch (JSONException invalid) { throw new IllegalStateException("保存的排除规则无效", invalid); }
     }
 
@@ -101,6 +105,11 @@ final class ScriptPolicies {
         if (db.insertWithOnConflict("policy", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
             throw new IllegalStateException("设置保存失败");
         }
+    }
+
+    static boolean isScriptPolicyKey(String key) {
+        return key.equals("global") || key.equals(ScriptStore.COOKIE_HTTP_ONLY)
+                || key.startsWith("site:") || key.startsWith("script:");
     }
 
     void policy(String key, boolean enabled) {

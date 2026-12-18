@@ -25,18 +25,24 @@ final class ScriptEntries {
     List<Entry> all() {
         List<Entry> cached = cachedEntries;
         if (cached != null) return new ArrayList<>(cached);
-        List<Entry> result = new ArrayList<>();
+        List<Entry> result = readAll(store.getReadableDatabase(), parsed);
         java.util.Map<String, Entry> byId = new java.util.HashMap<>();
-        try (Cursor c = store.getReadableDatabase().query("scripts", new String[]{"id", "enabled", "source_url", "updated_at"},
-                null, null, null, null, "rowid")) {
-            while (c.moveToNext()) {
-                Entry item = entry(c);
-                result.add(item);
-                byId.put(item.id, item);
-            }
-        }
+        for (Entry item : result) byId.put(item.id, item);
         cachedById = java.util.Collections.unmodifiableMap(byId);
         cachedEntries = java.util.Collections.unmodifiableList(new ArrayList<>(result));
+        return result;
+    }
+
+    static List<Entry> readInTx(SQLiteDatabase db) {
+        return readAll(db, null);
+    }
+
+    private static List<Entry> readAll(SQLiteDatabase db, android.util.LruCache<String, UserScript> cache) {
+        List<Entry> result = new ArrayList<>();
+        try (Cursor c = db.query("scripts", new String[]{"id", "enabled", "source_url", "updated_at"},
+                null, null, null, null, "rowid")) {
+            while (c.moveToNext()) result.add(entry(db, c, cache));
+        }
         return result;
     }
 
@@ -52,12 +58,12 @@ final class ScriptEntries {
         }
     }
 
-    private Entry entry(Cursor c) {
+    private static Entry entry(SQLiteDatabase db, Cursor c, android.util.LruCache<String, UserScript> cache) {
         String id = c.getString(0);
-        UserScript script = parsed.get(id);
+        UserScript script = cache == null ? null : cache.get(id);
         if (script == null) {
-            script = UserScript.parse(ScriptStore.readLargeText(store.getReadableDatabase(), "scripts", "source", "id", id, UserScript.MAX_BYTES));
-            parsed.put(id, script);
+            script = UserScript.parse(ScriptStore.readLargeText(db, "scripts", "source", "id", id, UserScript.MAX_BYTES));
+            if (cache != null) cache.put(id, script);
         }
         return new Entry(id, script, c.getInt(1) != 0, c.getString(2), c.getLong(3));
     }

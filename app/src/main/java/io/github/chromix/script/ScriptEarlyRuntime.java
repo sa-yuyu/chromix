@@ -5,17 +5,12 @@ import io.github.chromix.script.ScriptAnnouncements.Pending;
 import io.github.chromix.core.CdpTargets;
 import io.github.chromix.core.CdpFrame;
 
-import io.github.chromix.core.ScriptSource;
 import io.github.chromix.core.RemoteUrls;
 
-
-
-import io.github.chromix.BuildConfig;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
-import io.github.chromix.core.IframeAttachPolicy;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.core.ScriptDevTools;
 import android.os.Handler;
@@ -29,7 +24,6 @@ import java.util.function.Consumer;
 
 /** Future-document registration and remote-object transport; page scripts never receive Java objects. */
 public final class ScriptEarlyRuntime {
-    private static final int IFRAME_WAIT_MS = 500;
     static final class Handle {
         final Connection connection;
         final ScriptDevTools client;
@@ -338,7 +332,7 @@ public final class ScriptEarlyRuntime {
                           java.util.function.BooleanSupplier current, Consumer<DeferredScript.Result> done) {
         Connection c = closed ? null : connection(contents);
         if (c == null) done.accept(DeferredScript.Result.NOT_SENT);
-        else c.injectContentNow(task, timeOrigin, url, current, done);
+        else c.injection.injectContentNow(task, timeOrigin, url, current, done);
     }
 
     void forget(Object contents) {
@@ -427,7 +421,14 @@ public final class ScriptEarlyRuntime {
         }
     }
 
-    private final class Connection {
+    final class Connection {
+        final ScriptPreparation scripts = new ScriptPreparation(this, store, engine, startup, platform);
+        final ScriptChildTargets children = new ScriptChildTargets(this, main, preparation);
+        final ScriptOnDemand injection = new ScriptOnDemand(this, transport, platform, store);
+
+        ScriptTemplates templates() { return templates; }
+        boolean earlyFrames() { return demand().earlyFrames; }
+
         final WeakReference<Object> contents;
         final int tabId;
         final String wakeBinding = "__userscript_wake_" + UUID.randomUUID().toString().replace("-", "");
@@ -447,7 +448,6 @@ public final class ScriptEarlyRuntime {
         final List<Handle> handles = new ArrayList<>();
         volatile ScriptDevTools client;
         volatile boolean busy, disposed;
-        volatile ScriptNetwork.Cancellation loading;
         volatile String failure;
         volatile long revision = -1, appliedConfigRevision = -1, appliedValuesRevision = -1, valuesDirtySince, retryAfter;
         volatile int disconnectStreak;
@@ -526,8 +526,7 @@ public final class ScriptEarlyRuntime {
             if (disposed) return;
             boolean scriptsNeeded = demand().scripts;
             if (!scriptsNeeded) {
-                ScriptNetwork.Cancellation cancellation = loading;
-                if (cancellation != null) cancellation.abort();
+                scripts.cancel();
             }
             if (busy) return;
             if (!scriptsNeeded) {
@@ -596,7 +595,7 @@ public final class ScriptEarlyRuntime {
                     }
                     List<Prepared> toInstall = new ArrayList<>();
                     Set<String> failedIds = new HashSet<>();
-                    String lastFailure = prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    String lastFailure = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
                     if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
 
                     // Phase 3 (short lock): include targets attached during preparation.
@@ -607,7 +606,7 @@ public final class ScriptEarlyRuntime {
                         for (Target target : new ArrayList<>(targets.values())) {
                             try {
                                 if (target.discoveryFailed() || target.pauseChildren != demand().earlyFrames)
-                                    discoverChildren(target, client);
+                                    children.discoverChildren(target, client);
                                 if (!target.initialized) initialize(target);
                                 if (target.initialized) target.failure = null;
                             } catch (Exception error) {
@@ -728,7 +727,7 @@ public final class ScriptEarlyRuntime {
                             NativeDevToolsBridge.removeRoot(inheritSecret);
                             ScriptDevTools old = client; client = null; if (old != null) old.close();
                         }
-                        loading = null; busy = false;
+                        busy = false;
                         if (!disposed) {
                             main.post(() -> {
                                 Object owner = contents.get();
@@ -740,42 +739,7 @@ public final class ScriptEarlyRuntime {
             });
         }
 
-        private String prepareScripts(long configRevision, Map<String, Prepared> existingById,
-                Map<String, ScriptStore.Entry> selected, List<Prepared> toInstall, Set<String> failedIds) {
-            String lastFailure = null;
-            for (ScriptStore.Entry entry : selected.values()) {
-                if (disposed || configRevision != store.scriptConfigurationRevision()) break;
-                try {
-                    ScriptExclusions exclusions = store.exclusions(entry.id);
-                    JSONObject policy = new JSONObject()
-                            .put("excludeMatch", new JSONArray(exclusions.rules))
-                            .put("disabledSites", new JSONArray(store.disabledSites(entry.id)));
-                    String policyText = policy.toString(), valuesText = store.values(entry.id).toString();
-                    Prepared previous = existingById.get(entry.id);
-                    if (previous != null && previous.entry.sameContent(entry)
-                            && policyText.equals(previous.policy) && valuesText.equals(previous.values)) continue;
-                    Prepared item = new Prepared(entry);
-                    ScriptNetwork.Cancellation cancellation = new ScriptNetwork.Cancellation(); loading = cancellation;
-                    if (disposed) { cancellation.abort(); break; }
-                    String prefix = startup.take(entry);
-                    JSONObject config = prefix == null ? engine.configuration(entry, cancellation)
-                            : new JSONObject().put("values", store.values(entry.id));
-                    if (config.has("error")) throw new IllegalStateException(config.getString("error"));
-                    attachPolicyAndRegex(entry, config, exclusions, policy.getJSONArray("disabledSites"));
-                    item.policy = policyText; item.values = config.getJSONObject("values").toString();
-                    item.source = source(item, config, prefix, false, true);
-                    if (entry.script.autoWorld()) item.fallbackSource = source(item, config, prefix, true, true);
-                    if (disposed || configRevision != store.scriptConfigurationRevision()) break;
-                    toInstall.add(item);
-                } catch (Exception error) {
-                    failedIds.add(entry.id);
-                    lastFailure = "早期脚本准备失败：" + error.getMessage();
-                }
-            }
-            return lastFailure;
-        }
-
-        private boolean needed() {
+        boolean needed() {
             return demand().scripts;
         }
 
@@ -801,35 +765,7 @@ public final class ScriptEarlyRuntime {
             }
         }
 
-        private String source(Prepared item, JSONObject original, String prefix, boolean fallback, boolean earlyMode) throws Exception {
-            JSONObject config = original;
-            if (fallback) {
-                boolean missedStart = item.entry.script.runAt.equals("document-start");
-                boolean needsUnsafeWindow = item.entry.script.values("grant").contains("unsafeWindow");
-                if (missedStart || needsUnsafeWindow) {
-                    config = new JSONObject(original.toString());
-                    config.put("environmentError", missedStart
-                            ? "auto 已回退到隔离环境，但已错过 document-start；未执行脚本"
-                            : "页面环境不可用；隔离环境不能提供真实 unsafeWindow");
-                }
-            }
-            String realm = fallback ? "content" : item.realm;
-            String embedded = templates.runtime().replace("__CONFIG__", JSONObject.quote(item.key) + "," + JSONObject.quote(item.token)
-                    + ",[config]," + JSONObject.quote(BuildConfig.VERSION_NAME) + "," + ScriptSource.asciiJson(platform.toString())
-                    + ",{realm:" + JSONObject.quote(realm) + ",private:true,early:" + (!fallback && earlyMode)
-                    + ",waitForDom:true,deferInstall:true,wake:notifyNative}");
-            return ScriptSource.requireAscii(templates.bootstrap().replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
-                    .replace("__PLAIN_POPUP__", String.valueOf(item.entry.script.plainPopup()))
-                    .replace("__OPENED_WITH_OPENER__", String.valueOf(ScriptBrowser.openedWithOpener(contents.get())))
-                    .replace("__PAGE_PRIM_KEY__", JSONObject.quote(pagePrimKey))
-                    .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(pageStageSecret))
-                    .replace("__ANNOUNCE__", JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
-                    .replace("__WAKE_BINDING__", JSONObject.quote(wakeBinding))
-                    .replace("__URL_PATTERN__", templates.urlPattern()).replace("__RUNTIME__", embedded)
-                    .replace("__SCRIPT_CONFIG__", ScriptStartupCache.argument(prefix, config)));
-        }
-
-        private void evictTarget(Target target) {
+        void evictTarget(Target target) {
             if (target == null || target.session.isEmpty() || !targets.remove(target.session, target)) return;
             frames.clearSession(target.session);
             prune();
@@ -889,11 +825,11 @@ public final class ScriptEarlyRuntime {
                     new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
         }
 
-        private void initialize(Target target) throws Exception {
+        void initialize(Target target) throws Exception {
             target.failure = null;
             ScriptDevTools cdp = client;
             boolean closeOnTimeout = target.session.isEmpty();
-            if (target.session.isEmpty() && target.childDiscovery == null) discoverChildren(target, cdp);
+            if (target.session.isEmpty() && target.childDiscovery == null) children.discoverChildren(target, cdp);
             CompletableFuture<JSONObject> pageEnabled = target.initialPageEnable;
             target.initialPageEnable = null;
             if (pageEnabled == null) pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
@@ -1029,7 +965,7 @@ public final class ScriptEarlyRuntime {
             }
         }
 
-        private void prune() {
+        void prune() {
             announcements.prune();
             synchronized (handles) {
                 int archived = 0;
@@ -1046,221 +982,12 @@ public final class ScriptEarlyRuntime {
             main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
         }
 
-        private void attachPolicyAndRegex(ScriptStore.Entry entry, JSONObject config,
-                ScriptExclusions exclusions, JSONArray disabledSites) throws Exception {
-            config.put("excludeMatch", new JSONArray(exclusions.rules))
-                    .put("disabledSites", disabledSites);
-            Map<String, int[][]> patterns = entry.script.regexPrograms();
-            patterns.putAll(exclusions.regexPrograms());
-            config.put("regexPrograms", new JSONObject(patterns));
-        }
-
-        void injectContentNow(DeferredScript task, double timeOrigin, String url,
-                              java.util.function.BooleanSupplier current, Consumer<DeferredScript.Result> done) {
-            ScriptStore.Entry entry = task.entry;
-            ScriptDevTools cdp = client;
-            ScriptFrames.Document doc = frames.mainDocument();
-            if (disposed || cdp == null || cdp.isClosed() || doc == null || !frames.assignTopTimeOrigin(timeOrigin)) {
-                done.accept(DeferredScript.Result.NOT_SENT);
-                return;
-            }
-            Set<String> sent = onDemandSent.computeIfAbsent(doc, ignored -> ConcurrentHashMap.newKeySet());
-            if (!sent.add(entry.id)) {
-                done.accept(DeferredScript.Result.SUCCESS);
-                return;
-            }
-            if (task.sameOriginPopup && entry.script.plainPopup()) {
-                try {
-                    String expression = PlainPopup.expression(task.config, timeOrigin, url, BuildConfig.VERSION_NAME, platform);
-                    transport.execute(() -> {
-                        CompletableFuture<JSONObject> evaluation;
-                        try {
-                            if (disposed || cdp != client || !current.getAsBoolean()
-                                    || !stillRunnable(entry, url) || frames.mainDocument() != doc) {
-                                sent.remove(entry.id);
-                                done.accept(DeferredScript.Result.NOT_SENT);
-                                return;
-                            }
-                            JSONObject args = new JSONObject().put("expression", expression).put("awaitPromise", true);
-                            // BFCache and reconnect must not run the same body twice, even if the reply is lost.
-                            if (!doc.announced.add(entry.id)) {
-                                done.accept(DeferredScript.Result.SUCCESS);
-                                return;
-                            }
-                            // Waiting for DOMContentLoaded must neither occupy a worker nor close the tab's root.
-                            evaluation = cdp.commandAsync("", "Runtime.evaluate", args, 10000, false);
-                        } catch (Exception ignored) {
-                            boolean announced = doc.announced.contains(entry.id);
-                            if (!announced) sent.remove(entry.id);
-                            done.accept(announced ? DeferredScript.Result.FAILED : DeferredScript.Result.NOT_SENT);
-                            return;
-                        }
-                        evaluation.whenComplete((reply, error) -> {
-                            JSONObject value = reply == null ? null : reply.optJSONObject("result");
-                            boolean ran = error == null && value != null && !reply.has("exceptionDetails")
-                                    && value.optBoolean("value");
-                            done.accept(ran ? DeferredScript.Result.SUCCESS : DeferredScript.Result.FAILED);
-                        });
-                    });
-                } catch (Exception error) {
-                    sent.remove(entry.id);
-                    done.accept(DeferredScript.Result.FAILED);
-                }
-                return;
-            }
-            Prepared item = new Prepared(entry, "content");
-            try {
-                ScriptExclusions exclusions = store.exclusions(entry.id);
-                JSONObject config = new JSONObject(task.config.toString());
-                attachPolicyAndRegex(entry, config, exclusions, new JSONArray(store.disabledSites(entry.id)));
-                item.source = source(item, config, null, false, false);
-                transport.execute(() -> {
-                    DeferredScript.Result result = DeferredScript.Result.NOT_SENT;
-                    try {
-                        if (!current.getAsBoolean() || disposed || cdp != client || frames.mainDocument() != doc) return;
-                        int id = cdp.command("", "Page.createIsolatedWorld", new JSONObject()
-                                .put("frameId", doc.id)
-                                .put("worldName", "ChromeUserscripts-" + item.entry.id))
-                                .getInt("executionContextId");
-                        ScriptFrames.Context isolated = frames.context("", id);
-                        if (disposed || cdp != client || isolated == null || isolated.document != doc
-                                || frames.mainDocument() != doc) return;
-                        String popup = entry.script.canRecoverPopup()
-                                ? " && window === window.top && (window.opener || "
-                                    + ScriptBrowser.openedWithOpener(contents.get()) + ")" : "";
-                        String expression = "if(performance.timeOrigin===" + timeOrigin + popup + "){" + item.source + "\n;true}else{false}";
-                        JSONObject evaluation = new JSONObject().put("expression", expression);
-                        if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
-                        else evaluation.put("contextId", id);
-                        if (!stillRunnable(entry, url) || !current.getAsBoolean()) return;
-                        // createIsolatedWorld is also a round trip past pre-parser announcements.
-                        // Do not race a page handle or a fallback already awaiting attachment.
-                        if (entry.script.canRecoverPopup() && doc.announced.contains(entry.id)) {
-                            result = DeferredScript.Result.SUCCESS;
-                            return;
-                        }
-                        announcements.onDemand(item);
-                        // Once evaluation starts, even a lost reply may have run the script.
-                        result = DeferredScript.Result.FAILED;
-                        JSONObject reply = cdp.command("", "Runtime.evaluate", evaluation);
-                        if (!reply.has("exceptionDetails") && reply.getJSONObject("result").optBoolean("value")) {
-                            result = DeferredScript.Result.SUCCESS;
-                        }
-                    } catch (Exception ignored) {
-                        // The send boundary above determines whether a retry is safe.
-                    } finally {
-                        if (result == DeferredScript.Result.NOT_SENT) sent.remove(entry.id);
-                        done.accept(result);
-                    }
-                });
-            } catch (Exception error) {
-                sent.remove(entry.id);
-                done.accept(DeferredScript.Result.FAILED);
-            }
-        }
-
-        private void discoverChildren(Target target, ScriptDevTools cdp) {
-            // Child attachment events can arrive before this command is acknowledged.
-            // Let other sessions register while Chrome finishes discovering descendants.
-            var options = new java.util.HashMap<>(IframeAttachPolicy.ENABLE);
-            target.pauseChildren = demand().earlyFrames;
-            if (target.pauseChildren) {
-                // Chrome may pause dedicated workers even when the target filter hides them.
-                // Receive their attachment so attached() can resume them without injecting scripts.
-                options.put("waitForDebuggerOnStart", true);
-                options.put("filter", List.of(Map.of("type", "iframe", "exclude", false),
-                        Map.of("type", "worker", "exclude", false), Map.of("exclude", true)));
-            }
-            var discovery = cdp.commandAsync(target.session, "Target.setAutoAttach",
-                    new JSONObject(options), 10000, false);
-            target.childDiscovery = discovery;
-            discovery.whenComplete((response, error) -> main.post(() -> {
-                if (disposed || client != cdp || targets.get(target.session) != target
-                        || target.childDiscovery != discovery) return;
-                if (error == null) {
-                    notifyIfReady(cdp);
-                    return;
-                }
-                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
-                    evictTarget(target);
-                    return;
-                }
-                // Discovery is retried independently of Page/Runtime initialization.
-                if (target.session.isEmpty()) failure = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
-                retryAfter = System.currentTimeMillis() + reconnectBackoffMs(false, false, ++disconnectStreak);
-                revision = -1;
-            }));
-        }
-
-        private void notifyIfReady(ScriptDevTools cdp) {
+        void notifyIfReady(ScriptDevTools cdp) {
             Object owner = contents.get();
             if (!disposed && client == cdp && owner != null && ready(owner)) engine.onEarlyConnected(owner);
         }
 
-        private void resume(Target target, ScriptDevTools cdp) {
-            if (!target.claimResume() || cdp.isClosed()) return;
-            cdp.commandAsync(target.session, "Runtime.runIfWaitingForDebugger",
-                    new JSONObject(), 1500, false).whenComplete((v, error) -> {
-                if (error != null && !CdpErrors.isGoneTarget(error))
-                    cdp.close("iframe 恢复失败：" + CdpErrors.message(error));
-            });
-        }
-
-        private void attached(JSONObject params, String parent) throws Exception {
-            CdpTargets.Attachment attachment = CdpTargets.attached(parent, params);
-            if (attachment == null) return;
-            String session = attachment.session();
-            ScriptDevTools cdp = client;
-            if (cdp == null) return; // An idle teardown already owns and closes the previous socket.
-            Target target = new Target(session, parent);
-            target.waitingForDebugger = attachment.paused();
-            if (!attachment.iframe() || !needed()) {
-                resume(target, cdp);
-                return;
-            }
-            // Native inheritance only needs Page.enable queued. Pure CDP needs registration replies.
-            target.initialPageEnable = cdp.commandAsync(session, "Page.enable", new JSONObject(), 10000, false);
-            applyInherited(target, NativeDevToolsBridge.takeInherited(session));
-            Runnable release = () -> resume(target, cdp);
-            boolean wait = target.waitingForDebugger && !target.nativelyInherited && demand().earlyFrames;
-            if (!wait || !main.postDelayed(release, IFRAME_WAIT_MS)) release.run();
-            targets.put(session, target);
-            discoverChildren(target, cdp);
-            preparation.execute(() -> {
-                try {
-                    synchronized (registrationLock) {
-                        if (disposed || client != cdp || targets.get(session) != target || !needed()) return;
-                        if (!target.initialized) initialize(target);
-                    }
-                    main.post(() -> notifyIfReady(cdp));
-                } catch (Exception error) {
-                    if (client == cdp && targets.get(session) == target) {
-                        if (CdpErrors.isAlreadyRemoved(error)) {
-                            evictTarget(target);
-                        } else {
-                            target.failure = "iframe 预注册失败：" + CdpErrors.message(error);
-                            revision = -1;
-                        }
-                    }
-                } finally {
-                    if (wait) {
-                        main.removeCallbacks(release);
-                        release.run();
-                    }
-                }
-            });
-        }
-
-        private void detached(String session) {
-            Set<String> removed = CdpTargets.subtree(session, targets.values());
-            for (String id : removed) { targets.remove(id); frames.clearSession(id); }
-            ScriptDevTools cdp = client;
-            if (cdp != null) cdp.sessionsDetached(removed);
-            prune();
-            main.post(() -> notifyIfReady(cdp));
-        }
-
-        private boolean stillRunnable(ScriptStore.Entry entry, String url) {
+        boolean stillRunnable(ScriptStore.Entry entry, String url) {
             ScriptStore.Entry latest = store.find(entry.id);
             return entry.sameContent(latest) && store.runnable(latest, url);
         }
@@ -1308,9 +1035,9 @@ public final class ScriptEarlyRuntime {
                 String method = message.optString("method"), session = message.optString("sessionId");
                 JSONObject params = message.optJSONObject("params");
                 if (params == null) return;
-                if (method.equals("Target.attachedToTarget")) { attached(params, session); return; }
+                if (method.equals("Target.attachedToTarget")) { children.attached(params, session); return; }
                 String removed = CdpTargets.detached(method, session, params);
-                if (!removed.isEmpty()) { detached(removed); return; }
+                if (!removed.isEmpty()) { children.detached(removed); return; }
                 if (method.equals("Page.frameAttached")) {
                     frames.attached(session, params.getString("frameId"), params.getString("parentFrameId"));
                     flushPendingAnnouncements();
@@ -1411,7 +1138,7 @@ public final class ScriptEarlyRuntime {
             disposed = true; connectionGeneration++;
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
-            ScriptNetwork.Cancellation cancellation = loading; if (cancellation != null) cancellation.abort();
+            scripts.cancel();
             ScriptDevTools old = client; client = null; if (old != null) old.close();
             synchronized (handles) { handles.clear(); }
             announcements.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemandSent.clear();

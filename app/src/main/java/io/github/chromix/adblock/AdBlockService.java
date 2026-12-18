@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.adblock.AdBlockConnections.Tab;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.adblock.AdBlockPreparation.Progress;
 import io.github.chromix.adblock.AdBlockPreparation.Request;
@@ -43,27 +44,23 @@ public final class AdBlockService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long startedAt = android.os.SystemClock.elapsedRealtime();
     private final ExecutorService preparation = Executors.newSingleThreadExecutor(ReloadWorkers.named("Adblock-rules"));
-    private final ExecutorService connections = Executors.newFixedThreadPool(2, ReloadWorkers.named("Adblock-connect"));
-    private final List<Tab> tabs = new ArrayList<>();
+    private final AdBlockConnections connections;
+    private final List<Tab> tabs;
+    private final AdBlockStatus report;
     private final AdBlockCounts counts;
-    private final Set<AdBlockSession> sessions = new HashSet<>();
     private final ModuleLog log;
-    private volatile AdBlockEngine engine;
-    private volatile JSONObject config;
-    private volatile String status = "广告过滤默认关闭";
+    volatile AdBlockEngine engine;
+    volatile JSONObject config;
+    volatile String status = "广告过滤默认关闭";
     private volatile Progress progress;
     private volatile String loadedConfigKey = "";
     private volatile String loadedRulesKey = "";
     private String loadedListVersion;
     private String requested = "";
-    private boolean preparing;
-    private volatile boolean closed;
+    boolean preparing;
+    volatile boolean closed;
 
-    private volatile Map<String, Long> updateDates = Collections.emptyMap();
-    private volatile Map<String, Integer> sourceCounts = Collections.emptyMap();
-    private final Map<String, String> sourceNotes = new HashMap<>();
-    private Set<String> updating = Collections.emptySet();
-    private long subscriptionVersion;
+    private final AdBlockSubscriptionState subscriptions = new AdBlockSubscriptionState();
     private long lastStoreAdBlockRevision = -1;
     private int autoRecoveryAttempts;
     private long nextAutoRecoveryAt;
@@ -74,20 +71,13 @@ public final class AdBlockService {
         return current == null ? strings.getString(R.string.progress_update)
                 : strings.getString(current.message(), current.done(), current.total());
     }
-    public long subscriptionVersion() { return subscriptionVersion; }
+    public long subscriptionVersion() { return subscriptions.subscriptionVersion(); }
     public long configVersion() { return revision; }
-    public long updatedAt(String url) { return updateDates.getOrDefault(url, 0L); }
-    public boolean updating(String url) { return updating.contains(url); }
-    public String sourceNote(String url) { return sourceNotes.getOrDefault(url, ""); }
-    public int sourceRuleCount(String url) {
-        Integer count = sourceCounts.get(url);
-        return count == null ? -1 : count;
-    }
-    public long cachedRuleCount() {
-        long total = 0;
-        for (int count : sourceCounts.values()) total += count;
-        return total;
-    }
+    public long updatedAt(String url) { return subscriptions.updatedAt(url); }
+    public boolean updating(String url) { return subscriptions.updating(url); }
+    public String sourceNote(String url) { return subscriptions.sourceNote(url); }
+    public int sourceRuleCount(String url) { return subscriptions.sourceRuleCount(url); }
+    public long cachedRuleCount() { return subscriptions.cachedRuleCount(); }
 
     public void close() {
         if (closed) return;
@@ -95,9 +85,8 @@ public final class AdBlockService {
         revision++;
         clearPreparation();
         main.removeCallbacksAndMessages(null);
-        for (Tab tab : tabs) stop(tab);
-        tabs.clear(); observers.clear();
-        List<AdBlockSession> retiring = new ArrayList<>(sessions); sessions.clear();
+        List<AdBlockSession> retiring = connections.retire();
+        observers.clear();
         Thread statisticsCleanup = ReloadWorkers.thread(() -> {
             try {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -115,7 +104,7 @@ public final class AdBlockService {
             }
         }, "Adblock-statistics-cleanup");
         statisticsCleanup.start();
-        connections.shutdownNow();
+        connections.shutdown();
         AdBlockEngine previous = engine;
         engine = null;
         preparation.execute(() -> {
@@ -130,22 +119,6 @@ public final class AdBlockService {
 
     private volatile long revision;
     private final List<WeakReference<Runnable>> observers = new ArrayList<>();
-    private final class Tab {
-        final WeakReference<Object> contents;
-        final AdBlockCounts.Tab counts = AdBlockService.this.counts.new Tab();
-        final AdBlockPageLog pageLog = new AdBlockPageLog();
-        final int id;
-        AdBlockSession session;
-        long retryAfter;
-        int disconnectStreak;
-        Runnable pendingCloseCheck;
-        final Runnable reconnect = () -> {
-            if (!closed && tabs.contains(this) && session == null) reconnectWhenDue(this);
-        };
-        StartupRetry startupRetry = StartupRetry.AVAILABLE;
-        String lastFailure;
-        Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
-    }
     public AdBlockService(Context context, AdBlockConfigStore store, ModuleLog log, android.content.pm.ApplicationInfo module) {
         this(context, store, log, module, AdBlockEngine::saveSnapshot);
     }
@@ -160,6 +133,9 @@ public final class AdBlockService {
         this.log = log;
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
                 log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
+        connections = new AdBlockConnections(this, main, log, startedAt, counts);
+        tabs = connections.tabs();
+        report = new AdBlockStatus(this, tabs);
         this.store = store;
         this.lists = lists;
         this.snapshot = snapshot;
@@ -174,7 +150,7 @@ public final class AdBlockService {
                 Map<String, Long> dates = lists.updateDates();
                 main.post(() -> {
                     if (closed) return;
-                    updateDates = dates;
+                    subscriptions.dates(dates);
                     subscriptionsChanged();
                 });
             } catch (RuntimeException failure) {
@@ -199,7 +175,7 @@ public final class AdBlockService {
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
             for (Tab tab : tabs) {
                 if (tab.contents.get() == contents) {
-                    connectIfReady(tab);
+                    connections.connectIfReady(tab);
                     return tab.session != null || engine == null;
                 }
             }
@@ -213,9 +189,9 @@ public final class AdBlockService {
                 }
                 return false;
             }
-            Tab tab = new Tab(contents, resolvedId);
+            Tab tab = connections.new Tab(contents, resolvedId);
             tabs.add(tab);
-            connectIfReady(tab);
+            connections.connectIfReady(tab);
             return tab.session != null || engine == null;
         } catch (Exception failure) {
             log.foldedWarn(ModuleLog.Source.ADBLOCK, "observe_failed",
@@ -286,10 +262,8 @@ public final class AdBlockService {
         return null;
     }
 
-    private java.util.function.Consumer<Object> sessionReadyListener;
-
     public void setSessionReadyListener(java.util.function.Consumer<Object> listener) {
-        sessionReadyListener = listener;
+        connections.sessionReadyListener = listener;
     }
 
     public void observeActivity(Activity activity) {
@@ -302,7 +276,7 @@ public final class AdBlockService {
     public void observeStatus(Runnable action) { observers.add(new WeakReference<>(action)); }
     public void removeStatusObserver(Runnable action) { observers.removeIf(ref -> ref.get() == null || ref.get() == action); }
     private void subscriptionsChanged() {
-        subscriptionVersion++;
+        subscriptions.changed();
         changed();
     }
     private void changed() {
@@ -353,11 +327,11 @@ public final class AdBlockService {
             boolean different = !text.equals(requested);
             if (different) {
                 requested = text; config = next; revision++;
-                sourceNotes.clear();
-                subscriptionVersion++;
+                subscriptions.resetNotes();
+                subscriptions.changed();
             }
             if (!next.getBoolean("enabled")) {
-                for (Tab tab : tabs) stop(tab);
+                for (Tab tab : tabs) connections.stop(tab);
                 AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
                 appliedRevision = revision; prepareError = "";
                 status = "已关闭"; changed(); return;
@@ -394,11 +368,10 @@ public final class AdBlockService {
 
     private void prepare(JSONObject next, Set<String> refresh) {
         long generation = revision; preparing = true; prepareError = "";
-        updating = refresh;
+        subscriptions.begin(refresh);
         progress = new Progress(engine == null ? R.string.progress_prepare
                 : refresh.isEmpty() ? R.string.progress_compile : R.string.progress_check);
         status = engine == null ? "正在准备规则引擎…" : "正在更新规则，继续使用上一版规则";
-        refresh.forEach(sourceNotes::remove);
         String configKey = next.toString();
         String rulesKey = rulesKey(next);
         Request request = new Request(generation, next, refresh, engine, loadedListVersion, configKey, rulesKey,
@@ -413,7 +386,7 @@ public final class AdBlockService {
     private void clearPreparation() {
         preparing = false;
         progress = null;
-        updating = Collections.emptySet();
+        subscriptions.finish();
     }
 
     private void publish(Request request, Result result) {
@@ -433,13 +406,8 @@ public final class AdBlockService {
             return;
         }
         AdBlockLists.Batch batch = result.batch();
-        if (batch != null) {
-            listPrepareMs = result.listMs();
-            updateDates = result.dates();
-            for (String source : batch.refreshed) sourceNotes.remove(source);
-            batch.failures.forEach(sourceNotes::put);
-        }
-        if (result.counts() != null) sourceCounts = result.counts();
+        if (batch != null) listPrepareMs = result.listMs();
+        subscriptions.publish(result);
         switch (result.kind()) {
             case CACHE_ONLY -> {
                 if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, "广告拦截已关闭");
@@ -467,7 +435,7 @@ public final class AdBlockService {
         autoRecoveryAttempts = 0;
         nextAutoRecoveryAt = 0;
         subscriptionsChanged();
-        for (Tab tab : tabs) connectIfReady(tab);
+        for (Tab tab : tabs) connections.connectIfReady(tab);
         if (ruleCount() == 0) notifyPendingTabs();
     }
 
@@ -488,7 +456,7 @@ public final class AdBlockService {
         String reason = message(failure);
         prepareError = reason;
         if (failure instanceof AdBlockLists.UpdateFailure update) {
-            sourceNotes.put(update.url, "更新失败：" + reason);
+            subscriptions.failed(update.url, reason);
             log.remoteFailure(ModuleLog.Source.ADBLOCK, "订阅更新失败", update.url, update.getCause());
         } else log.failure(ModuleLog.Source.ADBLOCK, "engine", "规则加载失败", "", failure);
         status = (engine == null ? "尚未启用过滤：" : "更新失败，保留上一版规则：") + reason;
@@ -497,7 +465,7 @@ public final class AdBlockService {
     }
 
     private void notifyPendingTabs() {
-        var listener = sessionReadyListener;
+        var listener = connections.sessionReadyListener;
         if (listener == null) return;
         for (Tab tab : tabs) {
             Object contents = tab.contents.get();
@@ -535,121 +503,12 @@ public final class AdBlockService {
         if (disconnectStreak == 2) return 1500L;
         return 5000L;
     }
-    private void stop(Tab tab) {
-        main.removeCallbacks(tab.reconnect);
-        tab.startupRetry = tab.startupRetry.finish();
-        if (tab.pendingCloseCheck != null) {
-            main.removeCallbacks(tab.pendingCloseCheck);
-            tab.pendingCloseCheck = null;
-        }
-        if (tab.session != null) { tab.session.close(); tab.session = null; }
-        tab.lastFailure = null;
-        tab.retryAfter = 0;
-        tab.disconnectStreak = 0;
-    }
-    private void reconnectWhenDue(Tab tab) {
-        long remaining = tab.retryAfter - android.os.SystemClock.elapsedRealtime();
-        if (remaining > 0) main.postDelayed(tab.reconnect, remaining);
-        else connectIfReady(tab);
-    }
-
-    private void connectIfReady(Tab tab) {
-        if (closed || tab.session != null || config == null || !config.optBoolean("enabled") || engine == null
-                || ruleCount() == 0 || engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
-        tab.startupRetry = tab.startupRetry.finish();
-        try {
-            Object contents = tab.contents.get();
-            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
-            // A single lost session must be ready before visibilitychange issues requests.
-            // Keep backing off repeated failures on hidden tabs under load.
-            if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
-            AdBlockSession session = new AdBlockSession(tab.id, () -> engine, () -> config, log, tab.counts, tab.pageLog, this::saveElement);
-            sessions.add(session);
-            tab.session = session;
-            connections.execute(() -> {
-                session.connect(() -> main.post(() -> disconnected(tab, session)));
-                if (session.ready || session.closed) main.post(() -> {
-                    if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
-                });
-                if (session.startupServiceUnavailable) main.post(() -> disconnected(tab, session));
-            });
-        } catch (Exception failure) {
-            tab.retryAfter = android.os.SystemClock.elapsedRealtime() + 10000;
-            tab.lastFailure = message(failure);
-        }
-    }
     // Preserve the one fast startup retry. Only defer further warnings while Chrome
     // is bringing up its local DevTools socket, never for an established connection.
     static long quietStartupRetryMs(boolean serviceUnavailable, boolean established, boolean retried, long elapsedMs) {
         if (!serviceUnavailable || established || elapsedMs >= 15_000L) return -1;
         if (!retried) return 100L;
         return elapsedMs < 2_000L ? 500L : -1;
-    }
-
-    private void removeDestroyedTab(Tab tab) {
-        stop(tab);
-        tab.pageLog.navigate("", "");
-        tabs.remove(tab);
-    }
-
-    // Both the socket notification and the watchdog arrive on the main thread. Only
-    // the current owner can retire the session and arm the next attempt.
-    private void disconnected(Tab tab, AdBlockSession failed) {
-        disconnected(tab, failed, false);
-    }
-
-    private void disconnected(Tab tab, AdBlockSession failed, boolean rechecked) {
-        if (closed || tab.session != failed || !failed.closed || !tabs.contains(tab) || tab.pendingCloseCheck != null) return;
-        if (failed.needsTargetRecheck()) {
-            Object contents = tab.contents.get();
-            boolean destroyed;
-            try { destroyed = contents == null || ChromeHost.destroyed(contents); }
-            catch (RuntimeException unavailable) { destroyed = false; }
-            if (destroyed) {
-                removeDestroyedTab(tab);
-                return;
-            }
-            // A dismissed NTP can lose its renderer just before WebContents reports destruction.
-            // A surviving tab still needs the usual warning and reconnect.
-            if (!rechecked) {
-                tab.pendingCloseCheck = () -> {
-                    tab.pendingCloseCheck = null;
-                    disconnected(tab, failed, true);
-                };
-                main.postDelayed(tab.pendingCloseCheck, 150);
-                return;
-            }
-        }
-        long now = android.os.SystemClock.elapsedRealtime();
-        long connectedAt = failed.connectedAt();
-        long startupDelay = quietStartupRetryMs(failed.startupServiceUnavailable, connectedAt > 0,
-                tab.startupRetry != StartupRetry.AVAILABLE, now - startedAt);
-        if (startupDelay >= 0 && tab.lastFailure == null) {
-            if (tab.startupRetry == StartupRetry.AVAILABLE) tab.startupRetry = StartupRetry.PENDING;
-            scheduleReconnect(tab, now, startupDelay);
-            return;
-        }
-        String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
-        if (tab.lastFailure == null) {
-            log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
-                    "标签页 " + tab.id + "：" + reason);
-        }
-        tab.lastFailure = reason;
-        tab.disconnectStreak = nextDisconnectStreak(tab.disconnectStreak, connectedAt, now);
-        long delay = reconnectDelayMs(tab.disconnectStreak, now - startedAt,
-                failed.startupServiceUnavailable, connectedAt > 0);
-        scheduleReconnect(tab, now, delay);
-    }
-
-    private void scheduleReconnect(Tab tab, long now, long delay) {
-        tab.session = null;
-        tab.retryAfter = now + delay;
-        main.removeCallbacks(tab.reconnect);
-        reconnectWhenDue(tab);
-        // The completion callback for the detached session can no longer notify this tab.
-        Object contents = tab.contents.get();
-        if (contents != null && tab.session == null && sessionReadyListener != null
-                && !tab.startupRetry.canWait(false, now - startedAt)) sessionReadyListener.accept(contents);
     }
 
     private void tick() {
@@ -665,7 +524,7 @@ public final class AdBlockService {
                 log.error(ModuleLog.Source.ADBLOCK, "engine", "规则引擎已断开", "请求已放行", 1);
                 AdBlockEngine broken = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = "";
                 prepareError = "规则引擎已断开";
-                for (Tab tab : tabs) stop(tab);
+                for (Tab tab : tabs) connections.stop(tab);
                 preparation.execute(broken::close);
                 if (autoRecoveryAttempts < 3) {
                     long delayMs = 15_000L << Math.min(autoRecoveryAttempts, 2);
@@ -675,7 +534,7 @@ public final class AdBlockService {
                     nextAutoRecoveryAt = 0;
                     status = "规则引擎超时或断开，已放行请求；请点击重试";
                 }
-                subscriptionVersion++;
+                subscriptions.changed();
             }
             if (!preparing && engine == null && config != null && config.optBoolean("enabled")
                     && nextAutoRecoveryAt > 0 && android.os.SystemClock.elapsedRealtime() >= nextAutoRecoveryAt) {
@@ -684,28 +543,7 @@ public final class AdBlockService {
                 reload(false);
             }
             boolean enabled = config != null && config.optBoolean("enabled") && engine != null && ruleCount() > 0;
-            sessions.removeIf(AdBlockSession::terminated);
-            for (Tab tab : new ArrayList<>(tabs)) {
-                Object contents = tab.contents.get();
-                if (contents == null || ChromeHost.destroyed(contents)) { removeDestroyedTab(tab); continue; }
-                if (!enabled || ChromeHost.incognito(contents)) {
-                    stop(tab); continue;
-                }
-                if (tab.session != null && tab.session.closed) {
-                    disconnected(tab, tab.session);
-                    continue;
-                }
-                if (tab.session != null) {
-                    if (tab.session.ready) {
-                        if (tab.lastFailure != null) {
-                            tab.lastFailure = null;
-                            log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);
-                        }
-                    }
-                    tab.session.tick();
-                }
-                connectIfReady(tab);
-            }
+            connections.tick(enabled);
             if (!observers.isEmpty()) changed();
         } catch (Exception failure) {
             log.failure(ModuleLog.Source.ADBLOCK, "tick", "广告过滤后台巡检失败", "", failure);
@@ -748,7 +586,7 @@ public final class AdBlockService {
         for (int i = 0; i < sites.length(); i++) if (site.equalsIgnoreCase(sites.optString(i))) return false;
         return true;
     }
-    private CompletableFuture<JSONObject> saveElement(String url, String selector, java.util.function.BooleanSupplier active) {
+    CompletableFuture<JSONObject> saveElement(String url, String selector, java.util.function.BooleanSupplier active) {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         main.post(() -> {
             try {
@@ -771,35 +609,10 @@ public final class AdBlockService {
         });
         return result;
     }
-    public String summary() {
-        int connected = 0, retrying = 0;
-        for (Tab tab : tabs) {
-            if (tab.session != null && tab.session.ready) connected++;
-            else if (tab.lastFailure != null) retrying++;
-        }
-        return status + "\n已连接 " + connected + " 个普通标签页" + (retrying == 0 ? "" : "，" + retrying + " 个正在重连");
-    }
-    public String briefStatus(Resources strings) {
-        if (config == null) return strings.getString(R.string.filter_config_unavailable);
-        if (!config.optBoolean("enabled")) return strings.getString(R.string.disabled);
-        if (preparing) return preparingLabel(strings);
-        AdBlockEngine current = engine;
-        if (current == null || current.failed) return strings.getString(R.string.filter_not_ready);
-        return strings.getString(R.string.filter_running);
-    }
+    public String summary() { return report.summary(); }
+    public String briefStatus(Resources strings) { return report.briefStatus(strings); }
     public String tabStatus(Object contents, String site, Resources strings) {
-        if (config == null || !config.optBoolean("enabled") || preparing || engine == null || engine.failed) {
-            return briefStatus(strings);
-        }
-        JSONArray disabled = config.optJSONArray("disabledSites");
-        for (int i = 0; disabled != null && i < disabled.length(); i++) {
-            if (site.equalsIgnoreCase(disabled.optString(i))) return strings.getString(R.string.filter_paused);
-        }
-        for (Tab tab : tabs) if (contents != null && tab.contents.get() == contents) {
-            if (tab.session != null && tab.session.ready) return strings.getString(R.string.filter_active);
-            return tab.lastFailure == null ? strings.getString(R.string.filter_connecting) : strings.getString(R.string.filter_reconnecting);
-        }
-        return strings.getString(R.string.filter_wait);
+        return report.tabStatus(contents, site, strings);
     }
     // -1 means not loaded, so the overview does not display a misleading zero.
     public long ruleCount() {
@@ -818,33 +631,6 @@ public final class AdBlockService {
         for (Tab tab : tabs) if (tab.id == tabId) return tab.pageLog;
         return null;
     }
-    public List<AdBlockHookStatus.Entry> hookStatus() {
-        List<AdBlockHookStatus.Tab> snapshots = new ArrayList<>();
-        for (Tab tab : tabs) {
-            AdBlockSession session = tab.session;
-            snapshots.add(new AdBlockHookStatus.Tab(tab.id, session != null && session.ready,
-                    tab.lastFailure != null ? tab.lastFailure : session == null ? null : session.failure,
-                    session == null ? 0 : session.observedRequests, session == null ? 0 : session.confirmedRequests,
-                    session == null ? 0 : session.failOpenRequests,
-                    session == null ? "尚未连接" : session.cosmeticStatus(),
-                    session == null ? "尚未连接" : session.scriptletStatus(), session != null && session.scriptletsFailed()));
-        }
-        AdBlockEngine current = engine;
-        return AdBlockHookStatus.entries(config != null && config.optBoolean("enabled"), preparing,
-                current != null && !current.failed, status, Math.max(0, ruleCount()),
-                current == null ? 0 : -1, snapshots);
-    }
-    public String details() {
-        StringBuilder out = new StringBuilder(summary());
-        AdBlockEngine current = engine;
-        if (current != null) out.append("\n网络规则：").append(current.status.optInt("networkRules"))
-                .append("\n外观规则（含过程式和 Scriptlet）：").append(current.status.optInt("cosmeticRules"));
-        for (Tab tab : tabs) {
-            if (tab.session != null && tab.session.ready)
-                out.append("\n标签页 ").append(tab.id).append("：").append(tab.session.cosmeticStatus()).append("；").append(tab.session.scriptletStatus());
-            else if (tab.lastFailure != null)
-                out.append("\n标签页 ").append(tab.id).append(" 等待重连：").append(tab.lastFailure);
-        }
-        return out.toString();
-    }
+    public List<AdBlockHookStatus.Entry> hookStatus() { return report.hookStatus(); }
+    public String details() { return report.details(); }
 }

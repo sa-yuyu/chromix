@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.script;
 
-import io.github.chromix.script.ScriptStore.Entry;
 import io.github.chromix.adblock.AdBlockConfig;
 import io.github.chromix.core.BackupArchive;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.io.InputStream;
 import java.io.IOException;
-import java.util.UUID;
 
 /** Parses and validates all selected sections before a restore transaction starts. */
 final class ScriptBackupReader {
@@ -25,12 +21,7 @@ final class ScriptBackupReader {
     }
 
     static final class Backup {
-        final List<Entry> scripts = new ArrayList<>();
-        final java.util.Map<String, Boolean> policies = new java.util.LinkedHashMap<>();
-        final java.util.Map<String, JSONObject> values = new java.util.LinkedHashMap<>();
-        final java.util.Map<String, ScriptExclusions> exclusions = new java.util.LinkedHashMap<>();
-        boolean includesScripts;
-        int strippedHttpOnlyPermissions;
+        ScriptBackup scripts;
         int strippedTrustedSubscriptions;
         AdBlockConfig adblock;
         int customRuleCount;
@@ -64,7 +55,7 @@ final class ScriptBackupReader {
 
     private static void parseSection(Backup backup, BackupArchive.Part part, JSONObject data) throws JSONException {
         switch (part) {
-            case USERSCRIPTS -> { parseScripts(backup, data); backup.includesScripts = true; }
+            case USERSCRIPTS -> backup.scripts = ScriptBackup.parse(data);
             case ADBLOCK -> {
                 backup.adblock = AdBlockConfig.parseForBackup(data);
                 backup.strippedTrustedSubscriptions += backup.adblock.strippedTrustedSubscriptions;
@@ -73,62 +64,6 @@ final class ScriptBackupReader {
                 backup.disabledSiteCount = sites == null ? 0 : sites.length();
             }
             case CHROME -> backup.chrome = ChromeBackup.parse(data);
-        }
-    }
-
-    private static void parseScripts(Backup backup, JSONObject root) throws JSONException {
-        JSONArray scripts = root.getJSONArray("scripts");
-        if (scripts.length() > ScriptStore.MAX_SCRIPTS) throw new IllegalArgumentException("备份超过 100 个脚本");
-        java.util.Set<String> ids = new java.util.HashSet<>();
-        java.util.Set<List<String>> identities = new java.util.HashSet<>();
-        for (int i = 0; i < scripts.length(); i++) {
-            JSONObject item = scripts.getJSONObject(i);
-            String id = UUID.fromString(item.getString("id")).toString();
-            Object source = item.get("source"), enabled = item.get("enabled");
-            if (!(source instanceof String) || !(enabled instanceof Boolean)) {
-                throw new IllegalArgumentException("备份中的脚本字段无效");
-            }
-            Object sourceUrl = item.has("sourceUrl") ? item.get("sourceUrl") : "";
-            if (!(sourceUrl instanceof String)) throw new IllegalArgumentException("备份中的来源地址无效");
-            Object updatedAt = item.has("updatedAt") ? item.get("updatedAt") : 0L;
-            if (!(updatedAt instanceof Integer || updatedAt instanceof Long)
-                    || ((Number) updatedAt).longValue() < 0 || ((Number) updatedAt).longValue() > 253402300799999L) {
-                throw new IllegalArgumentException("备份中的更新时间无效");
-            }
-            Entry entry = new Entry(id, (String) source, (Boolean) enabled, (String) sourceUrl,
-                    ((Number) updatedAt).longValue());
-            if (!ids.add(id) || !identities.add(java.util.Arrays.asList(entry.script.name, entry.script.namespace))) {
-                throw new IllegalArgumentException("备份中包含重复脚本");
-            }
-            backup.scripts.add(entry);
-            backup.exclusions.put(id, ScriptPolicies.parseExclusions(item.has("excludeMatch")
-                    ? item.getJSONArray("excludeMatch") : new JSONArray()));
-            try {
-                backup.values.put(id, ScriptValues.validate(item.has("values")
-                        ? item.getJSONObject("values") : new JSONObject()));
-            } catch (Exception failure) { throw new IllegalArgumentException("备份中的脚本存储无效", failure); }
-        }
-        JSONObject policies = root.getJSONObject("policies");
-        java.util.Iterator<String> keys = policies.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            Object enabled = policies.get(key);
-            if (key.length() > 600 || !(key.equals("global") || key.equals(ScriptStore.COOKIE_HTTP_ONLY)
-                    || key.startsWith("site:") || key.startsWith("script:"))
-                    || !(enabled instanceof Boolean)) {
-                throw new IllegalArgumentException("备份中的设置无效");
-            }
-            // Strip sensitive HttpOnly cookie grants on backup restore; require explicit local opt-in.
-            if (key.equals(ScriptStore.COOKIE_HTTP_ONLY) || key.endsWith(":permission:cookieHttpOnly")) {
-                if (Boolean.TRUE.equals(enabled)) backup.strippedHttpOnlyPermissions++;
-                continue;
-            }
-            if (key.startsWith("script:")) {
-                int secondColon = key.indexOf(':', 7);
-                String targetScriptId = secondColon > 7 ? key.substring(7, secondColon) : "";
-                if (!ids.contains(targetScriptId)) continue;
-            }
-            backup.policies.put(key, (Boolean) enabled);
         }
     }
 

@@ -32,12 +32,15 @@ final class ScriptValueStore {
     private ScriptValueBatch cachedValues(String id) throws JSONException {
         ScriptValueBatch cached = valuesCache.get(id);
         if (cached != null) return cached;
-        String payload = ScriptStore.readLargeText(store.getReadableDatabase(), "script_values", "payload",
-                "script_id", id, Integer.MAX_VALUE);
-        ScriptValueBatch loaded = payload == null ? ScriptValueBatch.empty()
-                : ScriptValueBatch.stored(new JSONObject(payload));
+        ScriptValueBatch loaded = readValues(store.getReadableDatabase(), id);
         valuesCache.put(id, loaded);
         return loaded;
+    }
+
+    static ScriptValueBatch readValues(SQLiteDatabase db, String id) throws JSONException {
+        String payload = ScriptStore.readLargeText(db, "script_values", "payload",
+                "script_id", id, Integer.MAX_VALUE);
+        return payload == null ? ScriptValueBatch.empty() : ScriptValueBatch.stored(new JSONObject(payload));
     }
 
     JSONObject values(String id) throws JSONException {
