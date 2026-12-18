@@ -3,6 +3,7 @@
 // @run-at document-end
 // @grant GM.getValue
 // @grant GM.setValue
+// @grant GM_setValue
 // @grant GM.setValues
 // @grant GM.listValues
 // ==/UserScript==
@@ -20,7 +21,11 @@
     if (await GM.getValue('recovered') !== 2) throw new Error('stale write correction');
     await GM.setValue('empty', 1);
     await GM.setValues({ empty: undefined, nan: NaN, inf: Infinity, neg: -Infinity });
+    for (let i = 0; i < 66; i++) GM_setValue('burst' + i, i);
   } else {
+    for (let i = 0; i < 66; i++) {
+      if (await GM.getValue('burst' + i) !== i) throw new Error('lost burst value ' + i);
+    }
     if (await GM.getValue('recovered') !== 2 || await GM.getValue('empty', 99) !== 99
         || (await GM.listValues()).includes('empty') || !Number.isNaN(await GM.getValue('nan'))
         || await GM.getValue('inf') !== Infinity || await GM.getValue('neg') !== -Infinity) {

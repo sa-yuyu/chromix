@@ -113,14 +113,37 @@
   // Leave room for escaped logs, errors, drop counters and the batch envelope.
   const requestLimit = 16 * 1024 * 1024 - 256 * 1024;
   const uploadLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
+  const maxPending = 64;
+  // Preserve individual writes, grants and confirmations while the native mailbox drains.
+  // Bound the extra backlog by the storage key quota and one bridge message worth of text.
+  const waitingValues = S.array([]);
+  let waitingChars = 0;
+  function enqueue(item) {
+    pending.set(item.id, item.done);
+    queue.push(item);
+  }
+  function finishRequest(id) {
+    if (!pending.delete(id)) return;
+    // Give the freed slot to the oldest write before invoking reentrant callbacks.
+    if (waitingValues.length) {
+      const item = waitingValues.shift();
+      waitingChars -= item.message.length;
+      enqueue(item);
+    }
+  }
   function request(script, op, data, done) {
-    if (pending.size >= 64 || queue.length >= 64) throw new Error('Too many pending GM operations');
+    if (op !== 'values' && pending.size >= maxPending) throw new Error('Too many pending GM operations');
     const id = String(++sequence);
     const message = JSON.stringify({ __proto__: null, id, script: script.id, op, data });
     const upload = (op === 'xhr' || op === 'download') && data.body != null;
     if (message.length > (upload ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
-    queue.push({ __proto__: null, id, message });
-    pending.set(id, { __proto__: null, script: script.id, done });
+    const item = { __proto__: null, id, message, done };
+    if (pending.size >= maxPending) {
+      if (waitingValues.length >= 1024 || waitingChars + message.length > requestLimit)
+        throw new Error('Too many queued GM writes');
+      waitingValues.push(item);
+      waitingChars += message.length;
+    } else enqueue(item);
     wakeNative();
     return id;
   }
@@ -188,10 +211,10 @@
           }
         }
         if (reply.event === 'tabClosed' && !reply.error) browser.tabClosed(reply.tab);
-        const task = pending.get(reply.id);
-        if (task) {
-          if (!reply.more) pending.delete(reply.id);
-          task.done(reply);
+        const done = pending.get(reply.id);
+        if (done) {
+          if (!reply.more) finishRequest(reply.id);
+          done(reply);
         }
       }
       for (const [id, values] of S.iterate(Object.entries(changes))) {
@@ -256,12 +279,17 @@
     record.invoke = invoke;
     const backend = { __proto__: null, invoke, callbackError,
       request: (op, data, done) => request(script, op, data, done),
-      forget: id => pending.delete(id),
+      forget: finishRequest,
       cancel(id) {
-        pending.delete(id);
         const unsent = queue.findIndex(item => item.id === id);
-        if (unsent >= 0) queue.splice(unsent, 1);
-        else request(script, 'abort', { __proto__: null, id }, () => {});
+        if (unsent >= 0) {
+          queue.splice(unsent, 1);
+          finishRequest(id);
+        } else {
+          // Reuse the in-flight slot for its cancellation until the host replies.
+          pending.delete(id);
+          request(script, 'abort', { __proto__: null, id }, () => {});
+        }
       },
       fail: error => record.fail(error),
     };

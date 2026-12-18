@@ -17,12 +17,15 @@
         if (committed[key]) values[key] = committed[key];
       }
     }
+    function publish(key, raw) {
+      handlers.UpdatedValues({ __proto__: null, [id]: { __proto__: null, [key]: raw } });
+    }
     function applyPartialUpdate(update, skip) {
       // A listener on the first key may start a write to the next key.
       for (const key of S.iterate(Object.keys(update))) {
         if (skip(key)) continue;
         remember(key, update[key]);
-        handlers.UpdatedValues({ __proto__: null, [id]: { __proto__: null, [key]: committed[key] } });
+        publish(key, committed[key]);
       }
     }
     // Keep UpdatedValues separate from the write acknowledgement. A null
@@ -42,56 +45,65 @@
       for (const key of S.iterate(Object.keys(values))) if (!S.own(next, key)) update[key] = null;
       syncPartial(update);
     };
-    function post(set, update, modern) {
-      const names = Object.keys(update);
-      let resolve, reject;
-      const promise = modern ? new Promise((yes, no) => { resolve = yes; reject = no; }) : null;
-      const order = ++sequence;
-      const done = reply => {
-        // A reply only confirms the keys in its own write. Applying an entire failure
-        // snapshot could undo a newer write to an unrelated, already clean key.
-        const settled = Object.create(null);
-        for (const name of S.iterate(names)) {
-          const state = dirty.get(name);
-          if (order > state.confirmed) {
-            if (reply.valuePatch && S.own(reply.valuePatch, name)) {
-              state.raw = reply.valuePatch[name];
-              state.confirmed = order;
-            } else if (reply.values) {
-              state.raw = S.own(reply.values, name) ? reply.values[name] : null;
-              state.confirmed = order;
-            } else if (!reply.error) {
-              state.raw = update[name];
-              state.confirmed = order;
-            }
-          }
-          if (!--state.pending) {
-            dirty.delete(name);
-            if (!reply.error && state.raw == null && values[name] === null) {
-              delete committed[name];
-              (cleared ||= Object.create(null))[name] = null;
-            } else settled[name] = state.raw;
+    function acknowledge(names, update, order, reply) {
+      // A late failure snapshot must not undo a newer confirmation or unrelated keys.
+      const settled = Object.create(null);
+      for (const name of S.iterate(names)) {
+        const state = dirty.get(name);
+        if (order > state.confirmed) {
+          const patch = reply.valuePatch && S.own(reply.valuePatch, name) ? reply.valuePatch : reply.values;
+          if (patch || !reply.error) {
+            state.raw = patch ? patch[name] : update[name];
+            state.confirmed = order;
           }
         }
-        syncPartial(settled);
-        if (reply.error) { if (reject) reject(new Error(reply.error)); else backend.fail(reply.error); }
-        else if (resolve) resolve(null);
-      };
+        if (--state.pending) continue;
+        dirty.delete(name);
+        if (!reply.error && state.raw == null && values[name] === null) {
+          delete committed[name];
+          (cleared ||= Object.create(null))[name] = null;
+        } else settled[name] = state.raw;
+      }
+      syncPartial(settled);
+    }
+    function enqueue(set, update, modern, done) {
+      const names = Object.keys(update);
+      const order = ++sequence;
       const encoded = Object.create(null), remove = S.array([]);
       for (const key of S.iterate(names)) {
         if (set) encoded[key] = update[key] ?? '{}';
         else remove.push(key);
       }
-      backend.request('values', { __proto__: null, set: encoded, remove, confirm: modern }, done);
+      try {
+        backend.request('values', { __proto__: null, set: encoded, remove, confirm: modern }, reply => {
+          acknowledge(names, update, order, reply);
+          done(reply.error);
+        });
+      } catch (error) {
+        // VM already changed its cache. Restore only this failed write, preserving
+        // an earlier pending value and changes made by reentrant listeners.
+        for (const name of S.iterate(names)) {
+          if (values[name] !== (set ? update[name] : undefined)) continue;
+          const state = dirty.get(name);
+          publish(name, state ? state.latest : committed[name]);
+        }
+        throw error;
+      }
       for (const name of S.iterate(names)) {
         let state = dirty.get(name);
         if (!state) {
           state = { __proto__: null, pending: 0, confirmed: 0, raw: committed[name] ?? null };
           dirty.set(name, state);
         }
+        state.latest = update[name];
         state.pending++;
       }
-      return promise || undefined;
+    }
+    function post(set, update, modern) {
+      if (modern) return new Promise((resolve, reject) => {
+        enqueue(set, update, true, error => error ? reject(new Error(error)) : resolve(null));
+      });
+      enqueue(set, update, false, error => { if (error) backend.fail(error); });
     }
     return { __proto__: null, init, post, values, sync, syncPartial, flush };
   };

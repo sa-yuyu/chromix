@@ -108,6 +108,20 @@ SCRIPT = r'''// ==UserScript==
         orders++;
       }
     }
+    for (const responseType of ['', 'text', 'json']) {
+      for (const phase of ['control', 'progress', 'done']) {
+        step = 'immediate read ' + responseType + ' ' + phase;
+        const reads = [];
+        const r = await request('json', {responseType,
+          onprogress(e) { if (phase === 'progress') reads.push(e.response); },
+          onreadystatechange(e) { if (phase === 'done' && e.readyState === 4) reads.push(e.response); },
+          onload(e) { reads.push(e.response); }
+        });
+        if (reads.length !== (phase === 'control' ? 1 : 2) || reads.some(v => v !== r.response)
+            || (responseType === 'json' ? r.response : JSON.parse(r.response)).n !== 42)
+          throw Error('response lost after early read');
+      }
+    }
     step = 'XML and document';
     const xml = await request('xml');
     const doc = await request('xml', {responseType:'document'});

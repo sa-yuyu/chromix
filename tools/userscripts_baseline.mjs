@@ -443,6 +443,84 @@ async function checkWriteOrder(createHarness) {
   assert.deepEqual(failures, []);
 }
 
+async function checkWriteBurst(createHarness) {
+  const grants = ['GM_setValue', 'GM.setValue', 'GM_getValue'];
+  const source = '__onScriptRun({ put: GM_setValue, set: GM.setValue, get: GM_getValue });';
+  const rt = execute(createHarness, grants, source);
+  for (let i = 0; i < 66; i++) rt.value.put('k' + i, i);
+  assert.equal(rt.value.get('k65'), 65);
+  const barrier = rt.value.set('end', true);
+  const saved = Object.create(null);
+  let replies = [];
+  for (let round = 0; round < 10; round++) {
+    const requests = rt.exchange(replies);
+    if (!requests.length) break;
+    assert(requests.length <= 16);
+    const payloads = rt.requestData();
+    replies = requests.map(({ id, op }, i) => {
+      assert.equal(op, 'values');
+      const { set, confirm } = payloads[i];
+      if (confirm) assert.equal(Object.keys(saved).length, 66);
+      Object.assign(saved, set);
+      return { id, valuePatch: set };
+    });
+  }
+  assert.equal(await barrier, null);
+  assert.equal(await rt.value.set('k65', 65), undefined);
+  expectOps(rt.exchange(), []);
+  const h = createHarness({ readyState: 'complete', documentElement: {} });
+  h.runScript(false, { runAt: 'document-end', grants, source, values: saved });
+  const reopened = h.counts().lastSeenTag;
+  for (let i = 0; i < 66; i++) assert.equal(reopened.get('k' + i), i);
+}
+
+async function checkWriteBackpressure(createHarness) {
+  const rt = execute(createHarness, ['GM_setValue', 'GM.setValue', 'GM_getValue', 'GM.deleteValue'], `
+    __onScriptRun({ put: GM_setValue, set: GM.setValue, get: GM_getValue, remove: GM.deleteValue });
+  `);
+  // Reuse a single key to exercise bridge capacity independently of the key quota.
+  const { put, get, set, remove } = rt.value;
+  for (let i = 0; i < 64 + 1024; i++) put('busy', i);
+  const active = [];
+  for (let i = 0; i < 4; i++) active.push(...rt.exchange());
+  assert.equal(active.length, 64);
+  expectOps(rt.exchange(), []);
+  assert.throws(() => put('retry', 9), /Too many queued GM writes/);
+  assert.equal(get('retry', 'missing'), 'missing');
+  await assert.rejects(remove('busy'), /Too many queued GM writes/);
+  assert.equal(get('busy'), 1087);
+  const [next] = expectOps(rt.exchange([{ id: active.shift().id }]), ['values']);
+  assert.equal(rt.requestData()[0].set.busy, 'n64');
+  const retry = set('retry', 9);
+  let replies = [...active.map(({ id }) => ({ id })), { id: next }];
+  for (let round = 0; round < 64; round++) {
+    const requests = rt.exchange(replies);
+    assert.equal(requests.length, 16);
+    replies = requests.map(({ id }) => ({ id }));
+  }
+  assert.equal(rt.requestData()[15].set.retry, 'n9');
+  expectOps(rt.exchange(replies), []);
+  assert.equal(await retry, null);
+  assert.equal(get('busy'), 1087);
+  assert.equal(get('retry'), 9);
+
+  // Cancelling an unsent request must not let a new write overtake a queued one.
+  const mixed = execute(createHarness, ['GM_xmlhttpRequest', 'GM_setValue'], `
+    const task = GM_xmlhttpRequest({ url: '/fixture' });
+    for (let i = 0; i < 64; i++) GM_setValue('counter', i);
+    task.abort();
+    GM_setValue('counter', 64);
+    __onScriptRun(true);
+  `);
+  const order = [];
+  replies = [];
+  for (let round = 0; round < 5; round++) {
+    replies = mixed.exchange(replies).map(({ id }) => ({ id }));
+    for (const data of mixed.requestData()) order.push(data.set.counter);
+  }
+  assert.deepEqual(order, Array.from({ length: 65 }, (_, i) => 'n' + i));
+}
+
 async function checkStorageEdges(createHarness) {
   const rt = execute(createHarness, ['GM_getValue', 'GM_getValues', 'GM_listValues', 'GM_setValues',
     'GM_setValue', 'GM_deleteValue', 'GM.setValues', 'GM.setValue', 'GM.getValues', 'GM_addValueChangeListener'], `
@@ -951,6 +1029,31 @@ async function checkTextProgress(createHarness, name) {
   assert.equal(progress.at(-1).response, states.at(-1).response);
 }
 
+// A typed response read during progress or DONE must still be available to load and await.
+async function checkImmediateResponse(createHarness, name) {
+  const text = '{"n":42}';
+  for (const type of ['', 'text', 'json']) for (const phase of ['control', 'progress', 'done']) {
+    const rt = execute(createHarness, [name], `
+      const reads = [];
+      const task = ${name}({url:'/fixture', responseType:'${type}',
+        onprogress(e) { if ('${phase}' === 'progress') reads.push(e.response); },
+        onreadystatechange(e) { if ('${phase}' === 'done' && e.readyState === 4) reads.push(e.response); },
+        onload(e) { reads.push(e.response); }});
+      __onScriptRun({task, reads});
+    `);
+    const [id] = expectOps(rt.exchange(), ['xhr']);
+    const result = { status: 200, bodyStream: true, mime: 'application/json' };
+    rt.exchange([{ id, more: true, event: 'xhrEvent', phase: 'headers', result }]);
+    rt.exchange([{ id, more: true, event: 'xhrData', offset: 0, base64: Buffer.from(text).toString('base64') }]);
+    rt.exchange([{ id, streamed: true, result: { ...result, loaded: text.length } }]);
+    const { task, reads } = rt.value;
+    assert.equal(reads.length, phase === 'control' ? 1 : 2);
+    assert.equal(type === 'json' ? JSON.stringify(reads[0]) : reads[0], text);
+    assert.equal(reads.at(-1), reads[0], name + ' ' + type + ' ' + phase);
+    if (name === 'GM.xmlHttpRequest') assert.equal((await task).response, reads[0]);
+  }
+}
+
 async function checkResponseCancel(createHarness, name) {
   const rt = execute(createHarness, [name], `
     const events = [];
@@ -1260,6 +1363,8 @@ export async function runGmBaseline(createHarness) {
   checkNavigation(createHarness);
   console.log('PASS GM tab lifecycle, navigation, menus, notifications, clipboard and logs');
   await checkReplies(createHarness);
+  await checkWriteBurst(createHarness);
+  await checkWriteBackpressure(createHarness);
   await checkStorageEdges(createHarness);
   await checkWriteOrder(createHarness);
   await checkListenerOrder(createHarness);
@@ -1270,6 +1375,7 @@ export async function runGmBaseline(createHarness) {
     await checkAbort(createHarness, name);
     await checkTerminals(createHarness, name);
     await checkTextProgress(createHarness, name);
+    await checkImmediateResponse(createHarness, name);
     await checkResponseCancel(createHarness, name);
   }
   await checkCookieReplies(createHarness);

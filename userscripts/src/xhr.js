@@ -36,23 +36,23 @@
     };
     let uploadStarted = false, uploadDone = false, uploadLoaded = 0, uploadTotal = 0;
     let latest = { __proto__: null, ...initial, responseText: '', finalUrl: data.url };
-    // Convert Android cumulative snapshots into VM's response-changed event protocol.
-    let consumed = 0, binary;
+    // VM caches a typed response after the first getter. Even an empty delta
+    // would replace that cache. Send the first body (including empty) once,
+    // then only new text. Events without a listener do not consume bytes.
+    let deliveredLength = -1;
     const dispatch = (event, response, available = false, upload = false) => {
       const result = { __proto__: null, ...response };
       const mime = response.mime || '';
       const raw = streamResponse ? responseStream : binaryResponse ? result.base64 : result.responseText;
       delete result.base64; delete result.response; delete result.bodyStream;
-      if (available && raw != null) {
-        if (streamResponse) result.response = raw;
-        else if (binaryResponse) result.response = binary ??= decodeBinary(raw, type, mime);
-        else {
-          result.response = S.slice(raw, consumed);
-          if (deliver(event, result, mime, upload, raw)) consumed = raw.length;
-          return;
-        }
+      if (!available || raw == null) return deliver(event, result, mime, upload);
+      if (streamResponse || binaryResponse) {
+        if (deliveredLength < 0) result.response = streamResponse ? raw : decodeBinary(raw, type, mime);
+        if (deliver(event, result, mime, upload)) deliveredLength = 0;
+        return;
       }
-      deliver(event, result, mime, upload);
+      if (raw.length > deliveredLength) result.response = deliveredLength < 0 ? raw : S.slice(raw, deliveredLength);
+      if (deliver(event, result, mime, upload)) deliveredLength = raw.length;
     };
     const emit = (name, value, available = false) => dispatch(S.slice(name, 2), value, available);
     const uploadEvent = name => dispatch(S.slice(name, 2), { __proto__: null,
@@ -89,7 +89,7 @@
       if (uploadStarted && !uploadDone) { uploadDone = true; uploadEvent(event); uploadEvent('onloadend'); }
       emit('onreadystatechange', response, success);
       emit(event, response, success); emit('onloadend', response, success);
-      binaryParts = S.array([]); text = ''; decoder = null; binary = null; consumed = 0;
+      binaryParts = S.array([]); text = ''; decoder = null;
     };
     if (streamResponse) {
       responseStream = S.createStream({
