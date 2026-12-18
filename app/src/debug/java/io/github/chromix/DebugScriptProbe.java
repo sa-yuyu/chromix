@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,18 +32,20 @@ final class DebugScriptProbe extends BroadcastReceiver {
     private final ModuleLog log;
     private final DebugSystemProbe system = new DebugSystemProbe();
 
-    private DebugScriptProbe(ScriptEngine engine, Map<Object, ScriptEngine> owners, ModuleLog log, AdBlockService adblock) {
+    private DebugScriptProbe(ScriptEngine engine, Map<Object, ScriptEngine> owners, ModuleLog log,
+                             AdBlockService adblock, ApplicationInfo module) {
         this.engine = engine;
         recovery = new DebugRecoveryProbe(engine, adblock);
-        subscription = new DebugSubscription(adblock);
+        subscription = new DebugSubscription(adblock, module);
         frames = new io.github.chromix.adblock.DebugFrames(adblock);
         this.owners = owners;
         this.log = log;
     }
 
     @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
-    static void install(Context app, ScriptEngine engine, Map<Object, ScriptEngine> owners, ModuleLog log, AdBlockService adblock) {
-        var probe = new DebugScriptProbe(engine, owners, log, adblock);
+    static void install(Context app, ScriptEngine engine, Map<Object, ScriptEngine> owners, ModuleLog log,
+                        AdBlockService adblock, ApplicationInfo module) {
+        var probe = new DebugScriptProbe(engine, owners, log, adblock, module);
         var filter = new IntentFilter(ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
             app.registerReceiver(probe, filter, android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);

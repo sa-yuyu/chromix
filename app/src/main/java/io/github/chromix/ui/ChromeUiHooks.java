@@ -42,7 +42,10 @@ public final class ChromeUiHooks {
     public static Application.ActivityLifecycleCallbacks installLifecycle(NativeScriptUi ui, ScriptEngine engine, AdBlockService adblock) {
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         Application.ActivityLifecycleCallbacks lifecycle = new Application.ActivityLifecycleCallbacks() {
-            public void onActivityCreated(Activity a, Bundle b) { safely(() -> ui.notificationIntent(a.getIntent())); }
+            public void onActivityCreated(Activity a, Bundle b) {
+                safely(() -> ui.restoreEditorState(a, b));
+                safely(() -> ui.notificationIntent(a.getIntent()));
+            }
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
@@ -51,7 +54,7 @@ public final class ChromeUiHooks {
             }
             public void onActivityPaused(Activity a) { safely(() -> NtpShortcutsPolicy.paused(a)); }
             public void onActivityStopped(Activity a) {}
-            public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+            public void onActivitySaveInstanceState(Activity a, Bundle b) { safely(() -> ui.saveEditorState(a, b)); }
             public void onActivityDestroyed(Activity a) { safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); }); }
         };
         ThreadLocal<Integer> intentDepth = ThreadLocal.withInitial(() -> 0);

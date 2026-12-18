@@ -106,6 +106,7 @@ public final class ScriptEditorActivity extends Activity {
         dark = intent.getBooleanExtra(EXTRA_DARK, NativeUi.dark(this));
         token = intent.getStringExtra(EXTRA_TOKEN);
         if (token == null) token = "";
+        setResult(RESULT_CANCELED, new Intent().putExtra(EXTRA_TOKEN, token));
         Bundle bridgeBundle = intent.getBundleExtra(EXTRA_BRIDGE_BUNDLE);
         bridge = bridgeBundle == null ? null : bridgeBundle.getBinder(EXTRA_BRIDGE_KEY);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -135,7 +136,6 @@ public final class ScriptEditorActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(this, strings.getString(R.string.read_failed, failure.getMessage()), Toast.LENGTH_LONG).show();
-                    setResult(RESULT_CANCELED);
                     finish();
                 });
             }
@@ -592,7 +592,6 @@ public final class ScriptEditorActivity extends Activity {
 
     private void confirmClose() {
         if (editor == null || editor.getText().toString().equals(originalSource)) {
-            setResult(RESULT_CANCELED);
             finish();
             return;
         }
@@ -627,7 +626,6 @@ public final class ScriptEditorActivity extends Activity {
         discard.setText(strings.getString(R.string.discard));
         discard.setOnClickListener(v -> {
             dialog.dismiss();
-            setResult(RESULT_CANCELED);
             finish();
         });
         LinearLayout.LayoutParams disLp = new LinearLayout.LayoutParams(-2, -2);

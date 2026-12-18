@@ -20,7 +20,8 @@ def test_settings(ctx):
 
 
 @case(id='browser.download.direct', name='Direct, redirected and cancelled downloads', tags=['download'],
+      paths=['tools/test_download_once.py', 'app/src/androidTest/java/io/github/chromix/ui/DownloadDriver.java'],
       requires=['device', 'chrome', 'debug'], timeout=360)
 def test_download(ctx):
     import sys
-    ctx.command(sys.executable, '-B', 'tools/test_download_once.py')
+    ctx.command(sys.executable, '-B', 'tools/test_download_once.py', '--auto')

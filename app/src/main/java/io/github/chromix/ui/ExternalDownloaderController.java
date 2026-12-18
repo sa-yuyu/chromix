@@ -1,5 +1,6 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.script.ChromeFlag;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
 
@@ -71,8 +72,8 @@ final class ExternalDownloaderController {
             });
             dropdown.dialogSubtitle(string(page.activity, R.string.choose_an_app_to_handle_downloads));
             prefs.toggle(parent, string(page.activity, R.string.confirm_before_download), string(page.activity, R.string.confirm_download_summary),
-                    () -> store.optedIn(ScriptStore.CONFIRM_DOWNLOAD),
-                    checked -> store.policy(ScriptStore.CONFIRM_DOWNLOAD, checked));
+                    () -> store.chrome(ChromeFlag.CONFIRM_DOWNLOAD),
+                    checked -> store.setChrome(ChromeFlag.CONFIRM_DOWNLOAD, checked));
         }
 
         void sync() {
@@ -149,7 +150,7 @@ final class ExternalDownloaderController {
         if (address == null || ScriptInstallLink.address(address) != null) return false;
         try {
             boolean external = store.externalDownloaderEnabled();
-            boolean confirm = store.optedIn(ScriptStore.CONFIRM_DOWNLOAD);
+            boolean confirm = store.chrome(ChromeFlag.CONFIRM_DOWNLOAD);
             if (!external && (!confirm || (!NativeDevToolsBridge.downloadInstalled()
                     && !ChromeHostResolver.has("download_in_chrome")))) return false;
             String configured = store.externalDownloader();

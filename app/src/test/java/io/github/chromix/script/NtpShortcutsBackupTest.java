@@ -15,7 +15,7 @@ public final class NtpShortcutsBackupTest {
         var section = new JSONObject().put("format", "chrome-enhancements-section")
                 .put("version", 1).put("section", CHROME.key).put("data", data);
         byte[] zip = BackupArchive.write(Map.of(CHROME, section.toString()));
-        return ScriptBackupReader.read(new ByteArrayInputStream(zip), Set.of(CHROME)).manualNtpShortcutsOnly;
+        return ScriptBackupReader.read(new ByteArrayInputStream(zip), Set.of(CHROME)).chrome.flags().get(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
     }
 
     @Test public void distinguishesDisabledFromMissingAndRejectsMalformedValues() throws Exception {

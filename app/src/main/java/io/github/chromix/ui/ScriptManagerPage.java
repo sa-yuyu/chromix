@@ -2,6 +2,7 @@ package io.github.chromix.ui;
 
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
+import io.github.chromix.script.ScriptCatalog;
 import io.github.chromix.script.ScriptRemote;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.ScriptUpdateController;
@@ -31,9 +32,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
@@ -59,6 +58,10 @@ final class ScriptManagerPage {
         editor = new ScriptEditorController(ui, store, log);
         installs = new ScriptInstallController(ui, store, updater, remote, network, log);
     }
+
+    void saveEditorState(Activity activity, Bundle state) { editor.saveState(activity, state); }
+    void restoreEditorState(Activity activity, Bundle state) { editor.restoreState(activity, state); }
+    void close() { editor.close(); }
 
     void destroy(Activity activity) {
         installs.destroy(activity);
@@ -112,7 +115,7 @@ final class ScriptManagerPage {
                         ? R.string.script_stop_check : R.string.script_update_check), false, () -> {
                     if (checking == updater.isChecking() && !updater.isBatchRunning()) updater.checkUpdates();
                 });
-                if (!checking && updater.availableCount() > 0) {
+                if (!checking && updater.canInstallUpdates()) {
                     menu.add(Icon.DOWNLOAD, strings.getString(R.string.update_all), false, updater::installAllUpdates);
                 }
                 menu.show();
@@ -189,7 +192,8 @@ final class ScriptManagerPage {
         page.refresh = () -> {
             boolean checkingNow = updater.isChecking();
             boolean batchRunning = updater.isBatchRunning();
-            int availableCount = updater.availableCount();
+            ScriptCatalog catalog = updater.catalog();
+            int availableCount = catalog.available();
             boolean busy = checkingNow || batchRunning;
             view.pull.canRefresh = !busy;
             view.pull.refreshing(checkingNow);
@@ -201,43 +205,19 @@ final class ScriptManagerPage {
             }
             view.wasBusy = busy;
 
-            List<ScriptStore.Entry> allEntries = store.all();
-            int enabledCount = 0;
-            for (ScriptStore.Entry e : allEntries) if (e.enabled) enabledCount++;
             String[] chipLabels = {
-                    strings.getString(R.string.all_scripts_count, allEntries.size()),
-                    strings.getString(R.string.enabled_scripts_count, enabledCount),
+                    strings.getString(R.string.all_scripts_count, catalog.rows().size()),
+                    strings.getString(R.string.enabled_scripts_count, catalog.enabled()),
                     strings.getString(R.string.update_available) + (availableCount > 0 ? " " + availableCount : "")
             };
             for (int i = 0; i < filterChips.length; i++) {
                 NativeUi.styleFilterChip(filterChips[i], i == filterMode[0], chipLabels[i]);
             }
 
-            String query = view.search.getText().toString().toLowerCase(Locale.ROOT);
-            List<ScriptStore.Entry> visible = new ArrayList<>();
-            for (ScriptStore.Entry e : allEntries) {
-                ScriptUpdateController.UpdateState st = updater.stateFor(e);
-                boolean hasUpd = st != null && st.check != null && st.check.available();
-                if (filterMode[0] == 1 && !e.enabled) continue;
-                if (filterMode[0] == 2 && !hasUpd) continue;
-                if (!query.isEmpty()) {
-                    String author = String.join(" ", e.script.values("author")).toLowerCase(Locale.ROOT);
-                    if (!e.script.displayName(ModuleStrings.locale(activity)).toLowerCase(Locale.ROOT).contains(query)
-                            && !e.script.name.toLowerCase(Locale.ROOT).contains(query) && !author.contains(query)) continue;
-                }
-                visible.add(e);
-            }
-
-            switch (page.args.getInt("script_sort")) {
-                case 1 -> {
-                    java.text.Collator collator = java.text.Collator.getInstance(strings.getConfiguration().getLocales().get(0));
-                    visible.sort((a, b) -> collator.compare(a.script.displayName(ModuleStrings.locale(activity)), b.script.displayName(ModuleStrings.locale(activity))));
-                }
-                case 2 -> visible.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-            }
-            if (visible.isEmpty()) view.empty.setText(strings.getString(allEntries.isEmpty()
+            rows.entries = catalog.visible(filterMode[0], view.search.getText().toString(),
+                    page.args.getInt("script_sort"), ModuleStrings.locale(activity));
+            if (rows.entries.isEmpty()) view.empty.setText(strings.getString(catalog.rows().isEmpty()
                     ? R.string.no_scripts : R.string.no_matches));
-            rows.entries = visible;
             rows.notifyDataSetChanged();
         };
         ui.updateObservers.add(new WeakReference<>(page));
@@ -250,7 +230,7 @@ final class ScriptManagerPage {
         final ManagerList view;
         final Activity activity;
         final Context context;
-        List<ScriptStore.Entry> entries = List.of();
+        List<ScriptCatalog.Row> entries = List.of();
         String expandedId, revealId;
 
         ScriptRows(ChromeSettingsPages.Page page, ManagerList view) {
@@ -262,12 +242,12 @@ final class ScriptManagerPage {
         }
 
         @Override public int getCount() { return entries.size(); }
-        @Override public ScriptStore.Entry getItem(int position) { return entries.get(position); }
+        @Override public ScriptStore.Entry getItem(int position) { return entries.get(position).entry(); }
         @Override public long getItemId(int position) { return position; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
             Row row = recycled == null ? new Row() : (Row) recycled;
-            row.bind(getItem(position), position);
+            row.bind(entries.get(position), position);
             return row;
         }
 
@@ -316,11 +296,12 @@ final class ScriptManagerPage {
                 head.addView(toggle, new LayoutParams(-2, -2));
             }
 
-            void bind(ScriptStore.Entry e, int position) {
+            void bind(ScriptCatalog.Row row, int position) {
+                ScriptStore.Entry e = row.entry();
                 UserScript script = e.script;
-                ScriptUpdateController.UpdateState state = updater.stateFor(e);
-                boolean available = state != null && state.check != null && state.check.available();
-                ScriptUpdateController.InstallState install = updater.installFor(e);
+                ScriptUpdateController.UpdateState state = row.update();
+                boolean available = row.available();
+                ScriptUpdateController.InstallState install = row.install();
                 setPadding(0, position == 0 ? 0 : NativeUi.dp(context, UiMetrics.ROW_GAP), 0, 0);
                 item.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), position, getCount()));
                 head.setOnClickListener(v -> {
@@ -354,7 +335,12 @@ final class ScriptManagerPage {
                 toggle.jumpDrawablesToCurrentState();
                 toggle.setContentDescription(string(activity, R.string.enable_script) + script.displayName(ModuleStrings.locale(activity)));
                 toggle.setOnCheckedChangeListener((v, value) -> ui.attempt(context, () -> {
-                    store.enable(e.id, value);
+                    try {
+                        store.enable(e.id, value);
+                    } finally {
+                        // Rebind from storage even if the switch changed but the write failed.
+                        page.refresh.run();
+                    }
                     NativeUi.snackbar(view.root, (value ? string(activity, R.string.enabled) : string(activity, R.string.disabled_label)) + "「" + script.displayName(ModuleStrings.locale(activity)) + string(activity, R.string.reload_the_page_to_apply_label), null, null);
                 }));
                 if (item.getChildCount() > 1) item.removeViewAt(1);

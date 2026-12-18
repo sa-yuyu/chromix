@@ -63,6 +63,9 @@
     <string name="disconnected">Editor disconnected. Copy the script before reopening it.</string>
     <string name="discard_prompt">Discard unsaved changes?</string>
     <string name="discard_message">Closing the editor will discard your changes.</string>
+    <string name="script_edit_in_progress">A script is already open in the editor.</string>
+    <string name="script_edit_conflict">The script changed or was deleted while you were editing. You can review your draft as a new import or keep editing.</string>
+    <string name="review_as_import">Review as import</string>
     <string name="keep_editing">Keep editing</string>
     <string name="discard">Discard</string>
     <string name="features">Features</string>
@@ -594,7 +597,6 @@
     <string name="the_script_will_not_run_with_these_unsupported">The script will not run with these unsupported declarations:\n</string>
     <string name="save_script">Save script</string>
     <string name="script_validation_failed">Script validation failed</string>
-    <string name="script_no_longer_exists_return_to_the_list">Script no longer exists. Return to the list.</string>
     <string name="supports_match_include_exclude_and_run_at_including">Supports @match, @include, @exclude and @run-at, including document-start and cross-origin frames.</string>
     <string name="paste_the_complete_user_js_source_including_metadata">Paste the complete .user.js source, including metadata.</string>
     <string name="source_section">"Source section "</string>

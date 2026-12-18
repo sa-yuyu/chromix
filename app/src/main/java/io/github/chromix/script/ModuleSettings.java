@@ -15,20 +15,16 @@ final class ModuleSettings {
     private final SQLiteOpenHelper database;
     private final java.util.concurrent.atomic.AtomicLong adBlockRevision = new java.util.concurrent.atomic.AtomicLong();
     private volatile AdBlockConfig cachedAdBlockConfig;
-    private volatile Boolean cachedWebRtcBlocked;
-    private volatile Boolean cachedQuicDisabled;
+    private final java.util.concurrent.ConcurrentHashMap<ChromeFlag, Boolean> flags = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile String cachedExternalDownloader;
-    private volatile Boolean cachedExternalDownloaderEnabled;
 
     ModuleSettings(SQLiteOpenHelper database) { this.database = database; }
 
     long adBlockRevision() { return adBlockRevision.get(); }
 
     void invalidateChrome() {
-        cachedWebRtcBlocked = null;
-        cachedQuicDisabled = null;
+        flags.clear();
         cachedExternalDownloader = null;
-        cachedExternalDownloaderEnabled = null;
     }
 
     void publishAdBlock(AdBlockConfig config) {
@@ -48,15 +44,29 @@ final class ModuleSettings {
         }
     }
 
-    boolean webRtcBlocked() {
-        Boolean cached = cachedWebRtcBlocked;
+    boolean flag(ChromeFlag flag) {
+        Boolean cached = flags.get(flag);
         if (cached != null) return cached;
         synchronized (database) {
-            if (cachedWebRtcBlocked != null) return cachedWebRtcBlocked;
-            cachedWebRtcBlocked = "true".equals(readSetting("disableWebRtc"));
-            return cachedWebRtcBlocked;
+            cached = flags.get(flag);
+            if (cached != null) return cached;
+            String value = readSetting(flag.field);
+            boolean enabled = value != null ? "true".equals(value)
+                    : flag == ChromeFlag.DOWNLOADER_ENABLED ? !externalDownloader().isEmpty() : flag.defaultValue;
+            flags.put(flag, enabled);
+            return enabled;
         }
     }
+
+    void setFlag(ChromeFlag flag, boolean enabled) {
+        writeModuleSettingInTx(database.getWritableDatabase(), flag.field, Boolean.toString(enabled));
+        flags.put(flag, enabled);
+    }
+
+    boolean webRtcBlocked() { return flag(ChromeFlag.DISABLE_WEB_RTC); }
+    void setWebRtcBlocked(boolean blocked) { setFlag(ChromeFlag.DISABLE_WEB_RTC, blocked); }
+    boolean quicDisabled() { return flag(ChromeFlag.DISABLE_QUIC); }
+    void setQuicDisabled(boolean disabled) { setFlag(ChromeFlag.DISABLE_QUIC, disabled); }
 
     static void writeModuleSettingInTx(SQLiteDatabase db, String section, String payload) {
         ContentValues row = new ContentValues();
@@ -65,71 +75,40 @@ final class ModuleSettings {
         db.replaceOrThrow("module_settings", null, row);
     }
 
-    void setWebRtcBlocked(boolean blocked) {
-        writeModuleSettingInTx(database.getWritableDatabase(), "disableWebRtc", Boolean.toString(blocked));
-        cachedWebRtcBlocked = blocked;
-    }
-
-    boolean quicDisabled() {
-        Boolean cached = cachedQuicDisabled;
-        if (cached != null) return cached;
-        synchronized (database) {
-            if (cachedQuicDisabled != null) return cachedQuicDisabled;
-            cachedQuicDisabled = "true".equals(readSetting("disableQuic"));
-            return cachedQuicDisabled;
-        }
-    }
-
-    void setQuicDisabled(boolean disabled) {
-        writeModuleSettingInTx(database.getWritableDatabase(), "disableQuic", Boolean.toString(disabled));
-        cachedQuicDisabled = disabled;
-    }
-
     String externalDownloader() {
         String cached = cachedExternalDownloader;
         if (cached != null) return cached;
         synchronized (database) {
             if (cachedExternalDownloader != null) return cachedExternalDownloader;
-            String value = readSetting("externalDownloader");
+            String value = readSetting(ChromeBackup.DOWNLOADER);
             cachedExternalDownloader = DownloadRequest.packageName(value == null ? "" : value);
             return cachedExternalDownloader;
         }
     }
     void setExternalDownloader(String target) {
         String normalized = DownloadRequest.packageName(target);
-        writeModuleSettingInTx(database.getWritableDatabase(), "externalDownloader", normalized);
+        writeModuleSettingInTx(database.getWritableDatabase(), ChromeBackup.DOWNLOADER, normalized);
         cachedExternalDownloader = normalized;
+        flags.remove(ChromeFlag.DOWNLOADER_ENABLED);
     }
-    boolean externalDownloaderEnabled() {
-        Boolean cached = cachedExternalDownloaderEnabled;
-        if (cached != null) return cached;
-        synchronized (database) {
-            if (cachedExternalDownloaderEnabled != null) return cachedExternalDownloaderEnabled;
-            String value = readSetting("externalDownloaderEnabled");
-            // Older versions enabled forwarding by selecting an application.
-            cachedExternalDownloaderEnabled = value == null ? !externalDownloader().isEmpty() : "true".equals(value);
-            return cachedExternalDownloaderEnabled;
-        }
-    }
-    void setExternalDownloaderEnabled(boolean enabled) {
-        writeModuleSettingInTx(database.getWritableDatabase(), "externalDownloaderEnabled", Boolean.toString(enabled));
-        cachedExternalDownloaderEnabled = enabled;
-    }
+    boolean externalDownloaderEnabled() { return flag(ChromeFlag.DOWNLOADER_ENABLED); }
+    void setExternalDownloaderEnabled(boolean enabled) { setFlag(ChromeFlag.DOWNLOADER_ENABLED, enabled); }
+
     void selectDownloader(String target, boolean enabled) {
         String normalized = DownloadRequest.packageName(target);
         SQLiteDatabase db = database.getWritableDatabase();
         db.beginTransaction();
         boolean committed = false;
         try {
-            writeModuleSettingInTx(db, "externalDownloader", normalized);
-            writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(enabled));
+            writeModuleSettingInTx(db, ChromeBackup.DOWNLOADER, normalized);
+            writeModuleSettingInTx(db, ChromeFlag.DOWNLOADER_ENABLED.field, Boolean.toString(enabled));
             db.setTransactionSuccessful();
             committed = true;
         } finally {
             db.endTransaction();
             if (committed) {
                 cachedExternalDownloader = normalized;
-                cachedExternalDownloaderEnabled = enabled;
+                flags.put(ChromeFlag.DOWNLOADER_ENABLED, enabled);
             }
         }
     }

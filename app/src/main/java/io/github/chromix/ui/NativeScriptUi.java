@@ -301,8 +301,12 @@ public final class NativeScriptUi {
     public void close() {
         closed = true;
         main.removeCallbacksAndMessages(null);
+        managerPage.close();
         icons.close(); transfers.close(); network.shutdownNow();
     }
+
+    void saveEditorState(Activity activity, android.os.Bundle state) { managerPage.saveEditorState(activity, state); }
+    void restoreEditorState(Activity activity, android.os.Bundle state) { managerPage.restoreEditorState(activity, state); }
 
     public void destroy(Activity activity) {
         List<WeakReference<Dialog>> list = windows.remove(activity);

@@ -35,9 +35,13 @@ final class ChromeSettingsPages {
         boolean interceptBack;
         OnBackInvokedCallback back;
         Page(Object fragment) {
+            this(fragment, (Activity) ChromeHostResolver.call("fragment_activity", fragment),
+                    (Bundle) HostReflection.callMethod(fragment, "getArguments"));
+        }
+        Page(Object fragment, Activity activity, Bundle args) {
             this.fragment = fragment;
-            activity = (Activity) ChromeHostResolver.call("fragment_activity", fragment);
-            args = (Bundle) HostReflection.callMethod(fragment, "getArguments");
+            this.activity = activity;
+            this.args = args;
             close = this::finish;
         }
         void finish() {

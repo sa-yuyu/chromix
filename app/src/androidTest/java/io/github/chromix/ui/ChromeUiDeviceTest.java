@@ -1,5 +1,6 @@
 package io.github.chromix.ui;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -7,11 +8,96 @@ import android.graphics.Canvas;
 import android.test.InstrumentationTestCase;
 import android.view.ContextThemeWrapper;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.ListView;
 import android.widget.TextView;
 import io.github.chromix.R;
+import io.github.chromix.script.ScriptStore;
 import java.util.Locale;
+import java.util.function.Predicate;
 
 public final class ChromeUiDeviceTest extends InstrumentationTestCase {
+    private static final class Host extends Activity {
+        Host(Context context) {
+            attachBaseContext(context);
+            setTheme(NativeUi.dark(context) ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
+        }
+        @Override public Object getSystemService(String name) {
+            return getBaseContext().getSystemService(name);
+        }
+    }
+
+    private static <T extends View> T find(View root, Class<T> type, Predicate<T> match) {
+        if (type.isInstance(root) && match.test(type.cast(root))) return type.cast(root);
+        if (root instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T child = find(group.getChildAt(i), type, match);
+                if (child != null) return child;
+            }
+        }
+        return null;
+    }
+
+    public void testScriptToggleRefreshesFilterCountAndRecycledRows() throws Throwable {
+        runTestOnUiThread(() -> {
+            checkScriptFilter(narrowTheme(Locale.ENGLISH, false));
+            checkScriptFilter(narrowTheme(Locale.SIMPLIFIED_CHINESE, true));
+        });
+    }
+
+    private void checkScriptFilter(Context context) {
+        String source = "// ==UserScript==\n// @name Alpha\n// @match https://example.test/*\n// ==/UserScript==\n";
+        try (var store = new ScriptStore(context, null)) {
+            String id = store.save(null, source, true);
+            store.save(null, source.replace("Alpha", "Beta"), true);
+            var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, null);
+            try {
+                var args = ChromeSettingsPages.args("scripts");
+                args.putString("query", "alp");
+                args.putInt("script_filter", 1);
+                var page = ui.pages.new Page(null, new Host(context), args);
+                page.active = true;
+                View root = ui.page(page);
+                ListView list = find(root, ListView.class, v -> true);
+                assertNotNull(list);
+                Button enabled = find(root, Button.class, Button::isSelected);
+                assertNotNull(enabled);
+                assertTrue(enabled.getText().toString().endsWith(context.getString(R.string.enabled_scripts_count, 2)));
+                var rows = list.getAdapter();
+                assertEquals(1, rows.getCount());
+                View row = rows.getView(0, null, list);
+                var toggle = find(row, CompoundButton.class, v -> true);
+                assertNotNull(toggle);
+                assertTrue(toggle.isChecked());
+                assertEquals(context.getString(R.string.enable_script) + "Alpha", toggle.getContentDescription().toString());
+                toggle.performClick();
+                assertFalse(store.find(id).enabled);
+                assertEquals(0, rows.getCount());
+                assertTrue(enabled.isSelected());
+                assertTrue(enabled.getText().toString().endsWith(context.getString(R.string.enabled_scripts_count, 1)));
+                assertEquals(context.getString(R.string.no_matches), ((TextView) list.getEmptyView()).getText().toString());
+
+                Button all = find(root, Button.class, b -> b.getText().toString()
+                        .endsWith(context.getString(R.string.all_scripts_count, 2)));
+                assertNotNull(all);
+                all.performClick();
+                assertEquals(1, rows.getCount());
+                assertSame(row, rows.getView(0, row, list));
+                assertFalse(toggle.isChecked());
+                toggle.performClick();
+                assertTrue(store.find(id).enabled);
+                assertTrue(enabled.getText().toString().endsWith(context.getString(R.string.enabled_scripts_count, 2)));
+                assertSame(row, rows.getView(0, row, list));
+                assertTrue(toggle.isChecked());
+                enabled.performClick();
+                assertEquals(1, rows.getCount());
+                assertEquals(id, ((ScriptStore.Entry) rows.getItem(0)).id);
+            } finally { ui.close(); }
+        }
+    }
+
     private Bitmap draw(Context context, Icon key) {
         ChromeUiIcon icon = new ChromeUiIcon(context, key);
         Bitmap bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);

@@ -1,5 +1,6 @@
 package io.github.chromix;
 
+import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 
@@ -288,31 +289,31 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                 yield store.allowed("global");
             }
             case "chrome.startupNewTab" -> {
-                if (value != null) store.policy(ScriptStore.STARTUP_NEW_TAB, value);
-                yield store.optedIn(ScriptStore.STARTUP_NEW_TAB);
+                if (value != null) store.setChrome(ChromeFlag.STARTUP_NEW_TAB, value);
+                yield store.chrome(ChromeFlag.STARTUP_NEW_TAB);
             }
             case "chrome.plusHomepage" -> {
                 if (value != null) {
-                    store.policy(ScriptStore.PLUS_HOMEPAGE, value);
+                    store.setChrome(ChromeFlag.PLUS_HOMEPAGE, value);
                     PlusHomepage.sync(store);
                 }
-                yield store.optedIn(ScriptStore.PLUS_HOMEPAGE);
+                yield store.chrome(ChromeFlag.PLUS_HOMEPAGE);
             }
             case "chrome.manualNtpShortcutsOnly" -> {
-                if (value != null) store.policy(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY, value);
-                yield store.optedIn(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY);
+                if (value != null) store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value);
+                yield store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
             }
             case "chrome.keepStartupTabs" -> {
-                if (value != null) store.policy(ScriptStore.KEEP_STARTUP_TABS, value);
-                yield store.optedIn(ScriptStore.KEEP_STARTUP_TABS);
+                if (value != null) store.setChrome(ChromeFlag.KEEP_STARTUP_TABS, value);
+                yield store.chrome(ChromeFlag.KEEP_STARTUP_TABS);
             }
             case "chrome.hideSearchHistory" -> {
-                if (value != null) store.policy(ScriptStore.HIDE_SEARCH_HISTORY, value);
-                yield store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY);
+                if (value != null) store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value);
+                yield store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY);
             }
             case "chrome.confirmDownload" -> {
-                if (value != null) store.policy(ScriptStore.CONFIRM_DOWNLOAD, value);
-                yield store.optedIn(ScriptStore.CONFIRM_DOWNLOAD);
+                if (value != null) store.setChrome(ChromeFlag.CONFIRM_DOWNLOAD, value);
+                yield store.chrome(ChromeFlag.CONFIRM_DOWNLOAD);
             }
             case "chrome.disableWebRtc" -> {
                 if (value != null) store.setWebRtcBlocked(value);

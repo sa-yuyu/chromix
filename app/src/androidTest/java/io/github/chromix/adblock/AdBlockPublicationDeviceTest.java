@@ -201,4 +201,52 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
             getContext().deleteDatabase(db);
         }
     }
+
+    public void testDisableDuringSnapshotDiscardsCandidateAndAllowsRestart() throws Exception {
+        String db = "disable-" + java.util.UUID.randomUUID() + ".db";
+        var file = new java.io.File(getContext().getCacheDir(), db + ".snapshot");
+        var writing = new CompletableFuture<AdBlockEngine>();
+        var resume = new CountDownLatch(1);
+        try (ScriptStore store = new ScriptStore(getContext(), null)) {
+            store.updateAdBlockField("subscriptions", new JSONArray(), null, () -> true);
+            store.updateAdBlockField("customRules", "||old.test^", null, () -> true);
+            store.updateAdBlockField("enabled", true, null, () -> true);
+            var lists = new AdBlockLists(getContext(), new okhttp3.OkHttpClient(), db);
+            var service = onMain(() -> new AdBlockService(getContext(), store, new ModuleLog(),
+                    getContext().getApplicationInfo(), (candidate, target, key) -> {
+                        writing.complete(candidate);
+                        if (!resume.await(10, TimeUnit.SECONDS)) throw new java.util.concurrent.TimeoutException();
+                    }, lists, file));
+            try {
+                onMain(() -> { service.reload(true); return null; });
+                var obsolete = writing.get(10, TimeUnit.SECONDS);
+                onMain(() -> { service.save("enabled", false); return null; });
+                resume.countDown();
+                long until = android.os.SystemClock.elapsedRealtime() + 10000;
+                while (onMain(service::preparing) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(20);
+                assertFalse(onMain(service::preparing));
+                assertNull(active(service));
+                assertTrue(obsolete.isUnavailable());
+                onMain(() -> {
+                    service.save("customRules", "||new.test^");
+                    service.save("enabled", true);
+                    return null;
+                });
+                awaitReady(service);
+                assertNotSame(obsolete, active(service));
+                assertTrue(onMain(service::debugStatus).getBoolean("ready"));
+                var current = active(service);
+                onMain(() -> { service.save("disabledSites", new JSONArray().put("example.org")); return null; });
+                awaitReady(service);
+                assertSame(current, active(service));
+                assertTrue(onMain(service::debugStatus).getBoolean("ready"));
+            } finally {
+                resume.countDown();
+                onMain(() -> { service.close(); return null; });
+            }
+        } finally {
+            file.delete();
+            getContext().deleteDatabase(db);
+        }
+    }
 }

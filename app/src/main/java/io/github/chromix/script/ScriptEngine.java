@@ -171,7 +171,7 @@ public final class ScriptEngine {
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
         if (closed || RemoteUrls.webUri(url) == null || ChromeHost.incognito(contents)) return;
         primaryPage(contents, page);
-        if (!pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.optedIn(ScriptStore.CONFIRM_DOWNLOAD))) {
+        if (!pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.chrome(ChromeFlag.CONFIRM_DOWNLOAD))) {
             evaluate(frame, "navigator.userAgent", value -> {
                 String ua = DownloadRequest.userAgent(value);
                 if (ua != null) pages.userAgent(page, ua);

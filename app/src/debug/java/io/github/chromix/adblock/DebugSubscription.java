@@ -23,11 +23,15 @@ public final class DebugSubscription {
     private record Fixture(String root, String lists, String config) {}
     private static volatile Fixture fixture;
     private final AdBlockService service;
+    private final ApplicationInfo module;
     private String root;
     private volatile String state = "idle";
     private volatile String step = "init";
 
-    public DebugSubscription(AdBlockService service) { this.service = service; }
+    public DebugSubscription(AdBlockService service, ApplicationInfo module) {
+        this.service = service;
+        this.module = module;
+    }
 
     static JSONObject forCompile(JSONObject config, JSONArray lists) throws Exception {
         Fixture current = fixture;
@@ -82,7 +86,6 @@ public final class DebugSubscription {
     }
 
     private Fixture exercise(Context context, File database) throws Exception {
-        var module = (ApplicationInfo) field(service, "module");
         String source = root + "rules/root.txt";
         JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true).put("subscriptions", new JSONArray()
                 .put(new JSONObject().put("url", source).put("title", TITLE).put("enabled", true)));

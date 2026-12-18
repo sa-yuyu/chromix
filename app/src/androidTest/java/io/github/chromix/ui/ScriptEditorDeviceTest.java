@@ -47,6 +47,48 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
         return null;
     }
 
+    private static final class EditorHost extends Activity {
+        Intent launched;
+        EditorHost(android.content.Context context) { attachBaseContext(context); }
+        @Override public void startActivityForResult(Intent intent, int code) {
+            assertEquals(ScriptManagerPage.EDIT_SCRIPT, code);
+            launched = intent;
+        }
+        @Override public Object getSystemService(String name) { return getBaseContext().getSystemService(name); }
+    }
+
+    public void testRecreatedHostAcceptsDraftOnceAndKeepsLatestToggle() throws Throwable {
+        var context = getInstrumentation().getTargetContext();
+        try (var store = new ScriptStore(context, null); var log = new ModuleLog()) {
+            String id = store.save(null, SOURCE, true);
+            var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, log);
+            runTestOnUiThread(() -> {
+                try {
+                    EditorHost first = new EditorHost(context);
+                    ui.openEditor(first, store.find(id), SOURCE);
+                    assertNotNull(first.launched);
+                    String draftId = first.launched.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN);
+                    var draft = new ScriptDraft(context, draftId);
+                    Bundle state = new Bundle();
+                    ui.saveEditorState(first, state);
+                    ui.destroy(first);
+                    assertTrue(draft.contentFile().isFile());
+                    EditorHost rebuilt = new EditorHost(context);
+                    ui.restoreEditorState(rebuilt, state);
+                    store.enable(id, false);
+                    String changed = SOURCE + "// after recreation";
+                    Intent data = new Intent().putExtra(ScriptEditorActivity.EXTRA_TOKEN, draftId)
+                            .putExtra(ScriptEditorActivity.RESULT_SAVED_INLINE, changed);
+                    assertTrue(ui.activityResult(rebuilt, ScriptManagerPage.EDIT_SCRIPT, Activity.RESULT_OK, data));
+                    assertEquals(changed, store.find(id).script.source);
+                    assertFalse(store.find(id).enabled);
+                    assertFalse(draft.contentFile().exists());
+                    assertFalse(ui.activityResult(rebuilt, ScriptManagerPage.EDIT_SCRIPT, Activity.RESULT_OK, data));
+                } finally { ui.close(); }
+            });
+        }
+    }
+
     public void testLargeDraftRecreationAndFailedSave() throws Throwable {
         Instrumentation instrumentation = getInstrumentation();
         var context = instrumentation.getTargetContext();

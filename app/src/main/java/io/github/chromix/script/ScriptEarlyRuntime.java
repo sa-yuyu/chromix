@@ -1,5 +1,7 @@
 package io.github.chromix.script;
 
+import io.github.chromix.script.ScriptAnnouncements.Match;
+import io.github.chromix.script.ScriptAnnouncements.Pending;
 import io.github.chromix.core.CdpTargets;
 import io.github.chromix.core.CdpFrame;
 
@@ -437,20 +439,11 @@ public final class ScriptEarlyRuntime {
         final Map<String, Target> targets = new ConcurrentHashMap<>();
         final ScriptRegistrations registrations = new ScriptRegistrations(targets, this::evictTarget, this::anchorSource);
         final Map<ScriptFrames.Context, Set<String>> fallbacks = new ConcurrentHashMap<>();
-        final Map<String, Prepared> onDemand = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, false) {
-            @Override protected boolean removeEldestEntry(Map.Entry<String, Prepared> eldest) { return size() > 128; }
-        });
         final Map<ScriptFrames.Document, Set<String>> onDemandSent = new ConcurrentHashMap<>();
         // Socket reader never waits for this lock. Registration updates are serialized per tab.
         final Object registrationLock = new Object();
         volatile int connectionGeneration;
-        final Map<String, Prepared> prepared = new ConcurrentHashMap<>();
-        final Map<String, Prepared> retiredPrepared = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<String, Prepared> eldest) { return size() > 64; }
-        });
-        private record PendingAnnouncement(Prepared item, String objectId, String url,
-                ScriptFrames.Context context, double timeOrigin, boolean fallback) {}
-        private final List<PendingAnnouncement> pendingAnnouncements = new ArrayList<>();
+        final ScriptAnnouncements announcements = new ScriptAnnouncements(frames);
         final List<Handle> handles = new ArrayList<>();
         volatile ScriptDevTools client;
         volatile boolean busy, disposed;
@@ -482,9 +475,8 @@ public final class ScriptEarlyRuntime {
                 }
                 handles.clear();
             }
-            targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
-            prepared.clear(); retiredPrepared.clear();
-            synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
+            targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
+            announcements.clear();
             client = new ScriptDevTools(tabId, message -> {
                 if (!disposed && connectionGeneration == generation) event(message);
             }, reason -> main.post(() -> {
@@ -593,7 +585,7 @@ public final class ScriptEarlyRuntime {
                         }
                         generation = connectionGeneration;
                         if (disposed) return;
-                        if (opening == null) for (Prepared old : prepared.values()) existingById.put(old.entry.id, old);
+                        if (opening == null) for (Prepared old : announcements.active()) existingById.put(old.entry.id, old);
                     }
 
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
@@ -628,26 +620,26 @@ public final class ScriptEarlyRuntime {
                                 }
                             }
                         }
-                        for (Prepared old : new ArrayList<>(prepared.values())) {
+                        for (Prepared old : new ArrayList<>(announcements.active())) {
                             if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
-                                purgeRetiredByScriptId(old.entry.id);
+                                announcements.purge(old.entry.id);
                                 remove(old, false);
                             }
                         }
                         Set<Target> flushTargets = new LinkedHashSet<>();
                         Target root = targets.get("");
-                        boolean batch = opening != null && root != null && root.initialized && prepared.isEmpty();
+                        boolean batch = opening != null && root != null && root.initialized && announcements.active().isEmpty();
                         for (Prepared item : toInstall) {
                             if (disposed || configRevision != store.scriptConfigurationRevision()) break;
                             try {
-                                for (Prepared old : new ArrayList<>(prepared.values())) {
+                                for (Prepared old : new ArrayList<>(announcements.active())) {
                                     if (old.entry.id.equals(item.entry.id)) {
-                                        if (old.entry.sameContent(item.entry)) retiredPrepared.put(old.announce, old);
-                                        else purgeRetiredByScriptId(old.entry.id);
+                                        if (old.entry.sameContent(item.entry)) announcements.retire(old);
+                                        else announcements.purge(old.entry.id);
                                         remove(old, !configChanged && valuesChanged && old.entry.sameContent(item.entry));
                                     }
                                 }
-                                prepared.put(item.announce, item);
+                                announcements.install(item);
                                 // Don't leave other scripts unregistered while a large value snapshot is sent.
                                 if (!configChanged && valuesChanged) {
                                     for (Target target : new ArrayList<>(targets.values())) {
@@ -667,8 +659,8 @@ public final class ScriptEarlyRuntime {
                         }
                         // Keep installation order for new scripts, then repair any missing registrations.
                         Set<Prepared> pending = new LinkedHashSet<>(toInstall);
-                        pending.retainAll(new HashSet<>(prepared.values()));
-                        pending.addAll(prepared.values());
+                        pending.retainAll(new HashSet<>(announcements.active()));
+                        pending.addAll(announcements.active());
                         for (Target target : new ArrayList<>(targets.values())) {
                             if (!target.initialized) continue;
                             if (target.pageFlushRegistration == null) flushTargets.add(target);
@@ -719,7 +711,7 @@ public final class ScriptEarlyRuntime {
                         revision = -1; appliedConfigRevision = -1;
                         NativeDevToolsBridge.removeRoot(inheritSecret);
                         ScriptDevTools old = client; client = null; if (old != null) old.close();
-                        prepared.clear(); retiredPrepared.clear();
+                        announcements.clear();
                         disconnectStreak++;
                         long nowUptime = android.os.SystemClock.uptimeMillis();
                         boolean starting = nowUptime <= startupDeadline;
@@ -783,12 +775,6 @@ public final class ScriptEarlyRuntime {
             return lastFailure;
         }
 
-        private void purgeRetiredByScriptId(String scriptId) {
-            synchronized (retiredPrepared) {
-                retiredPrepared.values().removeIf(item -> item.entry.id.equals(scriptId));
-            }
-        }
-
         private boolean needed() {
             return demand().scripts;
         }
@@ -808,8 +794,7 @@ public final class ScriptEarlyRuntime {
             } finally {
                 NativeDevToolsBridge.removeRoot(inheritSecret);
                 if (old != null) old.close();
-                prepared.clear(); retiredPrepared.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
-                synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
+                announcements.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
                 synchronized (handles) { handles.clear(); }
                 recovery.clear();
                 main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
@@ -847,6 +832,7 @@ public final class ScriptEarlyRuntime {
         private void evictTarget(Target target) {
             if (target == null || target.session.isEmpty() || !targets.remove(target.session, target)) return;
             frames.clearSession(target.session);
+            prune();
             ScriptDevTools cdp = client;
             main.post(() -> notifyIfReady(cdp));
         }
@@ -874,7 +860,7 @@ public final class ScriptEarlyRuntime {
             List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
             specs.add(new NativeDevToolsBridge.ScriptSpec("__page_prim__", pagePrimSource(), ""));
             specs.add(new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeUserscripts-document"));
-            for (Prepared item : prepared.values()) {
+            for (Prepared item : announcements.active()) {
                 if (!item.entry.script.runsInSubframes()) continue;
                 String world = item.realm.equals("content") ? "ChromeUserscripts-" + item.entry.id : "";
                 specs.add(new NativeDevToolsBridge.ScriptSpec(item.announce, item.source, world));
@@ -926,7 +912,7 @@ public final class ScriptEarlyRuntime {
             wave2.add(cdp.commandAsync(target.session, "Runtime.addBinding", new JSONObject().put("name", wakeBinding), 5000, false)
                     .handle((v, error) -> null)); // Optional wake hints; polling still works.
             for (String key : new ArrayList<>(target.registrations.keySet())) {
-                if (!prepared.containsKey(key)) registrations.removeRegistration(target, key, cdp);
+                if (!announcements.registered(key)) registrations.removeRegistration(target, key, cdp);
             }
             CompletableFuture<JSONObject> frameTreeFuture = restoring ? null : cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
             if (frameTreeFuture != null) wave2.add(frameTreeFuture);
@@ -940,7 +926,7 @@ public final class ScriptEarlyRuntime {
             if (frameTreeFuture != null) tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session);
             // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> anchor -> flush.
             CompletableFuture<JSONObject> anchor = null, flush = null;
-            if (target.session.isEmpty() && prepared.isEmpty() && target.anchorRegistration == null
+            if (target.session.isEmpty() && announcements.active().isEmpty() && target.anchorRegistration == null
                     && target.pageFlushRegistration == null) {
                 anchor = registrations.addAnchor(target, cdp);
                 flush = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -953,7 +939,7 @@ public final class ScriptEarlyRuntime {
             if (anchor != null) target.anchorRegistration = anchor.get().getString("identifier");
             if (flush != null) target.pageFlushRegistration = flush.get().getString("identifier");
 
-            registrations.addMissing(target, cdp, prepared.values());
+            registrations.addMissing(target, cdp, announcements.active());
             if (targets.get(target.session) != target) return;
             if (target.pageFlushRegistration == null) {
                 target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -968,7 +954,7 @@ public final class ScriptEarlyRuntime {
             for (Target target : new ArrayList<>(targets.values())) {
                 registrations.removeRegistration(target, item.announce, client, valuesOnly);
             }
-            prepared.remove(item.announce);
+            announcements.remove(item);
         }
 
         private void tree(JSONObject tree, String session) {
@@ -1002,7 +988,7 @@ public final class ScriptEarlyRuntime {
         private void completeAnnouncement(Prepared item, String objectId, String url,
                 ScriptFrames.Context context, double timeOrigin, boolean fallback) {
             if (!frames.live(context)) return;
-            if (!store.runnable(item.entry, url) || !RemoteUrls.sameOrigin(url, context.document.url)
+            if (!stillRunnable(item.entry, url) || !RemoteUrls.sameOrigin(url, context.document.url)
                     || !item.entry.script.runsInSubframes() && context.document != context.document.top) return;
             if (objectId.isEmpty()) {
                 if (!fallback) fallback(item, context, timeOrigin, url);
@@ -1036,38 +1022,15 @@ public final class ScriptEarlyRuntime {
             });
         }
 
-        private static boolean awaitingUrl(ScriptFrames.Document doc, String announcedUrl) {
-            return doc.url.isEmpty() || ("about:blank".equals(doc.url) && doc.loader.isEmpty() && !"about:blank".equals(announcedUrl));
-        }
-
         private void flushPendingAnnouncements() {
-            List<PendingAnnouncement> ready = null;
-            synchronized (pendingAnnouncements) {
-                if (pendingAnnouncements.isEmpty()) return;
-                Iterator<PendingAnnouncement> it = pendingAnnouncements.iterator();
-                while (it.hasNext()) {
-                    PendingAnnouncement pending = it.next();
-                    if (!frames.tracked(pending.context)) {
-                        it.remove();
-                        continue;
-                    }
-                    if (frames.live(pending.context) && !awaitingUrl(pending.context.document, pending.url)) {
-                        it.remove();
-                        if (ready == null) ready = new ArrayList<>();
-                        ready.add(pending);
-                    }
-                }
-            }
-            if (ready != null) {
-                for (PendingAnnouncement pending : ready) {
-                    completeAnnouncement(pending.item, pending.objectId, pending.url,
-                            pending.context, pending.timeOrigin, pending.fallback);
-                }
+            for (Pending pending : announcements.ready()) {
+                completeAnnouncement(pending.item(), pending.objectId(), pending.url(),
+                        pending.context(), pending.timeOrigin(), pending.fallback());
             }
         }
 
         private void prune() {
-            synchronized (pendingAnnouncements) { pendingAnnouncements.removeIf(p -> !frames.tracked(p.context)); }
+            announcements.prune();
             synchronized (handles) {
                 int archived = 0;
                 for (int i = handles.size() - 1; i >= 0; i--) {
@@ -1176,7 +1139,7 @@ public final class ScriptEarlyRuntime {
                             result = DeferredScript.Result.SUCCESS;
                             return;
                         }
-                        onDemand.put(item.announce, item);
+                        announcements.onDemand(item);
                         // Once evaluation starts, even a lost reply may have run the script.
                         result = DeferredScript.Result.FAILED;
                         JSONObject reply = cdp.command("", "Runtime.evaluate", evaluation);
@@ -1414,7 +1377,7 @@ public final class ScriptEarlyRuntime {
                         return;
                     }
                     if (args.length() != 4) return;
-                    AnnouncementMatch matched = findAnnouncement(announcement);
+                    Match matched = announcements.find(announcement);
                     if (matched == null) {
                         // Runtime.enable can replay a retained bridge with a fresh remote object ID.
                         String key = context.uniqueId + ":" + announcement;
@@ -1425,12 +1388,12 @@ public final class ScriptEarlyRuntime {
                                 || args.getJSONObject(2).optString("objectId").isEmpty()
                                 || !stillRunnable(prior.item.entry, prior.url)) return;
                         if (!recovery.remove(key, prior)) return;
-                        matched = new AnnouncementMatch(prior.item, prior.fallback);
+                        matched = new Match(prior.item, prior.fallback);
                     }
-                    Prepared item = matched.item;
-                    boolean fallback = matched.fallback;
+                    Prepared item = matched.item();
+                    boolean fallback = matched.fallback();
                     String objectId = args.getJSONObject(2).optString("objectId"), url = args.getJSONObject(1).optString("value");
-                    if (!store.runnable(item.entry, url)
+                    if (!stillRunnable(item.entry, url)
                             || !item.entry.script.runsInSubframes() && context.document != context.document.top) return;
                     double timeOrigin = args.getJSONObject(3).getDouble("value");
                     if (!Double.isFinite(timeOrigin)) return;
@@ -1438,35 +1401,10 @@ public final class ScriptEarlyRuntime {
                     if (context.document == context.document.top && item.entry.script.canRecoverPopup()) {
                         context.document.announced.add(item.entry.id);
                     }
-                    if (!frames.live(context) || awaitingUrl(context.document, url)) {
-                        synchronized (pendingAnnouncements) {
-                            if (pendingAnnouncements.size() < 256) {
-                                pendingAnnouncements.add(new PendingAnnouncement(item, objectId, url, context, timeOrigin, fallback));
-                            }
-                        }
-                        return;
-                    }
+                    if (announcements.defer(new Pending(item, objectId, url, context, timeOrigin, fallback))) return;
                     completeAnnouncement(item, objectId, url, context, timeOrigin, fallback);
                 }
             } catch (Exception ignored) { }
-        }
-
-        private record AnnouncementMatch(Prepared item, boolean fallback) {}
-
-        private AnnouncementMatch findAnnouncement(String announcement) {
-            Prepared item = prepared.get(announcement);
-            if (item == null) item = onDemand.get(announcement);
-            if (item == null) item = retiredPrepared.get(announcement);
-            if (item != null) return new AnnouncementMatch(item, false);
-            for (Prepared candidate : prepared.values()) {
-                if (candidate.fallbackAnnounce.equals(announcement)) return new AnnouncementMatch(candidate, true);
-            }
-            synchronized (retiredPrepared) {
-                for (Prepared candidate : retiredPrepared.values()) {
-                    if (candidate.fallbackAnnounce.equals(announcement)) return new AnnouncementMatch(candidate, true);
-                }
-            }
-            return null;
         }
 
         void dispose() {
@@ -1475,9 +1413,8 @@ public final class ScriptEarlyRuntime {
             NativeDevToolsBridge.removeRoot(inheritSecret);
             ScriptNetwork.Cancellation cancellation = loading; if (cancellation != null) cancellation.abort();
             ScriptDevTools old = client; client = null; if (old != null) old.close();
-            synchronized (pendingAnnouncements) { pendingAnnouncements.clear(); }
             synchronized (handles) { handles.clear(); }
-            prepared.clear(); retiredPrepared.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemand.clear(); onDemandSent.clear();
+            announcements.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemandSent.clear();
         }
     }
 }

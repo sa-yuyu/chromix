@@ -1,5 +1,6 @@
 package io.github.chromix;
 
+import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.ModuleStrings;
@@ -124,8 +125,8 @@ public final class ChromixModule extends XposedModule {
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
             @Override public void coldLauncherStart(android.app.Activity activity) {
                 try {
-                    boolean enabled = store.optedIn(ScriptStore.STARTUP_NEW_TAB);
-                    StartupNewTab.install(activity, enabled, enabled && store.optedIn(ScriptStore.KEEP_STARTUP_TABS));
+                    boolean enabled = store.chrome(ChromeFlag.STARTUP_NEW_TAB);
+                    StartupNewTab.install(activity, enabled, enabled && store.chrome(ChromeFlag.KEEP_STARTUP_TABS));
                 } catch (Exception | LinkageError failure) { error("STARTUP_NEW_TAB", failure); }
             }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url) {
@@ -144,7 +145,7 @@ public final class ChromixModule extends XposedModule {
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
         if (BuildConfig.DEBUG) {
             new DebugSettingsReceiver(app, adblock, store);
-            try { DebugScriptProbe.install(app, userscripts, engines, moduleLog, adblock); }
+            try { DebugScriptProbe.install(app, userscripts, engines, moduleLog, adblock, moduleInfo); }
             catch (RuntimeException failure) { error("DEBUG_SCRIPT_PROBE", failure); }
         }
         SplitStartup.resolve(app, OBSERVER, this::install);

@@ -31,46 +31,20 @@ import java.util.UUID;
 public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetworkPolicy.PolicySource, AdBlockConfigStore {
     public static final int MAX_SCRIPTS = 100;
     public static final int MAX_BACKUP_BYTES = BackupArchive.MAX_BACKUP_BYTES;
-    private volatile long valuesRevision;
+    private final ScriptEntries entries = new ScriptEntries(this);
+    private final ScriptPolicies policies = new ScriptPolicies(this);
+    private final ScriptValueStore storage = new ScriptValueStore(this);
     private final java.util.concurrent.atomic.AtomicLong scriptRevision = new java.util.concurrent.atomic.AtomicLong();
     private final ModuleSettings settings = new ModuleSettings(this);
     private final ModuleBackup backups = new ModuleBackup(this, settings);
-    private final java.util.concurrent.ConcurrentHashMap<String, Integer> policyCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private volatile List<Entry> cachedEntries;
-    private volatile java.util.Map<String, Entry> cachedById;
-    long configurationRevision() { return scriptRevision.get() + valuesRevision; }
+    long configurationRevision() { return scriptRevision.get() + valuesRevision(); }
     long scriptConfigurationRevision() { return scriptRevision.get(); }
     @Override
     public long adBlockRevision() { return settings.adBlockRevision(); }
-    private void invalidateEntries() { cachedEntries = null; cachedById = null; }
-
-    List<String> disabledSites(String id) {
-        List<String> result = new ArrayList<>(legacyExcludedSites(id));
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT key FROM policy WHERE enabled = 0 AND key LIKE 'site:%'", null)) {
-            while (c.moveToNext()) result.add(c.getString(0).substring(5));
-        }
-        return result;
-    }
-    private final java.util.Map<String, ScriptExclusions> exclusions = new java.util.HashMap<>();
-    private final android.util.LruCache<String, UserScript> parsed = new android.util.LruCache<>(32 * 1024 * 1024) {
-        @Override protected int sizeOf(String key, UserScript script) { return script.source.length() * 2; }
-    };
-    private static final class CachedValues {
-        final java.util.LinkedHashMap<String, String> entries;
-        final long totalBytes;
-        CachedValues(java.util.LinkedHashMap<String, String> entries, long totalBytes) {
-            this.entries = entries;
-            this.totalBytes = totalBytes;
-        }
-    }
-    private final android.util.LruCache<String, CachedValues> valuesCache = new android.util.LruCache<>(12 * 1024 * 1024) {
-        @Override protected int sizeOf(String key, CachedValues value) {
-            return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, value.totalBytes));
-        }
-    };
+    List<String> disabledSites(String id) { return policies.disabledSites(id); }
 
     @Override public synchronized void close() {
-        valuesCache.evictAll();
+        invalidateScript(null);
         settings.invalidateChrome();
         super.close();
     }
@@ -97,7 +71,11 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             this.sourceUrl = sourceUrl.isEmpty() ? "" : ScriptRemote.url(sourceUrl);
             this.updatedAt = updatedAt;
         }
-        boolean sameContent(Entry other) {
+        public static Entry editBase(String id, String source, String sourceUrl, long updatedAt) {
+            return new Entry(id, source, false, sourceUrl, updatedAt);
+        }
+
+        public boolean sameContent(Entry other) {
             return other != null && updatedAt == other.updatedAt && id.equals(other.id) && script.source.equals(other.script.source)
                     && sourceUrl.equals(other.sourceUrl);
         }
@@ -150,33 +128,11 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         db.execSQL("CREATE TABLE script_rules (script_id TEXT PRIMARY KEY, exclude_match TEXT NOT NULL)");
     }
 
-    public synchronized ScriptExclusions exclusions(String id) {
-        ScriptExclusions cached = exclusions.get(id);
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("script_rules", new String[]{"exclude_match"},
-                "script_id = ?", new String[]{id}, null, null, null)) {
-            cached = parseExclusions(c.moveToFirst() ? new JSONArray(c.getString(0)) : new JSONArray());
-            exclusions.put(id, cached);
-            return cached;
-        } catch (JSONException invalid) { throw new IllegalStateException("保存的排除规则无效", invalid); }
-    }
-
-    static ScriptExclusions parseExclusions(JSONArray array) throws JSONException {
-        if (array.length() > ScriptExclusions.MAX_RULES) throw new IllegalArgumentException("排除规则数量超过限制");
-        List<String> rules = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            Object value = array.get(i);
-            if (!(value instanceof String)) throw new IllegalArgumentException("排除规则必须是字符串");
-            rules.add((String) value);
-        }
-        return new ScriptExclusions(rules);
-    }
+    public synchronized ScriptExclusions exclusions(String id) { return policies.exclusions(id); }
 
     synchronized void saveExclusions(String id, List<String> rules) {
-        ScriptExclusions next = new ScriptExclusions(rules);
-        if (find(id) == null) throw new IllegalStateException("脚本已删除");
-        writeExclusions(getWritableDatabase(), id, next);
-        exclusions.put(id, next); scriptRevision.incrementAndGet();
+        policies.saveExclusions(id, rules);
+        scriptRevision.incrementAndGet();
     }
 
     public synchronized void addExclusion(String id, String rule) {
@@ -196,26 +152,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         next.remove(rule); saveExclusions(id, next);
     }
 
-    private static void writeExclusions(SQLiteDatabase db, String id, ScriptExclusions rules) {
-        ContentValues row = new ContentValues(); row.put("script_id", id);
-        row.put("exclude_match", new JSONArray(rules.rules).toString());
-        if (db.insertWithOnConflict("script_rules", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
-            throw new IllegalStateException("排除规则保存失败");
-        }
-    }
-
-    public List<String> legacyExcludedSites(String id) {
-        List<String> sites = new ArrayList<>();
-        String prefix = "script:" + id + ":";
-        try (Cursor c = getReadableDatabase().query("policy", new String[]{"key"},
-                "key LIKE ? AND enabled = 0", new String[]{prefix + "%"}, null, null, "key")) {
-            while (c.moveToNext()) {
-                String site = c.getString(0).substring(prefix.length());
-                if (!site.isEmpty() && site.equals(RemoteUrls.site("https://" + site + "/"))) sites.add(site);
-            }
-        }
-        return sites;
-    }
+    public List<String> legacyExcludedSites(String id) { return policies.legacyExcludedSites(id); }
 
     public boolean excluded(String id, String url) {
         String site = RemoteUrls.site(url);
@@ -227,91 +164,12 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         db.execSQL("CREATE TABLE script_assets (script_id TEXT PRIMARY KEY, source TEXT NOT NULL, payload TEXT NOT NULL)");
     }
 
-    long valuesRevision() { return valuesRevision; }
+    long valuesRevision() { return storage.revision(); }
 
-    private CachedValues cachedValues(String id) throws JSONException {
-        CachedValues cached = valuesCache.get(id);
-        if (cached != null) return cached;
-        String payload = readLargeText(getReadableDatabase(), "script_values", "payload", "script_id", id, Integer.MAX_VALUE);
-        java.util.LinkedHashMap<String, String> entries = new java.util.LinkedHashMap<>();
-        long totalBytes = 0;
-        if (payload != null) {
-            JSONObject parsedValues = new JSONObject(payload);
-            for (java.util.Iterator<String> keys = parsedValues.keys(); keys.hasNext();) {
-                String key = keys.next();
-                String value = parsedValues.getString(key);
-                entries.put(key, value);
-                totalBytes += ScriptValues.entryBytes(key, value);
-            }
-        }
-        CachedValues loaded = new CachedValues(entries, totalBytes);
-        valuesCache.put(id, loaded);
-        return loaded;
-    }
+    synchronized JSONObject values(String id) throws JSONException { return storage.values(id); }
 
-    private static JSONObject toJsonObject(java.util.LinkedHashMap<String, String> entries) throws JSONException {
-        JSONObject result = new JSONObject();
-        for (java.util.Map.Entry<String, String> entry : entries.entrySet()) {
-            result.put(entry.getKey(), entry.getValue());
-        }
-        return result;
-    }
-
-    synchronized JSONObject values(String id) throws JSONException {
-        return toJsonObject(cachedValues(id).entries);
-    }
-
-    /** Entire batches succeed or fail together; source updates preserve this independent table. */
     synchronized JSONObject changeValues(String id, JSONObject set, JSONArray remove) throws Exception {
-        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
-        boolean committed = false;
-        java.util.LinkedHashMap<String, String> nextMap = null;
-        long nextBytes = 0;
-        try {
-            if (find(id) == null) throw new IllegalStateException("脚本已删除");
-            CachedValues base = cachedValues(id);
-            nextMap = new java.util.LinkedHashMap<>(base.entries);
-            nextBytes = base.totalBytes;
-            if (set != null) for (java.util.Iterator<String> keys = set.keys(); keys.hasNext();) {
-                String key = keys.next();
-                String normalized = ScriptValues.validateEntry(key, set.get(key));
-                String previous = nextMap.put(key, normalized);
-                if (previous != null) nextBytes -= ScriptValues.entryBytes(key, previous);
-                nextBytes += ScriptValues.entryBytes(key, normalized);
-            }
-            if (remove != null) for (int i = 0; i < remove.length(); i++) {
-                if (!(remove.get(i) instanceof String)) throw new IllegalArgumentException("无效的存储键");
-                String key = remove.getString(i);
-                String previous = nextMap.remove(key);
-                if (previous != null) nextBytes -= ScriptValues.entryBytes(key, previous);
-            }
-            if (nextMap.size() > ScriptValues.MAX_KEYS) {
-                throw new IllegalArgumentException("脚本存储键数量超过 1024 上限");
-            }
-            if (nextBytes > ScriptValues.MAX_TOTAL_BYTES) {
-                throw new IllegalArgumentException("脚本存储总大小超过 8 MiB 上限");
-            }
-            JSONObject next = toJsonObject(nextMap);
-            if (base.entries.equals(nextMap)) return next;
-            writeValues(db, id, next);
-            db.setTransactionSuccessful();
-            committed = true;
-            return next;
-        } finally {
-            db.endTransaction();
-            if (committed) {
-                valuesCache.put(id, new CachedValues(nextMap, nextBytes));
-                valuesRevision++;
-            }
-        }
-    }
-
-    private static void writeValues(SQLiteDatabase db, String id, JSONObject values) {
-        ContentValues row = new ContentValues();
-        row.put("script_id", id); row.put("payload", values.toString());
-        if (db.insertWithOnConflict("script_values", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
-            throw new IllegalStateException("脚本数据保存失败");
-        }
+        return storage.changeValues(id, set, remove);
     }
 
     synchronized String assetPayload(Entry entry) {
@@ -374,20 +232,14 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     public synchronized void updateAdBlockField(String field, Object value, String expected, java.util.function.BooleanSupplier active) throws JSONException {
         settings.updateAdBlockField(field, value, expected, active);
     }
-    JSONObject chromeBackup() throws JSONException {
-        return new JSONObject()
-                .put("disableWebRtc", webRtcBlocked())
-                .put("disableQuic", quicDisabled())
-                .put("externalDownloader", externalDownloader())
-                .put("externalDownloaderEnabled", externalDownloaderEnabled())
-                .put("confirmDownload", optedIn(CONFIRM_DOWNLOAD))
-                .put("pageInfoEntry", allowed(PAGE_INFO_ENTRY))
-                .put("hideSearchHistory", optedIn(HIDE_SEARCH_HISTORY))
-                .put("startupNewTab", optedIn(STARTUP_NEW_TAB))
-                .put("keepStartupTabs", optedIn(KEEP_STARTUP_TABS))
-                .put("plusHomepage", optedIn(PLUS_HOMEPAGE))
-                .put("manualNtpShortcutsOnly", optedIn(MANUAL_NTP_SHORTCUTS_ONLY))
-                .put("appMenuEntry", allowed(APP_MENU_ENTRY));
+
+    public boolean chrome(ChromeFlag flag) {
+        return flag.policyKey == null ? settings.flag(flag) : policies.policyValue(flag.policyKey, flag.defaultValue);
+    }
+
+    public synchronized void setChrome(ChromeFlag flag, boolean enabled) {
+        if (flag.policyKey == null) settings.setFlag(flag, enabled);
+        else policy(flag.policyKey, enabled);
     }
 
     public enum RestoreMode { REPLACE, MERGE }
@@ -411,45 +263,8 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return new DataOverview(entries.size(), bytes, subs, rules, sites);
     }
 
-    public synchronized List<Entry> all() {
-        List<Entry> cached = cachedEntries;
-        if (cached != null) return new ArrayList<>(cached);
-        List<Entry> result = new ArrayList<>();
-        java.util.Map<String, Entry> byId = new java.util.HashMap<>();
-        try (Cursor c = getReadableDatabase().query("scripts", new String[]{"id", "enabled", "source_url", "updated_at"},
-                null, null, null, null, "rowid")) {
-            while (c.moveToNext()) {
-                Entry item = entry(c);
-                result.add(item);
-                byId.put(item.id, item);
-            }
-        }
-        cachedById = java.util.Collections.unmodifiableMap(byId);
-        cachedEntries = java.util.Collections.unmodifiableList(new ArrayList<>(result));
-        return result;
-    }
-
-    public Entry find(String id) {
-        if (id == null) return null;
-        java.util.Map<String, Entry> byId = cachedById;
-        if (byId != null) return byId.get(id);
-        synchronized (this) {
-            byId = cachedById;
-            if (byId != null) return byId.get(id);
-            all();
-            return cachedById.get(id);
-        }
-    }
-
-    private Entry entry(Cursor c) {
-        String id = c.getString(0);
-        UserScript script = parsed.get(id);
-        if (script == null) {
-            script = UserScript.parse(readLargeText(getReadableDatabase(), "scripts", "source", "id", id, UserScript.MAX_BYTES));
-            parsed.put(id, script);
-        }
-        return new Entry(id, script, c.getInt(1) != 0, c.getString(2), c.getLong(3));
-    }
+    public synchronized List<Entry> all() { return entries.all(); }
+    public Entry find(String id) { return entries.find(id); }
 
     /** Keep each CursorWindow row small, including NULs and UTF-8 split across chunks.
      * Identifiers below are internal constants, never user input. Call under the store lock. */
@@ -475,97 +290,46 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
-    public Entry duplicate(UserScript script, String exceptId) {
-        for (Entry e : all()) {
-            if (!e.id.equals(exceptId) && e.script.name.equals(script.name)
-                    && e.script.namespace.equals(script.namespace)) return e;
-        }
-        return null;
+    public synchronized Entry duplicate(UserScript script, String exceptId) {
+        return entries.duplicate(script, exceptId);
     }
 
     public synchronized String save(String id, String source, boolean enabled) {
         Entry previous = id == null ? null : find(id);
-        return save(id, source, enabled, previous == null ? "" : previous.sourceUrl);
+        String saved = entries.save(id, source, enabled, previous == null ? "" : previous.sourceUrl);
+        scriptRevision.incrementAndGet();
+        return saved;
     }
 
-    private record SavedScript(String id, UserScript script) {}
-
-    private SavedScript writeScriptInTx(SQLiteDatabase db, String id, String source, boolean enabled, String sourceUrl,
-            boolean reinstall) {
-        UserScript parsedScript = UserScript.parse(source);
-        Entry previous = id == null ? null : find(id);
-        if (duplicate(parsedScript, id) != null) throw new IllegalArgumentException("已存在同名、同命名空间脚本，请编辑原脚本");
-        if (id == null) {
-            if (all().size() >= MAX_SCRIPTS) throw new IllegalArgumentException("最多保存 100 个脚本");
-            id = UUID.randomUUID().toString();
-        } else if (previous == null) throw new IllegalArgumentException("脚本已被删除");
-        ContentValues row = new ContentValues();
-        row.put("id", id); row.put("source", parsedScript.source); row.put("enabled", enabled ? 1 : 0);
-        row.put("source_url", sourceUrl.isEmpty() ? "" : ScriptRemote.url(sourceUrl));
-        boolean refreshAssets = reinstall && previous != null
-                && (!parsedScript.values("require").isEmpty() || !parsedScript.values("resource").isEmpty());
-        long updatedAt = System.currentTimeMillis();
-        if (previous != null && previous.script.source.equals(parsedScript.source)) {
-            // In-flight loads and precompiled scripts must not survive a same-source dependency refresh.
-            if (!refreshAssets) updatedAt = previous.updatedAt;
-            else if (updatedAt == previous.updatedAt) updatedAt++;
-        }
-        row.put("updated_at", updatedAt);
-        if (reinstall && previous != null) db.delete("script_assets", "script_id = ?", new String[]{id});
-        persistScript(db, row, previous);
-        return new SavedScript(id, parsedScript);
+    public static final class EditConflict extends IllegalStateException {
+        EditConflict() { super("脚本已修改或删除，请重新打开编辑"); }
     }
 
-    private static void persistScript(SQLiteDatabase db, ContentValues row, Entry previous) {
-        // all() uses rowid for the default order. REPLACE deletes the row and appends a new one.
-        if (previous == null) {
-            db.insertOrThrow("scripts", null, row);
-        } else if (db.update("scripts", row, "id = ?", new String[]{previous.id}) != 1) {
-            throw new IllegalStateException("脚本保存失败");
-        }
+    static boolean editedEnabled(Entry expected, Entry current) {
+        if (expected == null) return true;
+        if (!expected.sameContent(current)) throw new EditConflict();
+        return current.enabled;
     }
 
-    private String save(String id, String source, boolean enabled, String sourceUrl) {
-        SavedScript saved = writeScriptInTx(getWritableDatabase(), id, source, enabled, sourceUrl, false);
-        this.parsed.put(saved.id, saved.script); invalidateEntries(); scriptRevision.incrementAndGet();
-        return saved.id;
+    /** Check the editor's base and read the latest toggle under the same lock as online installs. */
+    public synchronized String saveEdited(Entry expected, String source) {
+        Entry current = expected == null ? null : find(expected.id);
+        boolean enabled = editedEnabled(expected, current);
+        return save(current == null ? null : current.id, source, enabled);
     }
 
-    /** Reject stale previews; preserve the latest enable flag and per-site policy on updates. */
     public synchronized String installOnline(Entry expected, String source, String origin) {
         return installOnline(expected, source, origin, null);
     }
 
     synchronized String installOnline(Entry expected, String source, String origin, String assets) {
-        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
-        SavedScript saved = null;
-        try {
-            Entry current = expected == null ? null : find(expected.id);
-            if (expected != null && !expected.sameContent(current)) {
-                throw new IllegalStateException("脚本已修改或删除，请重新检查更新");
-            }
-            UserScript parsedScript = UserScript.parse(source);
-            if (expected != null && (!expected.script.name.equals(parsedScript.name)
-                    || !expected.script.namespace.equals(parsedScript.namespace))) {
-                throw new IllegalArgumentException("脚本身份与预览不一致");
-            }
-            saved = writeScriptInTx(db, current == null ? null : current.id, source,
-                    current == null || current.enabled, origin, true);
-            if (assets != null) ScriptAssetCache.insert(db, saved.id, saved.script.source, assets);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
-        parsed.put(saved.id, saved.script);
-        invalidateEntries();
+        String id = entries.installOnline(expected, source, origin, assets);
         scriptRevision.incrementAndGet();
-        return saved.id;
+        return id;
     }
 
     public synchronized void enable(String id, boolean enabled) {
-        ContentValues row = new ContentValues(); row.put("enabled", enabled ? 1 : 0);
-        getWritableDatabase().update("scripts", row, "id = ?", new String[]{id});
-        invalidateEntries();
+        entries.enable(id, enabled);
         scriptRevision.incrementAndGet();
     }
 
@@ -573,150 +337,57 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public DeletedScript deleteForUndo(String id) { return delete(id, true); }
 
-    // TEMP tables live on the writable connection. Always access them in a write transaction.
-    // Copy large dependency payloads inside SQLite, without passing them through CursorWindow.
     public final class DeletedScript implements AutoCloseable {
-        private final String prefix = "undo_" + UUID.randomUUID().toString().replace("-", "") + "_";
-        private final String id;
-        private final String name, namespace;
-        private boolean released;
+        private final ScriptDeletion deletion;
 
-        private DeletedScript(Entry entry) {
-            id = entry.id;
-            name = entry.script.name;
-            namespace = entry.script.namespace;
-        }
-
-        private void capture(SQLiteDatabase db) {
-            db.execSQL("CREATE TEMP TABLE " + prefix + "scripts AS SELECT rowid AS position, * FROM scripts WHERE id = ?", new Object[]{id});
-            for (String table : RELATED_TABLES) {
-                db.execSQL("CREATE TEMP TABLE " + prefix + table + " AS SELECT * FROM " + table + " WHERE script_id = ?", new Object[]{id});
-            }
-            db.execSQL("CREATE TEMP TABLE " + prefix + "policy AS SELECT * FROM policy WHERE key LIKE ?", new Object[]{"script:" + id + ":%"});
-        }
+        private DeletedScript(ScriptDeletion deletion) { this.deletion = deletion; }
 
         public void restore() {
             synchronized (ScriptStore.this) {
-                if (released) throw new IllegalStateException("脚本已删除");
-                List<Entry> current = all();
-                if (current.stream().anyMatch(e -> e.id.equals(id)
-                        || (name.equals(e.script.name) && namespace.equals(e.script.namespace))))
-                    throw new IllegalStateException("已存在同名、同命名空间脚本，请编辑原脚本");
-                if (current.size() >= MAX_SCRIPTS) throw new IllegalArgumentException("最多保存 100 个脚本");
-                SQLiteDatabase db = getWritableDatabase();
-                db.beginTransaction();
-                try {
-                    // SQLite may reuse the last rowid if a new script was installed after deletion.
-                    db.execSQL("INSERT INTO scripts(rowid,id,source,enabled,source_url,updated_at) SELECT "
-                            + "CASE WHEN position IN (SELECT rowid FROM scripts) THEN NULL ELSE position END,"
-                            + "id,source,enabled,source_url,updated_at FROM temp." + prefix + "scripts");
-                    for (String table : RELATED_TABLES) {
-                        db.execSQL("INSERT INTO " + table + " SELECT * FROM temp." + prefix + table);
-                    }
-                    db.execSQL("INSERT INTO policy SELECT * FROM temp." + prefix + "policy");
-                    drop(db);
-                    db.setTransactionSuccessful();
-                } finally { db.endTransaction(); }
-                released = true;
-                invalidateScript(id);
+                deletion.restore();
+                invalidateScript(deletion.id);
             }
-        }
-
-        private void drop(SQLiteDatabase db) {
-            db.execSQL("DROP TABLE temp." + prefix + "scripts");
-            for (String table : RELATED_TABLES) db.execSQL("DROP TABLE temp." + prefix + table);
-            db.execSQL("DROP TABLE temp." + prefix + "policy");
         }
 
         @Override public void close() {
-            synchronized (ScriptStore.this) {
-                if (released) return;
-                SQLiteDatabase db = getWritableDatabase();
-                db.beginTransaction();
-                try {
-                    drop(db);
-                    db.setTransactionSuccessful();
-                } finally { db.endTransaction(); }
-                released = true;
-            }
+            synchronized (ScriptStore.this) { deletion.close(); }
         }
     }
-
-    private static final List<String> RELATED_TABLES = List.of("script_values", "script_assets", "script_rules");
 
     private synchronized DeletedScript delete(String id, boolean allowUndo) {
         Entry entry = allowUndo ? find(id) : null;
         if (allowUndo && entry == null) throw new IllegalStateException("脚本已被删除");
-        DeletedScript undo = allowUndo ? new DeletedScript(entry) : null;
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            if (undo != null) undo.capture(db);
-            db.delete("scripts", "id = ?", new String[]{id});
-            for (String table : RELATED_TABLES) db.delete(table, "script_id = ?", new String[]{id});
-            db.delete("policy", "key LIKE ?", new String[]{"script:" + id + ":%"});
-            db.setTransactionSuccessful();
-        } finally { db.endTransaction(); }
+        ScriptDeletion undo = entry == null ? null : new ScriptDeletion(this, entry);
+        ScriptDeletion.delete(getWritableDatabase(), id, undo);
         invalidateScript(id);
-        return undo;
+        return undo == null ? null : new DeletedScript(undo);
     }
 
+    // Only after delete, undo or restore commits. A null ID covers all scripts.
     private void invalidateScript(String id) {
-        parsed.remove(id); exclusions.remove(id); valuesCache.remove(id); invalidateEntries(); policyCache.clear();
-        valuesRevision++; scriptRevision.incrementAndGet();
+        entries.invalidate(id);
+        policies.invalidate(id);
+        storage.invalidate(id);
+        scriptRevision.incrementAndGet();
     }
 
     public boolean allowed(String key) {
-        return policyValue(key, true);
+        return policies.policyValue(key, true);
     }
 
     public static final String COOKIE_HTTP_ONLY = "permission:cookieHttpOnly";
-    public static final String PAGE_INFO_ENTRY = "ui:page_info_entry";
-    public static final String HIDE_SEARCH_HISTORY = "ui:hide_search_history";
-    public static final String STARTUP_NEW_TAB = "ui:startup_new_tab";
-    public static final String KEEP_STARTUP_TABS = "ui:keep_startup_tabs";
-    public static final String PLUS_HOMEPAGE = "ui:plus_homepage";
-    public static final String MANUAL_NTP_SHORTCUTS_ONLY = "ui:manual_ntp_shortcuts_only";
-    public static final String CONFIRM_DOWNLOAD = "ui:confirm_download";
-    public static final String APP_MENU_ENTRY = "ui:app_menu_entry";
 
     public static String cookiePermission(String id) { return "script:" + id + ":permission:cookieHttpOnly"; }
 
     /** Sensitive permissions must never inherit the default-on site policy. */
-    public boolean optedIn(String key) { return policyValue(key, false); }
+    public boolean optedIn(String key) { return policies.policyValue(key, false); }
 
     public boolean cookieHttpOnly(String id) {
         return optedIn(COOKIE_HTTP_ONLY) && optedIn(cookiePermission(id));
     }
 
-    private boolean policyValue(String key, boolean defaultValue) {
-        Integer cached = policyCache.get(key);
-        int value = cached != null ? cached : loadPolicy(key);
-        return value == -1 ? defaultValue : value != 0;
-    }
-
-    private synchronized int loadPolicy(String key) {
-        Integer cached = policyCache.get(key);
-        if (cached != null) return cached;
-        try (Cursor c = getReadableDatabase().query("policy", new String[]{"enabled"},
-                "key = ?", new String[]{key}, null, null, null)) {
-            int val = c.moveToFirst() ? (c.getInt(0) != 0 ? 1 : 0) : -1;
-            if (policyCache.size() > 512) policyCache.clear();
-            policyCache.put(key, val);
-            return val;
-        }
-    }
-
-    static void writePolicyInTx(SQLiteDatabase db, String key, boolean enabled) {
-        ContentValues row = new ContentValues(); row.put("key", key); row.put("enabled", enabled ? 1 : 0);
-        if (db.insertWithOnConflict("policy", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0) {
-            throw new IllegalStateException("设置保存失败");
-        }
-    }
-
     public synchronized void policy(String key, boolean enabled) {
-        writePolicyInTx(getWritableDatabase(), key, enabled);
-        policyCache.put(key, enabled ? 1 : 0);
+        policies.policy(key, enabled);
         if (isScriptPolicyKey(key)) scriptRevision.incrementAndGet();
     }
 
@@ -787,7 +458,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             subscriptionCount = includesAdBlock ? backup.adblock.customSubscriptionCount : 0;
             customRuleCount = backup.customRuleCount;
             disabledSiteCount = backup.disabledSiteCount;
-            includesChrome = backup.disableWebRtc != null;
+            includesChrome = backup.chrome != null;
             strippedHttpOnlyPermissions = backup.strippedHttpOnlyPermissions;
             strippedTrustedSubscriptions = backup.strippedTrustedSubscriptions;
             exportedAt = backup.exportedAt;
@@ -879,22 +550,19 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 row.put("source_url", entry.sourceUrl);
                 row.put("updated_at", entry.updatedAt);
                 db.insertOrThrow("scripts", null, row);
-                writeValues(db, entry.id, backup.values.get(entry.id));
-                writeExclusions(db, entry.id, backup.exclusions.get(entry.id));
+                ScriptValueStore.writeValues(db, entry.id, backup.values.get(entry.id));
+                ScriptPolicies.writeExclusions(db, entry.id, backup.exclusions.get(entry.id));
             }
             for (java.util.Map.Entry<String, Boolean> policy : backup.policies.entrySet()) {
-                writePolicyInTx(db, policy.getKey(), policy.getValue());
+                ScriptPolicies.writePolicyInTx(db, policy.getKey(), policy.getValue());
             }
         }
     }
 
     void restoredPolicies(boolean doScripts, boolean doChrome) {
-        if (doScripts) {
-            parsed.evictAll(); exclusions.clear(); valuesCache.evictAll(); invalidateEntries(); policyCache.clear();
-            valuesRevision++; scriptRevision.incrementAndGet();
-        }
+        if (doScripts) invalidateScript(null);
         if (doChrome) {
-            policyCache.clear();
+            if (!doScripts) policies.invalidatePolicies();
             settings.invalidateChrome();
         }
     }
@@ -927,7 +595,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             row.put("enabled", incoming.enabled ? 1 : 0);
             row.put("source_url", incoming.sourceUrl);
             row.put("updated_at", incoming.updatedAt);
-            persistScript(db, row, matched);
+            ScriptEntries.persistScript(db, row, matched);
             db.delete("script_assets", "script_id = ?", new String[]{targetId});
 
             // Merge script storage values (incoming keys overlay existing keys).
@@ -941,7 +609,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 }
             }
             try {
-                writeValues(db, targetId, ScriptValues.validate(mergedValues));
+                ScriptValueStore.writeValues(db, targetId, ScriptValues.validate(mergedValues));
             } catch (Exception failure) {
                 throw new IllegalArgumentException("合并后脚本存储无效或超过限制", failure);
             }
@@ -954,7 +622,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             if (mergedRules.size() > ScriptExclusions.MAX_RULES) {
                 throw new IllegalArgumentException("合并后排除规则数量超过限制");
             }
-            writeExclusions(db, targetId, new ScriptExclusions(new ArrayList<>(mergedRules)));
+            ScriptPolicies.writeExclusions(db, targetId, new ScriptExclusions(new ArrayList<>(mergedRules)));
         }
         for (java.util.Map.Entry<String, Boolean> pol : backup.policies.entrySet()) {
             String key = pol.getKey();
@@ -965,7 +633,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 if (remapped == null) continue;
                 key = "script:" + remapped + key.substring(secondColon);
             }
-            writePolicyInTx(db, key, pol.getValue());
+            ScriptPolicies.writePolicyInTx(db, key, pol.getValue());
         }
     }
 }

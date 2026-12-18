@@ -493,4 +493,17 @@ public class ChromeDexIndexTest {
         var result = ChromeDexIndex.scanClasses(List.of(emptyDef, activityDef));
         assertEquals("c", result.members().get("settings_back_activity").name());
     }
+
+    @Test public void missingMenuDoesNotSuppressIndependentPageInfoAndReportsEveryCacheKey() {
+        String owner = ChromeDexIndex.PAGE_INFO;
+        var update = new ImmutableMethod(owner, "updatePermissionDisplay", List.of(), "V",
+                1, Set.of(), Set.of(), null);
+        var result = ChromeDexIndex.scanClasses(List.of(definition(owner, "Ljava/lang/Object;", update)));
+        assertTrue(result.members().containsKey("page_info_update"));
+        assertTrue(result.failures().containsKey("menu_click"));
+        assertTrue(result.failures().get("download_home").contains("menu_click"));
+        for (String key : ChromeDexIndex.KEYS) {
+            assertTrue(key, result.members().containsKey(key) ^ result.failures().containsKey(key));
+        }
+    }
 }

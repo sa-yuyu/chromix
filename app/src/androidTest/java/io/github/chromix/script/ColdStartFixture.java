@@ -10,6 +10,9 @@ import java.util.stream.Collectors;
 
 /** Invoked by the host regression driver with Chrome stopped, under the database owner's UID. */
 public final class ColdStartFixture {
+    // app_process loads only the test APK. Keep the persisted key independent of module classes.
+    private static final String STARTUP_NEW_TAB = "ui:startup_new_tab";
+
     public static void main(String[] args) {
         String id = args[2];
         if (!id.matches("chromix-cold-[0-9a-f]{32}")) throw new IllegalArgumentException("Invalid fixture ID");
@@ -17,14 +20,14 @@ public final class ColdStartFixture {
             switch (args[1]) {
                 case "startup-get" -> {
                     try (Cursor rows = db.rawQuery("SELECT enabled FROM policy WHERE key = ?",
-                            new String[]{ScriptStore.STARTUP_NEW_TAB})) {
+                            new String[]{STARTUP_NEW_TAB})) {
                         System.out.println(rows.moveToFirst() ? rows.getInt(0) : 0);
                     }
                 }
                 case "startup-off", "startup-on" -> {
                     ContentValues row = new ContentValues();
                     row.put("enabled", args[1].equals("startup-on") ? 1 : 0);
-                    if (db.update("policy", row, "key = ?", new String[]{ScriptStore.STARTUP_NEW_TAB}) != 1) {
+                    if (db.update("policy", row, "key = ?", new String[]{STARTUP_NEW_TAB}) != 1) {
                         throw new IllegalStateException("Startup setting missing");
                     }
                 }

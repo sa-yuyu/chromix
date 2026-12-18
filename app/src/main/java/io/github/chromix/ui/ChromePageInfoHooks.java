@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
+import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.core.RemoteUrls;
 import static io.github.chromix.ui.ModuleStrings.string;
 import io.github.chromix.R;
@@ -60,9 +61,9 @@ public final class ChromePageInfoHooks {
 
     /** Keep app menu entry visible whenever user enabled it OR Page Info entry is unavailable/disabled. */
     static boolean shouldShowAppMenu(NativeScriptUi ui) {
-        return ui.store.allowed(ScriptStore.APP_MENU_ENTRY)
+        return ui.store.chrome(ChromeFlag.APP_MENU_ENTRY)
                 || !active
-                || !ui.store.allowed(ScriptStore.PAGE_INFO_ENTRY);
+                || !ui.store.chrome(ChromeFlag.PAGE_INFO_ENTRY);
     }
 
     static void install(NativeScriptUi ui) {
@@ -106,7 +107,7 @@ public final class ChromePageInfoHooks {
 
         View existingScripts = parent.findViewWithTag(TAG_SCRIPTS);
         View existingAdblock = parent.findViewWithTag(TAG_ADBLOCK);
-        if (!ui.store.allowed(ScriptStore.PAGE_INFO_ENTRY)) {
+        if (!ui.store.chrome(ChromeFlag.PAGE_INFO_ENTRY)) {
             if (existingScripts != null) parent.removeView(existingScripts);
             if (existingAdblock != null) parent.removeView(existingAdblock);
             return;

@@ -4,7 +4,6 @@ import android.database.sqlite.SQLiteDatabase;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.adblock.AdBlockConfig;
 import io.github.chromix.core.BackupArchive;
-import io.github.chromix.core.DownloadRequest;
 import io.github.chromix.script.ScriptBackupReader.Backup;
 import io.github.chromix.script.ScriptStore.RestoreMode;
 import org.json.JSONException;
@@ -30,7 +29,7 @@ final class ModuleBackup {
         try {
             String json = new JSONObject().put("format", "chrome-enhancements").put("version", 2)
                     .put("userscripts", store.scriptBackup()).put("adblock", settings.readAdBlockInTx(db).toBackupJson())
-                    .put("chrome", store.chromeBackup()).toString(2);
+                    .put("chrome", ChromeBackup.export(store)).toString(2);
             ScriptBackupReader.checkBackupSize(json);
             db.setTransactionSuccessful();
             return json;
@@ -59,7 +58,7 @@ final class ModuleBackup {
                 JSONObject data = switch (part) {
                     case USERSCRIPTS -> store.scriptBackup();
                     case ADBLOCK -> settings.readAdBlockInTx(db).toBackupJson();
-                    case CHROME -> store.chromeBackup();
+                    case CHROME -> ChromeBackup.export(store);
                 };
                 sections.put(part, new JSONObject().put("format", "chrome-enhancements-section")
                         .put("version", 1).put("section", part.key).put("data", data).toString());
@@ -84,7 +83,7 @@ final class ModuleBackup {
     private RestorePlan plan(SQLiteDatabase db, Backup backup, Set<BackupArchive.Part> selected, RestoreMode mode)
             throws JSONException {
         boolean scripts = backup.includesScripts && selected.contains(BackupArchive.Part.USERSCRIPTS);
-        boolean chrome = backup.disableWebRtc != null && selected.contains(BackupArchive.Part.CHROME);
+        boolean chrome = backup.chrome != null && selected.contains(BackupArchive.Part.CHROME);
         boolean merge = mode == RestoreMode.MERGE;
         AdBlockConfig adblock = null;
         if (backup.adblock != null && selected.contains(BackupArchive.Part.ADBLOCK)) {
@@ -106,34 +105,12 @@ final class ModuleBackup {
             plan = plan(db, backup, chosenParts, mode);
             if (plan.scripts) store.restoreScriptsInTx(db, backup, plan.merge);
             if (plan.adblock != null) ModuleSettings.writeAdBlockInTx(db, plan.adblock);
-            if (plan.chrome) restoreChrome(db, backup);
+            if (plan.chrome) backup.chrome.restoreInTx(db);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
 
         if (plan.adblock != null) settings.publishAdBlock(plan.adblock);
         store.restoredPolicies(plan.scripts, plan.chrome);
         return plan.scripts ? backup.scripts.size() : 0;
-    }
-
-    private static void restoreChrome(SQLiteDatabase db, Backup backup) {
-        ModuleSettings.writeModuleSettingInTx(db, "disableWebRtc", Boolean.toString(backup.disableWebRtc));
-        if (backup.disableQuic != null) {
-            ModuleSettings.writeModuleSettingInTx(db, "disableQuic", Boolean.toString(backup.disableQuic));
-        }
-        if (backup.externalDownloader != null) {
-            ModuleSettings.writeModuleSettingInTx(db, "externalDownloader", DownloadRequest.packageName(backup.externalDownloader));
-        }
-        if (backup.externalDownloaderEnabled != null) {
-            ModuleSettings.writeModuleSettingInTx(db, "externalDownloaderEnabled", Boolean.toString(backup.externalDownloaderEnabled));
-        }
-        if (backup.pageInfoEntry != null) writePolicyInTx(db, PAGE_INFO_ENTRY, backup.pageInfoEntry);
-        if (backup.hideSearchHistory != null) writePolicyInTx(db, HIDE_SEARCH_HISTORY, backup.hideSearchHistory);
-        if (backup.startupNewTab != null) writePolicyInTx(db, STARTUP_NEW_TAB, backup.startupNewTab);
-        if (backup.keepStartupTabs != null) writePolicyInTx(db, KEEP_STARTUP_TABS, backup.keepStartupTabs);
-        if (backup.plusHomepage != null) writePolicyInTx(db, PLUS_HOMEPAGE, backup.plusHomepage);
-        if (backup.manualNtpShortcutsOnly != null)
-            writePolicyInTx(db, MANUAL_NTP_SHORTCUTS_ONLY, backup.manualNtpShortcutsOnly);
-        if (backup.confirmDownload != null) writePolicyInTx(db, CONFIRM_DOWNLOAD, backup.confirmDownload);
-        if (backup.appMenuEntry != null) writePolicyInTx(db, APP_MENU_ENTRY, backup.appMenuEntry);
     }
 }

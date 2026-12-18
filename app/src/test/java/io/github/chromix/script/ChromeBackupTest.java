@@ -1,0 +1,32 @@
+package io.github.chromix.script;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import static io.github.chromix.script.ChromeFlag.*;
+import static org.junit.Assert.*;
+
+public final class ChromeBackupTest {
+    @Test public void legacySelectionOnlySuppliesAbsentSwitch() throws Exception {
+        JSONObject data = new JSONObject().put("disableWebRtc", true);
+        assertEquals(1, ChromeBackup.parse(data).flags().size());
+        data.put("externalDownloader", "org.example.app");
+        assertTrue(ChromeBackup.parse(data).flags().get(DOWNLOADER_ENABLED));
+        data.put("externalDownloaderEnabled", false);
+        assertFalse(ChromeBackup.parse(data).flags().get(DOWNLOADER_ENABLED));
+        data.remove("externalDownloaderEnabled");
+        data.put("externalDownloader", "");
+        assertFalse(ChromeBackup.parse(data).flags().get(DOWNLOADER_ENABLED));
+        assertThrows(IllegalArgumentException.class, () -> ChromeBackup.parse(data.put("externalDownloader", 1)));
+    }
+
+    @Test public void everySwitchRequiresBooleanAndMissingIsDistinctFromFalse() throws Exception {
+        assertThrows(org.json.JSONException.class, () -> ChromeBackup.parse(new JSONObject()));
+        for (ChromeFlag flag : values()) {
+            JSONObject data = new JSONObject().put("disableWebRtc", false);
+            if (flag != DISABLE_WEB_RTC) assertNull(ChromeBackup.parse(data).flags().get(flag));
+            assertFalse(ChromeBackup.parse(data.put(flag.field, false)).flags().get(flag));
+            assertThrows(IllegalArgumentException.class, () -> ChromeBackup.parse(data.put(flag.field, "true")));
+            assertThrows(IllegalArgumentException.class, () -> ChromeBackup.parse(data.put(flag.field, JSONObject.NULL)));
+        }
+    }
+}

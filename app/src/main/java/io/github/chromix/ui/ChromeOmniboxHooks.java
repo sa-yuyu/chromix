@@ -1,8 +1,8 @@
 package io.github.chromix.ui;
 
+import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
-import io.github.chromix.script.ScriptStore;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -95,7 +95,7 @@ final class ChromeOmniboxHooks {
         HookInstaller.method(build, new HookInstaller.Callback("omnibox_build") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 Build scope = current.get();
-                if (!ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) {
+                if (!ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) {
                     if (scope != null) {
                         current.remove();
                         call.cleanup = () -> current.set(scope);
@@ -119,7 +119,7 @@ final class ChromeOmniboxHooks {
         });
         HookInstaller.method(show, new HookInstaller.Callback("omnibox_show") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                if (!ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) return;
+                if (!ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
                 if (call.args[1] == null || !(matches.get(call.args[1]) instanceof List<?> list) || list.isEmpty()) return;
                 Object first = list.get(0);
                 if (type.getInt(first) != SEARCH_HISTORY || !defaultAllowed.getBoolean(first)) return;
@@ -128,7 +128,7 @@ final class ChromeOmniboxHooks {
                 defaultAllowed.setBoolean(first, false);
             }
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
-                if (call.hasThrowable() || !ui.omniboxHistoryAvailable || !ui.store.optedIn(ScriptStore.HIDE_SEARCH_HISTORY)) return;
+                if (call.hasThrowable() || !ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
                 Object batch = result.get(call.thisObject);
                 if (batch != null && matches.get(batch) instanceof List<?> list && !list.isEmpty()
                         && type.getInt(list.get(0)) == SEARCH_HISTORY) {

@@ -287,7 +287,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     }
 
     public void testManualNtpShortcutsPersistAndRestoreBothWays() throws Exception {
-        String key = ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY;
+        String key = ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY.policyKey;
         assertFalse(store.optedIn(key));
         byte[] off = store.backup(EnumSet.of(CHROME));
         store.policy(key, true);
@@ -312,9 +312,9 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     }
 
     public void testStartupNewTabBackupAndLegacyRestore() throws Exception {
-        String key = ScriptStore.STARTUP_NEW_TAB;
-        String keep = ScriptStore.KEEP_STARTUP_TABS;
-        String plus = ScriptStore.PLUS_HOMEPAGE;
+        String key = ChromeFlag.STARTUP_NEW_TAB.policyKey;
+        String keep = ChromeFlag.KEEP_STARTUP_TABS.policyKey;
+        String plus = ChromeFlag.PLUS_HOMEPAGE.policyKey;
         assertFalse(store.optedIn(plus));
         store.policy(plus, true);
         assertFalse(store.optedIn(keep));
@@ -372,8 +372,8 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
     }
 
     public void testDownloaderSelectionPersistsAndOnlyChromeBackupSelectionRestoresIt() throws Exception {
-        assertFalse(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
-        store.policy(ScriptStore.CONFIRM_DOWNLOAD, true);
+        assertFalse(store.optedIn(ChromeFlag.CONFIRM_DOWNLOAD.policyKey));
+        store.policy(ChromeFlag.CONFIRM_DOWNLOAD.policyKey, true);
         assertEquals("", store.externalDownloader());
         assertFalse(store.externalDownloaderEnabled());
         store.setExternalDownloaderEnabled(true);
@@ -384,15 +384,15 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertFalse(store.externalDownloaderEnabled());
         byte[] zip = store.backup(EnumSet.allOf(BackupArchive.Part.class));
         store.setExternalDownloader("com.example.other");
-        store.policy(ScriptStore.CONFIRM_DOWNLOAD, false);
+        store.policy(ChromeFlag.CONFIRM_DOWNLOAD.policyKey, false);
         store.setExternalDownloaderEnabled(true);
         store.restore(preview(zip, ADBLOCK, USERSCRIPTS));
         assertEquals("com.example.other", store.externalDownloader());
-        assertFalse(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
+        assertFalse(store.optedIn(ChromeFlag.CONFIRM_DOWNLOAD.policyKey));
         assertTrue(store.externalDownloaderEnabled());
         store.restore(preview(zip, CHROME));
         assertEquals("com.example.downloader", store.externalDownloader());
-        assertTrue(store.optedIn(ScriptStore.CONFIRM_DOWNLOAD));
+        assertTrue(store.optedIn(ChromeFlag.CONFIRM_DOWNLOAD.policyKey));
         assertFalse(store.externalDownloaderEnabled());
         store.setExternalDownloaderEnabled(true);
         assertEquals("com.example.downloader", store.externalDownloader());
@@ -582,4 +582,18 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
                 outSubs.getJSONObject(0).getString("url"));
     }
 
+
+    public void testAllChromeSwitchesRoundTripAcrossRestart() throws Exception {
+        for (ChromeFlag flag : ChromeFlag.values()) {
+            boolean expected = flag == ChromeFlag.PAGE_INFO_ENTRY || flag == ChromeFlag.APP_MENU_ENTRY;
+            assertEquals(expected, store.chrome(flag));
+            store.setChrome(flag, !expected);
+        }
+        String json = store.backup();
+        for (ChromeFlag flag : ChromeFlag.values()) store.setChrome(flag, flag.defaultValue);
+        store.restore(json);
+        store.close();
+        store = new ScriptStore(getContext());
+        for (ChromeFlag flag : ChromeFlag.values()) assertEquals(!flag.defaultValue, store.chrome(flag));
+    }
 }

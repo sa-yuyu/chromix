@@ -15,14 +15,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
-import android.text.Editable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /** Tracks editor results and saves through the same confirmation path for both editors. */
@@ -31,7 +28,8 @@ final class ScriptEditorController {
     private final NativeScriptUi ui;
     private final ScriptStore store;
     private final ModuleLog log;
-    private final Map<Activity, EditRequest> pendingEdits = new WeakHashMap<>();
+    private static final String EDIT_SESSION = "io.github.chromix.pending_edit";
+    private final EditorSessions<Activity, EditRequest> sessions = new EditorSessions<>();
 
     ScriptEditorController(NativeScriptUi ui, ScriptStore store, ModuleLog log) {
         this.ui = ui;
@@ -39,7 +37,21 @@ final class ScriptEditorController {
         this.log = log;
     }
 
-    void destroy(Activity activity) { pendingEdits.remove(activity); }
+    void saveState(Activity activity, Bundle state) {
+        String token = sessions.token(activity);
+        if (token != null) state.putString(EDIT_SESSION, token);
+    }
+
+    void restoreState(Activity activity, Bundle state) {
+        if (state != null) sessions.attach(activity, state.getString(EDIT_SESSION));
+    }
+
+    void destroy(Activity activity) {
+        EditRequest abandoned = sessions.detach(activity, activity.isFinishing());
+        if (abandoned != null) abandoned.draft.delete();
+    }
+
+    void close() { sessions.close(request -> request.draft.delete()); }
 
     private void scriptFailure(ScriptStore.Entry entry, String stage, Exception failure) {
         log.failure(ModuleLog.Source.SCRIPT, entry == null ? "" : entry.id, stage,
@@ -47,6 +59,10 @@ final class ScriptEditorController {
     }
 
     void openEditor(Activity activity, ScriptStore.Entry original, String source) {
+        if (sessions.token(activity) != null) {
+            ui.toast(activity, string(activity, R.string.script_edit_in_progress));
+            return;
+        }
         try {
             ScriptDraft draft = ScriptDraft.create(activity, source);
             launchEditor(activity, original, draft, false);
@@ -69,19 +85,24 @@ final class ScriptEditorController {
                     .putExtra(ScriptEditorActivity.EXTRA_TITLE, original != null ? original.script.displayName(ModuleStrings.locale(activity)) : ModuleStrings.forHost(activity).getString(io.github.chromix.R.string.install_script))
                     .putExtra(ScriptEditorActivity.EXTRA_LOCALES, activity.getResources().getConfiguration().getLocales().toLanguageTags())
                     .putExtra(ScriptEditorActivity.EXTRA_DARK, NativeUi.dark(activity));
-            pendingEdits.put(activity, new EditRequest(draft, original, bridge));
+            sessions.start(activity, draft.token, new EditRequest(draft, original, bridge));
             try {
                 activity.startActivityForResult(intent, ScriptManagerPage.EDIT_SCRIPT);
                 return;
             } catch (RuntimeException unavailable) {
-                pendingEdits.remove(activity);
+                sessions.take(activity, draft.token);
                 // Fall back seamlessly to the in-process editor if the standalone Activity cannot start.
             }
             Bundle args = ChromeSettingsPages.args("editor");
             args.putString("draft", draft.token);
-            if (original != null) args.putString("scriptId", original.id);
+            if (original != null) {
+                args.putString("scriptId", original.id);
+                args.putLong("updatedAt", original.updatedAt);
+                args.putString("sourceUrl", original.sourceUrl);
+            }
             ui.pages.open(activity, args);
         } catch (Exception failure) {
+            if (!retry) draft.delete();
             scriptFailure(original, string(activity, R.string.could_not_launch_script_editor), failure);
             ui.fileError(activity, string(activity, R.string.could_not_open_editor), failure.getMessage());
         }
@@ -89,15 +110,17 @@ final class ScriptEditorController {
 
     boolean handleEditResult(Activity activity, int request, int result, Intent data) {
         if (request != ScriptManagerPage.EDIT_SCRIPT) return false;
-        EditRequest pending = pendingEdits.remove(activity);
-        if (pending == null) return false;
-        if (result != Activity.RESULT_OK) {
-            pending.draft.delete();
+        String token = sessions.token(activity);
+        if (token == null) return false;
+        String returned = data == null ? null : data.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN);
+        EditRequest pending = sessions.take(activity, result == Activity.RESULT_CANCELED && returned == null
+                ? token : returned);
+        if (pending == null) {
+            ui.fileError(activity, string(activity, R.string.could_not_save), string(activity, R.string.could_not_verify_editor_response));
             return true;
         }
-        if (data == null || !pending.draft.token.equals(data.getStringExtra(ScriptEditorActivity.EXTRA_TOKEN))) {
+        if (result != Activity.RESULT_OK) {
             pending.draft.delete();
-            ui.fileError(activity, string(activity, R.string.could_not_save), string(activity, R.string.could_not_verify_editor_response));
             return true;
         }
         try {
@@ -107,8 +130,7 @@ final class ScriptEditorController {
                 if (!ui.alive(activity)) return;
                 try {
                     if (inline != null) pending.draft.write(inline);
-                    launchEditor(activity, pending.original != null && store.find(pending.original.id) == null
-                            ? null : pending.original, pending.draft, true);
+                    launchEditor(activity, pending.original, pending.draft, true);
                 } catch (java.io.IOException failure) {
                     openEditor(activity, pending.original, content);
                 }
@@ -134,12 +156,21 @@ final class ScriptEditorController {
             Runnable onSaved, Consumer<String> onError, Runnable onCancel) {
         try {
             UserScript parsed = UserScript.parse(content);
+            // A changed base becomes a new import. Matching identities require the usual explicit confirmation.
+            if (original != null && !original.sameContent(store.find(original.id))) {
+                ui.confirm(activity, string(activity, R.string.could_not_save),
+                        string(activity, R.string.script_edit_conflict), string(activity, R.string.review_as_import),
+                        string(activity, R.string.keep_editing),
+                        () -> commitEditedScript(activity, null, content, onSaved, onError, onCancel), onCancel);
+                return;
+            }
             ScriptStore.Entry duplicate = store.duplicate(parsed, original == null ? null : original.id);
             Runnable save = () -> {
                 try {
-                    String id = original == null ? (duplicate == null ? null : duplicate.id) : original.id;
-                    boolean enabled = original != null ? original.enabled : duplicate == null || duplicate.enabled;
-                    store.save(id, content, enabled);
+                    store.saveEdited(original == null ? duplicate : original, content);
+                } catch (ScriptStore.EditConflict conflict) {
+                    onError.accept(string(activity, R.string.script_edit_conflict));
+                    return;
                 } catch (Exception failure) {
                     scriptFailure(original == null ? duplicate : original, string(activity, R.string.could_not_save_script), failure);
                     onError.accept(failure.getMessage());
@@ -164,10 +195,11 @@ final class ScriptEditorController {
 
     View buildFallbackEditor(ChromeSettingsPages.Page page) throws Exception {
         Activity activity = page.activity;
-        ScriptStore.Entry original = page.args.containsKey("scriptId") ? store.find(page.args.getString("scriptId")) : null;
-        if (page.args.containsKey("scriptId") && original == null) throw new IllegalStateException(string(activity, R.string.script_no_longer_exists_return_to_the_list));
         ScriptDraft draft = new ScriptDraft(activity, page.args.getString("draft"));
         String source = draft.original();
+        ScriptStore.Entry original = page.args.containsKey("scriptId")
+                ? ScriptStore.Entry.editBase(page.args.getString("scriptId"), source,
+                        page.args.getString("sourceUrl", ""), page.args.getLong("updatedAt")) : null;
         LinearLayout layout = ui.pageLayout(activity); Context context = layout.getContext();
         ui.text(layout, string(activity, R.string.supports_match_include_exclude_and_run_at_including), 13);
         ScriptEditorBuffer buffer = new ScriptEditorBuffer(draft.read());
@@ -208,7 +240,7 @@ final class ScriptEditorController {
         ui.button(editorActions, string(activity, R.string.save), true, () -> {
             buffer.replace(part[0], code.getText().toString());
             commitEditedScript(activity, original, buffer.source(), () -> {
-                draft.delete(); page.finish(); ui.toast(context, string(activity, R.string.saved_reload_the_page_to_apply));
+                draft.delete(); page.finish(); ui.notifyUpdates(); ui.toast(context, string(activity, R.string.saved_reload_the_page_to_apply));
             }, error::setText, null);
         });
         page.close = () -> {

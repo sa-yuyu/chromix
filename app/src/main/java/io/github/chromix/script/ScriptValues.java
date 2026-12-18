@@ -60,19 +60,6 @@ final class ScriptValues {
     }
 
     static JSONObject validate(JSONObject values) throws Exception {
-        if (values.length() > MAX_KEYS) {
-            throw new IllegalArgumentException("脚本存储键数量超过 1024 上限");
-        }
-        long totalBytes = 0;
-        for (Iterator<String> keys = values.keys(); keys.hasNext();) {
-            String key = keys.next();
-            String normalized = validateEntry(key, values.get(key));
-            values.put(key, normalized);
-            totalBytes += entryBytes(key, normalized);
-            if (totalBytes > MAX_TOTAL_BYTES) {
-                throw new IllegalArgumentException("脚本存储总大小超过 8 MiB 上限");
-            }
-        }
-        return values;
+        return ScriptValueBatch.empty().change(values, null).json();
     }
 }

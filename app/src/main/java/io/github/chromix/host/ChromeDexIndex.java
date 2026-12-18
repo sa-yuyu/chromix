@@ -142,112 +142,20 @@ public final class ChromeDexIndex {
     }
     private Result discover() {
         discoverStartup();
-        try {
-            resolved.put("replace_warmup_entry", Member.of(replaceWarmupEntry(), false));
-        } catch (RuntimeException unavailable) {
-            failures.put("replace_warmup_entry", "Navigation replacement flag unavailable");
-        }
-        resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
-                method -> instance(method) && signature(method, "V", STRING)
-                        && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
-                        && references(method).stream().anyMatch(ref -> signature(ref, "V", "I", "J",
-                                "Ljava/lang/Object;", "Ljava/lang/Object;"))));
-        resolve("activity_tab", () -> unique(activityMethods(), method -> instance(method) && signature(method, TAB)
-                && references(method).stream().anyMatch(ref -> ref.getReturnType().equals(MODEL))));
-        resolve("activity_from_contents", () -> unique(activityMethods(), method -> !instance(method)
-                && signature(method, method.getDefiningClass(), CONTENTS)
-                && references(method).stream().anyMatch(ref -> signature(ref, "Landroid/app/Activity;", CONTENTS))));
-        resolve("tab_selector", () -> unique(activityMethods(), method -> instance(method)
-                && method.getParameterTypes().isEmpty() && method.getReturnType().startsWith("L")
-                && strings(method).contains("Attempting to access TabModelSelector before initialization")));
-        resolve("selector_model", () -> unique(methods(require("tab_selector").result()),
-                method -> instance(method) && signature(method, MODEL, "Z")));
-        resolve("tab_creator", () -> unique(activityMethods(), method -> instance(method)
-                && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
-                && strings(method).contains("Attempting to access TabCreator before initialization")));
-        discoverPlusButtons();
-        resolve("resume_created_contents", this::resumeCreatedContents);
-        resolve("create_tab", () -> unique(methods(require("tab_creator").result()), method -> instance(method)
-                && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
-        resolve("frame_id", () -> {
-            Method factory = unique(methods(FRAME), method -> !instance(method) && method.getName().equals("create")
-                    && signature(method, FRAME, "J", "Lorg/chromium/content/browser/framehost/RenderFrameHostDelegate;", "Z", "I", "I"));
-            List<MethodReference> constructors = references(factory).stream()
-                    .filter(ref -> ref.getName().equals("<init>") && signature(ref, "V", "I", "I")).collect(java.util.stream.Collectors.toList());
-            if (constructors.size() != 1) throw new IllegalStateException("Frame ID constructor is not unique");
-            String id = constructors.get(0).getDefiningClass();
-            ClassDef definition = definition(id);
-            long fields = 0;
-            for (var field : definition.getInstanceFields()) {
-                if (!field.getType().equals("I")) throw new IllegalStateException("Frame ID has an unexpected field");
-                fields++;
-            }
-            if (fields != 2) throw new IllegalStateException("Frame ID must contain two integers");
-            unique(methods(id), method -> method.getName().equals("equals") && signature(method, "Z", "Ljava/lang/Object;"));
-            return unique(methods(FRAME), method -> instance(method) && signature(method, id));
-        });
-        resolve("frame_url", () -> unique(methods(FRAME), method -> instance(method)
-                && signature(method, "Lorg/chromium/url/GURL;")));
-        resolve("settings_title", () -> unique(methods(EMPTY), method -> instance(method)
-                && method.getParameterTypes().isEmpty() && method.getReturnType().startsWith("L")
-                && !method.getName().equals("toString")));
-        resolve("settings_title_factory", () -> {
-            Member title = require("settings_title");
-            Method impl = unique(methods(EMPTY), method -> method.getName().equals(title.name())
-                    && signature(method, title.result()));
-            List<MethodReference> factories = references(impl).stream()
-                    .filter(ref -> signature(ref, title.result()) && !ref.getDefiningClass().equals(EMPTY)).collect(java.util.stream.Collectors.toList());
-            if (factories.size() != 1) throw new IllegalStateException("Title factory is not unique");
-            MethodReference ref = factories.get(0);
-            return unique(methods(ref.getDefiningClass()), method -> !instance(method)
-                    && method.getName().equals(ref.getName()) && signature(method, title.result()));
-        });
-        if (!resolved.containsKey("settings_title_factory")) resolve("settings_title_inline", () -> {
-            // R8 may inline the supplier factory. Never mutate the cached Chrome search title.
-            Member title = require("settings_title");
-            Method getter = implementation(title);
-            String type = title.result();
-            int allocations = 0;
-            for (Instruction insn : getter.getImplementation().getInstructions()) {
-                if (insn.getOpcode() == Opcode.NEW_INSTANCE && insn instanceof ReferenceInstruction ref
-                        && ref.getReference() instanceof org.jf.dexlib2.iface.reference.TypeReference allocated
-                        && type.equals(allocated.getType())) allocations++;
-            }
-            List<MethodReference> calls = references(getter);
-            if (allocations != 1 || calls.stream().anyMatch(ref -> signature(ref, type)))
-                throw new IllegalStateException("Ambiguous title supplier");
-            unique(methods(type), m -> instance(m) && m.getName().equals("<init>") && signature(m, "V"));
-            return unique(methods(type), m -> instance(m) && m.getName().equals("set")
-                    && signature(m, "V", "Ljava/lang/Object;") && calls.contains(m));
-        });
-        resolve("settings_view", () -> unique(methods(EMPTY), method -> instance(method) && signature(method,
-                "Landroid/view/View;", "Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;")));
-        resolve("settings_created", () -> unique(methods(EMPTY), method -> instance(method)
-                && signature(method, "V", "Landroid/view/View;", "Landroid/os/Bundle;")));
-        resolve("settings_save", () -> unique(methods(EMPTY), method -> instance(method)
-                && signature(method, "V", "Landroid/os/Bundle;") && strings(method).contains("ImageSrc")));
-        resolve("settings_main", () -> unique(methods("Lorg/chromium/chrome/browser/settings/MainSettings;"),
-                method -> instance(method) && signature(method, "V", "Ljava/lang/String;", "Landroid/os/Bundle;")));
-        resolve("settings_navigation", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsNavigationFactory;"),
-                method -> !instance(method) && method.getParameterTypes().equals(List.of("Landroid/content/Context;"))
-                        && method.getReturnType().startsWith("L")));
-        resolve("settings_open", () -> unique(methods(require("settings_navigation").result()), method -> instance(method)
-                && signature(method, "V", "Landroid/content/Context;", "Ljava/lang/Class;", "Landroid/os/Bundle;", "Z")));
-        resolve("settings_close", () -> unique(methods(require("settings_navigation").result()), method -> instance(method)
-                && signature(method, "V", definition(EMPTY).getSuperclass())));
-        resolve("fragment_activity", () -> {
-            String base = definition(EMPTY).getSuperclass();
-            Method required = unique(methods(base), method -> instance(method)
-                    && signature(method, "Landroidx/fragment/app/FragmentActivity;")
-                    && strings(method).stream().anyMatch(text -> text.contains("not attached to an activity")));
-            Set<Member> calls = new HashSet<>();
-            for (MethodReference ref : references(required)) if (ref.getDefiningClass().equals(base)
-                    && signature(ref, "Landroidx/fragment/app/FragmentActivity;")) calls.add(Member.of(ref, false));
-            if (calls.size() != 1) throw new IllegalStateException("Nullable activity getter is not unique");
-            Member ref = calls.iterator().next();
-            return unique(methods(base), method -> method.getName().equals(ref.name()) && signature(method, ref.result()));
-        });
-        discoverExtended();
+        discoverWarmup();
+        discoverTabs();
+        discoverFrameIdentity();
+        discoverSettingsHost();
+        discoverNavigation();
+        discoverFrameObservers();
+        discoverScriptInstallation();
+        discoverSettingsLifecycle();
+        discoverPreferences();
+        discoverAppMenu();
+        // Download discovery depends on the menu click handler.
+        discoverDownloads();
+        discoverPageInfo();
+        discoverProfilePreferences();
         discoverNtpShortcuts();
         discoverOmnibox();
         // The disk cache requires an explicit result even for a skipped discovery group.
@@ -443,7 +351,124 @@ public final class ChromeDexIndex {
     private static final String BUNDLE = "Landroid/os/Bundle;";
     private Map<String, List<Method>> stringIndex;
 
-    private void discoverExtended() {
+    private void discoverWarmup() {
+        try {
+            resolved.put("replace_warmup_entry", Member.of(replaceWarmupEntry(), false));
+        } catch (RuntimeException unavailable) {
+            failures.put("replace_warmup_entry", "Navigation replacement flag unavailable");
+        }
+        resolve("contents_warm_renderer", () -> unique(methods("Lorg/chromium/content/browser/webcontents/WebContentsImpl;"),
+                method -> instance(method) && signature(method, "V", STRING)
+                        && references(method).stream().anyMatch(ref -> ref.getName().equals("isDestroyed"))
+                        && references(method).stream().anyMatch(ref -> signature(ref, "V", "I", "J",
+                                "Ljava/lang/Object;", "Ljava/lang/Object;"))));
+    }
+
+    private void discoverTabs() {
+        resolve("activity_tab", () -> unique(activityMethods(), method -> instance(method) && signature(method, TAB)
+                && references(method).stream().anyMatch(ref -> ref.getReturnType().equals(MODEL))));
+        resolve("activity_from_contents", () -> unique(activityMethods(), method -> !instance(method)
+                && signature(method, method.getDefiningClass(), CONTENTS)
+                && references(method).stream().anyMatch(ref -> signature(ref, "Landroid/app/Activity;", CONTENTS))));
+        resolve("tab_selector", () -> unique(activityMethods(), method -> instance(method)
+                && method.getParameterTypes().isEmpty() && method.getReturnType().startsWith("L")
+                && strings(method).contains("Attempting to access TabModelSelector before initialization")));
+        resolve("selector_model", () -> unique(methods(require("tab_selector").result()),
+                method -> instance(method) && signature(method, MODEL, "Z")));
+        resolve("tab_creator", () -> unique(activityMethods(), method -> instance(method)
+                && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
+                && strings(method).contains("Attempting to access TabCreator before initialization")));
+        discoverPlusButtons();
+        resolve("resume_created_contents", this::resumeCreatedContents);
+        resolve("create_tab", () -> unique(methods(require("tab_creator").result()), method -> instance(method)
+                && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
+    }
+
+    private void discoverFrameIdentity() {
+        resolve("frame_id", () -> {
+            Method factory = unique(methods(FRAME), method -> !instance(method) && method.getName().equals("create")
+                    && signature(method, FRAME, "J", "Lorg/chromium/content/browser/framehost/RenderFrameHostDelegate;", "Z", "I", "I"));
+            List<MethodReference> constructors = references(factory).stream()
+                    .filter(ref -> ref.getName().equals("<init>") && signature(ref, "V", "I", "I")).collect(java.util.stream.Collectors.toList());
+            if (constructors.size() != 1) throw new IllegalStateException("Frame ID constructor is not unique");
+            String id = constructors.get(0).getDefiningClass();
+            ClassDef definition = definition(id);
+            long fields = 0;
+            for (var field : definition.getInstanceFields()) {
+                if (!field.getType().equals("I")) throw new IllegalStateException("Frame ID has an unexpected field");
+                fields++;
+            }
+            if (fields != 2) throw new IllegalStateException("Frame ID must contain two integers");
+            unique(methods(id), method -> method.getName().equals("equals") && signature(method, "Z", "Ljava/lang/Object;"));
+            return unique(methods(FRAME), method -> instance(method) && signature(method, id));
+        });
+        resolve("frame_url", () -> unique(methods(FRAME), method -> instance(method)
+                && signature(method, "Lorg/chromium/url/GURL;")));
+    }
+
+    private void discoverSettingsHost() {
+        resolve("settings_title", () -> unique(methods(EMPTY), method -> instance(method)
+                && method.getParameterTypes().isEmpty() && method.getReturnType().startsWith("L")
+                && !method.getName().equals("toString")));
+        resolve("settings_title_factory", () -> {
+            Member title = require("settings_title");
+            Method impl = unique(methods(EMPTY), method -> method.getName().equals(title.name())
+                    && signature(method, title.result()));
+            List<MethodReference> factories = references(impl).stream()
+                    .filter(ref -> signature(ref, title.result()) && !ref.getDefiningClass().equals(EMPTY)).collect(java.util.stream.Collectors.toList());
+            if (factories.size() != 1) throw new IllegalStateException("Title factory is not unique");
+            MethodReference ref = factories.get(0);
+            return unique(methods(ref.getDefiningClass()), method -> !instance(method)
+                    && method.getName().equals(ref.getName()) && signature(method, title.result()));
+        });
+        if (!resolved.containsKey("settings_title_factory")) resolve("settings_title_inline", () -> {
+            // R8 may inline the supplier factory. Never mutate the cached Chrome search title.
+            Member title = require("settings_title");
+            Method getter = implementation(title);
+            String type = title.result();
+            int allocations = 0;
+            for (Instruction insn : getter.getImplementation().getInstructions()) {
+                if (insn.getOpcode() == Opcode.NEW_INSTANCE && insn instanceof ReferenceInstruction ref
+                        && ref.getReference() instanceof org.jf.dexlib2.iface.reference.TypeReference allocated
+                        && type.equals(allocated.getType())) allocations++;
+            }
+            List<MethodReference> calls = references(getter);
+            if (allocations != 1 || calls.stream().anyMatch(ref -> signature(ref, type)))
+                throw new IllegalStateException("Ambiguous title supplier");
+            unique(methods(type), m -> instance(m) && m.getName().equals("<init>") && signature(m, "V"));
+            return unique(methods(type), m -> instance(m) && m.getName().equals("set")
+                    && signature(m, "V", "Ljava/lang/Object;") && calls.contains(m));
+        });
+        resolve("settings_view", () -> unique(methods(EMPTY), method -> instance(method) && signature(method,
+                "Landroid/view/View;", "Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;")));
+        resolve("settings_created", () -> unique(methods(EMPTY), method -> instance(method)
+                && signature(method, "V", "Landroid/view/View;", "Landroid/os/Bundle;")));
+        resolve("settings_save", () -> unique(methods(EMPTY), method -> instance(method)
+                && signature(method, "V", "Landroid/os/Bundle;") && strings(method).contains("ImageSrc")));
+        resolve("settings_main", () -> unique(methods("Lorg/chromium/chrome/browser/settings/MainSettings;"),
+                method -> instance(method) && signature(method, "V", "Ljava/lang/String;", "Landroid/os/Bundle;")));
+        resolve("settings_navigation", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsNavigationFactory;"),
+                method -> !instance(method) && method.getParameterTypes().equals(List.of("Landroid/content/Context;"))
+                        && method.getReturnType().startsWith("L")));
+        resolve("settings_open", () -> unique(methods(require("settings_navigation").result()), method -> instance(method)
+                && signature(method, "V", "Landroid/content/Context;", "Ljava/lang/Class;", "Landroid/os/Bundle;", "Z")));
+        resolve("settings_close", () -> unique(methods(require("settings_navigation").result()), method -> instance(method)
+                && signature(method, "V", definition(EMPTY).getSuperclass())));
+        resolve("fragment_activity", () -> {
+            String base = definition(EMPTY).getSuperclass();
+            Method required = unique(methods(base), method -> instance(method)
+                    && signature(method, "Landroidx/fragment/app/FragmentActivity;")
+                    && strings(method).stream().anyMatch(text -> text.contains("not attached to an activity")));
+            Set<Member> calls = new HashSet<>();
+            for (MethodReference ref : references(required)) if (ref.getDefiningClass().equals(base)
+                    && signature(ref, "Landroidx/fragment/app/FragmentActivity;")) calls.add(Member.of(ref, false));
+            if (calls.size() != 1) throw new IllegalStateException("Nullable activity getter is not unique");
+            Member ref = calls.iterator().next();
+            return unique(methods(base), method -> method.getName().equals(ref.name()) && signature(method, ref.result()));
+        });
+    }
+
+    private void discoverNavigation() {
         // @CalledByNative contracts retain names and full signatures. Trace parameter stores;
         // neither field names nor declaration order are part of the selection criteria.
         String[] start = {GURL,"I",GURL,"Z","Z","Lorg/chromium/url/Origin;","I","Z","Z","Z","Z","J","Z","Z",STRING,"J",CONTENTS};
@@ -458,6 +483,9 @@ public final class ChromeDexIndex {
         resolveField("url_valid", () -> uniqueField(fields(GURL), field -> !staticField(field) && field.getType().equals("Z")));
         resolveField("download_tab", () -> uniqueField(fields("Lorg/chromium/chrome/browser/tab/TabWebContentsDelegateAndroidImpl;"),
                 field -> !staticField(field) && implementsType(field.getType(),TAB)));
+    }
+
+    private void discoverFrameObservers() {
         resolveField("observer_list", () -> uniqueField(fields(PROXY), field -> !staticField(field) && implementsType(field.getType(),"Ljava/lang/Iterable;")));
         resolveField("observer_contents", () -> uniqueField(fields(definition(PROXY).getSuperclass()), field -> !staticField(field) && field.getType().equals(CONTENTS)));
         resolve("observer_proxy", () -> named(PROXY,"getFromWebContents",PROXY,CONTENTS));
@@ -467,6 +495,9 @@ public final class ChromeDexIndex {
         resolve("frame_evaluate", () -> unique(methods(FRAME), method -> instance(method)
                 && signature(method,"V",STRING,"Lorg/chromium/content_public/browser/JavaScriptCallback;")
                 && isolatedWorldCall(method)));
+    }
+
+    private void discoverScriptInstallation() {
         resolve("install_intercept", () -> {
             String base = "Lorg/chromium/components/navigation_interception/InterceptNavigationDelegate;";
             List<Method> candidates = new ArrayList<>();
@@ -477,7 +508,9 @@ public final class ChromeDexIndex {
                         && ref.getName().equals("onResult") && signature(ref,"V","Ljava/lang/Object;")));
         });
         resolve("install_result", () -> named(require("install_intercept").parameters().get(5),"onResult","V","Ljava/lang/Object;"));
+    }
 
+    private void discoverSettingsLifecycle() {
         resolve("fragment_context", () -> {
             String base=definition(EMPTY).getSuperclass();
             Method required=unique(methods(base), method -> signature(method,CONTEXT) && strings(method).stream().anyMatch(value -> value.contains("not attached to a context")));
@@ -499,6 +532,9 @@ public final class ChromeDexIndex {
         resolve("settings_back_host", () -> unique(methods("Lorg/chromium/chrome/browser/settings/SettingsHostFragment;"), method -> instance(method)
                 && signature(method, "V", definition(EMPTY).getSuperclass())
                 && references(method).stream().anyMatch(ref -> ref.getDefiningClass().equals("Ljava/lang/ref/WeakReference;") && ref.getName().equals("<init>"))));
+    }
+
+    private void discoverPreferences() {
         resolve("preference_find", () -> unique(methods(definition(SCREEN).getSuperclass()), method -> instance(method) && signature(method,PREF,TEXT)));
         resolve("preference_add", () -> unique(methods(definition(SCREEN).getSuperclass()), method -> instance(method) && signature(method,"V",PREF)
                 && strings(method).stream().anyMatch(value -> value.startsWith("Found duplicated key:"))));
@@ -518,7 +554,9 @@ public final class ChromeDexIndex {
             Method getter=unique(methods(PREF), method -> instance(method) && signature(method,STRING) && !method.getName().equals("toString"));
             return uniqueField(fieldReferences(getter,"iget"), field -> field.getDefiningClass().equals(PREF) && field.getType().equals(STRING));
         });
+    }
 
+    private void discoverAppMenu() {
         resolve("menu_build", () -> unique(anchored("MobileMenuDefaultBrowserPromoShown"), method -> instance(method) && method.getParameterTypes().isEmpty() && method.getReturnType().startsWith("L")));
         resolve("menu_group", () -> referenced(implementation(require("menu_build")), ref -> ref.getDefiningClass().equals(definition(require("menu_build").owner()).getSuperclass()) && signature(ref,"I")));
         resolveField("menu_context", () -> uniqueField(hierarchyFields(require("menu_build").owner()), field -> !staticField(field) && field.getType().equals(CONTEXT)));
@@ -543,6 +581,9 @@ public final class ChromeDexIndex {
                     && method.getParameterTypes().size()==4 && method.getParameterTypes().subList(0,3).equals(List.of("I","Z",BUNDLE)));
             return unique(methods("Lorg/chromium/chrome/browser/ChromeTabbedActivity;"), method -> method.getName().equals(base.getName()) && method.getParameterTypes().equals(base.getParameterTypes()) && method.getReturnType().equals("Z"));
         });
+    }
+
+    private void discoverDownloads() {
         resolve("download_in_chrome", () -> {
             indexMethods();
             return unique(downloadDelegates, this::tabDownloadDelegate);
@@ -557,6 +598,9 @@ public final class ChromeDexIndex {
             if (instance(target)) throw new IllegalStateException("Download manager must be static");
             return target;
         });
+    }
+
+    private void discoverPageInfo() {
         resolve("page_info_update", () -> unique(methods(PAGE_INFO),
                 method -> instance(method) && method.getName().equals("updatePermissionDisplay") && signature(method, "V")));
         resolveField("page_info_view", () -> uniqueField(fields(PAGE_INFO),
@@ -596,6 +640,9 @@ public final class ChromeDexIndex {
                 field -> !staticField(field) && field.getType().equals("Landroid/widget/ImageView;")));
         resolveField("page_info_row_title", () -> pageInfoRowTextField(true));
         resolveField("page_info_row_subtitle", () -> pageInfoRowTextField(false));
+    }
+
+    private void discoverProfilePreferences() {
         resolve("profile_manager_regular", () -> unique(methods(PROFILE_MANAGER), method -> !instance(method)
                 && signature(method, PROFILE)
                 && strings(method).contains("Browser hasn't finished initialization yet!")));
@@ -625,6 +672,7 @@ public final class ChromeDexIndex {
         resolve("pref_service_clear", () -> unique(methods(PREF_SERVICE),
                 method -> instance(method) && signature(method, "V", STRING)));
     }
+
     private static final Set<String> ANCHORS = Set.of(
             "MobileTopToolbarNewTabButton", "MobileTopToolbarOptionalButtonNewTab",
             "MobileNewTabOpened.", "TabCreator.launchNtp",
@@ -962,13 +1010,15 @@ public final class ChromeDexIndex {
         return found.values().iterator().next();
     }
     private interface FieldDiscovery { FieldReference find(); }
-    private void resolveField(String key,FieldDiscovery discovery) {
-        try {
-            FieldReference ref=discovery.find();
-            FieldReference actual=uniqueField(fields(ref.getDefiningClass()), field -> field.getName().equals(ref.getName()) && field.getType().equals(ref.getType()));
-            resolved.put(key,Member.of(actual,staticField(actual)));
-        } catch (RuntimeException failure) { failures.put(key,failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage()); }
+    private void resolveField(String key, FieldDiscovery discovery) {
+        resolveMember(key, () -> {
+            FieldReference ref = discovery.find();
+            FieldReference actual = uniqueField(fields(ref.getDefiningClass()), field ->
+                    field.getName().equals(ref.getName()) && field.getType().equals(ref.getType()));
+            return Member.of(actual, staticField(actual));
+        });
     }
+
     private boolean implementsType(String type,String target) { return implementsType(type,target,new HashSet<>()); }
     private boolean implementsType(String type,String target,Set<String> seen) {
         if (target.equals(type)) return true;
@@ -1079,9 +1129,21 @@ public final class ChromeDexIndex {
 
     private interface Discovery { Method find(); }
     private void resolve(String key, Discovery discovery) {
-        try { Method method = discovery.find(); resolved.put(key, Member.of(method, !instance(method))); }
-        catch (RuntimeException failure) { failures.put(key, failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage()); }
+        resolveMember(key, () -> {
+            Method method = discovery.find();
+            return Member.of(method, !instance(method));
+        });
     }
+
+    private void resolveMember(String key, java.util.function.Supplier<Member> discovery) {
+        try {
+            resolved.put(key, discovery.get());
+        } catch (RuntimeException unavailable) {
+            String reason = unavailable.getMessage();
+            failures.put(key, reason == null ? unavailable.getClass().getSimpleName() : reason);
+        }
+    }
+
     private Member require(String key) {
         Member result = resolved.get(key);
         if (result == null) throw new IllegalStateException("Dependency unavailable: " + key);

@@ -169,4 +169,47 @@ public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
     private static void require(boolean condition, String message) {
         assertTrue(message, condition);
     }
+
+    public void testFailedInstallAndValueBatchPreserveCachedStateAndRevisions() throws Exception {
+        String file = "rollback-" + java.util.UUID.randomUUID() + ".db";
+        String id;
+        try {
+            try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                id = store.save(null, SOURCE, true);
+                var base = store.find(id);
+                var values = new JSONObject().put("stable", "{\"value\":42}");
+                store.changeValues(id, values, null);
+                store.cacheAssets(base, new JSONObject().put("format", ScriptDependencies.CACHE_FORMAT)
+                        .put("payload", "old"));
+                long scripts = store.scriptConfigurationRevision(), gm = store.valuesRevision();
+                store.changeValues(id, values, null);
+                try {
+                    store.changeValues(id, new JSONObject().put("extra", "{}"), new JSONArray().put(5));
+                    fail("invalid removal accepted");
+                } catch (IllegalArgumentException expected) { }
+                store.getWritableDatabase().execSQL("CREATE TRIGGER reject_assets BEFORE INSERT ON script_assets "
+                        + "BEGIN SELECT RAISE(ABORT,'test'); END");
+                try {
+                    store.installOnline(base, SOURCE + "\nvoid 1;", "https://example.test/test.user.js", "{}");
+                    fail("asset failure ignored");
+                } catch (android.database.sqlite.SQLiteException | IllegalStateException expected) { }
+                assertTrue(base.sameContent(store.find(id)));
+                assertEquals("old", store.assets(base).getString("payload"));
+                assertEquals(values.toString(), store.values(id).toString());
+                assertEquals(scripts, store.scriptConfigurationRevision());
+                assertEquals(gm, store.valuesRevision());
+                store.enable(id, false);
+                store.saveEdited(base, SOURCE + "\nvoid 2;");
+                assertFalse(store.find(id).enabled);
+                assertEquals(scripts + 2, store.scriptConfigurationRevision());
+                assertEquals(gm, store.valuesRevision());
+            }
+            try (ScriptStore reopened = new ScriptStore(getContext(), file)) {
+                assertFalse(reopened.find(id).enabled);
+                assertTrue(reopened.find(id).script.source.contains("void 2;"));
+                assertEquals(1, reopened.values(id).length());
+                assertEquals("{\"value\":42}", reopened.values(id).getString("stable"));
+            }
+        } finally { getContext().deleteDatabase(file); }
+    }
 }

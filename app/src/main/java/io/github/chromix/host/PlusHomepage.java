@@ -1,5 +1,6 @@
 package io.github.chromix.host;
 
+import io.github.chromix.script.ChromeFlag;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -39,7 +40,7 @@ public final class PlusHomepage {
             return;
         }
         if (!ChromeHostResolver.ready()) return;
-        if (!store.optedIn(ScriptStore.PLUS_HOMEPAGE)) {
+        if (!store.chrome(ChromeFlag.PLUS_HOMEPAGE)) {
             remove();
             HookStatus.disabled(ID);
             return;

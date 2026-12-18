@@ -4,7 +4,6 @@ package io.github.chromix.script;
 import io.github.chromix.script.ScriptStore.Entry;
 import io.github.chromix.adblock.AdBlockConfig;
 import io.github.chromix.core.BackupArchive;
-import io.github.chromix.core.DownloadRequest;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -36,18 +35,7 @@ final class ScriptBackupReader {
         AdBlockConfig adblock;
         int customRuleCount;
         int disabledSiteCount;
-        Boolean disableWebRtc;
-        Boolean disableQuic;
-        String externalDownloader;
-        Boolean externalDownloaderEnabled;
-        Boolean confirmDownload;
-        Boolean pageInfoEntry;
-        Boolean hideSearchHistory;
-        Boolean startupNewTab;
-        Boolean keepStartupTabs;
-        Boolean plusHomepage;
-        Boolean manualNtpShortcutsOnly;
-        Boolean appMenuEntry;
+        ChromeBackup chrome;
         long exportedAt;
         String moduleVersion = "";
     }
@@ -84,67 +72,7 @@ final class ScriptBackupReader {
                 JSONArray sites = data.optJSONArray("disabledSites");
                 backup.disabledSiteCount = sites == null ? 0 : sites.length();
             }
-            case CHROME -> {
-                Object blocked = data.get("disableWebRtc");
-                if (!(blocked instanceof Boolean)) throw new IllegalArgumentException("备份中的 WebRTC 开关无效");
-                backup.disableWebRtc = (Boolean) blocked;
-                if (data.has("disableQuic")) {
-                    Object quic = data.get("disableQuic");
-                    if (!(quic instanceof Boolean)) throw new IllegalArgumentException("备份中的 QUIC 开关无效");
-                    backup.disableQuic = (Boolean) quic;
-                }
-                if (data.has("externalDownloader")) {
-                    Object target = data.get("externalDownloader");
-                    if (!(target instanceof String)) throw new IllegalArgumentException("下载器设置必须是应用包名");
-                    backup.externalDownloader = DownloadRequest.packageName((String) target);
-                    backup.externalDownloaderEnabled = !backup.externalDownloader.isEmpty();
-                }
-                if (data.has("externalDownloaderEnabled")) {
-                    Object enabled = data.get("externalDownloaderEnabled");
-                    if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("备份中的自定义下载器开关无效");
-                    backup.externalDownloaderEnabled = (Boolean) enabled;
-                }
-                if (data.has("confirmDownload")) {
-                    if (!(data.get("confirmDownload") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("Invalid download confirmation setting");
-                    backup.confirmDownload = enabled;
-                }
-                if (data.has("pageInfoEntry")) {
-                    Object enabled = data.get("pageInfoEntry");
-                    if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("备份中的网站控件入口设置无效");
-                    backup.pageInfoEntry = (Boolean) enabled;
-                }
-                if (data.has("hideSearchHistory")) {
-                    if (!(data.get("hideSearchHistory") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的历史搜索设置无效");
-                    backup.hideSearchHistory = enabled;
-                }
-                if (data.has("startupNewTab")) {
-                    if (!(data.get("startupNewTab") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的启动时打开主页设置无效");
-                    backup.startupNewTab = enabled;
-                }
-                if (data.has("plusHomepage")) {
-                    if (!(data.get("plusHomepage") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的点按加号打开主页设置无效");
-                    backup.plusHomepage = enabled;
-                }
-                if (data.has("manualNtpShortcutsOnly")) {
-                    if (!(data.get("manualNtpShortcutsOnly") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的仅显示手动快捷方式设置无效");
-                    backup.manualNtpShortcutsOnly = enabled;
-                }
-                if (data.has("keepStartupTabs")) {
-                    if (!(data.get("keepStartupTabs") instanceof Boolean enabled))
-                        throw new IllegalArgumentException("备份中的保留标签页设置无效");
-                    backup.keepStartupTabs = enabled;
-                }
-                if (data.has("appMenuEntry")) {
-                    Object enabled = data.get("appMenuEntry");
-                    if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("备份中的右上角菜单入口设置无效");
-                    backup.appMenuEntry = (Boolean) enabled;
-                }
-            }
+            case CHROME -> backup.chrome = ChromeBackup.parse(data);
         }
     }
 
@@ -173,7 +101,7 @@ final class ScriptBackupReader {
                 throw new IllegalArgumentException("备份中包含重复脚本");
             }
             backup.scripts.add(entry);
-            backup.exclusions.put(id, ScriptStore.parseExclusions(item.has("excludeMatch")
+            backup.exclusions.put(id, ScriptPolicies.parseExclusions(item.has("excludeMatch")
                     ? item.getJSONArray("excludeMatch") : new JSONArray()));
             try {
                 backup.values.put(id, ScriptValues.validate(item.has("values")

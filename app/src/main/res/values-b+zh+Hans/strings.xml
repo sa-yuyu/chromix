@@ -62,6 +62,9 @@
     <string name="disconnected">编辑器通道已断开且脚本过大，请复制源码后重新打开</string>
     <string name="discard_prompt">放弃未保存的修改？</string>
     <string name="discard_message">当前脚本修改尚未保存，关闭后将丢失本次更改。</string>
+    <string name="script_edit_in_progress">已有脚本正在编辑中。</string>
+    <string name="script_edit_conflict">编辑期间脚本已更改或删除。你可以按导入流程重新确认这份草稿，或继续编辑。</string>
+    <string name="review_as_import">按导入处理</string>
     <string name="keep_editing">继续编辑</string>
     <string name="discard">放弃</string>
     <string name="features">功能</string>
@@ -593,7 +596,6 @@
     <string name="the_script_will_not_run_with_these_unsupported">本版暂不支持以下声明，保存后不会执行：\n</string>
     <string name="save_script">保存脚本</string>
     <string name="script_validation_failed">脚本保存前校验失败</string>
-    <string name="script_no_longer_exists_return_to_the_list">脚本已不存在，请返回列表</string>
     <string name="supports_match_include_exclude_and_run_at_including">支持 @match / @include / @exclude / @run-at（含 document-start 与跨源框架）。</string>
     <string name="paste_the_complete_user_js_source_including_metadata">粘贴完整 .user.js 源码（含元数据块）</string>
     <string name="source_section">"源码片段 "</string>

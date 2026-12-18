@@ -1,5 +1,6 @@
 package io.github.chromix.host;
 
+import io.github.chromix.script.ChromeFlag;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
@@ -35,7 +36,7 @@ public final class NtpShortcutsPolicy {
             return;
         }
         if (!ChromeHostResolver.ready() || replaying) return;
-        if (!store.optedIn(ScriptStore.MANUAL_NTP_SHORTCUTS_ONLY)) {
+        if (!store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY)) {
             disable();
         } else if (active == null) {
             try {

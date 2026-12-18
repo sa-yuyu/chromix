@@ -65,7 +65,7 @@ public final class ScriptUpdateController {
     private final Runnable onChanged;
 
     private final Map<String, UpdateState> updates = new HashMap<>();
-    private final Map<String, InstallState> installs = new HashMap<>();
+    private final ScriptInstalls installs = new ScriptInstalls();
     private final List<Future<?>> checks = new ArrayList<>();
     private boolean checking;
     private int checkTotal, checkCompleted, checkGeneration;
@@ -107,7 +107,7 @@ public final class ScriptUpdateController {
     }
 
     public void prepareForDisplay() {
-        installs.entrySet().removeIf(entry -> !entry.getValue().busy);
+        installs.clearFinished();
         if (updateBatch != null && !updateBatch.active()) {
             updateBatch = null;
             updateSummary();
@@ -116,35 +116,24 @@ public final class ScriptUpdateController {
 
     public UpdateState stateFor(ScriptStore.Entry entry) {
         UpdateState st = updates.get(entry.id);
-        if (st != null && !st.original.sameContent(entry)) {
-            updates.remove(entry.id);
-            return null;
-        }
-        return st;
+        return st != null && st.original.sameContent(entry) ? st : null;
     }
 
-    public InstallState installFor(ScriptStore.Entry entry) {
-        InstallState install = installs.get(entry.id);
-        if (install != null && !install.busy && !install.entry.sameContent(entry)) {
-            installs.remove(entry.id);
-            return null;
-        }
-        return install;
+    public InstallState installFor(ScriptStore.Entry entry) { return installs.forEntry(entry); }
+
+    public ScriptCatalog catalog() {
+        return ScriptCatalog.snapshot(store.all(), this::stateFor, this::installFor);
     }
 
-    public int availableCount() { return availableUpdates().size(); }
+    public int availableCount() { return catalog().available(); }
 
-    private List<UpdateState> availableUpdates() {
+    private List<UpdateState> readyUpdates() {
         List<UpdateState> offers = new ArrayList<>();
-        for (UpdateState update : updates.values()) {
-            InstallState installing = installs.get(update.original.id);
-            if (update.check != null && update.check.available() && (installing == null || !installing.busy)
-                    && update.original.sameContent(store.find(update.original.id))) {
-                offers.add(update);
-            }
-        }
+        for (var row : catalog().rows()) if (row.ready()) offers.add(row.update());
         return offers;
     }
+
+    public boolean canInstallUpdates() { return !readyUpdates().isEmpty(); }
 
     public void updateSummary() {
         if (updateBatch != null) {
@@ -153,15 +142,16 @@ public final class ScriptUpdateController {
                     : "已更新 " + updateBatch.succeeded + " 个" + (updateBatch.failed == 0 ? "" : " · " + updateBatch.failed + " 个失败");
             return;
         }
-        int available = availableUpdates().size();
-        boolean checked = updates.values().stream().anyMatch(state -> state.check != null && !state.check.version.isEmpty());
+        int available = availableCount();
+        boolean checked = updates.values().stream().anyMatch(state -> state.check != null
+                && !state.check.version.isEmpty() && state.original.sameContent(store.find(state.original.id)));
         checkSummary = available > 0 ? "发现 " + available + " 个更新"
                 : checked ? "检查完成，暂无更新" : "检查完成";
     }
 
     public void forget(String id) {
         updates.remove(id);
-        installs.remove(id);
+        installs.forget(id);
         updateSummary();
     }
 
@@ -183,8 +173,8 @@ public final class ScriptUpdateController {
         }
         updateBatch = null;
         List<ScriptStore.Entry> entries = store.all();
-        entries.removeIf(entry -> installs.containsKey(entry.id) && installs.get(entry.id).busy);
-        installs.entrySet().removeIf(entry -> !entry.getValue().busy);
+        entries.removeIf(installs::busy);
+        installs.clearFinished();
         checks.clear();
         updates.clear();
         checking = !entries.isEmpty();
@@ -218,75 +208,76 @@ public final class ScriptUpdateController {
 
     public void installAllUpdates() {
         if (checking || isBatchRunning()) return;
-        List<UpdateState> offers = availableUpdates();
+        List<UpdateState> offers = readyUpdates();
         if (offers.isEmpty()) return;
         updateBatch = new UpdateBatch(offers);
-        for (UpdateState offer : offers) installUpdate(offer.original, offer.check);
+        for (UpdateState offer : offers) startInstall(offer.original, offer.check, updateBatch);
         updateSummary();
         onChanged.run();
     }
 
     /** Updates are explicit one-tap actions. All progress and failures stay in the card. */
     public void installUpdate(ScriptStore.Entry expected, ScriptRemote.Check offer) {
-        InstallState active = installs.get(expected.id);
-        if (active != null && active.busy) return;
+        if (updateBatch != null && !updateBatch.active()) updateBatch = null;
+        startInstall(expected, offer, null);
+    }
+
+    private void startInstall(ScriptStore.Entry expected, ScriptRemote.Check offer, UpdateBatch batch) {
         if (!expected.sameContent(store.find(expected.id))) {
-            updates.remove(expected.id);
-            completedUpdate(expected.id, false);
+            if (batch != null) batch.complete(expected.id, false);
+            else {
+                updateSummary();
+                onChanged.run();
+            }
             return;
         }
-        if (updateBatch != null && !updateBatch.active()) updateBatch = null;
-        installs.put(expected.id, new InstallState(expected, true,
-                offer == null ? "正在重新下载并覆盖安装…" : "正在下载并安装更新…"));
-        updateSummary();
-        onChanged.run();
+        InstallState task = installs.start(expected, offer == null);
+        if (task == null) {
+            if (batch != null) batch.complete(expected.id, false);
+            return;
+        }
+        if (batch == null) {
+            updateSummary();
+            onChanged.run();
+        }
         network.submit(() -> {
+            String stage = "脚本更新下载失败";
             try {
                 String address = offer == null ? ScriptRemote.replacementUrl(expected.script, expected.sourceUrl) : offer.downloadUrl;
                 UserScript parsed = offer == null ? remote.downloadReplacement(expected.script, address)
                         : remote.downloadUpdate(expected.script, offer);
                 String origin = expected.sourceUrl.isEmpty() ? address : expected.sourceUrl;
+                stage = "脚本更新安装失败";
+                var assets = ScriptDependencies.load(parsed, origin, new ScriptNetwork.Cancellation());
                 ScriptStore.Entry installed;
-                try {
-                    var assets = ScriptDependencies.load(parsed, origin, new ScriptNetwork.Cancellation());
-                    synchronized (store) {
-                        store.installOnline(expected, parsed.source, origin, assets.toString());
-                        installed = store.find(expected.id);
-                    }
-                } catch (Exception failure) {
-                    post.accept(() -> updateFailed(expected, "脚本更新安装失败", failure));
-                    return;
+                synchronized (store) {
+                    store.installOnline(expected, parsed.source, origin, assets.toString());
+                    installed = store.find(expected.id);
                 }
-                post.accept(() -> {
-                    String ver = parsed.version.isEmpty() ? "未声明" : parsed.version;
-                    if (installed != null && installed.sameContent(store.find(expected.id))) {
-                        installs.put(expected.id, new InstallState(installed, false,
-                                offer == null ? "已覆盖安装 " + ver : "已更新至 " + ver + "，刷新网页后生效"));
-                    } else {
-                        installs.remove(expected.id);
-                    }
-                    updates.remove(expected.id);
-                    completedUpdate(expected.id, true);
-                });
+                String ver = parsed.version.isEmpty() ? "未声明" : parsed.version;
+                String message = offer == null ? "已覆盖安装 " + ver : "已更新至 " + ver + "，刷新网页后生效";
+                post.accept(() -> finishInstall(task, batch, installed, message, null));
             } catch (Exception failure) {
-                post.accept(() -> updateFailed(expected, "脚本更新下载失败", failure));
+                String failedStage = stage;
+                post.accept(() -> finishInstall(task, batch, expected, failedStage, failure));
             }
         });
     }
 
-    private void updateFailed(ScriptStore.Entry expected, String stage, Exception failure) {
-        ScriptStore.Entry current = store.find(expected.id);
-        boolean same = expected.sameContent(current);
-        if (same) scriptFailure(expected, stage, failure);
-        if (current == null) installs.remove(expected.id);
-        else installs.put(expected.id, new InstallState(current, false,
-                "更新失败：" + networkError(failure) + (same ? "；点击更新重试" : "")));
-        if (!same) updates.remove(expected.id);
-        completedUpdate(expected.id, false);
-    }
-
-    private void completedUpdate(String id, boolean success) {
-        if (updateBatch != null) updateBatch.complete(id, success);
+    private void finishInstall(InstallState task, UpdateBatch batch, ScriptStore.Entry result,
+                               String detail, Exception failure) {
+        String id = task.entry.id;
+        boolean success = failure == null;
+        String message = success ? detail : "更新失败：" + networkError(failure) + "；点击更新重试";
+        ScriptStore.Entry current = store.find(id);
+        boolean published = installs.finish(task, result, current, message);
+        if (published && !success) scriptFailure(task.entry, detail, failure);
+        UpdateState previous = updates.get(id);
+        if (previous != null && task.entry.sameContent(previous.original)
+                && (published && success || !previous.original.sameContent(current))) {
+            updates.remove(id);
+        }
+        if (batch != null) batch.complete(id, success);
         updateSummary();
         onChanged.run();
     }
