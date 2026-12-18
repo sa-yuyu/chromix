@@ -8,7 +8,8 @@
     realm:typeof GM_info === 'object' ? GM_info.injectInto : '',
     unprivileged:typeof GM_info === 'object' && GM_info.scriptHandler === 'chromix' &&
       typeof GM_getValue === 'undefined' && typeof GM_xmlhttpRequest === 'undefined' &&
-      (typeof GM === 'undefined' || (!GM.getValue && !GM.xmlHttpRequest)),
+      typeof GM === 'object' && GM.info === GM_info && !GM.getValue && !GM.xmlHttpRequest &&
+      typeof unsafeWindow === 'undefined',
     state:document.readyState, body:!!document.body, key:location.pathname.split('/').pop()});
   data.cxEvents = JSON.stringify(events);
 })();

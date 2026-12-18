@@ -5,6 +5,9 @@
 // @noframes
 // @inject-into content
 // @run-at document-end
+// @version 1
+// @description The closing line is // ==/UserScript==
+// @downloadURL https://example.test/storage.user.js
 // @require data:application/javascript,const%20selftestDependency%20%3D%2042%3B
 // @resource inline data:text/plain;charset=utf-8,%E4%B8%AD%E6%96%87+ok%20%F0%9F%98%80
 // @resource bytes data:application/octet-stream;base64,AAH/
@@ -33,6 +36,9 @@ __CHECK__
     await check('info', () => {
       assert(typeof GM_futureSelfTestApi === 'undefined' && typeof GM.futureSelfTestApi === 'undefined', '未知授权不应阻止运行或暴露接口');
       assert(GM.info === GM_info && GM_info.scriptHandler === 'chromix' && GM_info.downloadMode === 'native', '管理器信息错误');
+      assert(GM_info.scriptUpdateURL === 'https://example.test/storage.user.js', '更新地址未采用下载地址');
+      assert(GM_info.scriptMetaStr.includes('// @downloadURL ' + GM_info.scriptUpdateURL)
+        && GM_info.scriptMetaStr.endsWith('\n// ==/UserScript=='), '元数据被说明中的结束标记截断');
       assert(GM_info.isIncognito === false && GM_info.script.injectInto === 'content', '普通标签或注入声明错误');
       assert(typeof GM.getResourceURL === 'undefined' && typeof GM_getResourceUrl === 'undefined'
         && typeof GM.getResourceText === 'undefined', '未授权的资源别名不应出现');

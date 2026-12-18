@@ -464,6 +464,34 @@ async function runVmTests() {
       assert.equal(h.counts().lastSeenTag, `${realm}:${expected}:${getter}:undefined`);
     }
   }
+  // Rejected tab callbacks must be reported once without interrupting other replies.
+  for (const realm of ['content', 'page']) {
+    const h = createHarness({ readyState: 'complete' });
+    const res = h.runScript(realm === 'page', {
+      realm, runAt: 'document-end', grants: ['GM_getTab', 'GM_getTabs', 'GM_saveTab', 'GM.getTab'],
+      source: `
+        const reject = async () => { await 0; throw new TypeError('tab callback'); };
+        GM_getTab(reject);
+        GM_getTabs(reject);
+        GM_saveTab({ n: 1 }, reject);
+        GM_getTab(() => { throw new Error('sync tab callback'); });
+        GM.getTab().then(tab => __onScriptRun(tab.n));
+      `,
+    });
+    const batch = res.exchange();
+    assert.deepEqual(batch.map(item => item.op), ['getTab', 'getTabs', 'saveTab', 'getTab', 'getTab']);
+    const replies = batch.map(({ id, op }) => op === 'saveTab' ? { id } : { id, result: { n: 1 } });
+    res.exchange(replies);
+    assert.deepEqual(res.errors(), [['Error', 1]]);
+    await sleep(0);
+    assert.equal(h.counts().lastSeenTag, 1);
+    res.exchange(replies);
+    assert.deepEqual(res.errors(), [['TypeError', 3]]);
+    await sleep(0);
+    res.exchange();
+    assert.deepEqual(res.errors(), []);
+    assert.equal(res.snapshot().status, 'injected');
+  }
   // Compare the synchronous and asynchronous API spellings used by VM scripts.
   {
     const h = createHarness({ readyState: 'complete' });

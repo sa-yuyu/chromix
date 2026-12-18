@@ -17,12 +17,10 @@ final class ScriptConfiguration {
             config.put("requires", assets.getJSONArray("requires")).put("resources", assets.getJSONObject("resources"));
         }
         config.put("uuid", entry.id).put("updatedAt", entry.updatedAt);
-        String update = script.values("updateURL").isEmpty() ? entry.sourceUrl : script.values("updateURL").get(0);
-        if (!update.isEmpty() && !update.equalsIgnoreCase("none")) {
-            try { config.put("updateUrl", ScriptRemote.url(update)); } catch (IllegalArgumentException ignored) { }
-        }
-        int metaStart = Math.max(0, script.source.indexOf("// ==UserScript=="));
-        return config.put("info", new JSONObject(script.info()))
-                .put("meta", script.source.substring(metaStart, script.source.indexOf("// ==/UserScript==") + 18));
+        try {
+            String update = ScriptRemote.updateSources(script, entry.sourceUrl).checkUrl();
+            if (!update.isEmpty()) config.put("updateUrl", update);
+        } catch (IllegalArgumentException ignored) { /* Invalid update metadata only affects update checks. */ }
+        return config.put("info", new JSONObject(script.info())).put("meta", script.metadataBlock());
     }
 }

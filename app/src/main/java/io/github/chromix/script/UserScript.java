@@ -41,14 +41,19 @@ public final class UserScript {
     public final String description;
     public final String runAt;
     public final Map<String, List<String>> metadata;
+    private final int metaStart, metaEnd;
     public final List<String> limitations;
     private final List<ScriptUrlPattern> includes = new ArrayList<>(), excludes = new ArrayList<>();
     private final boolean validPatterns;
     private final Map<String, int[][]> regexPrograms = new LinkedHashMap<>();
 
-    private UserScript(String source, Map<String, List<String>> metadata) {
-        this.source = source;
-        this.metadata = Collections.unmodifiableMap(metadata);
+    private record Header(String source, Map<String, List<String>> fields, int start, int end) {}
+
+    private UserScript(Header header) {
+        source = header.source;
+        metadata = Collections.unmodifiableMap(header.fields);
+        metaStart = header.start;
+        metaEnd = header.end;
         name = one("name", "");
         namespace = one("namespace", "");
         version = one("version", "");
@@ -126,27 +131,32 @@ public final class UserScript {
     }
 
     public static UserScript parse(String source) {
-        Map<String, List<String>> metadata = metadata(source);
-        return new UserScript(source.replaceFirst("^\\uFEFF", ""), metadata);
+        return new UserScript(parseHeader(source));
     }
 
+    String metadataBlock() { return source.substring(metaStart, metaEnd); }
+
     static Map<String, List<String>> metadata(String source) {
+        return parseHeader(source).fields;
+    }
+
+    private static Header parseHeader(String source) {
         if (source == null || source.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             throw new IllegalArgumentException("脚本大小不能超过 16 MiB");
         }
-        String normalized = source.replaceFirst("^\\uFEFF", "");
+        String normalized = source.startsWith("\uFEFF") ? source.substring(1) : source;
         Map<String, List<String>> metadata = new LinkedHashMap<>();
-        boolean started = false;
-        boolean ended = false;
+        int metaStart = -1;
         boolean inBlockComment = false;
         // Stop at the metadata terminator without splitting a multi-megabyte script body.
         for (int offset = 0; offset < normalized.length();) {
             int end = normalized.indexOf('\n', offset);
             if (end < 0) end = normalized.length();
-            String line = normalized.substring(offset, end);
+            int lineStart = offset;
+            String line = normalized.substring(lineStart, end);
             if (line.endsWith("\r")) line = line.substring(0, line.length() - 1);
             offset = end + 1;
-            if (!started) {
+            if (metaStart < 0) {
                 String trimmed = line.trim();
                 if (inBlockComment) {
                     int close = trimmed.indexOf("*/");
@@ -160,13 +170,17 @@ public final class UserScript {
                     trimmed = trimmed.substring(close + 2).trim();
                 }
                 if (inBlockComment || trimmed.isEmpty()) continue;
-                if (trimmed.equals("// ==UserScript==")) started = true;
+                if (trimmed.equals("// ==UserScript==")) metaStart = lineStart + line.lastIndexOf(trimmed);
                 else if (trimmed.startsWith("//")) continue;
                 else throw new IllegalArgumentException("脚本开头必须是 // ==UserScript==");
                 continue;
             }
-            if (line.trim().equals("// ==/UserScript==")) { ended = true; break; }
-            if (!line.trim().isEmpty() && !line.trim().startsWith("//")) {
+            String trimmed = line.trim();
+            if (trimmed.equals("// ==/UserScript==")) {
+                metadata.replaceAll((key, value) -> Collections.unmodifiableList(value));
+                return new Header(normalized, metadata, metaStart, lineStart + line.indexOf(trimmed) + trimmed.length());
+            }
+            if (!trimmed.isEmpty() && !trimmed.startsWith("//")) {
                 throw new IllegalArgumentException("元数据块中只能包含注释");
             }
             Matcher match = META.matcher(line);
@@ -182,9 +196,7 @@ public final class UserScript {
                 metadata.computeIfAbsent(key, ignored -> new ArrayList<>()).add(value);
             }
         }
-        if (!ended) throw new IllegalArgumentException("缺少完整的 UserScript 元数据块");
-        metadata.replaceAll((key, value) -> Collections.unmodifiableList(value));
-        return metadata;
+        throw new IllegalArgumentException("缺少完整的 UserScript 元数据块");
     }
 
     public List<String> values(String key) { return metadata.getOrDefault(key, Collections.emptyList()); }

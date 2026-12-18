@@ -288,7 +288,9 @@
       request(script, op, op === 'saveTab' ? { __proto__: null, value } : { __proto__: null }, reply => {
         if (reply.error) { if (reject) reject(new Error(reply.error)); else record.fail(reply.error); return; }
         if (resolve) resolve(S.publicData(reply.result));
-        if (typeof callback === 'function') try { callback(S.publicData(reply.result)); } catch (error) { record.fail(error); }
+        if (typeof callback === 'function') try {
+          Promise.resolve(S.call(callback, undefined, S.publicData(reply.result))).catch(backend.callbackError);
+        } catch (error) { backend.callbackError(error); }
       });
       return promise;
     };

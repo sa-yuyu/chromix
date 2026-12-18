@@ -36,40 +36,41 @@ public final class ScriptRemote {
         return values.get(0);
     }
 
-    public Check check(UserScript installed, String origin) throws IOException {
+    record UpdateSources(String update, String download, boolean disabled) {
+        String checkUrl() { return download.isEmpty() ? "" : url(update); }
+    }
+
+    static UpdateSources updateSources(UserScript installed, String origin) {
         String update = one(installed.metadata, "updateURL"), download = one(installed.metadata, "downloadURL");
         if ("none".equalsIgnoreCase(update) || "none".equalsIgnoreCase(download)) {
-            return new Check("", "", "脚本已禁用在线更新");
+            return new UpdateSources("", "", true);
         }
-        download = downloadSource(update, download, origin);
-        if (update.isEmpty()) update = download;
-        if (update.isEmpty() || download.isEmpty()) return new Check("", "", "未提供更新来源");
+        if (download.isEmpty()) download = origin;
+        if (download.isEmpty() && update.contains(".meta.js")) download = update.replace(".meta.js", ".user.js");
+        return new UpdateSources(update.isEmpty() ? download : update, download, false);
+    }
+
+    public Check check(UserScript installed, String origin) throws IOException {
+        UpdateSources sources = updateSources(installed, origin);
+        if (sources.disabled) return new Check("", "", "脚本已禁用在线更新");
+        if (sources.download.isEmpty()) return new Check("", "", "未提供更新来源");
         if (installed.version.isEmpty()) return new Check("", "", "未声明 @version，无法比较版本");
-        Map<String, List<String>> metadata = UserScript.metadata(fetcher.fetch(url(update)));
+        Map<String, List<String>> metadata = UserScript.metadata(fetcher.fetch(sources.checkUrl()));
         identity(installed, one(metadata, "name"), one(metadata, "namespace"));
         String version = one(metadata, "version");
         if (version.isEmpty()) throw new IllegalArgumentException("更新来源未声明 @version");
         return ScriptVersion.compare(version, installed.version) > 0
-                ? new Check(version, url(download), "可更新至 " + version)
+                ? new Check(version, url(sources.download), "可更新至 " + version)
                 : new Check(version, "", "已是最新版本");
     }
 
     public UserScript download(String address) throws IOException { return ScriptFile.script(fetcher.fetch(url(address))); }
 
-    private static String downloadSource(String update, String download, String origin) {
-        if (download.isEmpty()) download = origin;
-        if (download.isEmpty() && update.contains(".meta.js")) download = update.replace(".meta.js", ".user.js");
-        return download;
-    }
-
     public static String replacementUrl(UserScript installed, String origin) {
-        String update = one(installed.metadata, "updateURL"), download = one(installed.metadata, "downloadURL");
-        if ("none".equalsIgnoreCase(update) || "none".equalsIgnoreCase(download)) {
-            throw new IllegalArgumentException("脚本已禁用在线更新");
-        }
-        String address = downloadSource(update, download, origin);
-        if (address.isEmpty()) throw new IllegalArgumentException("未提供更新来源，请设置 @downloadURL 或从 URL 导入");
-        return url(address);
+        UpdateSources sources = updateSources(installed, origin);
+        if (sources.disabled) throw new IllegalArgumentException("脚本已禁用在线更新");
+        if (sources.download.isEmpty()) throw new IllegalArgumentException("未提供更新来源，请设置 @downloadURL 或从 URL 导入");
+        return url(sources.download);
     }
 
     /** An explicit reinstall may replace the same version; identity must still match. */

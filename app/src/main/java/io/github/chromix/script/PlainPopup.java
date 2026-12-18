@@ -30,7 +30,9 @@ final class PlainPopup {
                 + "if (document.readyState === 'loading') await new Promise(r => "
                 + "document.addEventListener('DOMContentLoaded', () => r(), {once:true}));"
                 + ("document-idle".equals(config.getString("runAt")) ? "await new Promise(r => setTimeout(r,0));" : "")
-                + "if (!matches()) return false; (" + (config.optBoolean("topLevelAwait") ? "async " : "")
-                + "function(GM_info,unsafeWindow){\n" + body + "}).call(window," + info + ");return true;})()";
+                + "if (!matches()) return false; const GM_info = " + info + "; ("
+                + (config.optBoolean("topLevelAwait") ? "async " : "")
+                + "function(GM_info,GM,unsafeWindow){\n" + body
+                + "}).call(window,GM_info,{__proto__:null,info:GM_info});return true;})()";
     }
 }
