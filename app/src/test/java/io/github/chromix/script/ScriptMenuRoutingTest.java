@@ -32,6 +32,13 @@ public final class ScriptMenuRoutingTest {
         ScriptEngine.Instance old = instance("https://top.test/frame");
         ScriptEngine.Instance replacement = instance(old.url);
         ScriptEngine.Instance anotherTab = instance(old.url);
+        var duringReplay = List.of(old, replacement);
+        old.suspended = true;
+        assertNull(ScriptEngine.menuTarget(duringReplay, "script", old.menuRoute));
+        old.suspended = false;
+        old.stopped = true;
+        assertNull(ScriptEngine.menuTarget(duringReplay, "script", old.menuRoute));
+        assertSame(replacement, ScriptEngine.menuTarget(duringReplay, "script", replacement.menuRoute));
         assertNull(ScriptEngine.menuTarget(List.of(replacement), "script", old.menuRoute));
         assertNull(ScriptEngine.menuTarget(List.of(anotherTab), "script", replacement.menuRoute));
         assertSame(replacement, ScriptEngine.menuTarget(List.of(replacement), "script", replacement.menuRoute));

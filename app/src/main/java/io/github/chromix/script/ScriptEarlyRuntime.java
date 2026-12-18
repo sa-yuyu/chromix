@@ -465,16 +465,28 @@ public final class ScriptEarlyRuntime {
         private record Recovery(Prepared item, String frame, String url, double timeOrigin, boolean fallback) {}
         private final Map<String, Recovery> recovery = new ConcurrentHashMap<>();
 
-        private void openRoot(int generation) throws Exception {
+        // Keep replay identity, never the old CDP object or its route.
+        void resetForReconnect() {
             synchronized (handles) {
-                // A second disconnect may precede the first replay from an attached child.
+                if (handles.isEmpty()) return;
                 for (Handle h : handles) {
-                    if (h.retired || h.context.uniqueId.isEmpty()) continue;
+                    if (h.retired) continue;
+                    h.retired = true;
+                    if (h.context.uniqueId.isEmpty()) continue;
                     recovery.put(h.context.uniqueId + ":" + h.announce,
                             new Recovery(new Prepared(h), h.context.document.id, h.url, h.timeOrigin, h.fallback));
                 }
                 handles.clear();
             }
+            // Queue pruning before Runtime.enable can replay the old document's announcements.
+            main.post(() -> {
+                Object owner = contents.get();
+                if (owner != null && !disposed) engine.pruneFrames(owner);
+            });
+        }
+
+        private void openRoot(int generation) throws Exception {
+            resetForReconnect();
             targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
             announcements.clear();
             client = new ScriptDevTools(tabId, message -> {

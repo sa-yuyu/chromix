@@ -1,6 +1,9 @@
 package io.github.chromix.script;
 
 import android.test.AndroidTestCase;
+import io.github.chromix.core.DevToolsWire;
+import io.github.chromix.core.ScriptDevTools;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -85,5 +88,62 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
             }
             assertNull(ScriptStartupCache.read(f, key, 3));
         } finally { f.delete(); }
+    }
+
+    public void testReconnectReplaysBridgeAndRoutesOnlyToLiveFrame() throws Exception {
+        var constructor = ScriptDevTools.class.getDeclaredConstructor(DevToolsWire.class);
+        constructor.setAccessible(true);
+        try (var store = new ScriptStore(getContext(), null);
+             var first = constructor.newInstance((DevToolsWire) null);
+             var next = constructor.newInstance((DevToolsWire) null)) {
+            var entry = store.find(store.save(null, SOURCE, true));
+            var runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+            try {
+                // No tab owner, so these simulated CDP events cannot call into Chrome.
+                var connection = runtime.new Connection(null, 1);
+                connection.client = first;
+                String url = "https://example.test/";
+                var frames = connection.frames;
+                frames.navigate("top", "", "doc", url, true);
+                frames.created("", 1, "top", "context");
+                var prepared = new ScriptEarlyRuntime.Prepared(entry, "content");
+                var original = new ScriptEarlyRuntime.Handle(connection, prepared, "old", url,
+                        frames.context("", 1), 42, false);
+                connection.handles.add(original);
+                var old = new ScriptEngine.Instance(null, original, url, true);
+                old.sources.put(entry.id, SOURCE);
+                var before = List.of(old);
+                assertSame(old, ScriptEngine.mainMenuTarget(before, entry.id));
+                frames.navigate("top", "", "away", url, true);
+                assertTrue(original.archived());
+                assertTrue(ScriptEngine.hasMainFrameChild(before, entry.id));
+                assertNull(ScriptEngine.mainMenuTarget(before, entry.id));
+                assertTrue(frames.navigate("top", "", "doc", url, true));
+                assertSame(old, ScriptEngine.mainMenuTarget(before, entry.id));
+
+                first.close();
+                connection.resetForReconnect();
+                assertTrue(original.retired);
+                assertFalse(ScriptEngine.hasMainFrameChild(before, entry.id));
+                assertNull(ScriptEngine.mainMenuTarget(before, entry.id));
+                assertTrue(connection.handles.isEmpty());
+                frames.clear();
+                connection.client = next;
+                frames.navigate("top", "", "doc", url, true);
+                frames.created("", 2, "top", "context");
+                JSONArray args = new JSONArray().put(new JSONObject().put("value", prepared.announce))
+                        .put(new JSONObject().put("value", url)).put(new JSONObject().put("objectId", "new"))
+                        .put(new JSONObject().put("value", 42));
+                connection.event(new JSONObject().put("method", "Runtime.consoleAPICalled").put("params",
+                        new JSONObject().put("type", "debug").put("executionContextId", 2).put("args", args)));
+                assertEquals(1, connection.handles.size());
+                var replay = connection.handles.get(0);
+                assertEquals("new", replay.objectId);
+                assertEquals(original.token, replay.token);
+                var replacement = new ScriptEngine.Instance(null, replay, url, true);
+                replacement.sources.put(entry.id, SOURCE);
+                assertSame(replacement, ScriptEngine.mainMenuTarget(List.of(old, replacement), entry.id));
+            } finally { runtime.close(); }
+        }
     }
 }

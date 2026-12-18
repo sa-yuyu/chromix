@@ -393,4 +393,28 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
             });
         }
     }
+
+    public void testClosingHostCannotStartOnlineInstall() throws Throwable {
+        Activity host = openHost();
+        var network = new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        try (var store = new ScriptStore(getInstrumentation().getTargetContext(), null); var log = new ModuleLog()) {
+            runTestOnUiThread(() -> {
+                var ui = new NativeScriptUi(host.getClassLoader(), store, null, null, log);
+                var remote = new io.github.chromix.script.ScriptRemote(address -> SOURCE);
+                var install = new ScriptInstallController(ui, store, null, remote, network, log);
+                try {
+                    host.finish();
+                    assertTrue(host.isFinishing());
+                    install.downloadOnline(host, "https://example.test/test.user.js");
+                    assertEquals("download submitted without a visible dialog", 0L, network.getTaskCount());
+                } finally {
+                    install.destroy(host);
+                    ui.close();
+                }
+            });
+        } finally {
+            network.shutdownNow();
+            runTestOnUiThread(host::finish);
+        }
+    }
 }

@@ -56,7 +56,7 @@ public final class AdBlockService {
     private volatile String loadedConfigKey = "";
     private volatile String loadedRulesKey = "";
     private String loadedListVersion;
-    private String requested = "";
+    private String requested;
     boolean preparing;
     volatile boolean closed;
 
@@ -321,30 +321,34 @@ public final class AdBlockService {
     public void reload(boolean force) {
         if (closed) return;
         try {
-            JSONObject next = config();
-            if (io.github.chromix.BuildConfig.DEBUG) DebugFilterRules.apply(next);
-            String text = next.toString();
-            boolean different = !text.equals(requested);
-            if (different) {
-                requested = text; config = next; revision++;
-                subscriptions.resetNotes();
-                subscriptions.changed();
-            }
-            if (!next.getBoolean("enabled")) {
-                for (Tab tab : tabs) connections.stop(tab);
-                AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
-                appliedRevision = revision; prepareError = "";
-                status = "已关闭"; changed(); return;
-            }
-            if (preparing()) return;
-            if (!different && !force && engine != null) return;
-            prepare(next, Collections.emptySet());
+            applyConfig(config(), force);
         } catch (Exception error) {
             prepareError = message(error);
             log.failure(ModuleLog.Source.ADBLOCK, "config", "广告配置加载失败", "", error);
             status = "广告配置读取失败：" + message(error); changed();
         }
     }
+
+    private void applyConfig(JSONObject next, boolean force) throws Exception {
+        if (io.github.chromix.BuildConfig.DEBUG) DebugFilterRules.apply(next);
+        String text = next.toString();
+        boolean different = !text.equals(requested);
+        if (different) {
+            requested = text; config = next; revision++;
+            subscriptions.resetNotes();
+            subscriptions.changed();
+        }
+        if (!next.getBoolean("enabled")) {
+            for (Tab tab : tabs) connections.stop(tab);
+            AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
+            appliedRevision = revision; prepareError = "";
+            status = "已关闭"; changed(); return;
+        }
+        if (preparing()) return;
+        if (!different && !force && engine != null) return;
+        prepare(next, Collections.emptySet());
+    }
+
     public boolean updateSubscriptions(String url) {
         if (closed || preparing || config == null) return false;
         if (url != null) {
@@ -516,9 +520,10 @@ public final class AdBlockService {
         try {
             long storeRev = store.adBlockRevision();
             if (requested == null || storeRev != lastStoreAdBlockRevision) {
+                JSONObject next = config();
+                if (!next.toString().equals(requested)) applyConfig(next, false);
+                // A failed read must not acknowledge the revision and suppress the next tick.
                 lastStoreAdBlockRevision = storeRev;
-                String text = config().toString();
-                if (!text.equals(requested)) reload(false);
             }
             if (engine != null && engine.failed) {
                 log.error(ModuleLog.Source.ADBLOCK, "engine", "规则引擎已断开", "请求已放行", 1);

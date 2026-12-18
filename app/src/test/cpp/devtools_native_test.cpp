@@ -3,7 +3,7 @@
 #include "../../main/cpp/devtools_locator.h"
 #include "../../main/cpp/devtools_shadow.h"
 #include "../../main/cpp/download_decision.h"
-#include "../../main/cpp/inheritance_cache.h"
+#include "../../main/cpp/inheritance_jni.h"
 #include "../../main/cpp/compat/chrome_resolver.h"
 #include "../../main/cpp/page_restore.h"
 
@@ -724,6 +724,64 @@ static void testRestoreSinglePtrTailCall() {
     std::puts("PASS testRestoreSinglePtrTailCall");
 }
 
+static void testRootSpecReads() {
+    using namespace chromix::inheritance;
+    using Array = std::vector<const std::string*>;
+    struct Reader {
+        int failAt = 0, reads = 0, refs = 0, strings = 0;
+        bool pending = false;
+        bool fail() {
+            assert(!pending);
+            pending = ++reads == failAt;
+            return pending;
+        }
+        bool ExceptionCheck() const { return pending; }
+        void ExceptionClear() { pending = false; }
+        const char* GetStringUTFChars(const std::string* value, void*) {
+            if (fail()) return nullptr;
+            ++strings;
+            return value->c_str();
+        }
+        void ReleaseStringUTFChars(const std::string*, const char*) { --strings; }
+        int GetArrayLength(const Array* a) { return fail() ? 0 : a->size(); }
+        int GetArrayLength(const std::string* s) { return fail() ? 0 : s->size(); }
+        const std::string* GetObjectArrayElement(const Array* a, int i) {
+            if (fail() || !a->at(i)) return nullptr;
+            ++refs;
+            return a->at(i);
+        }
+        void DeleteLocalRef(const std::string*) { --refs; }
+        void GetByteArrayRegion(const std::string* s, int offset, int size, int8_t* out) {
+            if (!fail()) std::memcpy(out, s->data() + offset, size);
+        }
+    };
+    const std::string root = "root", one = "1", two = "2", empty, bytes("a\0b", 3);
+    Array keys{&one, &two}, sources{&bytes, &bytes}, worlds{&empty, &two};
+    auto read = [&](Reader& env) {
+        auto spec = readRootSpec<const std::string*>(&env, &root, &keys, &sources, &worlds, 3);
+        assert(!env.pending && env.refs == 0 && env.strings == 0);
+        return spec;
+    };
+    Reader ok;
+    auto full = read(ok);
+    assert(full && full->flags == 3 && full->secret == root && full->scripts.size() == 2);
+    assert(full->scripts[0].source == bytes && full->scripts[0].world_name.empty());
+    assert(full->scripts[1].key == two && full->scripts[1].world_name == two);
+    // Fail every individual read, including the last region after a complete first script.
+    for (int i = 1; i <= ok.reads; ++i) {
+        Reader failed{i};
+        assert(!read(failed) && failed.reads == i);
+    }
+    worlds[1] = nullptr;
+    assert(!read(ok));
+    worlds.clear();
+    assert(!read(ok));
+    keys.clear();
+    sources.clear();
+    auto cleared = read(ok);
+    assert(cleared && cleared->scripts.empty() && cleared->flags == 3);
+}
+
 int main() {
     using chromix::verified::detail::writesArgReg1to7;
     assert(writesArgReg1to7(0xf8200001u));  // ldadd x0, x1, [x0]
@@ -738,6 +796,7 @@ int main() {
     testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();
+    testRootSpecReads();
     testPageRestore();
     testCookieScriptIdExtraction();
     testCbor();

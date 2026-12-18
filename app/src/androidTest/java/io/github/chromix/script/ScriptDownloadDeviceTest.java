@@ -120,4 +120,37 @@ public final class ScriptDownloadDeviceTest extends AndroidTestCase {
                     new String[]{prefix + "-aborted.txt"}, null)) { assertEquals(0, cursor.getCount()); }
         } finally { if (uri != null) getContext().getContentResolver().delete(Uri.parse(uri), null, null); }
     }
+
+    public void testPendingDownloadIsRemovedWhenShutdownDropsCallback() throws Exception {
+        var handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (boolean cancelledFirst : new boolean[]{false, true}) {
+            String name = "chromix-abandon-" + System.nanoTime() + ".bin";
+            try (var file = new ScriptDownload(getContext(), name)) {
+                try (var output = file.open()) { output.write(1); }
+                // MediaStore may prefix pending filenames. Identify the exact row we own.
+                var field = ScriptDownload.class.getDeclaredField("uri");
+                field.setAccessible(true);
+                Uri row = (Uri) field.get(file);
+                try (Cursor cursor = getContext().getContentResolver().query(row,
+                        new String[]{MediaStore.Downloads.IS_PENDING}, null, null, null)) {
+                    assertTrue(cursor.moveToFirst());
+                    assertEquals(1, cursor.getInt(0));
+                }
+                var cancel = new ScriptNetwork.Cancellation();
+                var task = new java.util.concurrent.FutureTask<Void>(() -> {
+                    if (cancelledFirst) cancel.abort();
+                    ScriptTransfers.postDownload(handler, cancel, file, () -> fail("cancelled download published"));
+                    cancel.abort();
+                    handler.removeCallbacksAndMessages(null);
+                    return null;
+                });
+                assertTrue(handler.post(task));
+                task.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                try (Cursor cursor = getContext().getContentResolver().query(row,
+                        new String[]{MediaStore.Downloads._ID}, null, null, null)) {
+                    assertEquals(0, cursor.getCount());
+                }
+            }
+        }
+    }
 }

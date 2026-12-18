@@ -87,7 +87,7 @@ final class ScriptInstallController {
         cancelDownload.setText(string(activity, R.string.cancel));
         cancelDownload.setOnClickListener(v -> progress.dismiss());
         pActions.addView(cancelDownload, new LinearLayout.LayoutParams(-2, -2));
-        NativeUi.presentDialog(activity, progress, pLayout, NativeUi.DIALOG_COMPACT);
+        if (!NativeUi.presentDialog(activity, progress, pLayout, NativeUi.DIALOG_COMPACT)) return;
 
         Future<?> task = network.submit(() -> {
             try {

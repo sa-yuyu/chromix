@@ -3,7 +3,7 @@
 #include "devtools_cbor.h"
 #include "devtools_locator.h"
 #include "devtools_shadow.h"
-#include "inheritance_cache.h"
+#include "inheritance_jni.h"
 #include "page_restore.h"
 
 #include <android/log.h>
@@ -210,24 +210,6 @@ extern "C" void observerHostDestroyed(void* /*self*/, void* host) {
     g_patched_hosts.erase(host);
 }
 
-std::string jstringToStd(JNIEnv* env, jstring js) {
-    if (!js) return {};
-    const char* chars = env->GetStringUTFChars(js, nullptr);
-    if (!chars) return {};
-    std::string out(chars);
-    env->ReleaseStringUTFChars(js, chars);
-    return out;
-}
-
-std::string jbyteArrayToStd(JNIEnv* env, jbyteArray arr) {
-    if (!arr) return {};
-    const jsize len = env->GetArrayLength(arr);
-    if (len <= 0) return {};
-    std::string out(static_cast<size_t>(len), '\0');
-    env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(out.data()));
-    return out;
-}
-
 }  // namespace
 
 bool prepared() {
@@ -320,40 +302,22 @@ std::string activateOnUiThread() {
 
 void updateRoot(JNIEnv* env, jstring jsecret, jobjectArray jkeys, jobjectArray jsources,
                 jobjectArray jworlds, jint jflags) {
-    const std::string secret = jstringToStd(env, jsecret);
-    if (secret.empty()) return;
-    RootSpec spec;
-    spec.secret = secret;
-    spec.flags = static_cast<uint32_t>(jflags);
-    const jsize n = jkeys ? env->GetArrayLength(jkeys) : 0;
-    if (n > 0 && jsources && jworlds
-            && env->GetArrayLength(jsources) == n && env->GetArrayLength(jworlds) == n) {
-        spec.scripts.reserve(static_cast<size_t>(n));
-        for (jsize i = 0; i < n; ++i) {
-            auto* jk = static_cast<jstring>(env->GetObjectArrayElement(jkeys, i));
-            auto* js = static_cast<jbyteArray>(env->GetObjectArrayElement(jsources, i));
-            auto* jw = static_cast<jbyteArray>(env->GetObjectArrayElement(jworlds, i));
-            ScriptItem item{jstringToStd(env, jk), jbyteArrayToStd(env, js), jbyteArrayToStd(env, jw)};
-            if (jk) env->DeleteLocalRef(jk);
-            if (js) env->DeleteLocalRef(js);
-            if (jw) env->DeleteLocalRef(jw);
-            spec.scripts.push_back(std::move(item));
-        }
-    }
+    auto spec = readRootSpec<jbyteArray>(env, jsecret, jkeys, jsources, jworlds, static_cast<uint32_t>(jflags));
+    if (!spec) return;
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_cache.updateRoot(std::move(spec));
+    g_cache.updateRoot(std::move(*spec));
 }
 
 void removeRoot(JNIEnv* env, jstring jsecret) {
-    const std::string secret = jstringToStd(env, jsecret);
-    if (secret.empty()) return;
+    std::string secret;
+    if (!readString(env, jsecret, secret) || secret.empty()) return;
     std::lock_guard<std::mutex> lock(g_state_mutex);
     g_cache.removeRoot(secret);
 }
 
 jobjectArray takeInherited(JNIEnv* env, jstring jsid) {
-    const std::string sid = jstringToStd(env, jsid);
-    if (sid.empty()) return nullptr;
+    std::string sid;
+    if (!readString(env, jsid, sid) || sid.empty()) return nullptr;
     InheritedRecord rec;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);

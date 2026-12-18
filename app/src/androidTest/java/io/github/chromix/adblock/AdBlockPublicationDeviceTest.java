@@ -275,4 +275,49 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
             getContext().deleteDatabase(db);
         }
     }
+
+    public void testColdWaitBeforeFirstTickRequiresEnabledSnapshot() throws Exception {
+        var context = getContext();
+        var snapshot = java.io.File.createTempFile("cold-wait-", ".snapshot", context.getCacheDir());
+        try (var store = new ScriptStore(context, null); var log = new ModuleLog()) {
+            onMain(() -> {
+                var service = new AdBlockService(context, store, log, context.getApplicationInfo(),
+                        AdBlockEngine::saveSnapshot, new AdBlockLists(context), snapshot);
+                try {
+                    Object page = new Object();
+                    String url = "https://page.test/";
+                    assertFalse(service.canWaitForFilter(page, url, false));
+                    store.updateAdBlockField("enabled", true, null, () -> true);
+                    assertTrue("initial snapshot should allow a bounded wait", service.canWaitForFilter(page, url, false));
+                    assertFalse(service.canWaitForFilter(page, url, true));
+                    assertTrue(snapshot.delete());
+                    assertFalse(service.canWaitForFilter(page, url, false));
+                } finally { service.close(); }
+                return null;
+            });
+        } finally { snapshot.delete(); }
+    }
+
+    public void testFailedConfigReadRetriesSameRevision() throws Exception {
+        var reads = new AtomicInteger();
+        var retried = new CountDownLatch(1);
+        var store = new AdBlockConfigStore() {
+            public long adBlockRevision() { return 17; }
+            public AdBlockConfig adBlockConfig() throws org.json.JSONException {
+                if (reads.incrementAndGet() == 1) throw new org.json.JSONException("transient error");
+                retried.countDown();
+                return AdBlockConfig.defaults();
+            }
+            public void setAdBlockSiteEnabled(String site, boolean enabled) { fail(); }
+            public void updateAdBlockField(String field, Object value, String expected,
+                                           java.util.function.BooleanSupplier active) { fail(); }
+        };
+        try (var log = new ModuleLog()) {
+            var service = onMain(() -> new AdBlockService(getContext(), store, log, getContext().getApplicationInfo()));
+            try {
+                assertTrue("same revision was never retried", retried.await(4, TimeUnit.SECONDS));
+                assertEquals("已关闭", onMain(() -> service.status));
+            } finally { onMain(() -> { service.close(); return null; }); }
+        }
+    }
 }

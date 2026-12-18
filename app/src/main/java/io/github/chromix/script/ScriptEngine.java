@@ -198,7 +198,7 @@ public final class ScriptEngine {
         for (ScriptStore.Entry entry : store.all()) if (store.runnable(entry, session.initialUrl)) {
             session.sources.put(entry.id, entry.script.source);
             session.expectedIds.add(entry.id);
-            if (hasMainFrameChild(session, entry.id)) continue;
+            if (hasMainFrameChild(session.children, entry.id)) continue;
             if (!entry.script.earlyRuntime()) session.deferred.put(entry.id, new DeferredScript(entry));
             else if (entry.script.canRecoverPopup()) checkPopup = true;
         }
@@ -224,7 +224,7 @@ public final class ScriptEngine {
             session.timeOrigin = origin;
             for (String id : session.expectedIds) {
                 ScriptStore.Entry entry = store.find(id);
-                if (entry == null || !entry.script.canRecoverPopup() || hasMainFrameChild(session, id)
+                if (entry == null || !entry.script.canRecoverPopup() || hasMainFrameChild(session.children, id)
                         || !entry.script.source.equals(session.sources.get(id)) || !store.runnable(entry, session.initialUrl)) continue;
                 session.deferred.putIfAbsent(id, new DeferredScript(entry, popup.optBoolean("same")));
             }
@@ -236,7 +236,7 @@ public final class ScriptEngine {
         if (session.deferred.isEmpty() || session.preparation != null) return;
         var pending = new java.util.ArrayList<DeferredScript>();
         for (DeferredScript task : session.deferred.values()) {
-            if (task.config == null && !hasMainFrameChild(session, task.entry.id)) pending.add(task);
+            if (task.config == null && !hasMainFrameChild(session.children, task.entry.id)) pending.add(task);
         }
         if (pending.isEmpty()) return;
         var cancellation = new ScriptNetwork.Cancellation();
@@ -278,9 +278,10 @@ public final class ScriptEngine {
         });
     }
 
-    private static boolean hasMainFrameChild(Session root, String scriptId) {
-        for (Instance child : root.children) {
-            if (!child.stopped && child.earlyHandle.mainFrame() && child.earlyHandle.entry.id.equals(scriptId)) {
+    static boolean hasMainFrameChild(Iterable<Instance> children, String scriptId) {
+        for (Instance child : children) {
+            if (!child.stopped && child.earlyHandle.mainFrame() && child.earlyHandle.entry.id.equals(scriptId)
+                    && (child.earlyHandle.live() || child.earlyHandle.archived())) {
                 return true;
             }
         }
@@ -334,7 +335,7 @@ public final class ScriptEngine {
         while (it.hasNext()) {
             DeferredScript task = it.next();
             ScriptStore.Entry current = store.find(task.entry.id);
-            if (hasMainFrameChild(session, task.entry.id) || !task.entry.sameContent(current)
+            if (hasMainFrameChild(session.children, task.entry.id) || !task.entry.sameContent(current)
                     || !store.runnable(current, session.initialUrl)) {
                 task.cancelled = true;
                 it.remove();
@@ -358,7 +359,7 @@ public final class ScriptEngine {
                         || session.deferred.isEmpty()) return;
                 for (DeferredScript task : session.deferred.values()) {
                     task.cancelled = true;
-                    if (!hasMainFrameChild(session, task.entry.id)) {
+                    if (!hasMainFrameChild(session.children, task.entry.id)) {
                         session.prepErrors.put(task.entry.id, DeferredScript.UNCONFIRMED);
                     }
                 }
@@ -381,7 +382,7 @@ public final class ScriptEngine {
         }
         session.deferred.remove(id);
         if (session.deferred.isEmpty()) clearDeferredTimeout(session);
-        if (result != DeferredScript.Result.SUCCESS && !hasMainFrameChild(session, id)
+        if (result != DeferredScript.Result.SUCCESS && !hasMainFrameChild(session.children, id)
                 && task.entry.sameContent(store.find(id))) session.prepErrors.put(id, DeferredScript.UNCONFIRMED);
     }
 
@@ -618,7 +619,7 @@ public final class ScriptEngine {
         if (!store.allowed("global")) return false;
         for (ScriptStore.Entry entry : store.all()) {
             if (entry.script.earlyRuntime() && store.runnable(entry, url)
-                    && (session == null || !hasMainFrameChild(session, entry.id))) return true;
+                    && (session == null || !hasMainFrameChild(session.children, entry.id))) return true;
         }
         return false;
     }
@@ -676,7 +677,7 @@ public final class ScriptEngine {
             String earlyStatus = early.status(session.contents.get());
             for (String id : session.expectedIds) {
                 String prepError = session.prepErrors.get(id);
-                boolean hasChild = hasMainFrameChild(session, id);
+                boolean hasChild = hasMainFrameChild(session.children, id);
                 scripts.put(new JSONObject().put("id", id)
                         .put("status", DeferredScript.UNCONFIRMED.equals(prepError) ? "unconfirmed" : prepError != null ? "error" : "pending")
                         .put("error", prepError != null ? prepError : (hasChild ? "" : earlyStatus))
@@ -751,13 +752,15 @@ public final class ScriptEngine {
 
     static Instance menuTarget(Iterable<Instance> candidates, String scriptId, String frameRoute) {
         for (Instance candidate : candidates)
-            if (candidate.menuRoute.equals(frameRoute) && candidate.sources.containsKey(scriptId)) return candidate;
+            if (!candidate.stopped && !candidate.suspended && candidate.menuRoute.equals(frameRoute)
+                    && candidate.sources.containsKey(scriptId)) return candidate;
         return null;
     }
 
-    private static Instance mainMenuTarget(Iterable<Instance> candidates, String scriptId) {
+    static Instance mainMenuTarget(Iterable<Instance> candidates, String scriptId) {
         for (Instance candidate : candidates) {
-            if (candidate.earlyHandle.mainFrame() && candidate.sources.containsKey(scriptId)) return candidate;
+            if (!candidate.stopped && !candidate.suspended && candidate.earlyHandle.mainFrame()
+                    && candidate.sources.containsKey(scriptId) && candidate.earlyHandle.live()) return candidate;
         }
         return null;
     }
@@ -813,7 +816,7 @@ public final class ScriptEngine {
         ScriptStore.Entry entry = store.find(handle.entry.id);
         if (entry == null || !entry.sameContent(handle.entry) || !store.runnable(entry, handle.url)) return true;
         for (Instance child : root.children) if (!child.stopped && child.sources.containsKey(entry.id)
-                && child.earlyHandle.sameFrame(handle)) return true;
+                && child.earlyHandle.sameFrame(handle) && child.earlyHandle.live()) return true;
         Instance child = new Instance(root, handle, handle.url, needsBridge(entry.script));
         child.sources.put(entry.id, entry.script.source);
         root.children.add(child); root.sources.put(entry.id, entry.script.source);

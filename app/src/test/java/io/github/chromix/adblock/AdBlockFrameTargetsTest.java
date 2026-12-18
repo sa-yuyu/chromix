@@ -1,6 +1,7 @@
 package io.github.chromix.adblock;
 
 
+import io.github.chromix.core.CdpErrors;
 import io.github.chromix.script.ScriptEarlyRuntime;
 import java.util.*;
 import java.util.concurrent.*;
@@ -217,5 +218,36 @@ public final class AdBlockFrameTargetsTest {
         assertEquals(1500L, ScriptEarlyRuntime.reconnectBackoffMs(false, false, 2));
         assertEquals(5000L, ScriptEarlyRuntime.reconnectBackoffMs(false, false, 3));
         assertEquals(5000L, ScriptEarlyRuntime.reconnectBackoffMs(false, false, 8));
+    }
+
+    @Test public void retiredDocumentsDoNotTearDownSiblingSessions() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.start();
+            f.attach("sibling", "", "iframe");
+            f.prepares.get("sibling").complete(null);
+            int detached = 0;
+            for (Throwable cause : List.of(
+                    new AdBlockCosmetics.PickerException(AdBlockCosmetics.PickerException.Reason.STYLE_UNAVAILABLE, "no sheet"),
+                    new CdpErrors.ProtocolException(-32000, "Cannot find context with specified id"),
+                    new CdpErrors.ProtocolException(-32000, "No style sheet with given id found"))) {
+                String id = "gone" + detached;
+                f.attach(id, "", "iframe");
+                f.prepares.get(id).complete(null);
+                f.await(() -> f.targets.connected == 2);
+                f.cleanups.put(id, AdBlockCosmetics.documentCleanup(
+                        AdBlockFrameTargets.failed(new CompletionException(cause))).thenApply(ignored -> null));
+                f.run(() -> f.targets.retire(id));
+                int count = ++detached;
+                f.await(() -> f.targets.released == count);
+                assertEquals(0, f.aborts.get());
+                assertEquals(1, f.targets.connected);
+            }
+            assertFalse(f.calls.contains("sibling:remove"));
+        }
+        for (Throwable error : List.of(new TimeoutException(),
+                new CdpErrors.ProtocolException(-32000, "Internal error"))) {
+            assertThrows(CompletionException.class,
+                    () -> AdBlockCosmetics.documentCleanup(AdBlockFrameTargets.failed(error)).join());
+        }
     }
 }

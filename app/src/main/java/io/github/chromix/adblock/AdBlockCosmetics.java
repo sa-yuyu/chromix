@@ -345,9 +345,9 @@ public final class AdBlockCosmetics {
     private CompletableFuture<Void> style(Document doc, boolean preview, String text, BooleanSupplier valid) {
         CompletableFuture<Void> update = doc.styles.handleAsync((ignored, failure) -> null, loop).thenComposeAsync(ignored -> {
             if (!valid.getAsBoolean()) return failed(new CancellationException());
-            if (doc.styleUnavailable) return failed(new PickerException(PickerException.Reason.STYLE_UNAVAILABLE, "Chrome 未提供独立样式表"));
             String sheet = preview ? doc.previewSheet : doc.sheet;
             if (sheet == null && text.isEmpty()) return CompletableFuture.completedFuture(null);
+            if (doc.styleUnavailable) return failed(new PickerException(PickerException.Reason.STYLE_UNAVAILABLE, "Chrome 未提供独立样式表"));
             CompletableFuture<String> obtain;
             if (sheet != null) {
                 obtain = CompletableFuture.completedFuture(sheet);
@@ -429,7 +429,10 @@ public final class AdBlockCosmetics {
         cleanup = installation.handle((v, error) -> null).thenComposeAsync(ignored -> {
             if (detached) return CompletableFuture.completedFuture(null);
             List<CompletableFuture<?>> pending = new ArrayList<>();
-            for (Document doc : documents.values()) { pending.add(retire(doc)); pending.add(doc.styles); }
+            for (Document doc : documents.values()) {
+                pending.add(documentCleanup(retire(doc)));
+                pending.add(documentCleanup(doc.styles));
+            }
             documents.clear();
             if (registration != null) pending.add(ignoreAlreadyRemoved(command("Page.removeScriptToEvaluateOnNewDocument", object("identifier", registration))));
             pending.add(ignoreAlreadyRemoved(command("Runtime.removeBinding", object("name", binding))));
@@ -437,6 +440,22 @@ public final class AdBlockCosmetics {
         }, loop);
         return cleanup;
     }
+    // A frame can lose its isolated world or stylesheet before detach is delivered.
+    static CompletableFuture<?> documentCleanup(CompletableFuture<?> future) {
+        return future.handle((value, error) -> {
+            if (error == null || CdpErrors.isGoneTarget(error)) return null;
+            Throwable cause = CdpErrors.unwrap(error);
+            if (cause instanceof PickerException pe && pe.reason == PickerException.Reason.STYLE_UNAVAILABLE) return null;
+            if (cause instanceof CdpErrors.ProtocolException pe && pe.code == -32000) {
+                String message = pe.protocolMessage.toLowerCase(Locale.ROOT);
+                if (message.contains("cannot find context") || message.contains("execution context was destroyed")
+                        || message.contains("no style sheet with given id") || message.contains("no stylesheet with given id")
+                        || CdpErrors.isAlreadyRemoved(pe)) return null;
+            }
+            throw error instanceof CompletionException ce ? ce : new CompletionException(error);
+        });
+    }
+
     private static CompletableFuture<?> ignoreAlreadyRemoved(CompletableFuture<?> future) {
         return future.handle((value, error) -> {
             if (error == null || CdpErrors.isAlreadyRemoved(error)) return null;

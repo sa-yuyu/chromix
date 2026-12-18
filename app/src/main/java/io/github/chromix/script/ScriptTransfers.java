@@ -44,6 +44,21 @@ final class ScriptTransfers {
 
     void shutdown() { network.shutdownNow(); }
 
+    // Engine shutdown cancels requests and removes posted callbacks. Only the winner
+    // owns the pending MediaStore file, including the handoff to the save picker.
+    static void postDownload(Handler main, ScriptNetwork.Cancellation cancel, ScriptDownload file, Runnable publish) {
+        AtomicBoolean waiting = new AtomicBoolean(true);
+        Runnable abandon = () -> {
+            if (waiting.compareAndSet(true, false)) file.close();
+        };
+        cancel.onAbort(abandon);
+        if (!main.post(() -> {
+            if (!waiting.compareAndSet(true, false)) return;
+            cancel.onAbort(null);
+            publish.run();
+        })) abandon.run();
+    }
+
     void awaitClosed() throws InterruptedException {
         if (!network.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
             android.util.Log.w("Chromix", "Network cleanup delayed");
@@ -266,7 +281,7 @@ final class ScriptTransfers {
                 cancel.check();
                 ScriptDownload completed = download;
                 String contentType = mime;
-                main.post(() -> {
+                postDownload(main, cancel, completed, () -> {
                     boolean handedToPicker = false;
                     try {
                         if (cancel.cancelled || session.transfers.requests.get(scriptId + ":" + id) != cancel) return;

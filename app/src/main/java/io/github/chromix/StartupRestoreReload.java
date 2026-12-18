@@ -124,6 +124,8 @@ final class StartupRestoreReload {
                     boolean forceSize = (boolean) call.args[0];
                     long start = armedAt;
                     boolean launch = active && contents == null && SystemClock.elapsedRealtime() < deadline;
+                    // finish() clears the startup observer independently of a pending native restore.
+                    WeakReference<Activity> launchWindow = launch ? new WeakReference<>(window.get()) : null;
                     // The NTP can list frozen tabs before a user resumes one inside the launch window.
                     // markThawedTab already skips rebinding if no client has listed targets yet.
                     boolean thawed = wasFrozen && owner != null;
@@ -145,9 +147,12 @@ final class StartupRestoreReload {
                                     return;
                                 }
                                 if (ChromeHostResolver.ready() && ChromeHost.destroyed(wc)) { releaseRestore(); return; }
-                                if (!launch && warmed) {
-                                    Activity host = ChromeHost.activity(wc);
-                                    if (host == null || ChromeHost.activeTab(host) != tab) { releaseRestore(); return; }
+                                if (launch) {
+                                    Activity host = launchWindow.get();
+                                    if (host == null || host.isFinishing() || host.isDestroyed()) { releaseRestore(); return; }
+                                } else if (warmed && !stillSelected(tab, () -> ChromeHost.activeTab(ChromeHost.activity(wc)))) {
+                                    releaseRestore();
+                                    return;
                                 }
                                 if (owner != null && SystemClock.uptimeMillis() < end) {
                                     if (ChromeHostResolver.ready()) {
@@ -189,6 +194,12 @@ final class StartupRestoreReload {
 
     void onHostReady() {
         if (pendingRestore != null) main.post(pendingRestore);
+    }
+
+    // Losing the host invalidates the replay. A failed warm-up alone can still fall back to Chrome.
+    static boolean stillSelected(Object tab, java.util.concurrent.Callable<Object> activeTab) {
+        try { return activeTab.call() == tab; }
+        catch (Exception | LinkageError unavailable) { return false; }
     }
 
     private boolean releaseRestore() {
