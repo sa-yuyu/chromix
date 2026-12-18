@@ -322,6 +322,7 @@ public final class ScriptEarlyRuntime {
     }
 
     static final long VALUES_REFRESH_DEBOUNCE_MS = 1500L;
+    private static final long VALUE_CONFIRMATION_TIMEOUT_MS = 5000L;
 
     static boolean shouldDeferValuesRefresh(boolean configChanged, boolean valuesChanged, long dirtyAgeMs) {
         return !configChanged && valuesChanged && dirtyAgeMs >= 0 && dirtyAgeMs < VALUES_REFRESH_DEBOUNCE_MS;
@@ -543,6 +544,40 @@ public final class ScriptEarlyRuntime {
             });
         }
 
+        // Only the writer's tab must publish its snapshot before an awaited write can navigate.
+        // Keep the bridge free for unrelated requests and coalesce writes from the same exchange.
+        private final Set<ScriptEngine.Instance> writers = new LinkedHashSet<>();
+
+        void confirmValues(ScriptEngine.Instance writer, JSONObject reply) {
+            writer.values.awaitPublication(reply, store.valuesRevision());
+            if (writers.add(writer) && writers.size() == 1) main.post(this::publishValues);
+            main.postAtTime(() -> {
+                if (!writer.values.expire(reply)) return;
+                if (!writer.values.awaitingPublication()) writers.remove(writer);
+                if (writer.stopped) return;
+                // The transaction committed. Keep valuePatch so the renderer won't roll it back.
+                try { reply.put("error", "脚本数据已保存，但新页面的数据同步超时"); }
+                catch (org.json.JSONException ignored) { }
+                engine.enqueueReply(writer, reply);
+            }, reply, android.os.SystemClock.uptimeMillis() + VALUE_CONFIRMATION_TIMEOUT_MS);
+        }
+
+        void cancelValues(ScriptEngine.Instance writer) {
+            if (writers.remove(writer)) writer.values.cancelPublication(main::removeCallbacksAndMessages);
+        }
+
+        private void publishValues() {
+            if (closed || disposed || busy || writers.isEmpty()) return;
+            writers.removeIf(writer -> {
+                writer.values.publish(appliedValuesRevision, reply -> {
+                    main.removeCallbacksAndMessages(reply);
+                    engine.enqueueReply(writer, reply);
+                });
+                return !writer.values.awaitingPublication();
+            });
+            if (!writers.isEmpty()) refresh();
+        }
+
         void refresh() {
             long next = store.configurationRevision(), configRevision = store.scriptConfigurationRevision();
             long valuesRevision = store.valuesRevision();
@@ -582,7 +617,7 @@ public final class ScriptEarlyRuntime {
                     && ScriptBrowser.hiddenTab(contents.get())) return;
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
             boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
-            if (connected && !configChanged && valuesChanged) {
+            if (connected && !configChanged && valuesChanged && writers.isEmpty()) {
                 if (valuesDirtySince == 0) valuesDirtySince = nowMs;
                 if (shouldDeferValuesRefresh(false, true, nowMs - valuesDirtySince)) return;
             }
@@ -654,23 +689,30 @@ public final class ScriptEarlyRuntime {
                         for (Prepared item : toInstall) {
                             if (disposed || configRevision != store.scriptConfigurationRevision()) break;
                             try {
-                                for (Prepared old : new ArrayList<>(announcements.active())) {
-                                    if (old.entry.id.equals(item.entry.id)) {
-                                        if (old.entry.sameContent(item.entry)) announcements.retire(old);
-                                        else announcements.purge(old.entry.id);
-                                        remove(old, !configChanged && valuesChanged && old.entry.sameContent(item.entry));
-                                    }
-                                }
-                                announcements.install(item);
-                                // Don't leave other scripts unregistered while a large value snapshot is sent.
-                                if (!configChanged && valuesChanged) {
+                                // A nested frame can commit during a GM write. Keep the old
+                                // registration until its replacement covers every live target.
+                                boolean valuesOnly = !configChanged && valuesChanged;
+                                if (valuesOnly) {
+                                    announcements.install(item);
                                     for (Target target : new ArrayList<>(targets.values())) {
                                         if (target.initialized && registrations.register(target, item, client)
                                                 && item.realm.equals("page")) flushTargets.add(target);
                                     }
                                 }
+                                for (Prepared old : new ArrayList<>(announcements.active())) {
+                                    if (old != item && old.entry.id.equals(item.entry.id)) {
+                                        if (old.entry.sameContent(item.entry)) announcements.retire(old);
+                                        else announcements.purge(old.entry.id);
+                                        remove(old, valuesOnly);
+                                    }
+                                }
+                                if (!valuesOnly) announcements.install(item);
                             } catch (Exception error) {
                                 if (client == null || client.isClosed()) throw error;
+                                if (announcements.registered(item.announce)) {
+                                    announcements.retire(item);
+                                    remove(item, false);
+                                }
                                 lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);
                             }
                         }
@@ -753,6 +795,7 @@ public final class ScriptEarlyRuntime {
                         busy = false;
                         if (!disposed) {
                             main.post(() -> {
+                                publishValues();
                                 Object owner = contents.get();
                                 if (owner != null && !disposed) engine.onEarlyConnected(owner);
                             });
@@ -831,6 +874,9 @@ public final class ScriptEarlyRuntime {
         private void refreshPageFlush(Target target) throws Exception {
             ScriptDevTools cdp = client;
             if (cdp == null || targets.get(target.session) != target) return;
+            // flush() is idempotent. A document must always have a flush registered.
+            String next = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
+                    new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
             if (target.pageFlushRegistration != null) {
                 try {
                     cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument",
@@ -842,10 +888,8 @@ public final class ScriptEarlyRuntime {
                         throw error;
                     }
                 }
-                target.pageFlushRegistration = null;
             }
-            target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                    new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
+            target.pageFlushRegistration = next;
         }
 
         void initialize(Target target) throws Exception {
@@ -914,6 +958,8 @@ public final class ScriptEarlyRuntime {
                 registrations.removeRegistration(target, item.announce, client, valuesOnly);
             }
             announcements.remove(item);
+            // Late announcements need the identity and auto fallback, not the embedded snapshot.
+            item.source = item.values = null;
         }
 
         private void tree(JSONObject tree, String session) {
@@ -1159,6 +1205,7 @@ public final class ScriptEarlyRuntime {
 
         void dispose() {
             disposed = true; connectionGeneration++;
+            for (var writer : new ArrayList<>(writers)) cancelValues(writer);
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
             scripts.cancel();

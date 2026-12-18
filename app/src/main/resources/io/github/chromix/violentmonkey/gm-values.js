@@ -4,7 +4,7 @@
 (S) => {
   'use strict';
   const { Object, String } = S;
-  return function createValues(initial, decodeValue, reportError) {
+  return function createValues(initial, decodeValue, reportError, equivalent) {
     const values = Object.assign(Object.create(null), initial);
     const changeHooks = Object.create(null);
     let listenerSequence = 0;
@@ -27,7 +27,7 @@
         if (raw !== undefined) values[key] = raw;
         else delete values[key];
         const hooks = changeHooks[key];
-        if (oldRaw !== raw && hooks) notifyChange(hooks, key,
+        if (hooks && oldRaw !== raw && !equivalent(oldRaw, raw)) notifyChange(hooks, key,
           !remote && originals ? originals[key] : undefined, raw, oldRaw, remote);
       }
     }

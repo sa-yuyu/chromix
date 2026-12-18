@@ -18,6 +18,7 @@
   const perfDesc = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin')?.get;
   const winDesc = (p) => Object.getOwnPropertyDescriptor(g, p)?.get || Object.getOwnPropertyDescriptor(Window.prototype, p)?.get;
   const queue = [];
+  const claimed = { __proto__: null };
   let flushed = false;
   const arrPush = Array.prototype.push;
   const prim = freeze({
@@ -36,6 +37,10 @@
     reExec: RegExp.prototype.exec,
     readHref: locDesc('href'), readProto: locDesc('protocol'),
     readTimeOrigin: perfDesc, readOpener: winDesc('opener'),
+    claim(s, id) {
+      if (s !== secret || claimed[id]) return false;
+      return claimed[id] = true;
+    },
     wake(s, msg) { if (s === secret && wakeFn) apply(wakeFn, g, [msg]); },
     enqueue(s, fn) {
       if (s !== secret) return;

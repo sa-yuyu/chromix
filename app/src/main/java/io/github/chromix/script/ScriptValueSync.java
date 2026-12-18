@@ -4,16 +4,39 @@ package io.github.chromix.script;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** A frame advances its value snapshot only after the bridge acknowledges delivery. */
 final class ScriptValueSync {
     private final Map<String, JSONObject> snapshots = new HashMap<>();
+    private final Map<JSONObject, Long> confirmations = new LinkedHashMap<>();
     private long revision = -1;
 
     void invalidate() { revision = -1; }
     void reset() { snapshots.clear(); invalidate(); }
     boolean known(String id) { return snapshots.containsKey(id); }
+
+    void awaitPublication(JSONObject reply, long written) { confirmations.put(reply, written); }
+    boolean awaitingPublication() { return !confirmations.isEmpty(); }
+    boolean expire(JSONObject reply) { return confirmations.remove(reply) != null; }
+
+    void cancelPublication(Consumer<JSONObject> cancelTimeout) {
+        confirmations.keySet().forEach(cancelTimeout);
+        confirmations.clear();
+    }
+
+    void publish(long installed, Consumer<JSONObject> deliver) {
+        var it = confirmations.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            if (entry.getValue() > installed) break;
+            JSONObject reply = entry.getKey();
+            it.remove();
+            deliver.accept(reply);
+        }
+    }
 
     record Delta(long revision, JSONObject changes, Map<String, JSONObject> pending) {}
 
@@ -21,7 +44,9 @@ final class ScriptValueSync {
         long current = store.valuesRevision();
         JSONObject changes = new JSONObject();
         Map<String, JSONObject> pending = new HashMap<>();
-        if (current != revision) {
+        // The renderer skips keys with outstanding writes. Keep peer changes pending until
+        // the exchange that delivers the write acknowledgements before applying the diff.
+        if (!awaitingPublication() && current != revision) {
             for (String id : ids) if (allowed.test(id)) {
                 JSONObject next = store.values(id);
                 pending.put(id, next);

@@ -15,6 +15,7 @@ from regression.runner import Failure
 ASSETS = ROOT / 'tools/fixtures/userscripts'
 PLAN = {
     'sync': ('reader', 'writer'),
+    'value_navigation': ('saved', 'incremented'),
     'restart': ('a', 'b'),
     'cross_history': ('a', 'b', 'back', 'forward'),
     'fallback': ('a', 'b'),
@@ -46,6 +47,11 @@ def validate(kind, loads, rows):
             expected = [[None,'ping',first], ['ping','ack',not first]]
             if row.get('value') != ('ping' if first else 'ack') or row.get('changes') != expected:
                 raise Failure(stage+': value or remote listener mismatch')
+        elif kind == 'value_navigation':
+            if role == 'b' and (row.get('first') != 10 or row.get('value') != 10 or row.get('removed') is not False):
+                raise Failure('stale GM values on immediate navigation')
+            if row.get('counter') != 10 + i:
+                raise Failure('incorrect GM counter after read-modify-write')
         elif kind == 'fallback':
             if row.get('realm') != ('page' if role == 'a' else 'content') or row.get('ok') is not True:
                 raise Failure(stage+': execution realm mismatch')
@@ -59,7 +65,7 @@ def validate(kind, loads, rows):
         raise Failure('documents not distinct')
 
 
-def run(ctx, kind):
+def run(ctx, kind, run_at=None):
     from test_cold_start import adb, CHROME, stop
     prefix = '/'+uuid.uuid4().hex+'/'
     loads, rows, lifecycle = Counter(), [], []
@@ -140,6 +146,8 @@ def run(ctx, kind):
         urls[role] = f'http://{host}:{port}{prefix}{role}'
     meta = ''.join('// @include '+u+'\n' for u in urls.values())
     source = (ASSETS/(kind+'.user.js')).read_text().replace('// ==/UserScript==','// ==/UserScript=='+REPORT)
+    if run_at:
+        source = source.replace('__RUN_AT__', run_at)
     pid, width, height, query = prepare_browser(ctx, [(kind,meta+source)], filtering=False)
 
     def targets():

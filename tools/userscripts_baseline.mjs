@@ -334,6 +334,16 @@ async function checkReplies(createHarness) {
   expectOps(rt.exchange([{ id: a, error: 'stale', valuePatch: { a: null } }]), []);
   await tick();
   assert.equal(rt.value(), 'a:ok,b:fail/1/0');
+
+  // A publication timeout rejects the promise without undoing a committed value.
+  const saved = execute(createHarness, ['GM.setValue', 'GM_getValue'], `
+    const failed = GM.setValue('k', 11).then(() => false, () => true);
+    __onScriptRun({ failed, read: () => GM_getValue('k', 0) });
+  `);
+  const [id] = expectOps(saved.exchange(), ['values']);
+  expectOps(saved.exchange([{ id, error: 'sync timeout', valuePatch: { k: '{"value":11}' } }]), []);
+  assert.equal(await saved.value.failed, true);
+  assert.equal(saved.value.read(), 11);
 }
 
 // V05-V09: commits stay ordered. Only the delivery of the two replies changes.
@@ -441,6 +451,25 @@ async function checkListenerOrder(createHarness) {
   assert.deepEqual(structuredClone(rt.value.events), [[undefined, 2, false], 'second',
     [2, undefined, false], [undefined, 2, true]]);
   assert.equal(rt.value.read(), 2);
+}
+
+function checkValueEncoding(createHarness) {
+  const rt = execute(createHarness, ['GM_setValue', 'GM_addValueChangeListener'], `
+    const events = [];
+    GM_addValueChangeListener('k', (_, old, value, remote) => events.push([value, remote]));
+    __onScriptRun({ events, write: value => GM_setValue('k', value) });
+  `);
+  const local = { path: 'a/b', scale: 0.00001 };
+  const saved = '{"value":{"path":"a\\/b","scale":1.0E-5}}';
+  for (let i = 0; i < 2; i++) {
+    rt.value.write(local);
+    const [id] = expectOps(rt.exchange(), ['values']);
+    expectOps(rt.exchange([{ id, valuePatch: { k: saved } }]), []);
+  }
+  const remote = { ...local, path: 'a/c' };
+  expectOps(rt.exchange([], { 'ds-test': { k: JSON.stringify({ value: remote }) } }), []);
+  expectOps(rt.exchange([], { 'ds-test': {} }), []);
+  assert.deepEqual(structuredClone(rt.value.events), [[local, false], [remote, true], [undefined, true]]);
 }
 
 // V12: retire the writer before acknowledgement. Only the live peer receives the
@@ -941,6 +970,7 @@ export async function runGmBaseline(createHarness) {
   await checkStorageEdges(createHarness);
   await checkWriteOrder(createHarness);
   await checkListenerOrder(createHarness);
+  checkValueEncoding(createHarness);
   checkReopen(createHarness);
   console.log('PASS V01-V12: value semantics, serialization, 30 delivery cases, listeners');
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlhttpRequest', 'GM.xmlHttpRequest']) {

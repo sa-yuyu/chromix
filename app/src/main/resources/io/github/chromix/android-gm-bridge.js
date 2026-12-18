@@ -10,9 +10,13 @@
     ? 'n' + String(value) : JSON.stringify({ __proto__: null, value });
   const decode = value => value === 'nNaN' || value === 'nInfinity' || value === 'n-Infinity'
     ? Number(S.slice(value, 1)) : JSON.parse(value).value;
+  // Android re-encodes JSON strings and exponents. Compare wrappers so a missing key,
+  // an encoded undefined, null and the non-finite numeric tags stay distinct.
+  const equivalent = (a, b) => a?.[0] === '{' && b?.[0] === '{'
+    && JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
 
   function storage(initial, backend) {
-    const core = createValues(initial || { __proto__: null }, decode, backend.callbackError);
+    const core = createValues(initial || { __proto__: null }, decode, backend.callbackError, equivalent);
     const { values } = core;
     const dirty = new Map();
     let sequence = 0;
@@ -64,7 +68,7 @@
         if (reply.error) { if (reject) reject(new Error(reply.error)); else backend.fail(reply.error); }
         else if (resolve) resolve();
       };
-      backend.request('values', { __proto__: null, set: encoded, remove }, done);
+      backend.request('values', { __proto__: null, set: encoded, remove, confirm: modern }, done);
       const update = Object.create(null);
       for (const name of S.iterate(names)) {
         let state = dirty.get(name);

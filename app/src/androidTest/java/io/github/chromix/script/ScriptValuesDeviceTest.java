@@ -71,6 +71,25 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         assertEquals(restored, store.backup());
     }
 
+    public void testPeerWriteDuringPublicationSurvivesAnInterveningExchange() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        var ids = java.util.Set.of(id);
+        var sync = new ScriptValueSync();
+        var first = sync.pending(store, ids, key -> true);
+        sync.acknowledge(first.revision(), first.pending());
+        var reply = new JSONObject();
+        sync.write(store, id, new JSONObject().put("k", "{\"value\":1}"), new JSONArray(), reply);
+        long written = store.valuesRevision();
+        sync.awaitPublication(reply, written);
+        store.changeValues(id, new JSONObject().put("k", "{\"value\":2}"), new JSONArray());
+        var interim = sync.pending(store, ids, key -> true);
+        assertEquals(0, interim.changes().length());
+        sync.acknowledge(interim.revision(), interim.pending());
+        sync.publish(written, delivered -> assertSame(reply, delivered));
+        var next = sync.pending(store, ids, key -> true);
+        assertEquals("{\"value\":2}", next.changes().getJSONObject(id).getString("k"));
+    }
+
     public void testReenabledSiteReceivesMissedValuesWithoutAnotherWrite() throws Exception {
         String id = store.save(null, SOURCE, true);
         var ids = java.util.Set.of(id);

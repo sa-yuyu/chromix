@@ -98,6 +98,16 @@ __CHECK__
       GM_removeValueChangeListener(id); await GM.setValue('watched', 8);
       assert(events.length === 1, '移除监听后仍然收到事件');
     } finally { GM_removeValueChangeListener(id); }
+    const echoes = [];
+    const watch = GM_addValueChangeListener('encoded', (_, old, value, remote) => echoes.push(remote));
+    try {
+      for (const value of ['https://example.test/', 0.00001, { path: 'a/b' }]) {
+        echoes.length = 0;
+        await GM.setValue('encoded', value);
+        await GM.setValue('encoded', value);
+        assert(echoes.length === 1 && echoes[0] === false, '存储编码变化不应触发额外通知');
+      }
+    } finally { GM_removeValueChangeListener(watch); }
     const order = [], original = { marker: 'listener' };
     let second;
     const first = GM_addValueChangeListener('listenerObject', (_key, _old, value) => {

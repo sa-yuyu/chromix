@@ -90,6 +90,14 @@
         || arrSome(config.excludeMatch, rule => isRegex(rule) ? include(rule) : match(rule))
         || arrIncludes(config.disabledSites, uHost)) return;
   } catch (_) { return; } // Invalid exclusion rules must never widen execution scope.
+  // Value-only replacements briefly overlap. Page scripts share one world, while
+  // each content script has its own named isolated world in this document.
+  if (prim) {
+    if (!prim.claim(stageSecret, config.id)) return;
+  } else if (primKey) {
+    if (checkOwn(globalThis, primKey)) return;
+    Object.defineProperty(globalThis, primKey, { __proto__: null, value: true });
+  }
   // Capture announcement helpers before document-start userscripts can change the page.
   // The runtime separately captures its native methods and creates per-script global wrappers.
   const log = prim ? prim.log : console.debug;

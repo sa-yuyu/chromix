@@ -9,6 +9,20 @@ def test_sync(ctx):
     run(ctx, 'sync')
 
 
+@case(id='scripts.compat.values_start', name='Confirmed writes before immediate document-start navigation',
+      tags=['phase2', 'compatibility', 'values_navigation'], requires=['device', 'chrome', 'debug'], timeout=90,
+      paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/value_navigation.user.js'])
+def test_values_start(ctx):
+    run(ctx, 'value_navigation', 'document-start')
+
+
+@case(id='scripts.compat.values_end', name='Confirmed writes before immediate document-end navigation',
+      tags=['phase2', 'compatibility', 'values_navigation'], requires=['device', 'chrome', 'debug'], timeout=90,
+      paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/value_navigation.user.js'])
+def test_values_end(ctx):
+    run(ctx, 'value_navigation', 'document-end')
+
+
 @case(id='scripts.compat.restart', name='Script and value persistence after browser process restart',
       tags=['external', 'external_scripts', 'phase2', 'compatibility', 'compat_restart'], requires=['device', 'chrome', 'debug'], timeout=105,
       paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/restart.user.js'])

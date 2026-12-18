@@ -77,6 +77,10 @@ final class ScriptRequests {
                 }
                 session.values.write(store, scriptId, set, remove, reply);
                 engine.wakeSessionsForValues(scriptId, session);
+                if (data.optBoolean("confirm")) {
+                    session.earlyHandle.connection.confirmValues(session, reply);
+                    return;
+                }
             } else if ("xhr".equals(op)) {
                 transfers.xhr(session, entry, id, data);
                 return;

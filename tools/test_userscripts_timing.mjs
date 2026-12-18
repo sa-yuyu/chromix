@@ -23,6 +23,40 @@ function assertAscii(text, name) {
   }
 }
 
+function checkOverlappingRegistrations() {
+  const template = name => readRes(name)
+    .replaceAll('__PAGE_PRIM_KEY__', '"testPrim"')
+    .replaceAll('__PAGE_STAGE_SECRET__', '"testStage"')
+    .replaceAll('__WAKE_BINDING__', '""');
+  for (const page of [false, true]) {
+    const ctx = vm.createContext({ URL, Location: URL, Window: class {}, Performance: class {},
+      location: new URL('https://example.test/'), performance: { timeOrigin: 1 }, runs: [] });
+    vm.runInContext('window = top = globalThis', ctx);
+    if (page) vm.runInContext(template('page-prim.js'), ctx);
+    const install = (id, value) => {
+      const config = { id, value, info: { match: ['<all_urls>'], exclude: [], excludeMatch: [] },
+        disabledSites: [], excludeMatch: [] };
+      const source = template('early-bootstrap.js')
+        .replaceAll('__PAGE_WORLD__', String(page))
+        .replaceAll('__PLAIN_POPUP__', 'false')
+        .replaceAll('__OPENED_WITH_OPENER__', 'false')
+        .replaceAll('__ANNOUNCE__', '"test"')
+        .replace('__URL_PATTERN__', 'null')
+        .replace('__SCRIPT_CONFIG__', JSON.stringify(JSON.stringify(config)))
+        .replace('__RUNTIME__', '({start(){runs.push(config.value)}})');
+      vm.runInContext(source, ctx);
+    };
+    install('first', 1);
+    install('first', 2);
+    if (page) {
+      install('second', 3);
+      vm.runInContext(template('page-flush.js'), ctx);
+      vm.runInContext(template('page-flush.js'), ctx);
+    }
+    assert.deepEqual(ctx.runs, page ? [1, 3] : [1]);
+  }
+}
+
 function buildRuntime(configArgsExpr) {
   const userscripts = fs.readFileSync(path.join(RES_DIR, 'userscripts.js'), 'utf8');
   assertAscii(userscripts, 'userscripts.js');
@@ -747,6 +781,7 @@ async function runChromeTests() {
   }
 }
 
+checkOverlappingRegistrations();
 await runVmTests();
 await runGmBaseline(createHarness);
 if (process.argv.includes('--chrome')) {

@@ -6,6 +6,14 @@ from regression.runner import Failure
 
 
 class CompatibilityEvidenceTest(unittest.TestCase):
+    def test_late_resync_cannot_mask_stale_first_reads_or_a_missed_deletion(self):
+        saved = ('a', dict(stage='saved', doc=1, counter=10))
+        result = dict(stage='incremented', doc=2, first=10, value=10, removed=False, counter=11)
+        validate('value_navigation', Counter('ab'), [saved, ('b', result)])
+        for change in ({'first': 0}, {'value': 0}, {'removed': True}, {'counter': 1}):
+            with self.subTest(change=change), self.assertRaises(Failure):
+                validate('value_navigation', Counter('ab'), [saved, ('b', dict(result, **change))])
+
     def test_both_history_directions_require_original_documents(self):
         rows = [(role, dict(doc=doc, stage=stage, old=old, restored=restored, value=stage))
                 for role,doc,stage,old,restored in [('a',1,'a','none',False), ('b',2,'b','none',False),

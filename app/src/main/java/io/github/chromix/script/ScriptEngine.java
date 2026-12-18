@@ -489,6 +489,7 @@ public final class ScriptEngine {
 
     void stopInstance(Instance instance) {
         instance.stopped = true; instance.epoch++;
+        instance.earlyHandle.connection.cancelValues(instance);
         bridgePump.clearPump(instance);
         cancelCookies(instance);
         instance.pendingCookieReads.clear();
