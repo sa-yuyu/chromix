@@ -70,7 +70,8 @@ __CHECK__
       } });
       assert(handle === undefined && callbacks === 1, '传统请求没有在初始化时拒绝分区选项');
       for (const request of [GM.xmlHttpRequest, GM.xmlhttpRequest]) {
-        const reason = await request(invalidOptions).then(() => null, e => e);
+        let reason;
+        try { request(invalidOptions); } catch (error) { reason = error; }
         assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代请求没有拒绝分区选项');
       }
     }
@@ -114,18 +115,22 @@ __CHECK__
     let cancelled = false;
     const pendingBody = new ReadableStream({ cancel() { cancelled = true; } });
     const task = GM.xmlHttpRequest({ url: root + 'echo', method: 'POST', data: pendingBody, anonymous: true });
-    const settled = task.catch(() => {});
+    let settled = false;
+    task.then(() => { settled = true; }, () => { settled = true; });
     await new Promise(resolve => setTimeout(resolve, 20));
-    task.abort(); await settled;
+    task.abort();
     await new Promise(resolve => setTimeout(resolve, 20));
-    assert(cancelled && !pendingBody.locked, '取消请求没有释放正文流');
+    assert(!settled && cancelled && !pendingBody.locked, '取消请求没有释放正文流');
     cancelled = false;
     const stalled = new ReadableStream({ cancel() { cancelled = true; } });
     const events = [];
+    let end;
+    const finished = new Promise(resolve => { end = resolve; });
     const request = GM.xmlHttpRequest({ url: root + 'rejected-upload', method: 'POST', data: stalled,
-      anonymous: true, timeout: 250, ontimeout() { events.push('timeout'); }, onloadend() { events.push('end'); } });
+      anonymous: true, timeout: 250, ontimeout() { events.push('timeout'); }, onloadend() { events.push('end'); end(); } });
     const guard = setTimeout(() => request.abort(), 2000);
-    try { await request.catch(() => {}); } finally { clearTimeout(guard); }
+    request.then(() => events.push('resolved'), () => events.push('rejected'));
+    try { await finished; await Promise.resolve(); } finally { clearTimeout(guard); }
     assert(events.join() === 'timeout,end' && cancelled && !stalled.locked, '流准备超时未终止请求');
     cancelled = false;
     const overflow = new ReadableStream({
@@ -150,12 +155,14 @@ __CHECK__
     assert(response.status === 404, 'HTTP 404 应通过 onload/resolve 返回');
   });
   await check('xhr_abort', async () => {
-    let aborted = false;
-    const request = GM.xmlHttpRequest({ url: root + 'slow', anonymous: true, onabort() { aborted = true; } });
-    const timer = setTimeout(() => request.abort(), 700);
-    try { await request; throw new Error('取消的请求意外成功'); }
-    catch (error) { assert(aborted, '取消未触发 onabort'); }
-    finally { clearTimeout(timer); }
+    const events = [];
+    const request = GM.xmlHttpRequest({ url: root + 'slow', anonymous: true,
+      onabort() { events.push('abort'); }, onloadend() { events.push('end'); } });
+    request.then(() => events.push('resolved'), () => events.push('rejected'));
+    await new Promise(resolve => setTimeout(resolve, 700));
+    request.abort();
+    await Promise.resolve();
+    assert(events.join() === 'abort,end', '取消请求回调或 Promise 状态错误');
   });
   document.documentElement.dataset.complete = 'yes';
 })();

@@ -42,7 +42,7 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
 
     public void testMergeReadsCommittedChangesAfterPreviewDespiteWarmCaches() throws Exception {
         String id = store.save(null, SOURCE, true);
-        store.changeValues(id, new JSONObject().put("shared", "{}"), null);
+        store.changeValues(id, new JSONObject().put("shared", "{\"value\":{}}"), null);
         store.addExclusion(id, INCOMING);
         var plan = preview(store);
         try (var writer = new ScriptStore(getContext(), DB)) {
@@ -53,7 +53,7 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
         assertEquals(1, store.restore(plan, PARTS, MERGE));
         assertEquals(2, store.all().size());
         assertEquals("nNaN", store.values(id).getString("local"));
-        assertEquals("{}", store.values(id).getString("shared"));
+        assertEquals("{\"value\":{}}", store.values(id).getString("shared"));
         assertEquals(List.of(LOCAL, INCOMING), store.exclusions(id).rules);
         reopen();
         assertEquals("nNaN", store.values(id).getString("local"));
@@ -81,7 +81,7 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
         String first = store.save(null, SOURCE, true);
         String second = store.save(null, SOURCE.replace("original", "second"), true);
         store.addExclusion(first, LOCAL);
-        store.changeValues(first, new JSONObject().put("keep", "{}"), null);
+        store.changeValues(first, new JSONObject().put("keep", "{\"value\":{}}"), null);
         String updated = SOURCE + "\nvoid 1;";
         String other = SOURCE.replace("@namespace test", "@namespace other");
         JSONArray scripts = new JSONArray()
@@ -104,7 +104,7 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
         assertEquals(updated, entries.get(0).script.source);
         assertFalse(entries.get(0).enabled);
         assertEquals(List.of(LOCAL, INCOMING), store.exclusions(first).rules);
-        assertEquals("{}", store.values(first).getString("keep"));
+        assertEquals("{\"value\":{}}", store.values(first).getString("keep"));
         assertFalse(store.values(first).has("new"));
         assertEquals("nNaN", store.values(third).getString("new"));
         assertFalse(store.allowed("script:" + first + ":one.test"));
@@ -117,12 +117,12 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
     public void testOverflowRollsBackEarlierRowsAndLeavesRevisionsUnchanged() throws Exception {
         String id = store.save(null, SOURCE, true);
         JSONObject full = new JSONObject();
-        for (int i = 0; i < ScriptValues.MAX_KEYS; i++) full.put("k" + i, "{}");
+        for (int i = 0; i < ScriptValues.MAX_KEYS; i++) full.put("k" + i, "nNaN");
         store.changeValues(id, full, null);
         try (var incoming = new ScriptStore(getContext(), null)) {
             incoming.save(null, SOURCE.replace("original", "added"), true);
             String updated = incoming.save(null, SOURCE + "\nvoid 1;", false);
-            incoming.changeValues(updated, new JSONObject().put("extra", "{}"), null);
+            incoming.changeValues(updated, new JSONObject().put("extra", "nNaN"), null);
             var plan = preview(incoming);
             var before = store.find(id);
             long scripts = store.scriptConfigurationRevision(), values = store.valuesRevision();

@@ -337,18 +337,6 @@
       ]
     },
     {
-      "id": "tabdata",
-      "name": "标签页数据",
-      "group": "storage_net",
-      "target": "gm.values.storage",
-      "state": "verified",
-      "coverage": "device_checked",
-      "evidence": [
-        "6dc5fbfae61c444c88293df564ac88bd",
-        "742a150be3e248f6bbaa8e84daba294c"
-      ]
-    },
-    {
       "id": "cookie_modern",
       "name": "Cookie Promise 读写与删除",
       "group": "storage_net",

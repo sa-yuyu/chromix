@@ -2,7 +2,7 @@
 // Presentation limits and decoded native dependency data do not belong in the API tables.
 (S) => {
   'use strict';
-  const { Object, Map, String, Error, URL, Uint8Array, Blob, MutationObserver, document, atob } = S;
+  const { Object, Map, String, Error, URL, Uint8Array, Blob, MutationObserver, document } = S;
   let menuIconLength = 0;
   function appendElement(parent, tag, attributes) {
     const findRoot = () => (S.includes(S.array(['script', 'style', 'link', 'meta']), S.toLowerCase(String(tag))) && document.head)
@@ -46,12 +46,22 @@
       declarations[name] = key; byKey.set(key, item);
     }
     return { __proto__: null, declarations,
-      read({ key, isBlob }) {
+      read({ key, isBlob, raw }) {
         const item = byKey.get(key);
         if (!item) return true; // VM's uncached declaration sentinel: return the declared URL.
+        // VM reads inline data from the original declaration. Android may
+        // already have percent-decoded the URL when caching dependencies.
+        if (raw) {
+          const comma = S.indexOf(raw, ',');
+          const binary = S.atob(S.slice(raw, comma + 1));
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = S.charCodeAt(binary, i);
+          if (isBlob == null) return S.decodeText(S.textDecoder('utf-8'), bytes);
+          // The extension passes the entire data URI header as the Blob type.
+          return URL.createObjectURL(new Blob(S.array([bytes]), { __proto__: null, type: S.slice(raw, 0, comma) }));
+        }
         if (isBlob == null) return item.text;
         if (isBlob === false) return item.url;
-        // Java already decoded/validated dependencies; don't reinterpret original data URLs here.
         const separator = S.indexOf(item.url, ',');
         const mime = item.mime || S.replace(S.slice(item.url, 5, separator), S.regex(/;base64$/i), '');
         const bytes = S.fromBase64(S.slice(item.url, separator + 1));

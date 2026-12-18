@@ -14,7 +14,7 @@ const helpersOk = sandboxTarget.api === api && cloneInto(api, target) === api
   && typeof target.exportFunction === 'undefined';
 const check = () => {
   const ok = helpersOk && hasBody && phase === 'loading' && startedOnce && target[countKey] === 1
-    && GM.info === GM_info && Object.isFrozen(GM_info) && Object.isFrozen(GM_info.script)
+    && GM.info === GM_info && Object.isExtensible(GM_info) && Object.isExtensible(GM_info.script)
     && GM_info.injectInto === __REALM__ && GM_info.script.injectInto === __REALM__
     && GM_info.sandboxMode === (__REALM__ === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD')
     && GM_info.script.runAt === 'document-body' && GM_info.isIncognito === false

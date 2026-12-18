@@ -15,7 +15,7 @@
   const iterator = NativeSymbol.iterator, species = NativeSymbol.species;
   const call = (fn, owner, ...args) => apply(fn, owner, args);
   const nativeBind = NativeFunction.prototype.bind;
-  const bind = (fn, owner) => apply(nativeBind, fn, [owner]);
+  const bind = (fn, ...args) => apply(nativeBind, fn, args);
   const own = bind(NativeFunction.prototype.call, NativeObject.prototype.hasOwnProperty);
   const nullObject = () => create(null);
   const put = (object, name, value, mutable = true) => define(object, name,
@@ -39,11 +39,8 @@
     return typeof fn === 'function' ? (owner, ...args) => apply(fn, owner, args) : undefined;
   };
   const string = nullObject();
-  for (const name of ['slice', 'split', 'replace', 'indexOf', 'includes', 'startsWith', 'endsWith',
+  for (const name of ['slice', 'replace', 'indexOf', 'includes', 'startsWith',
     'toLowerCase', 'toUpperCase', 'charCodeAt', 'codePointAt']) put(string, name, method(NativeString.prototype, name));
-  // Split returns a native array: adopt it before using methods or iteration.
-  const nativeSplit = string.split;
-  put(string, 'split', (...args) => array(nativeSplit(...iterate(args))));
   freeze(string);
   const safeIterator = next => freeze({ __proto__: null, next, [iterator]() { return this; } });
   const iterate = value => {
@@ -313,10 +310,21 @@
   put(safeNumber, 'isFinite', NativeNumber.isFinite); freeze(safeNumber);
   const logging = nullObject();
   for (const name of ['log', 'debug', 'info', 'warn', 'error']) if (global.console?.[name]) put(logging, name, bind(global.console[name], global.console));
+  const vm = freeze({ __proto__: null, keys, slice: NativeString.prototype.slice,
+    indexOf: NativeArray.prototype.indexOf, forEach: NativeArray.prototype.forEach,
+    URLToString: NativeURL.prototype.toString,
+    formDataEntries() { return wrapIterator(formEntries(this), formNext, true); },
+    urlSearchParamsToString() { return paramsString(this); } });
+  const Weak = global.WeakMap, weakHas = method(Weak.prototype, 'has'), weakGet = method(Weak.prototype, 'get');
+  const weakSet = method(Weak.prototype, 'set');
+  function SafeWeakMap() {
+    const map = new Weak();
+    return { __proto__: null, has: k => weakHas(map, k), get: k => weakGet(map, k), set: (k, v) => weakSet(map, k, v) };
+  }
   const NativeArraySlice = NativeArray.prototype.slice, NativeArrayIncludes = NativeArray.prototype.includes;
   const NativeArrayIndexOf = NativeArray.prototype.indexOf;
   return freeze({ __proto__: null,
-    global, NativeObject, NativeFunction, NativeSymbol, NativeProxy: global.Proxy, NativeEventTarget: global.EventTarget,
+    vm, WeakMap: SafeWeakMap, global, NativeObject, NativeFunction, NativeSymbol, NativeProxy: global.Proxy, NativeEventTarget: global.EventTarget,
     Object: freeze(safeObject), Array: SafeArray, Map: SafeMap, Set: SafeSet,
     JSON: freeze({ __proto__: null, parse, stringify: jsonDump }), Promise: SafePromise,
     // Public GM_log arguments follow native JSON semantics, including user toJSON.
@@ -342,14 +350,13 @@
     byteLength: bytes => call(typedLength, bytes), toBase64: method(NativeBytes.prototype, 'toBase64'),
     atob: nativeAtob, btoa: bind(global.btoa, global), fromBase64,
     call, apply, bind, own, put, descriptor, reader, nullObject, array, iterate, regex, string, clone,
-    ownKeys: value => array(ownKeys(value)), then, nativeDocument, appendChild, setAttribute, publicData, publicObject,
+    ownKeys: value => array(ownKeys(value)), then, appendChild, setAttribute, publicData, publicObject,
     slice: (value, ...args) => typeof value === 'string' ? string.slice(value, ...iterate(args))
       : array(call(NativeArraySlice, value, ...iterate(args))),
     includes: (value, item) => typeof value === 'string' ? string.includes(value, item) : call(NativeArrayIncludes, value, item),
     indexOf: (value, item, start) => typeof value === 'string' ? string.indexOf(value, item, start) : call(NativeArrayIndexOf, value, item, start),
     map: (value, fn) => arrayFrom(value, fn),
-    filter: (value, fn) => arrayFrom(value).filter(fn),
-    split: string.split, replace: string.replace, startsWith: string.startsWith, endsWith: string.endsWith,
+    replace: string.replace, startsWith: string.startsWith,
     toLowerCase: string.toLowerCase, toUpperCase: string.toUpperCase, charCodeAt: string.charCodeAt,
     setText: (node, value) => call(textSetter, node, value),
     on, off, fire, listen: (name, fn, options) => on(global, name, fn, options),

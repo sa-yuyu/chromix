@@ -52,7 +52,7 @@ class PopupEvidenceTest(unittest.TestCase):
         for key in ('first', 'second'):
             doc = self.rows[key][0]
             doc.update(sameOrigin=False, accessDenied=True,
-                       gm=[dict(key=key, storage=True, tab=True, xhr=True,
+                       gm=[dict(key=key, storage=True, batch=True, xhr=True,
                                 realm='content', page=False, pageBuiltin=False)])
             for event in doc['events']:
                 event.update(page=False, realm='content')
@@ -69,7 +69,7 @@ class PopupEvidenceTest(unittest.TestCase):
         for key in ('first', 'second'):
             doc = self.rows[key][0]
             doc.update(sameOrigin=False, openerPresent=False, detached=(key == 'first'),
-                       gm=[dict(key=key, storage=True, tab=True, xhr=True,
+                       gm=[dict(key=key, storage=True, batch=True, xhr=True,
                                 realm='content', page=False, pageBuiltin=False)])
             for event in doc['events']:
                 event.update(page=False, realm='content')
@@ -93,9 +93,9 @@ class PopupEvidenceTest(unittest.TestCase):
 
     def test_gm_continuity_needs_both_matching_replies(self):
         for key in ('first', 'second'):
-            self.rows[key][0]['gm'] = [dict(key=key, storage=True, tab=True, xhr=True,
+            self.rows[key][0]['gm'] = [dict(key=key, storage=True, batch=True, xhr=True,
                                               realm='content', page=False, pageBuiltin=False)]
         validate(self.rows, self.gets, True, gm=True)
-        self.rows['second'][0]['gm'][0]['tab'] = False
+        self.rows['second'][0]['gm'][0]['batch'] = False
         with self.assertRaisesRegex(Failure, 'GM round trip'):
             validate(self.rows, self.gets, True, gm=True)

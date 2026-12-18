@@ -1,0 +1,15 @@
+{
+  "name": "chromix-violentmonkey",
+  "private": true,
+  "dependencies": {
+    "@babel/core": "^7.29.20",
+    "@babel/helper-plugin-utils": "^7.29.17",
+    "@babel/plugin-syntax-function-bind": "^7.29.17",
+    "esbuild": "^0.25.12"
+  },
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "check": "node scripts/build.cjs --check",
+    "sync": "node scripts/build.cjs --sync"
+  }
+}

@@ -29,9 +29,8 @@ import java.util.function.Predicate;
 final class ScriptNotifications {
     static final String EXTRA = "io.github.chromix.notification";
     private static final String PREFIX = "chrome_userscripts:", CHANNEL = "chrome_userscripts_notifications";
-    // Multiple engines (including isolated diagnostics) coexist in the Chrome process.
+    // Keep active notifications when another manager is initialized in this process.
     private static final java.util.Set<String> LIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    java.util.function.BiConsumer<String, String> published;
     private final Context context;
     private final NotificationManager manager;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -124,7 +123,6 @@ final class ScriptNotifications {
         manager.notify(PREFIX + notice.token, 1, builder.build());
         notices.put(notice.token, notice);
         LIVE.add(PREFIX + notice.token);
-        if (published != null) published.accept(script, PREFIX + notice.token);
         if (replaced != null) finish(replaced.token, false);
         if (timeout > 0) {
             notice.expiry = () -> finish(notice.token, false);

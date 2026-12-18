@@ -19,9 +19,7 @@ SCRIPT = r'''// ==UserScript==
 // @grant GM.xmlhttpRequest
 // @grant GM_xmlhttpRequest
 // @grant GM.download
-// @grant GM.saveTab
-// @grant GM.getTab
-// @grant GM_saveTab
+// @grant GM.getValue
 // @grant GM_setValues
 // @grant GM.setValue
 // @grant GM.setValues
@@ -60,31 +58,30 @@ SCRIPT = r'''// ==UserScript==
     GM_setValues({localA:1, localB:1});
     const immediate = GM_getValue('localB');
     await GM.setValue('copy', immediate);
-    step = 'tab data';
+    step = 'snapshot';
     const data = {nested:{n:1}};
-    const first = GM.saveTab(data);
+    const first = GM.setValue('snapshot', data);
     data.nested.n = 2;
-    const snapshot = GM.getTab();
-    GM_saveTab({nested:{n:3}});
+    const snapshot = GM.getValue('snapshot');
+    GM_setValue('snapshot', {nested:{n:3}});
     await first;
-    const tabs = [(await snapshot).nested.n, (await GM.getTab()).nested.n];
+    const snapshots = [(await snapshot).nested.n, (await GM.getValue('snapshot')).nested.n];
     step = 'rejections';
     const cycle = {};
     cycle.self = cycle;
     const errors = [], callbacks = [];
-    const check = async (name, start, abortable = false) => {
+    const check = (name, start) => {
       step = name;
-      const task = start(() => callbacks.push(name));
-      if (abortable) task.abort();
-      await task.catch(() => errors.push(name));
+      try {
+        if (start(() => callbacks.push(name)) !== undefined) errors.push('unexpected handle');
+      } catch (error) { errors.push([name,error.name]); }
     };
-    await check('cycle', () => GM.setValue('bad', cycle));
-    await check('bigint', () => GM.setValues({bad:1n}));
-    await check('tab', () => GM.saveTab([]));
-    await check('xhr', () => GM.xmlHttpRequest({}), true);
-    await check('alias', onerror => GM.xmlhttpRequest({onerror}), true);
-    await check('download', onerror => GM.download({name:12, onerror}), true);
-    await check('filename', onerror => GM.download({url:location.href, name:'/', onerror}), true);
+    check('cycle', () => GM.setValue('bad', cycle));
+    check('bigint', () => GM.setValues({bad:1n}));
+    check('xhr', () => GM.xmlHttpRequest({}));
+    check('alias', onerror => GM.xmlhttpRequest({onerror}));
+    check('download', onerror => GM.download({name:12, onerror}));
+    check('filename', onerror => GM.download({url:location.href, name:'/', onerror}));
     GM_xmlhttpRequest({onerror:() => callbacks.push('legacy')});
     let legacyThrows = false;
     try { GM_setValue('bad', cycle); } catch (_) { legacyThrows = true; }
@@ -97,11 +94,13 @@ SCRIPT = r'''// ==UserScript==
         const label = responseType + (xmlFirst ? ' xml-first' : ' body-first');
         step = label + ' request';
         const r = await request('json', {responseType});
-        step = label + ' XML';
-        if (xmlFirst && r.responseXML !== null) throw Error(responseType);
-        step = label + ' body';
-        const value = r.response;
-        if (value == null || r.responseXML !== null || value !== r.response) throw Error(responseType);
+        // Chrome Violentmonkey 2.50.0 consumes a typed body in whichever
+        // lazy getter runs first. Re-reading that getter returns the same object.
+        step = label + ' first getter';
+        const first = xmlFirst ? 'responseXML' : 'response';
+        const second = xmlFirst ? 'response' : 'responseXML';
+        const value = r[first];
+        if (value == null || r[second] !== null || value !== r[first]) throw Error(responseType);
         step = label + ' decode';
         const json = responseType === 'json' ? value : JSON.parse(responseType === 'text' ? value :
           responseType === 'blob' ? await value.text() : new TextDecoder().decode(value));
@@ -121,7 +120,7 @@ SCRIPT = r'''// ==UserScript==
       progressCount++;
     }});
     const snapshotOK = progressCount > 1 && full.response.length === 655360 && firstProgress.loaded < full.response.length
-      && firstProgress.response === firstProgress.responseText && firstProgress.response === full.response.slice(0,firstProgress.loaded);
+      && firstProgress.response === full.response && firstProgress.responseText === full.response.slice(0,firstProgress.loaded);
     step = 'rejected callbacks';
     const unhandled = [], ran = [], handled = [], watched = new Map();
     const observe = e => {
@@ -136,7 +135,7 @@ SCRIPT = r'''// ==UserScript==
     watched.set(cancel, 'abort');
     cancel.abort();
     // An unrelated callback must not mask a rejection the script did not handle.
-    watched.set(GM.xmlhttpRequest({onabort: () => handled.push('unexpected')}), 'control');
+    watched.set(Promise.reject(new Error('control')), 'control');
     const fail = async kind => { await Promise.resolve(); ran.push(kind); throw Error('gm-probe-' + kind); };
     GM_addValueChangeListener('callbackProbe', () => fail('listener'));
     await GM.setValue('callbackProbe', 1);
@@ -188,7 +187,7 @@ SCRIPT = r'''// ==UserScript==
       GM.setValue('confirm', true).then(() => report({stage:'confirmed', events, b:GM_getValue('b')}));
     });
     report({stage:'ready', rejected, oversized, after:GM_getValue('after'), status:res.status,
-      immediate, local, tabs, errors, callbacks, legacyThrows, orders, documents, snapshotOK, asyncOK});
+      immediate, local, snapshots, errors, callbacks, legacyThrows, orders, documents, snapshotOK, asyncOK});
   } catch (err) {
     const reason = String(err?.error || err?.message || 'unknown');
     const kind = /timeout|timed out|超时/i.test(reason) ? 'timeout' : /closed|reset|EOF|end of stream|broken pipe/i.test(reason) ? 'connection' : /授权|权限|denied/i.test(reason) ? 'authorization' : 'other';
@@ -289,11 +288,11 @@ def main():
         assert uploads == [16*1024*1024, 640*1024], uploads
         assert rows[0] == dict(stage='ready',rejected=True,oversized=True,after=42,status=200,
                                orders=8, documents=True, snapshotOK=True, asyncOK=True,
-                               immediate=2,local=[[2,False]],tabs=[1,3],legacyThrows=True,
-                               errors=['cycle','bigint','tab','xhr','alias','download','filename'],
+                               immediate=1,local=[[2,False],[1,False]],snapshots=[1,3],legacyThrows=True,
+                               errors=[['cycle','Error'],['bigint','TypeError'],['xhr','Error']],
                                callbacks=['alias','download','filename','legacy'])
         stages = {r['stage']:r for r in rows}
-        assert stages['written']['stored'] == [2,2]
+        assert stages['written']['stored'] == [1,1]
         recovery = stages['recovered']
         assert recovery['x'] == 0 and recovery['began'] < stages['written']['at'] < recovery['began'] + 10000
         assert recovery['at'] - recovery['began'] >= 10600

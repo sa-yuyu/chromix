@@ -34,14 +34,23 @@ SCRIPT = r'''// ==UserScript==
       const options = {url:path+'/test', method, anonymous:true, timeout:mode==='timeout'?350:3000};
       if (method==='POST' || method==='PUT') options.data = 'test';
       let result = 'error';
+      let end;
+      const ended = new Promise(resolve => { end = resolve; });
+      options.onloadend = () => end(null);
       options.onabort = () => { result = 'abort'; };
       options.ontimeout = () => { result = 'timeout'; };
       const start = performance.now();
       try {
         const task = mode==='download' ? GM.download({...options,name:'gm-probe.bin'}) : GM.xmlHttpRequest(options);
         if (mode==='abort') setTimeout(() => task.abort(), 130);
-        const response = await task;
-        result = response.status === 200 && (method==='HEAD' || response.responseText==='ok') ? 'ok' : 'unexpected';
+        if (mode === 'abort' || mode === 'timeout') {
+          task.then(() => { result = 'settled'; }, () => { result = 'settled'; });
+          await ended;
+          await Promise.resolve();
+        } else {
+          const response = await task;
+          result = response.status === 200 && (method==='HEAD' || response.responseText==='ok') ? 'ok' : 'unexpected';
+        }
       } catch (_) {}
       rows.push({mode,i,warm:warm.status,result,ms:Math.round(performance.now()-start)});
     }
@@ -58,13 +67,18 @@ SCRIPT = r'''// ==UserScript==
   const probe = async (mode, i) => {
     const callbacks = [];
     const start = performance.now();
-    const options = {url:location.href+`/queued/${i}/test`, anonymous:true,
+    let end;
+    const ended = new Promise(resolve => { end = resolve; });
+    const options = {onloadend:()=>end(), url:location.href+`/queued/${i}/test`, anonymous:true,
       timeout:mode==='abort'?4000:350,
       ontimeout:()=>callbacks.push('timeout'), onabort:()=>callbacks.push('abort'),
       onload:()=>callbacks.push('load'), onerror:()=>callbacks.push('error')};
     const task = mode==='download' ? GM.download({...options,name:'queue-probe.bin'}) : GM.xmlHttpRequest(options);
     if (mode==='abort') setTimeout(()=>task.abort(), 120);
-    const result = await task.then(()=>'success', ()=>'rejected');
+    let result = 'pending';
+    task.then(() => { result = 'success'; }, () => { result = 'rejected'; });
+    await ended;
+    await Promise.resolve();
     queued.push({mode,callbacks,result,ms:Math.round(performance.now()-start)});
   };
   await Promise.all(['xhr','download','abort'].map(probe));
@@ -201,7 +215,7 @@ def main():
     assert not any(s[0] == 'queued' for s in seen), seen
     assert sorted(q['mode'] for q in result['queued']) == ['abort','download','xhr']
     for q in result['queued']:
-        assert q['result'] == 'rejected' and q['callbacks'] == ['abort' if q['mode']=='abort' else 'timeout'], q
+        assert q['result'] == 'pending' and q['callbacks'] == ['abort' if q['mode']=='abort' else 'timeout'], q
     assert len(rows) == len(CASES) * 5
     for mode in CASES:
         samples = [r for r in rows if r['mode'] == mode]

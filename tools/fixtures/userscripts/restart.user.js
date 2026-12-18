@@ -18,10 +18,11 @@
     if (!await bad) throw new Error('oversize key accepted');
     await good;
     if (await GM.getValue('recovered') !== 2) throw new Error('stale write correction');
+    await GM.setValue('empty', 1);
     await GM.setValues({ empty: undefined, nan: NaN, inf: Infinity, neg: -Infinity });
   } else {
-    if (await GM.getValue('recovered') !== 2 || await GM.getValue('empty', 99) !== undefined
-        || !(await GM.listValues()).includes('empty') || !Number.isNaN(await GM.getValue('nan'))
+    if (await GM.getValue('recovered') !== 2 || await GM.getValue('empty', 99) !== 99
+        || (await GM.listValues()).includes('empty') || !Number.isNaN(await GM.getValue('nan'))
         || await GM.getValue('inf') !== Infinity || await GM.getValue('neg') !== -Infinity) {
       throw new Error('restart value mismatch');
     }

@@ -5,8 +5,6 @@
 // @grant GM.getValues
 // @grant GM.setValue
 // @grant GM.setValues
-// @grant GM.getTab
-// @grant GM.saveTab
 // @grant window.onurlchange
 // ==/UserScript==
 (async () => {
@@ -18,7 +16,6 @@ __CHECK__
     await check('inject', async () => {
       const stamp = performance.timeOrigin;
       await GM.setValues({stamp, persist:{text:'跨文档保留'}, nan:NaN,positive:Infinity,negative:-Infinity});
-      await GM.saveTab({marker:'selftest'});
       assert(await GM.getValue('stamp') === stamp, 'native round trip');
     });
     await check('urlchange', async () => {
@@ -35,7 +32,6 @@ __CHECK__
   } else {
     await check('reload', async () => {
       assert((await GM.getValue('persist')).text === '跨文档保留', 'storage');
-      assert((await GM.getTab()).marker === 'selftest', 'tab');
       const v = await GM.getValues(['nan', 'positive', 'negative']);
       assert(Number.isNaN(v.nan) && v.positive === Infinity && v.negative === -Infinity, 'numbers');
     });

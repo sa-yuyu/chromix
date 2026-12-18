@@ -41,7 +41,6 @@ public final class AdBlockSession implements AutoCloseable {
     private volatile String childStyleStatus = "";
     private boolean frameAttachEnabled;
     volatile long observedRequests, confirmedRequests, failOpenRequests;
-    volatile java.util.function.Consumer<String> diagnosticListener;
     final int tabId;
     public volatile boolean ready, closed;
     volatile long fetchEnabledAt;
@@ -378,8 +377,7 @@ public final class AdBlockSession implements AutoCloseable {
                         || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
                         || method.equals("Page.navigatedWithinDocument") || method.equals("Network.requestWillBeSent")
                         || method.equals("Network.loadingFinished") || method.equals("Network.loadingFailed") || method.equals("Runtime.bindingCalled") || method.equals("Runtime.executionContextCreated")
-                        || method.equals("Runtime.executionContextDestroyed") || method.equals("Runtime.executionContextsCleared")
-                        || (diagnosticListener != null && method.equals("Runtime.exceptionThrown"))) {
+                        || method.equals("Runtime.executionContextDestroyed") || method.equals("Runtime.executionContextsCleared")) {
                     if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接"); return; }
                     dispatch(() -> { queued.decrementAndGet(); event(message); });
                 }
@@ -518,14 +516,6 @@ public final class AdBlockSession implements AutoCloseable {
                 if (frameTargets != null) frameTargets.detached(removed);
                 return;
             }
-            if (method.equals("Runtime.exceptionThrown")) {
-                java.util.function.Consumer<String> diag = diagnosticListener;
-                if (diag != null) {
-                    JSONObject details = params.optJSONObject("exceptionDetails");
-                    if (details != null) diag.accept(CdpErrors.formatJsException(message.optString("sessionId"), details));
-                }
-                return;
-            }
             String session = message.optString("sessionId");
             FrameTarget target = session.isEmpty() ? rootTarget : children.get(session);
             WorkerChild worker = session.isEmpty() ? null : workers.get(session);
@@ -636,11 +626,6 @@ public final class AdBlockSession implements AutoCloseable {
         FrameTarget root = rootTarget;
         return (root == null ? "元素隐藏尚未连接" : root.styles.status)
                 + (frameTargets == null ? "" : "；跨进程框架 " + frameTargets.connected + " · 异常 " + frameTargets.failures) + childStyleStatus;
-    }
-    String diagnosticSummary() {
-        String bridge = (NativeDevToolsBridge.isActive() ? "原生已激活" : "降级/未激活") + "(" + NativeDevToolsBridge.status() + ")";
-        return "桥接=" + bridge + "；子框架=" + children.size() + "；请求=" + observedRequests + "/" + confirmedRequests
-                + "；" + scriptletStatus() + "；" + cosmeticStatus();
     }
     public CompletableFuture<JSONObject> picker(String action, String selector, java.util.function.Consumer<JSONObject> listener) {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();

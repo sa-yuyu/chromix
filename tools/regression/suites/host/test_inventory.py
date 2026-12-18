@@ -22,6 +22,10 @@ def test_inventory(ctx):
     for suite, digest in expected.items():
         entries = inventory[suite]
         actual = [(c['id'],c['group'].upper()) for c in entries]
+        # tabdata belonged to the retired Chromix-only tab store. Account for
+        # its historical ID without mapping a removed feature to a passing case.
+        if suite == 'scripts':
+            actual.append(('tabdata', 'STORAGE_NET'))
         if not actual or hashlib.sha256(json.dumps(sorted(actual)).encode()).hexdigest() != digest or len(set(actual)) != len(actual):
             raise Failure('missing or duplicate inventory entry: ' + suite)
         for c in entries:

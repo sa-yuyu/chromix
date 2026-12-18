@@ -3,7 +3,6 @@ package io.github.chromix.script;
 
 import android.content.ContentValues;
 import android.database.sqlite.SQLiteDatabase;
-import io.github.chromix.script.ScriptStore.Entry;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;

@@ -133,14 +133,9 @@ public final class ScriptEngine {
 
     private boolean closed;
     private final ScriptStore store;
-    private final ModuleLog log;
     private final Context context;
     private final ScriptRequests requests;
     private final ScriptBridgePump bridgePump;
-    java.util.function.BiConsumer<String, String> downloadObserver;
-    java.util.function.BiConsumer<String, Object> tabObserver;
-    java.util.function.BiConsumer<String, String> notificationObserver;
-    java.util.function.Consumer<String> clipboardObserver;
     private final ScriptCookies cookies;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScriptPages pages = new ScriptPages(this);
@@ -150,12 +145,7 @@ public final class ScriptEngine {
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
     private final ScriptTransfers transfers;
 
-    public ScriptEngine(Application application, ScriptStore store) throws Exception {
-        this(application, store, new ModuleLog());
-    }
-
     public ScriptEngine(Application application, ScriptStore store, ModuleLog log) throws Exception {
-        this.log = log;
         // Application.attach runs before LoadedApk publishes getApplicationContext().
         this.context = application; this.store = store;
         this.cookies = new ScriptCookies();
@@ -532,7 +522,6 @@ public final class ScriptEngine {
     }
 
     void cookieRequest(Instance instance, ScriptStore.Entry entry, JSONObject data, JSONObject reply) throws Exception {
-        if (!grant(entry.script, "GM_cookie", "GM.cookie")) throw new IllegalArgumentException("未授权的 Cookie 操作");
         String method = data.getString("method");
         boolean read = "list".equals(method);
         JSONObject options = data.getJSONObject("details");
@@ -613,7 +602,7 @@ public final class ScriptEngine {
     private static boolean needsBridge(UserScript script) {
         return grant(script, "window.onurlchange", "window.close", "window.focus")
                 || script.values("grant").stream().anyMatch(grant -> grant.matches(
-                "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|getTab[s]?|saveTab|download|notification|cookie|log)"));
+                "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|download|notification|cookie|log)"));
     }
 
     static int documentCount(Instance instance, java.util.function.ToIntFunction<Instance> count) {
@@ -628,8 +617,6 @@ public final class ScriptEngine {
     }
 
     String earlyStatus(Object contents) { return early.status(contents); }
-    String earlyDiagnostics(Object contents) { return early.diagnosticSummary(contents); }
-    void setDiagnosticListener(Consumer<String> listener) { early.diagnosticListener = listener; }
 
     public io.github.chromix.core.ScriptDevTools reloadClient(Object contents) { return early.reloadClient(contents); }
 
@@ -652,12 +639,6 @@ public final class ScriptEngine {
     public boolean needsEarlyRegistration(String url) { return early.needsRegistration(url); }
 
     public boolean earlyReady(Object contents) { return early.ready(contents); }
-
-    /** Switching to/from the diagnostic engine must invalidate the previous owner's sessions. */
-    public void release(Object contents) {
-        pages.release(contents);
-        early.forget(contents);
-    }
 
     public void prepareNavigation(Object contents, int tabId, long deadline) { early.prepareNavigation(contents, tabId, deadline); }
 
@@ -771,10 +752,6 @@ public final class ScriptEngine {
                 callback.accept(snapshot != null && snapshot.has("scripts") ? snapshot : null);
             } catch (Exception ignored) { callback.accept(null); }
         });
-    }
-
-    public void command(Session session, String scriptId, String commandId, Consumer<Boolean> callback) {
-        command(session, scriptId, commandId, "", callback);
     }
 
     static Instance menuTarget(Iterable<Instance> candidates, String scriptId, String frameRoute) {

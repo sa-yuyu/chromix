@@ -13,7 +13,7 @@
           details: JSON.parse(JSON.stringify(details)) }, done);
       } catch (error) { done({ __proto__: null, error: error.message || S.String(error) }); }
     }
-    function call(command, options, _node, callback) {
+    function call(command, options, callback) {
       send(command, options, reply => {
         backend.invoke(callback, S.publicData(reply.result), reply.error);
       });

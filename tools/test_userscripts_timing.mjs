@@ -65,18 +65,7 @@ function buildRuntime(configArgsExpr) {
     .replace('__GM_WIRE_LIMIT__', String(Math.ceil(16 * 1024 * 1024 / 3) * 4 + 512 * 1024))
     .replace('__SAFE_GLOBALS__', () => readRes('sandbox-safe.js'))
     .replace('__GLOBAL_WRAPPER__', () => readRes('sandbox-global.js'))
-    .replace('__GM_VALUES__', () => readRes('violentmonkey/gm-values.js'))
-    .replace('__GM_REQUESTS__', () => readRes('violentmonkey/requests.js'))
-    .replace('__GM_TRANSFER__', () => readRes('android-gm-transfer.js'))
-    .replace('__GM_HOST__', () => readRes('android-gm-bridge.js'))
-    .replace('__GM_PAGE__', () => readRes('android-gm-page.js'))
-    .replace('__GM_BROWSER__', () => readRes('android-gm-browser.js'))
-    .replace('__GM_DOWNLOAD__', () => readRes('android-gm-download.js'))
-    .replace('__GM_COOKIE__', () => readRes('android-gm-cookie.js'))
-    .replace('__GM_TABS__', () => readRes('violentmonkey/tabs.js'))
-    .replace('__GM_NOTIFICATIONS__', () => readRes('violentmonkey/notifications.js'))
-    .replace('__GM_API__', () => readRes('violentmonkey/gm-api.js'))
-    .replace('__GM_API_WRAPPER__', () => readRes('violentmonkey/gm-api-wrapper.js'))
+    .replace('__GM_RUNTIME__', () => readRes('userscripts/gm.js'))
     .replace('__CONFIG__', () => configArgsExpr);
 }
 
@@ -465,33 +454,13 @@ async function runVmTests() {
       assert.equal(h.counts().lastSeenTag, `${realm}:${expected}:${getter}:undefined`);
     }
   }
-  // Rejected tab callbacks must be reported once without interrupting other replies.
   for (const realm of ['content', 'page']) {
     const h = createHarness({ readyState: 'complete' });
-    const res = h.runScript(realm === 'page', {
-      realm, runAt: 'document-end', grants: ['GM_getTab', 'GM_getTabs', 'GM_saveTab', 'GM.getTab'],
-      source: `
-        const reject = async () => { await 0; throw new TypeError('tab callback'); };
-        GM_getTab(reject);
-        GM_getTabs(reject);
-        GM_saveTab({ n: 1 }, reject);
-        GM_getTab(() => { throw new Error('sync tab callback'); });
-        GM.getTab().then(tab => __onScriptRun(tab.n));
-      `,
-    });
-    const batch = res.exchange();
-    assert.deepEqual(batch.map(item => item.op), ['getTab', 'getTabs', 'saveTab', 'getTab', 'getTab']);
-    const replies = batch.map(({ id, op }) => op === 'saveTab' ? { id } : { id, result: { n: 1 } });
-    res.exchange(replies);
-    assert.deepEqual(res.errors(), [['Error', 1]]);
-    await sleep(0);
-    assert.equal(h.counts().lastSeenTag, 1);
-    res.exchange(replies);
-    assert.deepEqual(res.errors(), [['TypeError', 3]]);
-    await sleep(0);
-    res.exchange();
-    assert.deepEqual(res.errors(), []);
-    assert.equal(res.snapshot().status, 'injected');
+    const grants = ['GM_getTab', 'GM_getTabs', 'GM_saveTab', 'GM.getTab', 'GM.getTabs', 'GM.saveTab', 'GM_getResourceUrl'];
+    const res = h.runScript(realm === 'page', { realm, runAt: 'document-end', grants,
+      source: '__onScriptRun([' + grants.map(key => 'typeof ' + key).join(',') + '].join());' });
+    assert.equal(h.counts().lastSeenTag, grants.map(() => 'undefined').join());
+    assert.deepEqual(res.exchange(), []);
   }
   // Compare the synchronous and asynchronous API spellings used by VM scripts.
   {
@@ -518,7 +487,7 @@ async function runVmTests() {
   }
   {
     const h = createHarness({ readyState: 'complete' });
-    const url = 'data:text/plain,hello';
+    const url = 'data:text/plain;base64,aGVsbG8=';
     const res = h.runScript(false, {
       runAt: 'document-end', grants: ['GM_getResourceURL', 'GM.getResourceUrl', 'GM.getResourceURL', 'GM.getResourceText'],
       declarations: [{ name: 'inline', url }],

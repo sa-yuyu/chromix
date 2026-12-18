@@ -28,10 +28,9 @@ public final class UserScript {
             "GM_deleteValues", "GM.deleteValues", "GM_addValueChangeListener", "GM.addValueChangeListener",
             "GM_removeValueChangeListener", "GM.removeValueChangeListener",
             "GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest", "GM_getResourceText", "GM.getResourceText",
-            "GM_getResourceURL", "GM.getResourceUrl", "GM.getResourceURL", "GM_getResourceUrl",
+            "GM_getResourceURL", "GM.getResourceUrl", "GM.getResourceURL",
             "GM_addElement", "GM.addElement", "GM_log", "GM.log",
             "GM_setClipboard", "GM.setClipboard", "GM_openInTab", "GM.openInTab",
-            "GM_getTab", "GM.getTab", "GM_saveTab", "GM.saveTab", "GM_getTabs", "GM.getTabs",
             "GM_cookie", "GM.cookie", "GM_download", "GM.download", "GM_notification", "GM.notification",
             "window.onurlchange", "window.close", "window.focus")));
     public final String source;
@@ -250,7 +249,7 @@ public final class UserScript {
         result.put("matches", values("match")); result.put("includes", values("include"));
         result.put("excludes", values("exclude")); result.put("excludeMatches", values("exclude-match"));
         result.put("excludeMatch", values("exclude-match"));
-        result.put("grant", values("grant")); result.put("grants", values("grant"));
+        result.put("grant", values("grant"));
         for (String key : Arrays.asList("match", "include", "exclude", "exclude-match", "require", "connect", "tag", "antifeature", "compatible")) {
             result.put(key, values(key));
         }

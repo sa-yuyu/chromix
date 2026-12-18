@@ -3,8 +3,9 @@ package io.github.chromix.script;
 import org.json.JSONObject;
 import java.util.Iterator;
 
-/** Encoded JSON values plus VM's non-finite numeric tags; {} represents JavaScript undefined. */
+/** Validate the GM persistence wire format, including older JSON wrappers in backups. */
 final class ScriptValues {
+    static final String UNDEFINED = "{}";
     static final int MAX_KEYS = 1024;
     static final int MAX_KEY_CHARS = 1024;
     static final int MAX_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -43,8 +44,20 @@ final class ScriptValues {
             throw new IllegalArgumentException("脚本存储键名超过 1024 字符");
         }
         if (!(encoded instanceof String)) throw new IllegalArgumentException("无效的脚本存储值");
-        if (encoded.equals("nNaN") || encoded.equals("nInfinity") || encoded.equals("n-Infinity")) {
-            return (String) encoded;
+        String raw = (String) encoded;
+        if (raw.startsWith("s") || raw.equals("btrue") || raw.equals("bfalse")
+                || raw.equals("nNaN") || raw.equals("nInfinity") || raw.equals("n-Infinity")
+                || raw.equals("onull") || raw.equals("oundefined")) return raw;
+        if (raw.startsWith("n") && raw.matches("n-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+                && Double.isFinite(Double.parseDouble(raw.substring(1)))) return raw;
+        if (raw.startsWith("o{") || raw.startsWith("o[")) {
+            var reader = new org.json.JSONTokener(raw.substring(1));
+            Object object = reader.nextValue();
+            if ((object instanceof JSONObject || object instanceof org.json.JSONArray) && reader.nextClean() == 0) {
+                // Preserve the original encoding. Object text is parsed as data only in gm-values.
+                return raw;
+            }
+            throw new IllegalArgumentException("无效的脚本存储编码");
         }
         org.json.JSONTokener parser = new org.json.JSONTokener((String) encoded);
         Object parsed = parser.nextValue();

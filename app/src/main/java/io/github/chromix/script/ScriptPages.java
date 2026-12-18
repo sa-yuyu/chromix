@@ -82,14 +82,6 @@ final class ScriptPages {
         } catch (Throwable failure) { return false; }
     }
 
-    void release(Object contents) {
-        for (Session session : snapshot()) {
-            if (session.contents.get() == contents) engine.stopPage(session);
-        }
-        documents.values().removeIf(session -> session.contents.get() == contents);
-        sessions.remove(contents); primaryPages.remove(contents);
-    }
-
     void close() {
         for (Session session : snapshot()) engine.stopPage(session);
         documents.clear();

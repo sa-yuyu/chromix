@@ -41,7 +41,7 @@ def validate(rows, gets, opener, gm=False, *, cross=False, sever=False):
         if gm:
             replies = doc.get('gm', [])
             if (len(replies) != 1 or replies[0].get('key') != key
-                    or any(replies[0].get(k) is not True for k in ('storage', 'tab', 'xhr'))):
+                    or any(replies[0].get(k) is not True for k in ('storage', 'batch', 'xhr'))):
                 failures.append(key + ': missing, duplicate or invalid GM round trip')
             if len(replies) == 1:
                 reply = replies[0]

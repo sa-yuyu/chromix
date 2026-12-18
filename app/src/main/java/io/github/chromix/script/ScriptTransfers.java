@@ -116,7 +116,6 @@ final class ScriptTransfers {
 
     void xhr(Instance session, ScriptStore.Entry entry, String id, JSONObject data) throws Exception {
         String scriptId = entry.id;
-        if (!ScriptEngine.grant(entry.script, "GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest")) throw new IllegalArgumentException("未授权的网络请求");
         if (ScriptEngine.documentCount(session, s -> s.transfers.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
         Map<String, String> headers = new HashMap<>();
         JSONObject input = data.getJSONObject("headers");
@@ -187,7 +186,6 @@ final class ScriptTransfers {
 
     void chunk(Instance session, ScriptStore.Entry entry, JSONObject data) throws Exception {
         String scriptId = entry.id;
-        if (!ScriptEngine.grant(entry.script, "GM_download", "GM.download")) throw new IllegalArgumentException("未授权的下载操作");
         ScriptDownloadStream stream = session.transfers.downloads.get(scriptId + ":" + data.getString("transfer"));
         if (stream == null) throw new IllegalStateException("下载已结束或不存在");
         long offset = data.getLong("offset");
@@ -197,7 +195,6 @@ final class ScriptTransfers {
 
     void download(Instance session, ScriptStore.Entry entry, String id, JSONObject data, JSONObject reply) throws Exception {
         String scriptId = entry.id;
-        if (!ScriptEngine.grant(entry.script, "GM_download", "GM.download")) throw new IllegalArgumentException("未授权的下载操作");
         if (ScriptEngine.documentCount(session, s -> s.transfers.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
         String name = ScriptDownload.filename(data.getString("name"));
         boolean saveAs = data.optBoolean("saveAs");
@@ -477,7 +474,5 @@ final class ScriptTransfers {
         reply.put("result", outcome.put("url", uri));
         log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
                 "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
-        if (engine.downloadObserver != null) try { engine.downloadObserver.accept(name, uri); }
-        catch (RuntimeException ignored) { }
     }
 }

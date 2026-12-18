@@ -26,48 +26,22 @@ requires checking the upstream revision and rerunning `ScriptExclusionsTest`.
 
 ## Violentmonkey
 
-Selected GM API behavior in `app/src/main/resources/io/github/chromix/userscripts.js`
-is adapted with reference to Violentmonkey's implementation, including synchronous aliases,
-DOM element thenables, menu identity, value listeners, resource URL caching,
-tab handles, clipboard return values, notification controls, XHR body/event contracts,
-inline resource selection, browser information accessors, zombie notification lifetime,
-lazy XHR response/responseXML parsing, initialization error callbacks, option/callback snapshots,
-non-finite numeric storage tags/no-op updates,
-and GM_log serialization/buffering (web/logs.js and content/logs.js).
-`sandbox-global.js` ports the Chromium global Proxy implementation from
-`src/injected/web/gm-global-wrapper.js`, with host helpers and event handling adaptations.
-`sandbox-safe.js` adapts native-reference capture from `web/safe-globals.js` and
-`jsonDump` from `web/util.js`; private collections and DOM adapters are host-specific.
-The script scope wrapper follows `background/utils/preinject-prepare.js`.
-The explicit `window.close` / `window.focus` grant mapping follows
-`web/gm-api-wrapper.js` and `background/utils/tabs.js`; its tab operations
-are implemented by the Android host adapter.
-The `violentmonkey/` runtime resource directory ports the selected gm-api.js tables,
-gm-api-wrapper.js grant/context loop, gm-values.js listener/update logic, and
-requests.js callback/response parsing, plus tabs.js and notifications.js handle/callback state.
-`android-gm-browser.js` supplies native identities, operation acknowledgements, retry logic
-and per-creation notification bridges to keep old handles separate from replacements.
-`android-gm-download.js` uses the shared callback/Promise core extracted from
-requests.js onRequestCreate for native file downloads. Download option normalization
-and synchronous clipboard dispatch are ported from gm-api.js; Android output files,
-clipboard conversion and completion callbacks retain host-specific behavior.
-Local Blob/data URL resolution, bounded chunk transfer and native file verification
-are Android adaptations; they do not port browser.downloads or the extension background.
-Cookie dispatch ports gm-api.js gmCookieInvoker and the gm-api-wrapper.js method map.
-The Android adapter android-gm-cookie.js retains authenticated native request identity,
-serialization and callback error reporting; Cookie access and permissions still use CDP.
-Their dependency boundary is
-`android-gm-bridge.js`, which retains the module's storage encoding and transport,
-and `android-gm-page.js`, which adapts DOM insertion, decoded resources and native menu rows.
-The API core also ports resource cache buckets, menu identity/removal and DOM thenables
-from gm-api.js; Android style IDs use per-script sequences.
-Unmodified requests.js, gm-values.js, gm-api.js, tabs.js and notifications.js in `fixtures/violentmonkey/` are test-only
-references under the same MIT license; their hashes and source revision are recorded there.
-The LSPosed integration and native transport are specific to this project.
+Chromix embeds Violentmonkey v2.50.0, commit
+`f3f4e7f50e92f84e83076046171e042ecce6c4ff`. The original files and license
+are in `userscripts/vendor/violentmonkey/`. The build bundles seven original
+`src/injected/web` modules (gm-api, gm-api-wrapper, gm-values, requests, tabs,
+notifications and util) and selected declarations from `src/common/util.js`.
+The upstream safe-bind Babel plugin retains the Babel authors' MIT notice.
+`userscripts/scripts/build.cjs` binds imports to Android adapters, uses captured
+iterators and produces `app/src/main/resources/io/github/chromix/userscripts/gm.js`.
+
+`userscripts/src/` contains Chromix adapters for the Android mailbox, stored value
+confirmation, notification and tab ownership, DOM, downloads, cookies and networking.
+The sandbox and injection runtime adapt upstream gm-global-wrapper, safe-globals,
+preinject-prepare, logs and content-side resource handling. The browser integration,
+native transport and Android permission checks are specific to Chromix.
 
 Source: https://github.com/violentmonkey/violentmonkey
-
-Reference revision: `d53bb4a60055f0630d8c04ff42be97c7246743f1` (2.50.1).
 
 The upstream license is reproduced below:
 

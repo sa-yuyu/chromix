@@ -63,8 +63,8 @@ __CHECK__
   }, 125000);
   await check('download_blob', async () => {
     const file = new File(['file sample'], downloadPrefix + '-file.txt', { type: 'text/plain' });
-    const saved = await GM.download({ url: file });
-    assert(saved.response instanceof Blob && await saved.response.text() === 'file sample', 'File 名称回退或响应错误');
+    const saved = await GM.download({ url: file, name: file.name });
+    assert(saved.response instanceof Blob && await saved.response.text() === 'file sample', 'File 保存或响应错误');
     for (const policy of ['default', 'uniquify']) {
       const name = downloadPrefix + '-' + policy + '.bin';
       const first = await GM.download('data:application/octet-stream;base64,QQ==', name);
@@ -72,7 +72,8 @@ __CHECK__
         ...(policy === 'default' ? {} : { conflictAction: policy }) });
       assert(first.url !== second.url, '重名下载覆盖原文件');
       for (const conflictAction of ['overwrite', 'prompt']) {
-        const error = await GM.download({ name, url: new Blob(['C']), conflictAction }).then(() => null, e => e);
+        let error;
+        try { GM.download({ name, url: new Blob(['C']), conflictAction }); } catch (e) { error = e; }
         assert(error instanceof Error && error.message.includes(conflictAction), '未明确拒绝冲突策略');
       }
     }
@@ -104,7 +105,8 @@ __CHECK__
       let callbacks = 0;
       const handle = GM_download({ ...options, onerror(e) { if (e.message.includes('cookiePartition')) callbacks++; } });
       assert(handle === undefined && callbacks === 1, '传统下载没有在初始化时拒绝分区选项');
-      const reason = await GM.download(options).then(() => null, e => e);
+      let reason;
+      try { GM.download(options); } catch (e) { reason = e; }
       assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代下载没有拒绝分区选项');
     }
     const result = await GM.download({ url: root + 'json', cookiePartition: null, name: downloadPrefix + '-http.json', anonymous: true });
@@ -116,10 +118,12 @@ __CHECK__
     let aborted = 0, ended = 0;
     const task = GM.download({ url: root + 'slow', name: downloadPrefix + '-abort.bin', anonymous: true,
       onabort() { aborted++; }, onloadend() { ended++; } });
-    const timer = setTimeout(() => task.abort(), 700);
-    try { await task; throw new Error('取消的下载意外成功'); }
-    catch (_) { assert(aborted === 1 && ended === 1, '下载取消没有正确交付结束回调'); }
-    finally { clearTimeout(timer); }
+    let settled = false;
+    task.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve, 700));
+    task.abort();
+    await Promise.resolve();
+    assert(!settled && aborted === 1 && ended === 1, '下载取消没有正确交付结束回调');
     task.abort(); assert(aborted === 1 && ended === 1, '重复取消再次调用了回调');
   });
   document.documentElement.dataset.complete = 'yes';

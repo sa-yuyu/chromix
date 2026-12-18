@@ -26,7 +26,7 @@ public class UserScriptTest {
         assertFalse(UserScript.GRANTS.contains("GM.futureMethod"));
         for (String name : new String[]{"GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest",
                 "GM_getResourceText", "GM.getResourceText", "GM_getResourceURL", "GM.getResourceURL",
-                "GM_getResourceUrl", "GM.getResourceUrl"}) {
+                "GM.getResourceUrl"}) {
             assertTrue(name, UserScript.GRANTS.contains(name));
             assertEquals(name, java.util.List.of(name), parseApi("// @grant " + name).info().get("grant"));
         }
@@ -42,7 +42,8 @@ public class UserScriptTest {
         for (String mode : new String[]{"auto", "page", "content"}) {
             UserScript script = parseApi("// @inject-into " + mode + "\n// @grant GM.info");
             assertEquals(mode, script.info().get("injectInto"));
-            assertEquals(script.info().get("grant"), script.info().get("grants"));
+            assertEquals(java.util.List.of("GM.info"), script.info().get("grant"));
+            assertFalse(script.info().containsKey("grants"));
         }
     }
 
@@ -281,7 +282,8 @@ public class UserScriptTest {
         UserScript script = parse("// @match *://*/*\n// @grant window.onurlchange\n// @author Author\n// @resource css https://example.com/a.css\n// @exclude-match https://example.com/private*\n// @noframes\n// @inject-into content\n// @require data:,void%200;\n// @connect api.test\n// @tag example\n// @tag tools\n// @homepageURL https://example.com/home\n// @supportURL https://example.com/support");
         assertTrue(script.limitations.isEmpty());
         java.util.Map<String, Object> info = script.info();
-        assertEquals(info.get("grant"), info.get("grants"));
+        assertEquals(java.util.List.of("window.onurlchange"), info.get("grant"));
+        assertFalse(info.containsKey("grants"));
         assertEquals("Author", info.get("author"));
         assertEquals(true, info.get("noframes"));
         assertEquals(java.util.List.of("https://example.com/private*"), info.get("excludeMatches"));

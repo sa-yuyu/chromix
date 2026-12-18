@@ -36,11 +36,24 @@ public class ScriptValuesTest {
         assertThrows(IllegalArgumentException.class, () -> ScriptValues.validateEntry("键".repeat(1025), "{}"));
     }
 
-    @Test public void undefinedIsNotADeletionOrNull() throws Exception {
-        JSONObject before = new JSONObject().put("missing", "{}").put("k", "{\"value\":null}");
-        JSONObject next = new JSONObject().put("k", "{}");
+    @Test public void taggedValuesRoundTripWithoutChangingSerializedData() throws Exception {
+        for (String value : new String[]{"s", "s中文", "n-1.2e-6", "n0", "btrue", "bfalse", "onull",
+                "o{\"path\":\"a/b\",\"n\":0.00001}", "o[0,false,null]", "nNaN", "nInfinity", "n-Infinity"}) {
+            assertEquals(value, ScriptValues.validate(new JSONObject().put("key", value)).getString("key"));
+        }
+        for (String value : new String[]{"n", "n1e999", "b1", "o{}junk", "o1", "x"}) {
+            assertThrows(IllegalArgumentException.class, () -> ScriptValues.validateEntry("key", value));
+        }
+    }
+
+    @Test public void undefinedClearsTheKeyAndNullRemainsAValue() throws Exception {
+        JSONObject before = new JSONObject().put("k", "{\"value\":7}");
+        JSONObject next = ScriptValueBatch.stored(before).change(
+                new JSONObject().put("k", "{}").put("other", "{\"value\":null}"), null).json();
         JSONObject patch = ScriptValues.difference(before, next);
-        assertSame(JSONObject.NULL, patch.get("missing"));
-        assertEquals("{}", patch.getString("k"));
+        assertSame(JSONObject.NULL, patch.get("k"));
+        assertEquals("{\"value\":null}", patch.getString("other"));
+        assertFalse(ScriptValues.validate(new JSONObject().put("k", "{}")).has("k"));
+        assertFalse(ScriptValueBatch.stored(new JSONObject().put("k", "{}")).json().has("k"));
     }
 }

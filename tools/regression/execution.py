@@ -30,7 +30,7 @@ CASES = {
     'downloads': ('download_blob','download_data','download_http','download_abort','download_capacity'),
     'network': ('xhr_json','xhr_capacity','xhr_post','xhr_legacy','xhr_options','xhr_document',
                 'xhr_identity','xhr_stream_body','xhr_error','xhr_abort'),
-    'storage': ('info','dom','storage', 'storage_numbers', 'batch', 'listener', 'resources', 'tabdata'),
+    'storage': ('info','dom','storage', 'storage_numbers', 'batch', 'listener', 'resources', 'grant_isolation'),
     'strict': ('csp_content', 'csp_page', 'csp_auto'),
 }
 

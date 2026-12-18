@@ -57,7 +57,7 @@ class Evidence:
         if scripts:
             keys.append((n, stage, 'xhr'))
             if stage == 'initial':
-                keys.append((n, stage, 'tab'))
+                keys.append((n, stage, 'value'))
         loads = [(n,'load',k) for k in KINDS]
         with self.changed:
             if not self.changed.wait_for(lambda: all(k in self.replies for k in loads + keys), wait):
@@ -72,7 +72,7 @@ class Evidence:
                 if self.counts[n, 'GET', k[2]] != 1 or (r['first'], r['runs']) != (int(scripts), int(scripts)):
                     raise Failure(f'page {n} {k[2]} reload or injection mismatch')
             data = {k[2]:self.replies[k] for k in keys}
-            if not scripts and any(self.counts[n,stage,k] for k in ('tab','xhr')):
+            if not scripts and any(self.counts[n,stage,k] for k in ('value','xhr')):
                 raise Failure(f'page {n} GM active when disabled')
             key = data['visible']['key']
             doc = self.replies[loads[0]]['doc']
@@ -85,7 +85,7 @@ class Evidence:
                 actual = (self.counts[n,key,part],response['count'],response['event'])
                 if actual != (expected, expected, 'load' if expected else 'error'):
                     raise Failure(f'page {n} {stage} {part}: GET/execution/event {actual}')
-            if self.counts[n,key,'echo'] != int(scripts) or any(not v['ok'] for p,v in data.items() if p in ('tab','xhr')):
+            if self.counts[n,key,'echo'] != int(scripts) or any(not v['ok'] for p,v in data.items() if p in ('value','xhr')):
                 raise Failure(f'page {n} {stage} GM mismatch')
             return {k:v['ms'] for k,v in data.items()}
 
@@ -264,7 +264,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
     fixtures = []
     for name, meta, source in [
         ('mark','// @grant unsafeWindow','unsafeWindow.chromixMark=(unsafeWindow.chromixMark||0)+1;'),
-        ('gm','// @noframes\n// @grant GM.xmlHttpRequest\n// @grant GM.saveTab\n// @grant GM.getTab\n// @connect 127.0.0.1', (ASSETS/'gm.js').read_text())]:
+        ('gm','// @noframes\n// @grant GM.xmlHttpRequest\n// @grant GM.setValue\n// @grant GM.getValue\n// @connect 127.0.0.1', (ASSETS/'gm.js').read_text())]:
         matches = ''.join(f'// @include http://{host}:{port}{prefix}/*\n' for host in ('127.0.0.1','localhost'))
         fixtures.append((name, f'{matches}// @run-at document-start\n{meta}\n// ==/UserScript==\n{source}'))
     pid, width, height, query = prepare_browser(ctx, fixtures, scripts, filtering, isolated, stress)
@@ -316,7 +316,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
                           documents=[evidence.counts[n,'GET',k] for k in KINDS],
                           first=[evidence.replies.get((n,'load',k),{}).get('first') for k in KINDS],
                           gm_listener=evidence.replies.get((n,'load','top'),{}).get('ready')=='1',
-                          received=[k for k in ('visible','control','admanager','tab','xhr') if (n,'initial',k) in evidence.replies])
+                          received=[k for k in ('visible','control','admanager','value','xhr') if (n,'initial',k) in evidence.replies])
                 raise
             if n in ledger.samples:
                 with watch_frames(ctx.adb) as watcher:
@@ -356,7 +356,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
             if visible['doc'] == old or not visible.get('discarded'):
                 raise Uncovered('reload without discard evidence')
             if not evidence.changed.wait_for(lambda: all(evidence.counts[1,'initial',k] > 1
-                    for k in ('admanager','control','tab','xhr')), 8):
+                    for k in ('admanager','control','value','xhr')), 8):
                 raise Failure('incomplete discarded page')
             current = Evidence()
             for kind in KINDS:
@@ -365,7 +365,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
                     if evidence.counts[key] != 2:
                         raise Failure('unexpected frame count on discard')
                     current.record(key, evidence.replies.get(key))
-            for part in ('visible','admanager','control','tab','xhr'):
+            for part in ('visible','admanager','control','value','xhr'):
                 key = (1,'initial',part)
                 if evidence.counts[key] != 2:
                     raise Failure('duplicate after discard')

@@ -16,9 +16,9 @@ document.addEventListener('chromix-probe', e => {
   if (key.startsWith('initial-')) {
     (async () => {
       try {
-        await GM.saveTab({key});
-        respond('tab',(await GM.getTab()).key === key);
-      } catch (_) { respond('tab',false); }
+        await GM.setValue(key, {key});
+        respond('value',(await GM.getValue(key)).key === key);
+      } catch (_) { respond('value',false); }
     })();
   }
 });

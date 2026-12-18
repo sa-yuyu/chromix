@@ -2,7 +2,7 @@ from regression.plan import case
 from regression.execution import run
 
 
-@case(id='gm.values.storage', name='Legacy and modern values, listeners, dependencies and tab data',
+@case(id='gm.values.storage', name='Legacy and modern values, listeners, dependencies and grant isolation',
       tags=['values', 'phase2'], requires=['device', 'chrome', 'debug'], timeout=120,
       paths=['tools/fixtures/userscripts/*', 'tools/regression/execution.py'])
 def test_storage(ctx):

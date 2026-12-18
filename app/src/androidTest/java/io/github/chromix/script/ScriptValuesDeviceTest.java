@@ -5,27 +5,35 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class ScriptValuesDeviceTest extends AndroidTestCase {
+    private static final String DB = "script-values-test.db";
     private ScriptStore store;
     private static final String SOURCE = "// ==UserScript==\n// @name storage\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
     @Override public void setUp() throws Exception {
-        super.setUp(); getContext().deleteDatabase("chrome_userscripts.db"); store = new ScriptStore(getContext());
+        super.setUp(); getContext().deleteDatabase(DB); store = new ScriptStore(getContext(), DB);
     }
     @Override public void tearDown() throws Exception {
-        store.close(); getContext().deleteDatabase("chrome_userscripts.db"); super.tearDown();
+        store.close(); getContext().deleteDatabase(DB); super.tearDown();
     }
     private JSONObject data() throws Exception {
         return new JSONObject().put("object", "{\"value\":{\"name\":\"中文\",\"list\":[1,true,null]}}")
-                .put("__proto__", "{\"value\":7}").put("undefined", "{}")
+                .put("__proto__", "{\"value\":7}").put("nullable", "{\"value\":null}")
+                .put("finite", "n123").put("string", "s中文").put("bool", "btrue")
+                .put("tagged", "o{\"list\":[1,true,null]}")
                 .put("nan", "nNaN").put("positive", "nInfinity").put("negative", "n-Infinity");
     }
     public void testValuesIsolatedPersistentAndPreservedAcrossSourceUpdates() throws Exception {
         String id = store.save(null, SOURCE, true), other = store.save(null, SOURCE.replace("@name storage", "@name other"), true);
         store.changeValues(id, data(), new JSONArray());
         store.save(id, SOURCE + "\n// changed", false);
-        store.close(); store = new ScriptStore(getContext());
+        store.close(); store = new ScriptStore(getContext(), DB);
         assertEquals(data().toString(), store.values(id).toString()); assertEquals(0, store.values(other).length());
-        store.changeValues(id, new JSONObject(), new JSONArray().put("object"));
-        assertFalse(store.values(id).has("object")); assertTrue(store.values(id).has("undefined"));
+        store.changeValues(id, new JSONObject().put("object", "{}"), new JSONArray());
+        long revision = store.valuesRevision();
+        store.changeValues(id, new JSONObject().put("object", "{}"), new JSONArray());
+        assertEquals(revision, store.valuesRevision());
+        store.close(); store = new ScriptStore(getContext(), DB);
+        assertFalse(store.values(id).has("object"));
+        assertEquals("{\"value\":null}", store.values(id).getString("nullable"));
         store.delete(id); assertEquals(0, store.values(id).length());
         try { store.changeValues(id, data(), new JSONArray()); fail("Recreated deleted data"); }
         catch (IllegalStateException expected) { }
@@ -38,7 +46,7 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
                 new JSONObject(restored).getJSONObject("userscripts").toString());
         for (Object value : new Object[]{"not an object", JSONObject.NULL, new JSONObject().put("key", "not-json"),
                 new JSONObject().put("key", "{\"other\":1}"), new JSONObject().put("key", "{\"value\":1}garbage"),
-                new JSONObject().put("key", 3), new JSONObject().put("key", "n123"),
+                new JSONObject().put("key", 3), new JSONObject().put("key", "n123x"),
                 new JSONObject().put("key", "nNaN extra"), new JSONObject().put("key", "n+Infinity")}) {
             JSONObject invalid = new JSONObject(restored);
             invalid.getJSONObject("userscripts").getJSONArray("scripts").getJSONObject(0).put("values", value);
@@ -56,7 +64,7 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         JSONObject set = new JSONObject().put(longKey, new JSONObject().put("value", value).toString());
         for (int i = 0; i < 300; i++) set.put("key" + i, "{\"value\":" + i + "}");
         store.changeValues(id, set, new JSONArray());
-        store.close(); store = new ScriptStore(getContext());
+        store.close(); store = new ScriptStore(getContext(), DB);
         assertEquals(value, new JSONObject(store.values(id).getString(longKey)).getString("value"));
         assertTrue(store.values(id).length() > 300);
         String before = store.backup();

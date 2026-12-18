@@ -1,25 +1,17 @@
 // Native drains this mailbox; optional CDP notifications only request an earlier drain.
-// Selected API semantics follow Violentmonkey d53bb4a; see THIRD_PARTY_NOTICES.md.
+// GM API semantics follow Violentmonkey 2.50.0; see THIRD_PARTY_NOTICES.md.
 (function (key, token, scripts, managerVersion, hostPlatform, execution) {
   'use strict';
   execution = execution || { __proto__: null };
   const S = (__SAFE_GLOBALS__)(globalThis);
-  const { Object, Array, Map, Set, JSON, Promise, String, Number, Boolean, Error, TypeError,
-    URL, Event, MouseEvent, TextEncoder, console, document, location } = S;
+  const { Object, Array, Map, Set, JSON, Promise, String, Number, Boolean, Error,
+    URL, Event, MouseEvent, console, document, location } = S;
   const realm = execution.realm || 'content';
   const globals = (__GLOBAL_WRAPPER__)(S, realm);
   // Capability probe uses no dependencies or userscript source. A later script
   // compilation/runtime error is never a reason to retry in a different realm.
   if (execution.deferInstall) new S.NativeFunction('return 1')();
-  const valueCore = (__GM_VALUES__)(S);
-  const requestCore = (__GM_REQUESTS__)(S);
-  const transfer = (__GM_TRANSFER__)(S, __GM_BODY_LIMIT__, requestCore);
-  const android = (__GM_HOST__)(S, valueCore, requestCore, transfer);
-  const page = (__GM_PAGE__)(S);
-  const browser = (__GM_BROWSER__)(S, (__GM_TABS__)(S), (__GM_NOTIFICATIONS__)(S));
-  const makeApi = (__GM_API__)(S), makeApiWrapper = (__GM_API_WRAPPER__)(S);
-  const downloadNative = (__GM_DOWNLOAD__)(S, transfer, requestCore);
-  const cookieBridge = (__GM_COOKIE__)(S);
+  const { installApi, browser } = (__GM_RUNTIME__)(S, __GM_BODY_LIMIT__);
   const listen = S.listen, schedule = S.schedule;
   const readReadyState = () => document.readyState;
   scripts = S.clone(scripts);
@@ -117,7 +109,6 @@
     urlEvents = true;
     globals.urlchange();
   }
-  const own = S.own;
   const describeError = error => S.slice(String(error && error.message || error), 0, 240);
   // Leave room for escaped logs, errors, drop counters and the batch envelope.
   const requestLimit = 16 * 1024 * 1024 - 256 * 1024;
@@ -185,6 +176,7 @@
     exchange(replyToken, replies, changes, acknowledgedBatch, partialValues = false, fullValues = S.array([])) {
       if (replyToken !== token) return null;
       replies = S.clone(replies); changes = S.clone(changes);
+      for (const record of S.iterate(records.values())) record.flush?.();
       for (const reply of S.iterate(replies)) {
         if (reply.event === 'urlchange' && reply.navigation > navigationSequence) {
           navigationSequence = reply.navigation;
@@ -273,69 +265,19 @@
       },
       fail: error => record.fail(error),
     };
-    const storage = android.storage(script.values, backend);
-    record.sync = storage.sync;
-    record.syncPartial = storage.syncPartial;
-    const xhr = (details, modern) => android.xhr(backend, details, modern);
-    const { openInTab, notification, clipboard } = browser.forScript(script.id, script.info?.name, backend, imageAddress);
-    const download = (details, modern, name) => downloadNative(backend, details, modern, name);
-    const tabData = (op, value, callback, modern) => {
-      if (!modern && op !== 'saveTab' && typeof callback !== 'function') throw new TypeError('Tab callback must be a function');
-      if (op === 'saveTab') {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Tab data must be a JSON object');
-        const encoded = JSON.stringify(value);
-        if (encoded === undefined) throw new TypeError('Tab data must be a JSON object');
-        if (S.encode(new TextEncoder(), encoded).length > 32 * 1024) throw new Error('Tab data exceeds 32 KiB');
-        value = JSON.parse(encoded);
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Tab data must be a JSON object');
-      }
-      let resolve, reject;
-      const promise = modern ? new Promise((yes, no) => { resolve = yes; reject = no; }) : undefined;
-      request(script, op, op === 'saveTab' ? { __proto__: null, value } : { __proto__: null }, reply => {
-        if (reply.error) { if (reject) reject(new Error(reply.error)); else record.fail(reply.error); return; }
-        if (resolve) resolve(S.publicData(reply.result));
-        if (typeof callback === 'function') invoke(callback, S.publicData(reply.result));
-      });
-      return promise;
-    };
-    const freeze = value => {
-      if (value && typeof value === 'object') {
-        for (const descriptor of S.iterate(Object.values(Object.getOwnPropertyDescriptors(value)))) {
-          if ('value' in descriptor) freeze(descriptor.value);
-        }
-        Object.freeze(value);
-      }
-      return value;
-    };
-    const info = { __proto__: null, scriptHandler: 'chromix', version: managerVersion, downloadMode: 'native',
-      script: S.publicData(script.info), scriptMetaStr: script.meta, scriptSource: script.source,
+    const info = { __proto__: null, downloadMode: 'native', scriptMetaStr: script.meta, scriptSource: script.source,
       scriptWillUpdate: Boolean(script.willUpdate), scriptUpdateURL: script.updateUrl || '',
-      uuid: script.uuid || script.id, isIncognito: false, injectInto: realm, sandboxMode: realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD',
-      platform: { __proto__: null, ...hostPlatform, mobile: uaData ? Boolean(readMobile()) : S.regex(/Android|Mobile/).test(readUserAgent() || '') },
+      uuid: script.uuid || script.id, isIncognito: false, sandboxMode: realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD',
       ...(script.updatedAt ? { __proto__: null, scriptLastModified: script.updatedAt } : { __proto__: null }) };
-    Object.defineProperties(info, { __proto__: null,
-      userAgent: { __proto__: null, enumerable: true, get: readUserAgent },
-      userAgentData: { __proto__: null, enumerable: true, get: () => uaData ? freeze({ __proto__: null,
+    const local = installApi(script, record, backend, { __proto__: null, info, version: managerVersion, realm,
+      imageAddress, uaData, readUserAgent,
+      platform: { __proto__: null, ...hostPlatform, mobile: uaData ? Boolean(readMobile()) : S.regex(/Android|Mobile/).test(readUserAgent() || '') },
+      readUAData: () => S.publicObject({ __proto__: null,
         brands: S.publicData(Array.from(readBrands() || S.array([]), ({ brand, version }) => ({ __proto__: null, brand, version }))),
-        mobile: Boolean(readMobile()), platform: readPlatform(),
-        ...(highEntropy ? { __proto__: null, getHighEntropyValues: hints => Promise.resolve().then(() => S.then(highEntropy(hints), S.publicData)) } : { __proto__: null })
-      }) : undefined }
-    });
-    S.publicObject(info); S.publicObject(info.platform);
-    freeze(info);
-    const tables = makeApi({ __proto__: null, id: script.id, storage, xhr, download, notification,
-      cookieBridge: cookieBridge(backend),
-      tabData: (op, value, callback, modern) => tabData(op, value, modern ? null : callback, modern),
-      appendElement: page.appendElement, resources: page.resources(script), menus: page.menus(record.menus, imageAddress),
-      clipboard, openInTab,
-      log: (...args) => { console.log(...S.iterate(args)); reportLog(script.id, S.array(args)); },
-    });
-    record.commands = tables.commands;
-    const local = makeApiWrapper(script.grants, tables, { __proto__: null, id: script.id, info,
-      // Expose only the current realm's global to sandboxed scripts.
-      unsafeWindow: grants.has('none') ? undefined : S.global,
-      close: () => { backend.request('closeSelf', { __proto__: null }, reply => { if (reply.error) record.fail(reply.error); }); },
-      focus: () => { backend.request('focusSelf', { __proto__: null }, reply => { if (reply.error) record.fail(reply.error); }); },
+        mobile: Boolean(readMobile()), platform: readPlatform() }),
+      hints: hints => Promise.resolve().then(() => S.then(highEntropy(hints), S.publicData)),
+      reportLog: args => reportLog(script.id, S.array(args)),
+      self: command => { backend.request(command, { __proto__: null }, reply => { if (reply.error) record.fail(reply.error); }); },
     });
     const compile = () => {
       const source = S.map((script.requires || S.array([])), text => text + '\n;\n').join('') + script.source;

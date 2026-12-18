@@ -1,9 +1,9 @@
 // Shared Android transport for GM requests and downloads. Only the adapters
 // interpret XHR response types and the native file publication protocol.
-(S, bodyLimit, requests) => {
+(S, bodyLimit) => {
   'use strict';
   const { Object, Array, Promise, String, Number, Boolean, Error, TypeError, URL, Uint8Array,
-    FormData, Response, TextEncoder, console, location, btoa } = S;
+    FormData, Response, TextEncoder, location, btoa } = S;
   // Rejection reasons can be arbitrary values, including objects that cannot be stringified.
   const describeError = error => {
     try {
@@ -12,8 +12,7 @@
     } catch (_) {}
     return 'Request failed';
   };
-  const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
-    const started = S.now();
+  function networkOptions(details) {
     if (details.synchronous) throw new Error('Only asynchronous requests are supported');
     for (const field of S.iterate(S.array(['cookie', 'cookiePartition', 'fetch']))) {
       if (details[field] != null) throw new Error('Unsupported request option: ' + field);
@@ -25,10 +24,31 @@
     // Empty/default and explicit text differ for VM's responseXML getter.
     let type = details.responseType || '';
     if (!S.includes(S.array(['', 'text', 'json', 'arraybuffer', 'blob', 'document', 'stream']), type)) {
-      console.warn('Unknown responseType "' + String(type) + '"; using the default text response');
+      S.console.warn('Unknown responseType "' + String(type) + '"; using the default text response');
       type = '';
     }
     if (type === 'stream' && !S.createStream) throw new Error('ReadableStream is not supported');
+    let method = String(details.method || 'GET');
+    const upperMethod = S.toUpperCase(method);
+    if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(method)
+        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) throw new Error('Invalid request method');
+    if (S.includes(S.array(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']), upperMethod)) method = upperMethod;
+    const anonymous = details.anonymous == null ? details.withCredentials === false : Boolean(details.anonymous);
+    const mime = details.overrideMimeType == null ? '' : String(details.overrideMimeType);
+    if (mime.length > 256 || S.regex(/[\r\n]/).test(mime)) throw new Error('Invalid overrideMimeType');
+    if (details.user != null || details.password != null) {
+      details.user = details.user == null ? '' : String(details.user);
+      details.password = details.password == null ? '' : String(details.password);
+      if (S.includes(details.user, ':') || S.regex(/\0/).test(details.user + details.password)
+          || S.encode(new TextEncoder(), details.user + details.password).length > 4096)
+        throw new Error('Invalid HTTP credentials or exceeds 4 KiB');
+    }
+    return { __proto__: null, method, anonymous, redirect, responseType: type, overrideMimeType: mime };
+  }
+
+  const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
+    const started = S.now();
+    const { method, anonymous, redirect, responseType: type, overrideMimeType: mime } = networkOptions(details);
     const headers = Object.create(null);
     for (const [key, value] of S.iterate(Object.entries(details.headers || { __proto__: null }))) headers[key] = String(value);
     const addDefaultHeader = (name, value) => {
@@ -43,12 +63,6 @@
       if (identity.mobile != null) addDefaultHeader('Sec-CH-UA-Mobile', identity.mobile ? '?1' : '?0');
       if (identity.platform != null) addDefaultHeader('Sec-CH-UA-Platform', quoteHint(identity.platform));
     }
-    let method = String(details.method || 'GET');
-    const upperMethod = S.toUpperCase(method);
-    if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(method)
-        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) throw new Error('Invalid request method');
-    if (S.includes(S.array(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']), upperMethod)) method = upperMethod;
-    const anonymous = details.anonymous == null ? details.withCredentials === false : Boolean(details.anonymous);
     if (anonymous) for (const key of S.iterate(Object.keys(headers))) if (S.regex(/^cookie2?$/i).test(key)) delete headers[key];
     if (details.nocache) {
       addDefaultHeader('Cache-Control', 'no-cache');
@@ -56,19 +70,11 @@
     } else if (details.revalidate) {
       addDefaultHeader('Cache-Control', 'max-age=0');
     }
-    const mime = details.overrideMimeType == null ? '' : String(details.overrideMimeType);
-    if (mime.length > 256 || S.regex(/[\r\n]/).test(mime)) throw new Error('Invalid overrideMimeType');
     const data = { __proto__: null, url: url.href, method, redirect,
       headers, timeout: details.timeout, responseType: type || 'text', overrideMimeType: mime,
       anonymous, progress: typeof details.onprogress === 'function' || typeof details.onreadystatechange === 'function',
       upload: Boolean(details.upload && typeof details.upload === 'object') };
-    if (details.user != null || details.password != null) {
-      data.user = details.user == null ? '' : String(details.user);
-      data.password = details.password == null ? '' : String(details.password);
-      if (S.includes(data.user, ':') || S.regex(/\0/).test(data.user + data.password)
-          || S.encode(new TextEncoder(), data.user + data.password).length > 4096)
-        throw new Error('Invalid HTTP credentials or exceeds 4 KiB');
-    }
+    if (details.user != null) { data.user = details.user; data.password = details.password; }
     const deadline = data.timeout && started + data.timeout;
     const checkSize = size => {
       if (!Number.isSafeInteger(size) || size < 0 || size > bodyLimit) throw new Error('Request body exceeds 16 MiB');
@@ -194,48 +200,24 @@
     return { __proto__: null, data, submit, cancelPreparation, type };
   };
 
-  // Snapshot user getters exactly once, including callbacks used after an async upload.
   function create(op, prepare, bind) {
-    return (backend, input, modern, name) => {
-      let details = input, prepared;
-      try {
-        if (op === 'download' && (typeof input === 'string' || S.isBlob(input))) {
-          details = { __proto__: null, url: input, name };
-        } else {
-          if (!input || typeof input !== 'object') throw new TypeError('Request details required');
-          details = Object.assign(Object.create(null), input);
-        }
-        if (!('url' in details)) throw new TypeError('Request URL required');
-        if (details.upload && typeof details.upload === 'object') {
-          details.upload = Object.assign(Object.create(null), details.upload);
-        }
-        const timeout = Number(details.timeout) || 0;
-        if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) throw new Error('Invalid request timeout');
-        details.timeout = timeout;
-        prepared = prepare(details);
-      } catch (error) {
-        // VM throws synchronously only for a legacy call without an error callback.
-        let callback;
-        try { callback = details?.onerror; } catch (failure) { backend.callbackError(failure); }
-        if (!modern && typeof callback !== 'function') throw error;
-        const { cb, result } = requests.createCallbacks({ __proto__: null, onerror: callback }, modern, backend.invoke);
-        cb[0].error(error);
-        if (!modern) return;
-        result.abort = () => {};
-        return result;
-      }
-      return run(backend, op, details, modern, prepared, bind);
+    return (backend, details, modern) => {
+      const timeout = Number(details.timeout) || 0;
+      if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) throw new Error('Invalid request timeout');
+      details.timeout = timeout;
+      const prepared = prepare(details);
+      return receive => run(backend, op, details, modern, prepared, bind, receive);
     };
   }
 
-  function run(backend, op, details, modern, prepared, bind) {
+  function run(backend, op, details, modern, prepared, bind, dispatch) {
     const { data } = prepared;
     let id, terminal, started = false, sequence = 0, received = 0;
     const initial = { __proto__: null, readyState: 1, status: 0, statusText: '', responseHeaders: '',
       response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false, context: details.context };
     const flow = { __proto__: null, send, fail, abort, cancelRequest, get id() { return id; },
       get finished() { return !!terminal; }, get received() { return received; } };
-    const adapter = bind(backend, details, modern, prepared, flow, initial);
+    const adapter = bind(backend, details, modern, prepared, flow, initial, dispatch);
 
     function start() {
       if (started || terminal) return;
@@ -305,11 +287,10 @@
       try { id = backend.request(op, data, receive); }
       catch (error) { fail(error); }
     }
-    adapter.result.abort = abort;
     if (prepared.local) adapter.load();
     else prepared.submit(send, fail);
     Promise.resolve().then(start);
-    return adapter.result;
+    return abort;
   }
   return { __proto__: null, create, prepareRequest };
 }

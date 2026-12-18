@@ -28,6 +28,7 @@ final class ScriptValueBatch {
         for (var keys = values.keys(); keys.hasNext();) {
             String key = keys.next();
             String value = values.getString(key);
+            if (ScriptValues.UNDEFINED.equals(value)) continue;
             entries.put(key, value);
             bytes += ScriptValues.entryBytes(key, value);
         }
@@ -49,9 +50,11 @@ final class ScriptValueBatch {
             for (var keys = set.keys(); keys.hasNext();) {
                 String key = keys.next();
                 String value = ScriptValues.validateEntry(key, set.get(key));
-                String previous = next.put(key, value);
+                // A setValue grant covers resetting a key, including in a mixed setValues batch.
+                boolean clear = ScriptValues.UNDEFINED.equals(value);
+                String previous = clear ? next.remove(key) : next.put(key, value);
                 if (previous != null) bytes -= ScriptValues.entryBytes(key, previous);
-                bytes += ScriptValues.entryBytes(key, value);
+                if (!clear) bytes += ScriptValues.entryBytes(key, value);
                 // A restore has no removals, so it can stop at the first excess.
                 if (remove == null && entries.isEmpty()) checkQuota(next.size(), bytes);
             }

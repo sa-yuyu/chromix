@@ -38,3 +38,21 @@ The job summary shows Python and JVM counts from the current run, step outcomes 
 For func, --restore-release backs up the installed single APK for each package it will replace and checks the SHA-256 after reinstalling it, including on test failure. It does not build a replacement Release. Missing or split original packages are refused. Without this option installed APKs may remain changed. Restoration does not restore tabs or navigation history. Do not disconnect the phone during a run.
 
 `tabs.pages.isolated` temporarily enables site isolation and checks nested cross-process frames. The filtering matrix runs with `python3 tools/test check --tag phase3`. Device cases require an installed Debug APK matching the local build. Review sanitized reports in `build/reports/regression/<run-id>/`, including cleanup failures and cases that did not run.
+
+## Updating the GM runtime
+
+The APK and desktop tests load the same generated [GM script](../app/src/main/resources/io/github/chromix/userscripts/gm.js).
+Edit [Android adapters](../userscripts/src/) and keep [upstream files](../userscripts/vendor/violentmonkey/) unchanged.
+Run the following commands from the repository root.
+
+```bash
+npm ci --prefix userscripts --ignore-scripts --no-audit --no-fund
+npm --prefix userscripts run build
+npm --prefix userscripts run check
+node tools/test_userscripts_timing.mjs --chrome
+```
+
+For an upstream update, run `npm --prefix userscripts run sync -- /path/to/violentmonkey v2.50.0` with the desired tag before building.
+Review the source, license and build plugin changes. The importer reads the committed files from the tag.
+CI checks source hashes, bundled modules, unbound names and reproducibility of the generated script.
+After changing the bridge, run the device suites listed above and compare the same probe with the pinned Chrome extension.

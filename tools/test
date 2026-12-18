@@ -1197,8 +1197,8 @@ def main(argv: list[str] | None = None) -> int:
             js_inputs = {"tools/test_userscripts_timing.mjs", "tools/userscripts_baseline.mjs",
                          "tools/fixtures/userscripts/gm-reference.json",
                          "app/src/main/java/io/github/chromix/script/UserScript.java"}
-            need_js = any(f.startswith("app/src/main/resources/") or f in js_inputs for f in changed)
-            chrome_js = any(Path(f).name in ("userscripts.js", "sandbox-safe.js", "sandbox-global.js", "android-gm-page.js") for f in changed)
+            need_js = any(f.startswith(("app/src/main/resources/", "userscripts/")) or f in js_inputs for f in changed)
+            chrome_js = any(f.startswith("userscripts/") or Path(f).name in ("userscripts.js", "sandbox-safe.js", "sandbox-global.js", "gm.js") for f in changed)
             need_rust = any(f.startswith("adblock-rust/") for f in changed)
             need_jvm = any(f.startswith(("app/src/main/java/", "app/src/test/java/", "app/src/main/res/", "app/build.gradle")) for f in changed)
             filters, run_all_jvm = map_java_tests(changed)

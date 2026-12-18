@@ -36,7 +36,7 @@ def validate(kind, counts, rows, disconnected):
     if kind == 'csp' and result.get('inlineStyle') is not False:
         raise Failure('missing or unexpected strict CSP inline style outcome')
     if kind == 'timeout':
-        if result.get('events') != ['timeout','end'] or result.get('rejected') is not True:
+        if result.get('events') != ['timeout','end'] or result.get('settled') is not False:
             raise Failure('bad timeout callback sequence')
     else:
         fields = ('read','write','remove','unchanged','cleaned','control') if kind == 'scope' else (

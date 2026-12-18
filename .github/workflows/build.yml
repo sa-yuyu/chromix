@@ -148,7 +148,10 @@ jobs:
 
       - name: Run userscript timing and GM tests in the Node.js VM
         id: javascript
-        run: node tools/test_userscripts_timing.mjs
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix userscripts
+          npm --prefix userscripts run check
+          node tools/test_userscripts_timing.mjs
 
       - name: Run Python regression tests
         id: python_tests

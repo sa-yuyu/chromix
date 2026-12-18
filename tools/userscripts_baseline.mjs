@@ -1,12 +1,13 @@
 // Offline baseline. Only the test harness supplies replies; no Android or extension is needed.
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { setImmediate as tick } from 'node:timers/promises';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const reference = JSON.parse(read('fixtures/userscripts/gm-reference.json'));
 const java = read('../app/src/main/java/io/github/chromix/script/UserScript.java');
-const api = read('../app/src/main/resources/io/github/chromix/violentmonkey/gm-api.js');
+const api = read('../userscripts/vendor/violentmonkey/src/injected/web/gm-api.js');
 const collect = (text, re) => Array.from(text.matchAll(re), match => match[1]);
 const modern = name => name.replace(/^GM_/, 'GM.');
 const grants = collect(java.match(/Set<String> GRANTS = [^;]+;/)[0], /"([^"]+)"/g);
@@ -22,7 +23,7 @@ export function inventory() {
   for (const [label, list] of Object.entries({ docsLegacy, docsModern, vmExports, vmAliases, grants })) {
     unique(list, label);
   }
-  assert.deepEqual([docsLegacy.length, docsModern.length, grants.length], [23, 19, 60]);
+  assert.deepEqual([docsLegacy.length, docsModern.length, grants.length], [23, 19, 53]);
   const vm = new Set([...paired(vmExports), ...vmAliases.map(key => `GM.${key}`), ...extras,
     'GM_info', 'GM.info', 'unsafeWindow', 'none', 'window.close', 'window.focus']);
   for (const name of [...docsLegacy, ...docsModern]) assert(vm.has(name), `missing VM source: ${name}`);
@@ -37,7 +38,7 @@ export function inventory() {
     [3, 'xmlhttpRequest xmlHttpRequest cookie'],
     [4, 'getResourceText getResourceURL getResourceUrl addElement addStyle cloneInto createObjectIn exportFunction'],
     [5, 'download'],
-    [6, 'window.close window.focus window.onurlchange getTab getTabs saveTab openInTab setClipboard log notification registerMenuCommand unregisterMenuCommand'],
+    [6, 'window.close window.focus window.onurlchange openInTab setClipboard log notification registerMenuCommand unregisterMenuCommand'],
     ['S', 'mcp'],
   ];
   const batches = groups.flatMap(([batch, words]) => words.split(' ').map(key => [key, batch]));
@@ -53,7 +54,7 @@ export function inventory() {
   assert.deepEqual(new Set(rows.filter(row => !row.local).map(row => row.name)),
     new Set(['GM_mcp', 'GM.mcp']));
   assert.deepEqual(new Set(rows.filter(row => !row.upstream).map(row => row.name)),
-    new Set([...paired(['GM_getTab', 'GM_getTabs', 'GM_saveTab']), 'GM_getResourceUrl', 'window.onurlchange']));
+    new Set(['window.onurlchange']));
   unique(rows.map(row => row.name), 'probe');
   return rows;
 }
@@ -137,7 +138,7 @@ async function checkGmExtensions(createHarness) {
         same: GM.info === GM_info, frozen: Object.isFrozen(GM.info.script.grant) });
     `);
     assert.equal(await first.value, 42);
-    assert.deepEqual([first.info, first.same, first.frozen], [false, true, true]);
+    assert.deepEqual([first.info, first.same, first.frozen], [false, true, false]);
     assert.equal(run([], `__onScriptRun([typeof GM.fetchValue, typeof GM.getValue].join());`),
       'undefined,undefined');
     assert.equal(await run(['GM.getValue'], `__onScriptRun(GM.getValue('missing', 41));`), 41);
@@ -158,7 +159,7 @@ function checkInfo(createHarness) {
         assert.equal(rt.snapshot().error, '');
         assert.equal(h.counts().lastSeenTag, [true, 'chromix', realm, injectInto,
           realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD', false, 'native', 'ChromeTest',
-          withUA ? 'Android' : '', true, true, true, true, true].join(':'));
+          withUA ? 'Android' : '', false, false, false, true, true].join(':'));
         assert.deepEqual(rt.exchange(), []);
       }
     }
@@ -168,7 +169,7 @@ function checkInfo(createHarness) {
 // G07: test exactly one grant per script. No await until the immediate shape is recorded.
 async function checkResourceSpellings(createHarness) {
   const names = ['GM_getResourceText', 'GM.getResourceText', 'GM_getResourceURL',
-    'GM.getResourceURL', 'GM_getResourceUrl', 'GM.getResourceUrl'];
+    'GM.getResourceURL', 'GM.getResourceUrl'];
   for (const name of names) {
     const rt = execute(createHarness, [name], `
       const methods = [${names.map(key => 'typeof ' + key).join(',')}];
@@ -223,7 +224,7 @@ async function checkPendingElements(createHarness) {
 async function checkPageResources(createHarness) {
   const text = '中文+ok 😀';
   const data = 'data:text/plain;base64,' + Buffer.from(text).toString('base64');
-  const inline = 'data:text/plain,' + encodeURIComponent(text);
+  const inline = data;
   const remote = 'https://example.test/fixture.txt';
   const urls = new Set();
   try {
@@ -232,14 +233,22 @@ async function checkPageResources(createHarness) {
       const rt = h.runScript(false, { realm, runAt: 'document-end',
         grants: ['GM_getResourceText', 'GM_getResourceURL', 'GM.getResourceUrl'],
         declarations: [{ name: 'remote', url: 'old' }, { name: 'remote', url: remote },
-          { name: 'inline', url: inline }, { name: 'uncached', url: remote + '.missing' }],
-        resources: { remote: { url: data, text }, inline: { url: data, text, inline: true } },
+          { name: 'inline', url: inline }, { name: 'encoded', url: 'data:text/plain,%41' }, { name: 'uncached', url: remote + '.missing' }],
+        resources: { remote: { url: data, text }, inline: { url: data, text, inline: true },
+          encoded: { url: 'data:text/plain;base64,QQ==', text: 'A', inline: true } },
         source: '__onScriptRun({ text: GM_getResourceText, url: GM_getResourceURL, asyncUrl: GM.getResourceUrl });' });
       assert.equal(rt.snapshot().error, '');
       const api = h.counts().lastSeenTag;
+      assert.throws(() => api.text('encoded'), { name: 'InvalidCharacterError' });
+      assert.throws(() => api.url('encoded', true), { name: 'InvalidCharacterError' });
+      assert.throws(() => api.asyncUrl('encoded', true), { name: 'InvalidCharacterError' });
+      assert.equal(api.url('encoded'), 'data:text/plain,%41');
       for (const name of ['remote', 'inline']) {
         const blob = api.url(name, true);
         assert.match(blob, /^blob:/);
+        // Node fetch discards the nonstandard type on inline resources.
+        assert.equal(resolveObjectURL(blob).type,
+          name === 'inline' ? 'data:text/plain;base64' : 'text/plain');
         assert(!urls.has(blob), 'unexpected Blob reuse');
         urls.add(blob);
         for (const args of [[], [undefined], [true], [false]]) {
@@ -311,7 +320,7 @@ function checkResults(createHarness) {
     el.then(() => {});
     const v = GM_getValues({ key: null });
     __onScriptRun([
-      GM_getValue('absent', 7), typeof GM_getResourceURL('x'), typeof GM_getResourceUrl('x'),
+      GM_getValue('absent', 7), typeof GM_getResourceURL('x'), typeof GM_getResourceUrl,
       typeof GM.getResourceURL('x'), typeof GM.getResourceText('x'),
       GM.getResourceUrl('x') instanceof Promise, GM.getValue('x') instanceof Promise,
       once, typeof el.then, 'absent' in v ? 'present' : 'missing', v.key === null ? 'null' : 'other'
@@ -435,46 +444,54 @@ async function checkWriteOrder(createHarness) {
 }
 
 async function checkStorageEdges(createHarness) {
-  // V01-V04: distinguish absence and an encoded undefined. Failed serialization is atomic.
   const rt = execute(createHarness, ['GM_getValue', 'GM_getValues', 'GM_listValues', 'GM_setValues',
-    'GM_setValue', 'GM_deleteValue', 'GM.setValues', 'GM_addValueChangeListener'], `
-    const calls = [];
-    GM_addValueChangeListener('a', () => calls.push('a'));
-    const cycle = {};
+    'GM_setValue', 'GM_deleteValue', 'GM.setValues', 'GM.setValue', 'GM.getValues', 'GM_addValueChangeListener'], `
+    const calls = [], cycle = {};
     cycle.self = cycle;
-    let thrown = false;
-    try { GM_setValues({ a: 1, cycle }); } catch { thrown = true; }
-    const rejected = GM.setValues({ a: 1, cycle }).then(() => false, () => true);
+    GM_addValueChangeListener('a', (_, old, value) => calls.push(value));
     const read = () => [GM_getValue('k', 99), 'k' in GM_getValues(['k']),
-      GM_getValues({ k: 99 }).k, GM_listValues().includes('k'), 'k' in GM_getValues()];
-    __onScriptRun({ calls, thrown, rejected, read, set: v => GM_setValue('k', v),
-      remove: () => GM_deleteValue('k'), batch: () => GM_setValues({ k: undefined }) });
+      GM_getValues({ k: 99 }).k, GM_listValues().includes('k')];
+    __onScriptRun({ calls, cycle, read, legacy: GM_setValues, batch: GM.setValues, set: GM.setValue,
+      remove: GM_deleteValue, get: GM_getValues, modern: GM.getValues });
   `);
-  assert(rt.value.thrown && await rt.value.rejected);
-  assert.equal(rt.value.calls.length, 0);
+  const { calls, cycle, read, legacy, batch, set, remove, get, modern } = rt.value;
+  for (const fn of [get, modern]) assert.throws(() => fn(), { name: 'TypeError' });
+  assert.throws(() => legacy({ a: 1, cycle }), { name: 'Error' });
+  assert.throws(() => batch({ a: 2, cycle }), { name: 'Error' });
+  assert.throws(() => set('k', 1n), { name: 'TypeError' });
+  assert.deepEqual([...calls], [1, 2]);
+  assert.equal(get(['a']).a, 2);
   expectOps(rt.exchange(), []);
-  const absent = [99, false, 99, false, false];
-  assert.deepEqual([...rt.value.read()], absent);
-  for (const input of [undefined, null, false, 0, '', NaN, Infinity, -Infinity, 7, undefined]) {
-    rt.value.set(input);
-    const expected = [input, true, input, true, true];
-    assert.deepEqual([...rt.value.read()], expected);
+  const absent = [99, false, 99, false];
+  assert.deepEqual([...read()], absent);
+  for (const [input, tag] of [[undefined, '{}'], [null, 'onull'], [false, 'bfalse'], [0, 'n0'],
+    ['', 's'], [NaN, 'nNaN'], [Infinity, 'nInfinity'], [-Infinity, 'n-Infinity'], [7, 'n7'], [undefined, '{}']]) {
+    const pending = set('k', input);
+    const expected = input === undefined ? [99, false, 99, true] : [input, true, input, true];
+    assert.deepEqual([...read()], expected);
     const [id] = expectOps(rt.exchange(), ['values']);
-    expectOps(rt.exchange([{ id }]), []);
-    assert.deepEqual([...rt.value.read()], expected);
+    assert.equal(rt.requestData()[0].set.k, tag);
+    expectOps(rt.exchange([{ id, valuePatch: { k: input === undefined ? null : tag } }]), []);
+    assert.equal(await pending, null);
+    assert.deepEqual([...read()], expected);
+    assert.equal(await set('k', input), undefined);
   }
-  rt.value.remove();
-  const [remove] = expectOps(rt.exchange(), ['values']);
-  expectOps(rt.exchange([{ id: remove, valuePatch: { k: null } }]), []);
-  assert.deepEqual([...rt.value.read()], absent);
-  rt.value.batch();
-  const [batch] = expectOps(rt.exchange(), ['values']);
-  expectOps(rt.exchange([{ id: batch, valuePatch: { k: '{}' } }]), []);
-  assert.deepEqual([...rt.value.read()], [undefined, true, undefined, true, true]);
+  remove('k');
+  expectOps(rt.exchange(), []);
+  assert.deepEqual([...read()], absent);
+  const seedTask = set('k', 5);
+  const [seed] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id: seed }]), []);
+  await seedTask;
+  const reset = batch({ k: undefined });
+  const [id] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id, error: 'fixture', valuePatch: { k: '{"value":5}' } }]), []);
+  await assert.rejects(reset, /fixture/);
+  assert.deepEqual([...read()], [5, true, 5, true]);
 }
 
 async function checkListenerOrder(createHarness) {
-  // V10/V11: snapshot the listener list; nested writes take priority over a pending outer patch.
+  // V10/V11: snapshot the listener list; post nested writes before continuing the outer batch.
   const rt = execute(createHarness, ['GM_addValueChangeListener', 'GM_removeValueChangeListener',
     'GM_setValue', 'GM_setValues', 'GM_getValue', 'GM_deleteValue'], `
     const events = [];
@@ -491,9 +508,9 @@ async function checkListenerOrder(createHarness) {
       again: () => GM_setValue('a', 2), remove: () => GM_deleteValue('b') });
   `);
   assert(rt.value.same);
-  const [outer, inner] = expectOps(rt.exchange(), ['values', 'values']);
+  const [inner, outer] = expectOps(rt.exchange(), ['values', 'values']);
   expectOps(rt.exchange([{ id: inner }, { id: outer }]), []);
-  assert.equal(rt.value.read(), 2);
+  assert.equal(rt.value.read(), 1);
   rt.value.again();
   const [again, same] = expectOps(rt.exchange(), ['values', 'values']);
   expectOps(rt.exchange([{ id: again }, { id: same }]), []);
@@ -501,7 +518,7 @@ async function checkListenerOrder(createHarness) {
   const [remove] = expectOps(rt.exchange(), ['values']);
   expectOps(rt.exchange([{ id: remove, error: 'fixture', values: { b: '{"value":2}' } }]), []);
   assert.deepEqual(structuredClone(rt.value.events), [[undefined, 2, false], 'second',
-    [2, undefined, false], [undefined, 2, true]]);
+    [2, 1, false], [1, 2, false], [2, undefined, false], [undefined, 2, true]]);
   assert.equal(rt.value.read(), 2);
 }
 
@@ -513,11 +530,11 @@ function checkValueEncoding(createHarness) {
   `);
   const local = { path: 'a/b', scale: 0.00001 };
   const saved = '{"value":{"path":"a\\/b","scale":1.0E-5}}';
-  for (let i = 0; i < 2; i++) {
-    rt.value.write(local);
-    const [id] = expectOps(rt.exchange(), ['values']);
-    expectOps(rt.exchange([{ id, valuePatch: { k: saved } }]), []);
-  }
+  rt.value.write(local);
+  const [id] = expectOps(rt.exchange(), ['values']);
+  expectOps(rt.exchange([{ id, valuePatch: { k: saved } }]), []);
+  rt.value.write(local);
+  expectOps(rt.exchange(), []);
   const remote = { ...local, path: 'a/c' };
   expectOps(rt.exchange([], { 'ds-test': { k: JSON.stringify({ value: remote }) } }), []);
   expectOps(rt.exchange([], { 'ds-test': {} }), []);
@@ -546,7 +563,7 @@ function checkReopen(createHarness) {
     return expectOps(writer.exchange(), ['values'])[0];
   };
   const oldId = startWrite();
-  const saved = { k: '{"value":2}' };
+  const saved = { k: 'n2' };
   for (let i = 0; i < 2; i++) expectOps(peer.exchange([], { 'ds-test': saved }), []);
   assert.deepEqual(structuredClone(peer.changes), [[1, 2, true]]);
   const reopened = open(saved);
@@ -578,8 +595,8 @@ async function checkDownloadResults(createHarness) {
       const { events, task } = rt.value(options);
       await tick();
       assert.equal(rt.exchange().length, 0, 'invalid filename or policy dispatched');
-      assert.equal(events.join(), modern ? 'invalid,reject' : 'invalid');
-      assert.equal(typeof task?.abort, modern ? 'function' : 'undefined');
+      assert.equal(events.join(), 'invalid');
+      assert.equal(typeof task?.abort, 'undefined');
     }
     for (const phase of ['write', 'publish', 'picker', 'success']) {
       const { events, task } = rt.value({ saveAs: phase === 'picker', conflictAction: 'uniquify',
@@ -599,7 +616,7 @@ async function checkDownloadResults(createHarness) {
       task.abort();
       await tick();
       const terminal = phase === 'success' ? 'load' : phase === 'picker' ? 'abort' : 'not_succeeded';
-      const settlement = modern ? (phase === 'success' ? ',resolve' : ',reject') : '';
+      const settlement = modern && phase !== 'picker' ? (phase === 'success' ? ',resolve' : ',reject') : '';
       assert.equal(events.join(), 'progress,' + terminal + ',end' + settlement);
       expectOps(rt.exchange(), []);
     }
@@ -615,12 +632,12 @@ async function checkDownloadResults(createHarness) {
     expectOps(rt.exchange([{ id: chunk }, { id: transfer, result: { loaded: 7 } },
       ...cancels.map(id => ({ id }))]), []);
     await tick();
-    assert.equal(local.events.join(), modern ? 'abort,end,reject' : 'abort,end');
+    assert.equal(local.events.join(), 'abort,end');
     expectOps(rt.exchange(), []);
     const early = rt.value({ url: new Blob(['fixture']) });
     early.task.abort(); early.task.abort();
     await tick();
-    assert.equal(early.events.join(), modern ? 'abort,end,reject' : 'abort,end');
+    assert.equal(early.events.join(), 'abort,end');
     expectOps(rt.exchange(), []);
   }
 }
@@ -629,7 +646,7 @@ async function checkDownloadResults(createHarness) {
 // Drive the same host replies through all five entry points, including reentrant aborts.
 async function checkTransferContract(createHarness) {
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
-    const download = name.endsWith('download'), modern = name.startsWith('GM.');
+    const download = name.endsWith('download'), modern = name === 'GM.xmlHttpRequest' || name === 'GM.download';
     const rt = execute(createHarness, [name], `
       __onScriptRun(mode => {
         const trace = [], context = {};
@@ -670,7 +687,7 @@ async function checkTransferContract(createHarness) {
       await tick();
       const success = event === 'load';
       const expected = ['start', event, true, 4, success ? 200 : 0, 'end'];
-      if (modern) expected.push(success ? 'resolve' : 'reject', true);
+      if (modern && (success || event === 'error')) expected.push(success ? 'resolve' : 'reject', true);
       assert.deepEqual(Array.from(trace), expected, name + '/' + mode);
       expectOps(rt.exchange(), []);
       assert.deepEqual(rt.errors(), mode === 'throw' ? [['TypeError', 1]] : [], name + '/' + mode);
@@ -679,7 +696,7 @@ async function checkTransferContract(createHarness) {
   }
 }
 
-// Leave the returned task alone for a turn, as callback-only scripts do.
+// Observe callback delivery independently from the returned task.
 async function checkCallbackRejections(createHarness) {
   for (const name of ['GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM.download']) {
     const download = name === 'GM.download';
@@ -693,24 +710,30 @@ async function checkCallbackRejections(createHarness) {
     `);
     for (const [event, reply] of [
       ['onerror', null], ['onerror', { error: 'offline' }], ['ontimeout', { timeout: true }],
-      ['onabort', { aborted: true }], ...(download ? [['onerror', { aborted: true }]] : []),
+      ['onabort', { aborted: true }],
     ]) {
       const { task, seen } = rt.value(event, !!reply);
+      let settled;
       if (reply) {
+        assert.equal(typeof task.abort, 'function');
+        assert.equal(typeof task.then, name === 'GM.xmlhttpRequest' ? 'undefined' : 'function');
+        task.then?.(() => { settled = 'load'; }, e => { settled = e; });
         const [id] = expectOps(rt.exchange(), [download ? 'download' : 'xhr']);
         expectOps(rt.exchange([{ id, ...reply }]), []);
-      } else expectOps(rt.exchange(), []);
+      } else {
+        assert.equal(task, undefined);
+        expectOps(rt.exchange(), []);
+      }
       await tick();
       assert.equal(seen.length, 1, name + '/' + event);
-      assert.equal(typeof task.abort, 'function');
-      await assert.rejects(task, error => error === seen[0]);
+      assert.equal(settled, reply?.error && task.then ? seen[0] : undefined);
     }
   }
 }
 
 async function checkCallbackIsolation(createHarness) {
   const rt = execute(createHarness, ['GM_setClipboard', 'GM_notification', 'GM_addValueChangeListener',
-    'GM_setValue', 'GM_cookie', 'GM_getTab', 'GM_registerMenuCommand', 'GM_openInTab'], `
+    'GM_setValue', 'GM_cookie', 'GM_registerMenuCommand', 'GM_openInTab'], `
     const calls = [];
     const fail = async name => { calls.push(name); await 0; throw TypeError(name); };
     GM_registerMenuCommand('broken', () => fail('menu'));
@@ -719,20 +742,19 @@ async function checkCallbackIsolation(createHarness) {
     GM_setClipboard('fixture', 'text', () => fail('clipboard'));
     GM_notification({text:'fixture', onclick: () => fail('click'), ondone: () => fail('close')});
     GM_cookie.list({}, () => fail('cookie'));
-    GM_getTab(() => fail('tab'));
     GM_openInTab('/test').onclose = () => fail('child');
     __onScriptRun(calls);
   `);
-  const ids = expectOps(rt.exchange(), ['values', 'clipboard', 'notification', 'cookie', 'getTab', 'openTab']);
+  const ids = expectOps(rt.exchange(), ['values', 'clipboard', 'notification', 'cookie', 'openTab']);
   const tab = rt.requestData()[ids.length - 1].tab;
   assert.equal(rt.command('broken'), true);
   const replies = ids.map((id, i) => ({ id, result: i === 2 ? true : null }));
   replies.push({ event: 'tabClosed', tab });
   expectOps(rt.exchange(replies), []);
   await tick();
-  assert.equal(rt.value.join(), 'value,menu,clipboard,click,close,cookie,tab,child');
+  assert.equal(rt.value.join(), 'value,menu,clipboard,click,close,cookie,child');
   expectOps(rt.exchange(replies), []);
-  assert.deepEqual(rt.errors(), [['TypeError', 8]]);
+  assert.deepEqual(rt.errors(), [['TypeError', 7]]);
   assert.equal(rt.snapshot().status, 'injected');
   await tick();
   expectOps(rt.exchange(), []);
@@ -742,7 +764,6 @@ async function checkCallbackIsolation(createHarness) {
 async function checkRequestValidation(createHarness) {
   const sent = [];
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
-    const modern = name.startsWith('GM.');
     const download = name.endsWith('download');
     const invalid = [
       ['partition', { cookiePartition: {} }, /cookiePartition/],
@@ -766,34 +787,21 @@ async function checkRequestValidation(createHarness) {
         if (rt.exchange().length) { sent.push(name + ':' + label); continue; }
         const { errors, thrown, outcome, shape } = rt.value;
         assert.equal(errors.length, Number(handler));
-        if (handler) assert.match(errors[0], message);
-        if (modern) {
+        if (handler) {
+          assert.match(errors[0], message);
           assert.equal(thrown, undefined);
-          assert.equal(shape, 'function');
-          assert.match(await outcome, message);
-        } else {
-          if (handler) assert.equal(thrown, undefined);
-          else assert.match(thrown, message);
-          assert.equal(shape, 'undefined');
-        }
+        } else assert.match(thrown, message);
+        assert.equal(shape, 'undefined');
+        assert.equal(outcome, undefined);
       }
     }
     const callbacks = execute(createHarness, [name], `
-      const calls = [];
-      for (const onerror of [
-        async () => { calls.push('async'); await 0; throw new TypeError('callback'); },
-        () => { calls.push('sync'); throw new RangeError('callback'); },
-      ]) {
-        const task = ${name}({ onerror });
-        task?.catch(() => {});
-      }
-      __onScriptRun(calls);
+      __onScriptRun(onerror => ${name}({ onerror }));
     `);
-    assert.equal(callbacks.value.join(), 'async,sync', name);
-    await tick();
+    const failure = new RangeError('callback');
+    assert.throws(() => callbacks.value(() => { throw failure; }), error => error === failure);
     expectOps(callbacks.exchange(), []);
-    assert.deepEqual(callbacks.errors(), [['RangeError', 1], ['TypeError', 1]], name);
-    assert.equal(callbacks.snapshot().status, 'injected', name);
+    assert.deepEqual(callbacks.errors(), []);
     for (const partition of ['', 'cookiePartition: null,']) {
       const rt = execute(createHarness, [name], `
         const task = ${name}({ url: '/fixture', name: 'fixture.txt', ${partition} });
@@ -846,11 +854,11 @@ async function checkUploadPreparation(createHarness) {
       });
       const task = rt.value(body, overflow ? 0 : 30, events);
       await new Promise(resolve => setTimeout(resolve, 90));
-      assert.deepEqual(events, [overflow ? 'error' : 'timeout', 'end', 'rejected'], name);
+      assert.deepEqual(events, overflow ? ['error', 'end', 'rejected'] : ['timeout', 'end'], name);
       assert(cancelled && !body.locked, name);
       task.abort();
       await tick();
-      assert.equal(events.length, 3);
+      assert.equal(events.length, overflow ? 3 : 2);
       expectOps(rt.exchange(), []);
     }
   }
@@ -888,7 +896,7 @@ async function checkTerminals(createHarness, name) {
     await tick();
     const events = [[status ? 'load' : 'timeout', true, status, expected], ['end']];
     if (status === 404) events.unshift(['progress']);
-    if (name.startsWith('GM.')) events.push([status ? 'resolve' : 'reject', true, status, expected]);
+    if (name === 'GM.xmlHttpRequest' && status) events.push(['resolve', true, status, expected]);
     assert.deepEqual(JSON.parse(JSON.stringify(request.events)), events, name);
   }
 }
@@ -923,7 +931,7 @@ async function checkTextProgress(createHarness, name) {
       base64: bytes.subarray(offset, offset + 1).toString('base64') }]), []);
   }
   expectOps(rt.exchange([{ id, streamed: true, result: { ...result, loaded: bytes.length } }]), []);
-  if (name.startsWith('GM.')) assert.equal((await task).responseText, text);
+  if (name === 'GM.xmlHttpRequest') assert.equal((await task).responseText, text);
   assert.equal(progress.length, bytes.length);
   assert.equal(states.length, bytes.length + 1);
   assert.ok(consumed <= text.length, name + ': progress rebuilt earlier text chunks ' + consumed);
@@ -936,7 +944,7 @@ async function checkTextProgress(createHarness, name) {
     assert.equal(progress[i].loaded, i + 1);
     assert.equal(progress[i].responseText, prefixes[i]);
     assert.equal(states[i].responseText, prefixes[i]);
-    if (i < bytes.length - 1) assert.equal(progress[i].response, null);
+    assert.equal(progress[i].response, states.at(-1).response);
   }
   assert.equal(states.at(-1).responseText, text);
   assert.equal(JSON.stringify(states.at(-1).response), text);
@@ -960,7 +968,7 @@ async function checkResponseCancel(createHarness, name) {
   const [cancel] = expectOps(rt.exchange(), ['abort']);
   expectOps(rt.exchange([{ id: cancel }, { id, streamed: true, result: { loaded: 0 } }]), []);
   await tick();
-  assert.equal(rt.value.events.join(), name.startsWith('GM.') ? 'abort,end,reject' : 'abort,end');
+  assert.equal(rt.value.events.join(), 'abort,end');
 }
 
 // Native policy is tested separately. Here only the shape and lifetime of replies are under test.
@@ -1007,7 +1015,7 @@ async function checkAbort(createHarness, name) {
     __onScriptRun({ methods: methods.join(','), abort: task.abort, then: typeof task.then,
       promise: task instanceof Promise, trace: () => events.join(',') });
   `);
-  const modern = name.startsWith('GM.');
+  const modern = name === 'GM.xmlHttpRequest' || name === 'GM.download';
   assert.equal(rt.value.methods, ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest',
     'GM_xmlHttpRequest'].map(key => key === name ? 'function' : 'undefined').join(','));
   assert.equal(rt.value.promise, modern);
@@ -1020,7 +1028,7 @@ async function checkAbort(createHarness, name) {
   const [cancel] = expectOps(rt.exchange(), ['abort']);
   expectOps(rt.exchange([{ id, result: { status: 200 } }, { id: cancel }]), []);
   await tick();
-  assert.equal(rt.value.trace(), modern ? 'abort,end,fail' : 'abort,end');
+  assert.equal(rt.value.trace(), 'abort,end');
 }
 
 // Batch 6: keep all generated clipboard and notification data inside the mock transport.

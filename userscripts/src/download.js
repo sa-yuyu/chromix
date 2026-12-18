@@ -1,15 +1,14 @@
 // Android native-file adapter using VM's shared request callback/Promise core.
 // File publication, queue cancellation and cumulative progress remain host-specific.
-(S, transfer, requests) => {
+(S, transfer) => {
   'use strict';
   const { String, Number, Promise, Error, URL, Uint8Array, Blob, TextEncoder, Math, location, btoa } = S;
   const CHUNK_BYTES = 192 * 1024;
   const prepareDownload = details => {
-    if (details.name != null && typeof details.name !== 'string') throw new Error('Parameter "name" must be a string.');
     if (details.conflictAction && details.conflictAction !== 'uniquify') {
       throw new Error('overwrite/prompt conflict policies are not supported');
     }
-    const name = String(details.name || details.url && details.url.name || '');
+    const name = details.name;
     if (!name || S.regex(/^\s+$/).test(name) || name === '.' || name === '..' || S.regex(/[\\/\x00-\x1f\x7f:*?"<>|]/).test(name)
         || S.encode(new TextEncoder(), name).length > 180) throw new Error('Invalid download filename');
     const blob = S.isBlob(details.url) ? details.url : null;
@@ -29,25 +28,19 @@
           return blob ? Promise.resolve(blob) : S.then(S.localFetch(url.href, { __proto__: null, signal: controller.signal }), S.responseBlob);
         }, needsFetch: !blob };
     }
-    details.responseType = 'blob';
-    details.overrideMimeType = 'application/octet-stream';
     const prepared = transfer.prepareRequest(details, url);
     prepared.data.name = name;
     prepared.data.saveAs = !!details.saveAs;
     return prepared;
   };
 
-  return transfer.create('download', prepareDownload, (backend, details, modern, prepared, flow, initial) => {
+  return transfer.create('download', prepareDownload, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data } = prepared;
     data.returnBody = !prepared.local && (modern || typeof details.onload === 'function' || typeof details.onloadend === 'function');
     let chunkId, localBlob, controller, timer, ready = false, offset = 0;
     let parts = S.array([]);
     let latest = { __proto__: null, ...initial, responseText: null };
-    const callbacks = requests.createCallbacks(details, modern, backend.invoke);
-    const callback = (name, value) => {
-      const fn = callbacks.cb[0][S.slice(name, 2)];
-      if (fn) S.call(fn, undefined, S.publicObject(value));
-    };
+    const callback = (name, value) => deliver(S.slice(name, 2), { __proto__: null, ...value }, 'application/octet-stream', false);
     const start = () => callback('onloadstart', { __proto__: null, ...latest });
     const body = (result, streamed) => {
       const type = 'application/octet-stream';
@@ -59,7 +52,6 @@
       if (!success) {
         result.details = result.error;
         result.error = 'not_succeeded';
-        if (typeof details[event] !== 'function') event = 'onerror';
       }
       callback(event, result);
       callback('onloadend', result);
@@ -128,7 +120,7 @@
         flow.send();
       }).catch(flow.fail);
     };
-    return { __proto__: null, result: callbacks.result, start, body, event, complete, release, load,
+    return { __proto__: null, start, body, event, complete, release, load,
       chunk: bytes => parts.push(bytes), latest: () => latest };
   });
 }

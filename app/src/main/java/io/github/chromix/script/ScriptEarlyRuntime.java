@@ -194,7 +194,6 @@ public final class ScriptEarlyRuntime {
     private final long startedAt = android.os.SystemClock.uptimeMillis();
     private final ExecutorService preparation = Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-preparation"));
     private final ExecutorService transport = Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-transport"));
-    volatile Consumer<String> diagnosticListener;
     private record Demand(long scriptRevision, boolean scripts, boolean earlyFrames) { }
     private Demand cachedDemand;
 
@@ -347,11 +346,6 @@ public final class ScriptEarlyRuntime {
         else c.injection.injectContentNow(task, timeOrigin, url, current, done);
     }
 
-    void forget(Object contents) {
-        Connection c = connection(contents);
-        if (c != null) { c.dispose(); connections.remove(c); }
-    }
-
     void close() {
         closed = true; main.removeCallbacksAndMessages(null);
         startup.expire();
@@ -369,17 +363,6 @@ public final class ScriptEarlyRuntime {
         if (c == null) return "早期脚本入口尚未连接，请刷新页面";
         String error = c.diagnosticFailure();
         return error != null ? error : c.busy ? "早期脚本和依赖正在准备，完成后请刷新页面" : "早期脚本已预注册，请刷新页面";
-    }
-
-    String diagnosticSummary(Object contents) {
-        Connection c = connection(contents);
-        String bridge = (NativeDevToolsBridge.isActive() ? "原生已激活" : "降级/未激活") + "(" + NativeDevToolsBridge.status() + ")";
-        if (c == null) return "桥接=" + bridge + "；连接=未建立";
-        int handleCount;
-        synchronized (c.handles) { handleCount = c.handles.size(); }
-        String error = c.diagnosticFailure();
-        return "桥接=" + bridge + "；目标=" + c.targets.size() + "；句柄=" + handleCount
-                + (error == null ? "" : "；错误=" + error);
     }
 
     void evaluate(Handle handle, String method, JSONArray arguments, boolean stringify, Consumer<Object> callback) {
@@ -1152,14 +1135,6 @@ public final class ScriptEarlyRuntime {
                 if (method.equals("Runtime.executionContextDestroyed")) {
                     frames.destroyed(session, params.optInt("executionContextId", -1), params.optString("executionContextUniqueId"));
                     prune();
-                    return;
-                }
-                if (method.equals("Runtime.exceptionThrown")) {
-                    Consumer<String> diag = diagnosticListener;
-                    if (diag != null) {
-                        JSONObject details = params.optJSONObject("exceptionDetails");
-                        if (details != null) diag.accept(CdpErrors.formatJsException(session, details));
-                    }
                     return;
                 }
                 int contextId = params.optInt("executionContextId", -1);

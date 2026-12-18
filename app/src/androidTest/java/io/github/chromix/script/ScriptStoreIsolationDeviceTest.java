@@ -184,7 +184,7 @@ public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
                 long scripts = store.scriptConfigurationRevision(), gm = store.valuesRevision();
                 store.changeValues(id, values, null);
                 try {
-                    store.changeValues(id, new JSONObject().put("extra", "{}"), new JSONArray().put(5));
+                    store.changeValues(id, new JSONObject().put("stable", "{}"), new JSONArray().put(5));
                     fail("invalid removal accepted");
                 } catch (IllegalArgumentException expected) { }
                 store.getWritableDatabase().execSQL("CREATE TRIGGER reject_assets BEFORE INSERT ON script_assets "

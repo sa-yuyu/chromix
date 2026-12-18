@@ -125,6 +125,7 @@ def changed(base='HEAD'):
 
 
 DOMAINS = {
+    'userscripts/*': ('scripts', 'gm', 'tabs'),
     '*/resources/io/github/chromix/*': ('scripts', 'gm', 'tabs', 'adblock'),
     '*/cpp/*': ('browser', 'adblock', 'tabs', 'scripts', 'gm'),
     '*/core/*': ('browser', 'adblock', 'tabs', 'scripts', 'gm'),

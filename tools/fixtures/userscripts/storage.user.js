@@ -43,7 +43,7 @@ __CHECK__
       assert(typeof GM.getResourceURL === 'undefined' && typeof GM_getResourceUrl === 'undefined'
         && typeof GM.getResourceText === 'undefined', '未授权的资源别名不应出现');
       assert(GM_info.platform.os === 'android' && !!GM_info.platform.browserVersion, '缺少宿主信息');
-      assert(GM_info.injectInto === 'content' && Object.isFrozen(GM_info.script.grants), '运行环境或元数据只读性错误');
+      assert(GM_info.injectInto === 'content' && !Object.isFrozen(GM_info.script.grant) && !('grants' in GM_info.script), '运行环境或元数据错误');
       assert(GM_info.userAgent === navigator.userAgent && GM_info.uuid, 'UA 或脚本标识错误');
     });
     await check('dom', async () => {
@@ -70,12 +70,25 @@ __CHECK__
     await GM.setValue('modern', { nested: ['值', 42] });
     const value = await GM.getValue('modern'); value.nested[0] = 'changed';
     assert((await GM.getValue('modern')).nested[0] === '值', '存储未复制');
-    await GM.setValue('undefined', undefined);
-    assert(GM_getValue('undefined', 1) === undefined && GM_listValues().includes('undefined'), 'undefined 存储错误');
+    GM_setValue('reset', 7);
+    const resets = [];
+    const resetId = GM_addValueChangeListener('reset', (_, before, after, remote) => resets.push([before, after, remote]));
+    try {
+      await GM.setValue('reset', undefined);
+      await GM.setValues({reset: undefined, nullable: null, nested: {a: undefined, b: [undefined]}});
+      assert(GM_getValue('reset', 1) === 1
+        && !Object.hasOwn(await GM.getValues(['reset']), 'reset')
+        && (await GM.getValues({reset: 1})).reset === 1, 'undefined 未恢复缺省值');
+      assert(resets.length === 2 && resets[1][2] === true && resets[1][0] === undefined && resets[1][1] === undefined && resets[0][0] === 7 && resets[0][1] === undefined && resets[0][2] === false,
+        '清除配置的通知错误');
+      assert(GM_getValue('nullable', 1) === null && JSON.stringify(GM_getValue('nested')) === '{"b":[null]}',
+        'null 或嵌套对象编码错误');
+    } finally { GM_removeValueChangeListener(resetId); }
     const cycle = {};
     cycle.self = cycle;
-    const rejected = await GM.setValues({ legacy: 5, cycle }).then(() => false, () => true);
-    assert(rejected && GM_getValue('legacy').text === '中文', '序列化失败不应提交部分键');
+    let rejected;
+    try { GM.setValues({ legacy: 5, cycle }); } catch (error) { rejected = error.name; }
+    assert(rejected === 'Error' && GM_getValue('legacy') === 5, '批量序列化失败时的本地值或异常错误');
     GM_deleteValue('legacy'); await GM.deleteValue('modern');
     assert(!GM_listValues().includes('legacy') && ! (await GM.listValues()).includes('modern'), '删除失败');
   });
@@ -128,23 +141,25 @@ __CHECK__
   });
   await check('resources', async () => {
     assert(selftestDependency === 42, '@require 未执行');
-    assert(GM_getResourceText('inline') === '中文+ok 😀', '资源文本解码错误');
+    for (const read of [() => GM_getResourceText('inline'), () => GM_getResourceURL('inline', true)]) {
+      let error;
+      try { read(); } catch (e) { error = e.name; }
+      assert(error === 'InvalidCharacterError', '内嵌资源应按 Base64 解码');
+    }
     const inline = GM_getResourceURL('inline');
     assert(inline.startsWith('data:') && await GM.getResourceUrl('inline', false) === inline, '资源 URL 错误');
-    const textUrl = await GM.getResourceUrl('inline', true);
-    assert(GM_getResourceURL('inline', undefined) === inline && textUrl === GM_getResourceURL('inline', true)
-      && (await (await fetch(textUrl)).text()) === GM_getResourceText('inline'), '内嵌资源 Blob 内容或缓存错误');
     const url = GM_getResourceURL('bytes', true);
     assert(url.startsWith('blob:') && await GM.getResourceUrl('bytes', true) === url, 'blob URL 未缓存');
-    const bytes = [...new Uint8Array(await (await fetch(url)).arrayBuffer())];
+    const blob = await (await fetch(url)).blob();
+    assert(blob.type === 'data:application/octet-stream;base64', '内嵌资源的 Blob 类型错误');
+    const bytes = [...new Uint8Array(await blob.arrayBuffer())];
     assert(JSON.stringify(bytes) === '[0,1,255]', '二进制资源内容错误');
     assert(GM_getResourceText('missing') === undefined, '未知资源应返回 undefined');
   });
-  await check('tabdata', async () => {
-    await GM.saveTab({ marker: 'selftest' });
-    const value = await new Promise(resolve => GM_getTab(resolve));
-    assert(value.marker === 'selftest', '传统标签页数据读取错误');
-    assert(Object.values(await GM.getTabs()).some(tab => tab.marker === 'selftest'), '标签页列表缺少数据');
+  await check('grant_isolation', () => {
+    const grants = GM_info.script.grant;
+    grants.push('GM.download');
+    assert(!GM.download && !GM.getTabs && !GM.saveTab && typeof GM_getTab === 'undefined', '元数据不可扩大授权');
   });
   document.documentElement.dataset.complete = 'yes';
 })();
