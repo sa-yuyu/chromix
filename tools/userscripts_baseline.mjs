@@ -119,6 +119,31 @@ function checkGrants(createHarness) {
   }
 }
 
+async function checkGmExtensions(createHarness) {
+  for (const realm of ['page', 'content']) {
+    const h = createHarness({ readyState: 'complete' });
+    const run = (grants, source) => {
+      const rt = h.runScript(realm === 'page', { realm, grants, source, runAt: 'document-end' });
+      assert.equal(rt.snapshot().error, '', realm);
+      assert.deepEqual(rt.exchange(), []);
+      return h.counts().lastSeenTag;
+    };
+    const first = run(['GM.getValue'], `
+      'use strict';
+      const read = GM.getValue;
+      GM.getValue = (key, fallback) => read(key, fallback + 1);
+      GM.fetchValue ??= key => GM.getValue(key, 41);
+      __onScriptRun({ value: GM.fetchValue('missing'), info: Reflect.set(GM, 'info', {}),
+        same: GM.info === GM_info, frozen: Object.isFrozen(GM.info.script.grant) });
+    `);
+    assert.equal(await first.value, 42);
+    assert.deepEqual([first.info, first.same, first.frozen], [false, true, true]);
+    assert.equal(run([], `__onScriptRun([typeof GM.fetchValue, typeof GM.getValue].join());`),
+      'undefined,undefined');
+    assert.equal(await run(['GM.getValue'], `__onScriptRun(GM.getValue('missing', 41));`), 41);
+  }
+}
+
 function checkInfo(createHarness) {
   for (const realm of ['page', 'content']) {
     for (const injectInto of ['', 'auto', realm]) {
@@ -654,6 +679,35 @@ async function checkTransferContract(createHarness) {
   }
 }
 
+// Leave the returned task alone for a turn, as callback-only scripts do.
+async function checkCallbackRejections(createHarness) {
+  for (const name of ['GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM.download']) {
+    const download = name === 'GM.download';
+    const rt = execute(createHarness, [name], `
+      __onScriptRun((event, valid) => {
+        const seen = [];
+        const options = { name: 'fixture.bin', [event]: error => seen.push(error) };
+        if (valid) options.url = '/fixture';
+        return { task: ${name}(options), seen };
+      });
+    `);
+    for (const [event, reply] of [
+      ['onerror', null], ['onerror', { error: 'offline' }], ['ontimeout', { timeout: true }],
+      ['onabort', { aborted: true }], ...(download ? [['onerror', { aborted: true }]] : []),
+    ]) {
+      const { task, seen } = rt.value(event, !!reply);
+      if (reply) {
+        const [id] = expectOps(rt.exchange(), [download ? 'download' : 'xhr']);
+        expectOps(rt.exchange([{ id, ...reply }]), []);
+      } else expectOps(rt.exchange(), []);
+      await tick();
+      assert.equal(seen.length, 1, name + '/' + event);
+      assert.equal(typeof task.abort, 'function');
+      await assert.rejects(task, error => error === seen[0]);
+    }
+  }
+}
+
 async function checkCallbackIsolation(createHarness) {
   const rt = execute(createHarness, ['GM_setClipboard', 'GM_notification', 'GM_addValueChangeListener',
     'GM_setValue', 'GM_cookie', 'GM_getTab', 'GM_registerMenuCommand', 'GM_openInTab'], `
@@ -1172,12 +1226,14 @@ export async function runGmBaseline(createHarness) {
   for (const row of rows) checkExposure(createHarness, row);
   await checkRequestValidation(createHarness);
   await checkTransferContract(createHarness);
+  await checkCallbackRejections(createHarness);
   await checkCallbackIsolation(createHarness);
   console.log('PASS shared GM transfer lifecycle and callback isolation');
   await checkUploadPreparation(createHarness);
   await checkDownloadResults(createHarness);
   console.log('PASS GM download validation, publication, failure and cancellation');
   checkGrants(createHarness);
+  await checkGmExtensions(createHarness);
   checkInfo(createHarness);
   await checkResourceSpellings(createHarness);
   checkResults(createHarness);

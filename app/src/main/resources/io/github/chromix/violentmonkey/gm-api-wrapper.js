@@ -5,7 +5,9 @@
   const { Object } = S;
   return function makeGmApiWrapper(grants, tables, host) {
     const { GM_API, GM_API_CTX, GM_API_CTX_GM4ASYNC, GM4_ALIAS } = tables;
-    const gm4 = { __proto__: null, info: host.info };
+    // Scripts can extend their own GM methods while GM.info stays bound to the frozen metadata.
+    const gm4 = Object.create(null);
+    Object.defineProperty(gm4, 'info', { __proto__: null, value: host.info, enumerable: true });
     const gm = { __proto__: null, GM: gm4, GM_info: host.info, unsafeWindow: host.unsafeWindow };
     let contextAsync;
     const context = { __proto__: null, id: host.id, async: false, resources: tables.resources, resCache: tables.resCache };
@@ -45,7 +47,6 @@
       } else if (!gm4name && name !== 'GM_info' && S.startsWith(name, 'GM_')) gm[name] = undefined;
       // Unrecognized grants do not stop the rest of the userscript.
     }
-    Object.freeze(gm4);
     return gm;
   };
 }

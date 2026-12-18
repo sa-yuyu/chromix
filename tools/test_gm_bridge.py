@@ -123,16 +123,29 @@ SCRIPT = r'''// ==UserScript==
     const snapshotOK = progressCount > 1 && full.response.length === 655360 && firstProgress.loaded < full.response.length
       && firstProgress.response === firstProgress.responseText && firstProgress.response === full.response.slice(0,firstProgress.loaded);
     step = 'rejected callbacks';
-    const unhandled = [], ran = [];
-    const observe = e => { if (e.reason?.message?.startsWith('gm-probe-')) unhandled.push(e.reason.message); };
+    const unhandled = [], ran = [], handled = [], watched = new Map();
+    const observe = e => {
+      if (watched.has(e.promise)) {
+        e.preventDefault();
+        unhandled.push(watched.get(e.promise));
+      } else if (e.reason?.message?.startsWith('gm-probe-')) unhandled.push(e.reason.message);
+    };
     window.addEventListener('unhandledrejection', observe);
+    watched.set(GM.download({onerror: () => handled.push('invalid')}), 'invalid');
+    const cancel = request('json', {onabort: () => handled.push('abort')});
+    watched.set(cancel, 'abort');
+    cancel.abort();
+    // An unrelated callback must not mask a rejection the script did not handle.
+    watched.set(GM.xmlhttpRequest({onabort: () => handled.push('unexpected')}), 'control');
     const fail = async kind => { await Promise.resolve(); ran.push(kind); throw Error('gm-probe-' + kind); };
     GM_addValueChangeListener('callbackProbe', () => fail('listener'));
     await GM.setValue('callbackProbe', 1);
     const probe = await request('json', {responseType:'json', onload:() => fail('xhr')});
     await new Promise(resolve => setTimeout(resolve, 150));
     window.removeEventListener('unhandledrejection', observe);
-    const asyncOK = ran.join(',') === 'listener,xhr' && !unhandled.length && probe.response.n === 42;
+    const asyncOK = ran.join(',') === 'listener,xhr' && probe.response.n === 42;
+    if (handled.join(',') !== 'invalid,abort' || unhandled.join(',') !== 'control')
+      throw Error('transfer rejection delivery');
     step = 'upload';
     const limit = 16 * 1024 * 1024;
     const post = (data, headers) => GM.xmlHttpRequest({method:'POST', url:location.href, data, headers});

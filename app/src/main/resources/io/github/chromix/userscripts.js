@@ -13,7 +13,7 @@
   if (execution.deferInstall) new S.NativeFunction('return 1')();
   const valueCore = (__GM_VALUES__)(S);
   const requestCore = (__GM_REQUESTS__)(S);
-  const transfer = (__GM_TRANSFER__)(S, __GM_BODY_LIMIT__);
+  const transfer = (__GM_TRANSFER__)(S, __GM_BODY_LIMIT__, requestCore);
   const android = (__GM_HOST__)(S, valueCore, requestCore, transfer);
   const page = (__GM_PAGE__)(S);
   const browser = (__GM_BROWSER__)(S, (__GM_TABS__)(S), (__GM_NOTIFICATIONS__)(S));

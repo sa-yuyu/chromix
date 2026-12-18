@@ -1,6 +1,6 @@
 // Shared Android transport for GM requests and downloads. Only the adapters
 // interpret XHR response types and the native file publication protocol.
-(S, bodyLimit) => {
+(S, bodyLimit, requests) => {
   'use strict';
   const { Object, Array, Promise, String, Number, Boolean, Error, TypeError, URL, Uint8Array,
     FormData, Response, TextEncoder, console, location, btoa } = S;
@@ -217,12 +217,12 @@
         // VM throws synchronously only for a legacy call without an error callback.
         let callback;
         try { callback = details?.onerror; } catch (failure) { backend.callbackError(failure); }
-        if (typeof callback === 'function') backend.invoke(callback, error);
-        else if (!modern) throw error;
+        if (!modern && typeof callback !== 'function') throw error;
+        const { cb, result } = requests.createCallbacks({ __proto__: null, onerror: callback }, modern, backend.invoke);
+        cb[0].error(error);
         if (!modern) return;
-        const rejected = new Promise((_, reject) => reject(error));
-        rejected.abort = () => {};
-        return rejected;
+        result.abort = () => {};
+        return result;
       }
       return run(backend, op, details, modern, prepared, bind);
     };

@@ -72,13 +72,16 @@
     let resolve, reject;
     const result = modern ? new Promise((yes, no) => { resolve = yes; reject = no; }) : { __proto__: null };
     if (modern) {
-      const onload = cb[0].load, onerror = cb[0].error;
+      const onload = cb[0].load;
       cb[0].load = onload ? value => { resolve(value); S.call(onload, undefined, value); } : resolve;
-      cb[0].error = onerror ? value => { reject(value); S.call(onerror, undefined, value); } : reject;
-      // Retain Android's existing cancellation/timeout settlement extension.
-      for (const name of S.iterate(S.array(['abort', 'timeout']))) {
+      for (const name of S.iterate(S.array(['error', 'abort', 'timeout']))) {
         const callback = cb[0][name];
-        cb[0][name] = value => { reject(value); if (callback) S.call(callback, undefined, value); };
+        cb[0][name] = callback ? value => {
+          reject(value);
+          // Only the matching callback handles this failure. Keep the original task rejected for await.
+          S.then(result, undefined, () => {});
+          S.call(callback, undefined, value);
+        } : reject;
       }
     }
     return { __proto__: null, cb, result };
