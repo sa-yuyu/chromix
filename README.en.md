@@ -23,7 +23,7 @@ You need Android 9 or later (`arm64-v8a`), LSPosed (API 102) and Google Chrome S
 
 Open a `.user.js` link on a site such as Greasy Fork to preview and install a script. You can also import local files, edit scripts with syntax highlighting, enable them per site and add exclusions. Script names and descriptions follow the interface language without changing script identity.
 
-The runtime uses [Violentmonkey 2.50.0 JavaScript sources](userscripts/vendor/violentmonkey/src/injected/web) with Android adapters for storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus and cookies. It supports page and isolated worlds and both same-origin and cross-origin iframes. See [injection timing and API limits](#userscript-compatibility) for details.
+The runtime uses [Violentmonkey 2.50.0 JavaScript sources](userscripts/vendor/violentmonkey/src/injected/web) with Android adapters for storage, cross-origin requests, downloads, clipboard access, notifications, tabs, menus and cookies. It supports page and isolated worlds and both same-origin and cross-origin iframes. See [known limitations](#userscript-compatibility) for details.
 
 ### Ad blocking
 
@@ -50,7 +50,7 @@ Set your homepage under **⋮ → Settings → Homepage**, then choose how to op
 
 ### Downloads and network settings
 
-Forward web downloads to an external download manager such as ADM, 1DM or Aria2, or switch back to the system downloader. Userscript downloads have separate [size limits and file conflict rules](#userscript-compatibility).
+Forward web downloads to an external download manager such as ADM, 1DM or Aria2, or switch back to the system downloader. Userscript downloads have separate [file conflict rules](#userscript-compatibility).
 
 The WebRTC setting blocks non-proxied UDP to reduce the risk of exposing your IP address. Disabling QUIC makes Chrome fall back to TCP. Both settings change native Chromium preferences and apply to regular and Incognito tabs.
 
@@ -80,33 +80,13 @@ On Chrome `158.0.8127.107` for Android arm64, device tests confirmed query param
 
 - **Missing controls or problems after an update.** Check your full Chrome version and LSPosed scope, then force-stop and reopen Chrome. For diagnostics, open **Settings → chromix → Debug** and check **Hook status** and **Module log**.
 - **Incognito mode.** Userscripts and ad blocking apply only to regular tabs by default.
-- **New window timing.** On Chrome `159.0.8154.107`, a new window that retains its `opener` may execute the page’s first script before a `document-start` userscript.
 
 ## Userscript compatibility
 
-<details>
-<summary>Injection timing, sandbox and dependencies</summary>
-
-- Supported run phases are `document-start`, `document-body`, `document-end` and `document-idle`. Scripts without `@run-at` default to `document-end`. Use `@run-at document-idle` for asynchronous scheduling.
-- The default injection mode is `auto`. It tries the page world first and falls back to an isolated world when possible. `@sandbox DOM` selects the isolated world. An explicit `@inject-into` takes precedence.
-- Sandboxed scripts can use `cloneInto`, `createObjectIn` and `exportFunction`. As in Violentmonkey on Chrome, `cloneInto` returns the original reference. `@grant none` disables these helpers.
-- Relative `@require` and `@resource` URLs resolve against the saved installation URL. Without one, use absolute HTTP(S) URLs or `data:` URLs. The last declaration of a resource name wins.
-
-</details>
-
-<details>
-<summary>Storage, network requests and downloads</summary>
-
-- `GM.setValue('key', undefined)` clears the value, so `GM.getValue('key', fallback)` returns the fallback. Passing `null` stores that value. Batch writes and legacy `GM_*` calls follow the same rule.
-- Batch writes update the current page and notify listeners in order. If a later value fails to serialize, the batch is never saved, but earlier changes remain visible on that page.
-- The Promises returned by `GM.xmlHttpRequest` and `GM.download` resolve on load and reject on error. Cancellation and timeouts leave the Promise pending. Use `onabort`, `ontimeout` or `onloadend` to handle them. The lowercase-h variants `GM.xmlhttpRequest` and `GM_xmlhttpRequest` return a plain object with an `abort()` method.
-- `GM.cookie.set` and `GM.cookie.delete` resolve to `null` on success. Omit `storeId` or pass the string `"0"` to access cookies within the script’s scope in the current regular profile.
-- XHR and downloads share 8 active slots per page. Up to 56 more requests can wait, subject to a combined size limit. A positive `timeout` includes time spent reading the upload stream and waiting in the queue.
-- XHR follows up to 20 redirects. HTTP(S) downloads follow up to 5. Passing a `FormData` object with no fields triggers an asynchronous error before the request is sent. Fields with empty values are valid.
-- XHR reads `data:` URLs locally and limits decoded responses to **16 MiB**. XHR and HTTP(S) downloads accept request bodies up to **16 MiB**, including multipart encoding. Like Violentmonkey, these APIs ignore `cookiePartition`, `cookie`, `fetch`, `synchronous`, `redirect`, `nocache`, and `revalidate`. These options cannot select a cookie partition or prevent redirects.
-- `GM_download` and `GM.download` allow up to **256 MiB** per file, including local Blob and File inputs. The default `uniquify` behavior keeps the original and saves a separate copy. `saveAs` opens the system picker. `prompt` and `overwrite` are unsupported. Successful HTTP(S) downloads return transfer details with `response` set to `null`.
-
-</details>
+- On Chrome `159.0.8154.107`, new windows that retain `window.opener` can miss `document-start` injection.
+- GM storage is limited to **8 MiB** per script, including key names and encoded values.
+- Request bodies for XHR and HTTP(S) downloads are limited to **16 MiB**. XHR responses are capped at **64 MiB** for HTTP(S) and **16 MiB** for decoded `data:` URLs.
+- Userscript downloads automatically rename files to avoid conflicts. The `prompt` and `overwrite` options are unsupported.
 
 ## Building from source
 
@@ -119,7 +99,7 @@ cargo test --locked --manifest-path adblock-rust/Cargo.toml
 python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The [userscript project](userscripts/) keeps upstream Violentmonkey files separate from the Android adapters. After editing the GM runtime, [regenerate and test the script](tools/TESTING.md#updating-the-gm-runtime) before building the APK. Run device regressions from your computer with [tools/test](tools/test).
+The [userscript project](userscripts/) keeps upstream Violentmonkey files separate from the Android adapters. After changing a GM build input, [regenerate and test the script](tools/TESTING.md#updating-the-gm-runtime) before building the APK. Run device regressions from your computer with [tools/test](tools/test). See [Userscript regression](tools/TESTING.md#userscript-regression) for the full set of checks.
 
 ## License
 

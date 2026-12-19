@@ -11,6 +11,7 @@ import static io.github.chromix.script.ScriptPortFrames.*;
 final class ScriptPortTransfer {
     interface Dispatcher {
         boolean submit(Packet packet);
+        void acknowledged(boolean pull);
         void discard(Packet packet, boolean timedOut);
     }
     private final int id;
@@ -27,7 +28,7 @@ final class ScriptPortTransfer {
         this.cancel = cancel;
     }
 
-    byte[] pull(int offset, int length, long deadline) throws IOException {
+    byte[] pull(long offset, int length, long deadline) throws IOException {
         return exchange(offset, null, length, deadline);
     }
 
@@ -37,11 +38,13 @@ final class ScriptPortTransfer {
         return true;
     }
 
-    private byte[] exchange(int offset, byte[] bytes, int count, long deadline) throws IOException {
+    private byte[] exchange(long offset, byte[] bytes, int count, long deadline) throws IOException {
         if (fallback) return null;
         cancel.check();
         long end = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(6));
-        Packet packet = new Packet(id, ++sequence, offset, bytes, count, current);
+        // One outstanding frame per request, so the positive serial can wrap.
+        sequence = sequence == Integer.MAX_VALUE ? 1 : sequence + 1;
+        Packet packet = new Packet(id, sequence, offset, bytes, count, current);
         if (!dispatcher.submit(packet)) throw new IOException("页面已关闭");
         boolean answered = false;
         try {
@@ -57,9 +60,8 @@ final class ScriptPortTransfer {
                 // Replay only before the first frame was sent. Never repeat a request or mix response transports.
                 if (result == FALLBACK && !started) { fallback = true; return null; }
                 if (result == FAILED || result == FALLBACK) throw new IOException("数据通道已关闭");
+                if (!started) dispatcher.acknowledged(bytes == null);
                 started = true;
-                if (io.github.chromix.BuildConfig.DEBUG && packet.serial == 1)
-                    android.util.Log.d("ChromixPort", "acknowledged " + (bytes == null ? "pull" : "push"));
                 return result;
             }
         } catch (InterruptedException stopped) {

@@ -340,10 +340,10 @@ final class ScriptTransfers {
         submitNetwork(session, scriptId, id, cancel, timeout, () -> {
             ScriptDownload download = null;
             ScriptNetwork.Progress progress = new ScriptNetwork.Progress() {
-                private int sequence;
+                private long sequence;
                 @Override public void update(long loaded, long total) {
                     if (!data.optBoolean("progress")) return;
-                    int next = ++sequence;
+                    long next = ++sequence;
                     main.post(() -> {
                         if (!engine.currentInstance(session) || cancel.cancelled || engine.authorized(session, scriptId) == null) return;
                         try {
@@ -361,14 +361,13 @@ final class ScriptTransfers {
                 if (blob) outcome.put("name", name);
                 try (java.io.OutputStream output = download.open()) {
                     if (blob) {
-                        ScriptDownloadStream.transferTo(source, (int) size, output, cancel, progress);
+                        ScriptDownloadStream.transferTo(source, size, output, cancel, progress);
                         mime = data.optString("mime", "application/octet-stream");
                         outcome.put("loaded", size).put("total", size).put("lengthComputable", true);
                     } else {
                         ScriptNetwork.Response result = ScriptNetwork.download(address, method, headers, body,
                                 timeout, url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel,
-                                output,
-                                ScriptDownload.MAX_BYTES, progress, null, authentication, cookieAccess);
+                                output, Long.MAX_VALUE, progress, null, authentication, cookieAccess);
                         if (result.status < 200 || result.status >= 300) throw new ScriptNetwork.HttpStatusException(result.status);
                         mime = result.mime;
                         outcome.put("loaded", result.loaded).put("total", Math.max(0, result.total))

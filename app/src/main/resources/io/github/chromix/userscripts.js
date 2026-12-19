@@ -151,7 +151,8 @@
       waitingValues.push(item);
       waitingChars += message.length;
     } else enqueue(item);
-    if (read) uploads.set(id, { __proto__: null, owner: script.id, size: data.streamSize ?? data.uploadSize, read });
+    if (read) uploads.set(id, { __proto__: null, owner: script.id, size: data.streamSize ?? data.uploadSize,
+      localFile: data.streamSize != null, read });
     wakeNative();
     return id;
   }

@@ -9,7 +9,9 @@ import java.util.function.BooleanSupplier;
 
 /** One outstanding frame per operation. Only the UI thread modifies the router. */
 final class ScriptPortFrames {
-    static final int LIMIT = 384 * 1024;
+    static final int MAX_PULL = 4 * 1024 * 1024;
+    static final int HEADER_BYTES = 20;
+    private static final int MAX_RESPONSE = 64 * 1024 * 1024;
     static final byte[] FAILED = new byte[0];
     static final byte[] FALLBACK = new byte[0];
     static final byte[] ACK = new byte[0];
@@ -22,16 +24,17 @@ final class ScriptPortFrames {
         boolean sent;
         volatile boolean expired;
 
-        Packet(int id, int serial, int offset, byte[] body, int count, BooleanSupplier current) {
-            if (id <= 0 || serial <= 0 || count <= 0 || count > LIMIT || offset < 0 || offset > Integer.MAX_VALUE - count)
+        Packet(int id, int serial, long offset, byte[] body, int count, BooleanSupplier current) {
+            if (id <= 0 || serial <= 0 || count <= 0 || count > (body == null ? MAX_PULL : ScriptResponseStream.CHUNK_BYTES) || offset < 0
+                    || offset > (body == null ? (1L << 53) - 1 : MAX_RESPONSE) - count)
                 throw new IllegalArgumentException();
             this.id = id;
             this.serial = serial;
             this.current = current;
             // Negative lengths request a read. Positive lengths include a response body.
-            expected = body == null ? -count : offset + count;
-            ByteBuffer out = ByteBuffer.allocate(16 + (body == null ? 0 : count))
-                    .putInt(id).putInt(serial).putInt(offset).putInt(body == null ? -count : count);
+            expected = body == null ? -count : (int) offset + count;
+            ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + (body == null ? 0 : count))
+                    .putInt(id).putInt(serial).putLong(offset).putInt(body == null ? -count : count);
             if (body != null) out.put(body, 0, count);
             frame = out.array();
         }
@@ -71,7 +74,7 @@ final class ScriptPortFrames {
         if (data.length != 12) return false;
         ByteBuffer header = ByteBuffer.wrap(data);
         int id = header.getInt(), serial = header.getInt(), value = header.getInt();
-        if (id <= 0 || serial <= 0 || value == 0 || value < -LIMIT || value > 64 * 1024 * 1024) return false;
+        if (id <= 0 || serial <= 0 || value == 0 || value < -MAX_PULL || value > MAX_RESPONSE) return false;
         Packet p = pending.get(id);
         if (p != null && (!p.sent || p.serial != serial || p.expected != value)) return false;
         if (value < 0) {

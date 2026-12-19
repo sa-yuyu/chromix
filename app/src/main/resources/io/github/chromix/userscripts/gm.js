@@ -1013,7 +1013,6 @@ return host.init();
         localBlob = blob;
         const size = S.blobSize(blob);
         if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid Blob size');
-        if (size > 256 * 1024 * 1024) throw new Error('Download exceeds 256 MiB');
         data.streamSize = size; data.mime = S.blobType(blob);
         prepared.upload = transfer.blobReader(blob);
         flow.send();

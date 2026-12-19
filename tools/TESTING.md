@@ -17,6 +17,8 @@ python3 tools/test check --tag phase2
 python3 tools/test check --tag phase3
 ```
 
+## Userscript regression
+
 For the full userscript regression, run each group separately and keep all three reports.
 
 ```sh
@@ -26,6 +28,17 @@ python3 tools/test check --tag opener
 ```
 
 The `phase2` tag selects a subset. The default `regression` plan and its `full` alias omit the `opener` group. Check the plan with `--dry-run`. Report initial failures and reruns separately, including cleanup results. The two `tabs.newwindow` cases in the opener group check execution before the first page script.
+
+To check a specific change, run `python3 tools/test case <id>` with an ID from this table. Use a matching Debug APK on the authorized phone.
+
+| Case | What to verify |
+| --- | --- |
+| [gm.network.body_port](regression/suites/gm/test_body_port.py) | The top document and cross-site child each reuse their own port. Check concurrent transfers, byte integrity, port closure and CDP fallback after a rejected handshake. The server must see each request once. |
+| [scripts.documents.late_frames](regression/suites/scripts/test_late_frames.py) | Install only the fixture’s late content script. Verify one run and one GM reply in each matching frame, no top-level execution and an observed nested cross-process iframe. |
+| `gm.values.capacity` and `scripts.compat.restart` | Check long keys, rejection of an oversized batch and persistence after restarting Chrome. |
+| `gm.files.downloads` | Check a 4 MiB Blob plus a one-byte tail, a 33 MiB HTTP file plus one byte, progress, cancellation, and saved file digests. |
+| `gm.files.large` | Run separately with 1 GiB of free space. Check one HTTP download and one local Blob of 256 MiB plus one byte each. Verify increasing Blob progress, the 250 ms rate limit for intermediate updates, final byte count, saved file digests and cleanup. |
+| `gm.native.actions` | Route a command beyond the first 50 entries to the correct frame. This case uses a Debug probe. Check panel pagination separately. |
 
 Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for stable Chrome. A dry run does not contact the device.
 
@@ -44,6 +57,8 @@ For func, --restore-release backs up the installed single APK for each package i
 ## Updating the GM runtime
 
 Gradle and the desktop tests both load [gm.js](../app/src/main/resources/io/github/chromix/userscripts/gm.js). The Android build packages the checked-in file directly. Run these commands from the repository root. CI uses Node.js 24.
+
+[userscripts.js](../app/src/main/resources/io/github/chromix/userscripts.js) and [script-port.js](../app/src/main/resources/io/github/chromix/script-port.js) are separate resources. [ScriptTemplates](../app/src/main/java/io/github/chromix/script/ScriptTemplates.java) assembles them with the GM runtime. For template changes, check the [desktop assembly](test_userscripts_timing.mjs), run `python3 tools/test js --chrome` and verify the rebuilt APK with the [APK check](check_adblock_apk.py).
 
 Install the build dependencies once and repeat when the [lockfile](../userscripts/package-lock.json) changes.
 

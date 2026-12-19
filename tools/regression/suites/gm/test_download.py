@@ -7,3 +7,11 @@ from regression.execution import run
       paths=['tools/fixtures/userscripts/*','tools/regression/execution.py','tools/regression/download_files.py'])
 def test_downloads(ctx):
     run(ctx, 'downloads')
+
+
+@case(id='gm.files.large', name='HTTP and Blob downloads over 256 MiB',
+      tags=['boundary', 'large_download'], requires=['device', 'chrome', 'debug'], timeout=300,
+      paths=['tools/fixtures/userscripts/downloads.user.js','tools/regression/download_files.py',
+             'tools/regression/execution.py'])
+def test_large_downloads(ctx):
+    run(ctx, 'downloads', large_downloads=True)

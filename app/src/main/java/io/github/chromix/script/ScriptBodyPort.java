@@ -59,6 +59,11 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
                     else if (!channel.opening) channel.start();
                 });
             }
+            @Override public void acknowledged(boolean pull) {
+                if (io.github.chromix.BuildConfig.DEBUG)
+                    android.util.Log.d("ChromixPort", "acknowledged " + (pull ? "pull" : "push"));
+            }
+
             @Override public void discard(Packet packet, boolean timedOut) {
                 main.post(() -> {
                     var channel = instance.earlyHandle.context.document.bodyPort;

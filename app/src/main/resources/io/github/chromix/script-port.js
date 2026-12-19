@@ -13,6 +13,7 @@
   const source = S.descriptor(event, 'source').get;
   const length = S.descriptor(global.ArrayBuffer.prototype, 'byteLength').get;
   const View = global.DataView, get = View.prototype.getInt32, put = View.prototype.setInt32;
+  const HEADER = 20, CHUNK = 384 * 1024, FILE_CHUNK = 4 * 1024 * 1024;
   const headers = new Set();
   let current, streams = new Map();
 
@@ -47,10 +48,12 @@
       S.unschedule(c.timer);
       return;
     }
-    if (size < 16 || size > 393232) return retire(c);
+    if (size < HEADER || size > HEADER + CHUNK) return retire(c);
     const view = new View(buffer);
     const number = call(get, view, 0), seq = call(get, view, 4);
-    const offset = call(get, view, 8), signed = call(get, view, 12);
+    // Java writes a big-endian long. Keep the low word unsigned across 2 GiB.
+    const offset = call(get, view, 8) * 0x100000000 + (call(get, view, 12) >>> 0);
+    const signed = call(get, view, 16);
     const id = String(number), done = pending.get(id);
     if (!done) return;
     let stream = streams.get(id);
@@ -58,13 +61,14 @@
       stream = { __proto__: null, seq: 0, received: 0, waiting: null };
       streams.set(id, stream);
     }
-    if (number <= 0 || !signed || offset < 0 || seq !== stream.seq + 1 || stream.waiting) return retire(c);
+    if (number <= 0 || !signed || offset < 0 || seq !== (stream.seq === 0x7fffffff ? 1 : stream.seq + 1) || stream.waiting) return retire(c);
     stream.seq = seq;
     const valid = () => current === c && pending.get(id) === done && streams.get(id) === stream;
     if (signed < 0) {
       const input = uploads.get(id);
       // Redirects and authentication can rewind a replayable upload.
-      if (!input || size !== 16 || signed < -393216 || offset - signed > input.size) return retire(c);
+      if (!input || size !== HEADER || signed < -(input.localFile ? FILE_CHUNK : CHUNK)
+          || offset > input.size + signed) return retire(c);
       S.then(input.read(offset, -signed, true), bytes => {
         if (!valid()) return;
         try {
@@ -74,12 +78,12 @@
       }, () => retire(c));
       return;
     }
-    if (size !== 16 + signed || offset !== stream.received || offset + signed > 67108864) return retire(c);
+    if (size !== HEADER + signed || offset !== stream.received || offset + signed > 67108864) return retire(c);
     const deliver = () => {
       if (!valid()) return;
       stream.waiting = null;
       try {
-        done({ __proto__: null, id, event: 'xhrData', more: true, offset, binary: new Uint8Array(buffer, 16) });
+        done({ __proto__: null, id, event: 'xhrData', more: true, offset, binary: new Uint8Array(buffer, HEADER) });
         stream.received += signed;
         if (valid()) send(c, number, seq, stream.received);
       } catch (_) { retire(c); }

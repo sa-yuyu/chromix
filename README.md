@@ -23,7 +23,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 在 Greasy Fork 等脚本站点打开 `.user.js` 链接，即可预览并安装脚本。也可以导入本地文件，用内置编辑器查看语法高亮、修改脚本，并按站点启用脚本或添加排除规则。脚本名称和描述跟随界面语言，切换语言不影响脚本身份。
 
-运行时复用 [Violentmonkey 2.50.0 的 JavaScript 源码](userscripts/vendor/violentmonkey/src/injected/web)，通过 Android 适配层提供存储、跨域请求、下载、剪贴板、通知、标签页、菜单和 Cookie 等常用 GM 接口。支持页面环境、隔离环境以及同源和跨源 iframe。脚本作者可查看[执行时机和 API 限制](#脚本兼容性)。
+运行时复用 [Violentmonkey 2.50.0 的 JavaScript 源码](userscripts/vendor/violentmonkey/src/injected/web)，通过 Android 适配层提供存储、跨域请求、下载、剪贴板、通知、标签页、菜单和 Cookie 等常用 GM 接口。支持页面环境、隔离环境以及同源和跨源 iframe。脚本作者可查看[已知限制](#脚本兼容性)。
 
 ### 广告拦截
 
@@ -50,7 +50,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ### 下载与网络
 
-网页下载可交给 ADM、1DM、Aria2 等外部下载器，也可随时切回系统下载。脚本发起的下载另有[文件大小与重名处理规则](#脚本兼容性)。
+网页下载可交给 ADM、1DM、Aria2 等外部下载器，也可随时切回系统下载。脚本发起的下载另有[重名处理规则](#脚本兼容性)。
 
 「禁用 WebRTC」会限制 WebRTC 使用未经代理的 UDP，降低暴露本机 IP 的风险。「禁用 QUIC」会让 Chrome 回退到 TCP。两项设置直接写入 Chromium 原生配置，对普通和无痕标签页都生效。
 
@@ -80,33 +80,13 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 - **找不到入口或更新后功能异常**。核对 Chrome 完整版本和 LSPosed 作用域，强行停止并重开 Chrome。可在 **设置 → chromix → 调试** 查看 **Hook 状态** 和 **模块日志**。
 - **无痕模式**。用户脚本与广告拦截默认仅在普通标签页生效。
-- **新窗口注入时机**。在 Chrome `159.0.8154.107` 上，保留 `opener` 的新窗口可能先执行网页的首段脚本，再运行 `document-start` 用户脚本。
 
 ## 脚本兼容性
 
-<details>
-<summary>执行时机、沙箱与依赖</summary>
-
-- 支持 `document-start`、`document-body`、`document-end` 和 `document-idle`。省略 `@run-at` 时使用 `document-end`。需要异步调度时声明 `@run-at document-idle`。
-- 默认注入方式为 `auto`，优先使用页面环境，在条件允许时回退到隔离环境。`@sandbox DOM` 选择隔离环境，显式 `@inject-into` 优先。
-- 沙箱提供 `cloneInto`、`createObjectIn` 和 `exportFunction`。与 Chrome 版暴力猴一致，`cloneInto` 返回原引用。声明 `@grant none` 时不注入这三个函数。
-- 相对的 `@require` 和 `@resource` 地址基于保存的安装网址解析。没有安装网址时，请使用绝对 HTTP(S) 地址或 `data:`。同名资源以最后一条声明为准。
-
-</details>
-
-<details>
-<summary>存储、网络请求与下载</summary>
-
-- `GM.setValue('key', undefined)` 清除值，之后 `GM.getValue('key', fallback)` 返回默认值。`null` 会作为值保存。批量写入和传统 `GM_*` 接口遵循相同规则。
-- 批量写入按顺序更新当前页并通知监听器。若后续值无法序列化，本批不会写入数据库，当前页仍能读到之前已更新的值。
-- `GM.xmlHttpRequest` 和 `GM.download` 的 Promise 在加载成功时兑现，出错时拒绝。取消或超时会让 Promise 保持待定，请使用 `onabort`、`ontimeout` 或 `onloadend`。小写 h 的 `GM.xmlhttpRequest` 和 `GM_xmlhttpRequest` 返回带 `abort()` 的普通对象。
-- `GM.cookie.set` 和 `GM.cookie.delete` 成功时返回的 Promise 兑现为 `null`。`storeId` 可省略或填字符串 `"0"`，仅访问当前普通配置中脚本获准访问的 Cookie。
-- 同一页面的 XHR 和下载共用 8 个活动名额，最多再排队 56 个请求。排队数据也有总量限制。正数 `timeout` 包含读取上传流和排队的时间。
-- XHR 最多跟随 20 次重定向，HTTP(S) 下载最多跟随 5 次。传入没有任何字段的 `FormData` 会在请求发出前异步报错。字段值可以为空。
-- XHR 支持本地读取 `data:` 地址，解码后的响应上限为 **16 MiB**。XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。与暴力猴一样，`cookiePartition`、`cookie`、`fetch`、`synchronous`、`redirect`、`nocache` 和 `revalidate` 会被忽略，不能用它们切换 Cookie 分区或禁止重定向。
-- `GM_download` 和 `GM.download` 的单文件上限为 **256 MiB**，包括本地 Blob 和 File。默认的 `uniquify` 保留原文件并另存一份。`saveAs` 打开系统选择器。暂不支持 `prompt` 和 `overwrite`。HTTP(S) 下载成功后返回传输信息，`response` 为 `null`。
-
-</details>
+- 在 Chrome `159.0.8154.107` 上，保留 `window.opener` 的新窗口可能错过 `document-start` 注入。
+- 每个脚本的 GM 存储上限为 **8 MiB**，包括键名和编码后的值。
+- XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**。XHR 的 HTTP(S) 响应上限为 **64 MiB**，`data:` 解码后上限为 **16 MiB**。
+- 脚本下载遇到同名文件时自动重命名，暂不支持 `prompt` 和 `overwrite`。
 
 ## 从源码构建
 
@@ -119,7 +99,7 @@ cargo test --locked --manifest-path adblock-rust/Cargo.toml
 python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
-[用户脚本工程](userscripts/)将暴力猴原文件和 Android 适配代码分开维护。修改 GM 运行时后，按[构建与测试指南](tools/TESTING.md#updating-the-gm-runtime)重新生成脚本，再构建 APK。真机回归由电脑端的 [tools/test](tools/test) 驱动。
+[用户脚本工程](userscripts/)将暴力猴原文件和 Android 适配代码分开维护。修改 GM 构建输入后，按[构建与测试指南](tools/TESTING.md#updating-the-gm-runtime)重新生成脚本，再构建 APK。真机回归由电脑端的 [tools/test](tools/test) 驱动，完整范围见[脚本回归说明](tools/TESTING.md#userscript-regression)。
 
 ## 开源许可
 

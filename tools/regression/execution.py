@@ -73,13 +73,14 @@ def validate(page, reply, expected):
             raise Failure('assertion or environment mismatch: ' + row['id'] + ' step ' + str(int(row.get('step',0))))
 
 
-def run(ctx, page):
+def run(ctx, page, *, large_downloads=False):
     from test_cold_start import adb, CHROME
     prefix = '/' + uuid.uuid4().hex + '/'
     replies = queue.Queue()
     gets = Counter()
     endpoints = Counter()
     documents = {'capacity': (page, 'restore'), 'navigation':(page,'revisit')}.get(page,(page,))
+    download_mib = 256 if large_downloads else 33
     site = (ASSETS/'site.js').read_bytes()
     html = (b'<!doctype html><meta charset=utf-8><script src="site.js"></script>'
             b'<script>document.documentElement.dataset.inlineRan="yes"</script>'
@@ -137,10 +138,10 @@ def run(ctx, page):
             elif route == 'large-download':
                 self.send_response(200)
                 self.send_header('Content-Type','application/octet-stream')
-                self.send_header('Content-Length',str(33*1024*1024+1))
+                self.send_header('Content-Length',str(download_mib*1024*1024+1))
                 self.end_headers()
                 block = bytes((i*31+7)&255 for i in range(256))*4096
-                for _ in range(33):
+                for _ in range(download_mib):
                     self.wfile.write(block)
                 self.wfile.write(block[:1])
                 return
@@ -251,12 +252,14 @@ def run(ctx, page):
                     'const d=document.documentElement.dataset; d.topCount=String(Number(d.topCount||0)+1);')]
     elif page not in ('normal','strict'):
         source = (ASSETS/(page+'.user.js')).read_text().replace('__CHECK__',(ASSETS/'check.js').read_text())
+        if page == 'downloads':
+            source = source.replace('__DOWNLOAD_MIB__', str(download_mib))
         scripts = [(page, ''.join('// @include '+u+'\n' for u in urls) + source)]
     else:
         scripts = [fixture(k,url) for k in CASES[page]]
     if page == 'downloads':
         from regression.download_files import DownloadFiles
-        downloads = DownloadFiles(prefix.strip('/'),adb)
+        downloads = DownloadFiles(prefix.strip('/'), adb, download_mib)
         downloads.prepare(ctx)
     pid, _, _, query = prepare_browser(ctx, scripts, filtering=False)
 

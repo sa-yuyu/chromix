@@ -708,6 +708,26 @@ function checkReopen(createHarness) {
 // R01-R03: validation happens before anything can reach the host, including HTTP downloads.
 // F02, F04, F06 and F07: only a final host reply can confirm publication.
 async function checkDownloadResults(createHarness) {
+  // Exercise the CDP reader beyond 32 bits with a virtual Blob and a real three-byte slice.
+  const tail = 2 ** 32 + 17;
+  class LargeBlob extends Blob {
+    get size() { return super.size + tail + 3; }
+    slice(start, end) {
+      assert.equal(start, tail);
+      assert.equal(end, tail + 3);
+      return new Blob([new Uint8Array([0, 127, 255])]);
+    }
+  }
+  const large = execute(opts => createHarness({ ...opts, pageGlobals: { Blob: LargeBlob } }),
+    ['GM_download'], `__onScriptRun(url => GM_download({ url, name: 'large.bin' }));`);
+  const handle = large.value(new LargeBlob());
+  await tick();
+  const [largeId] = expectOps(large.exchange(), ['download']);
+  assert.equal(large.requestData()[0].streamSize, tail + 3);
+  assert.equal(large.readUpload(largeId, tail, 4), null);
+  assert.equal(await large.readUpload(largeId, tail, 3), 'AH//');
+  handle.abort();
+  assert.equal(large.readUpload(largeId, tail, 1), null);
   for (const name of ['GM_download', 'GM.download']) {
     const modern = name === 'GM.download';
     const rt = execute(createHarness, [name], `

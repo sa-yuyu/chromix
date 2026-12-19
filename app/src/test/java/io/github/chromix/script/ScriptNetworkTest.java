@@ -375,8 +375,9 @@ public final class ScriptNetworkTest {
         new Random(42).nextBytes(body);
         List<Integer> offsets = new ArrayList<>();
         ScriptUpload upload = ScriptUpload.streamed(body.length, (offset, length, reply) -> {
-            offsets.add(offset);
-            reply.accept(Base64.getEncoder().encodeToString(Arrays.copyOfRange(body, offset, offset + length)));
+            int start = Math.toIntExact(offset);
+            offsets.add(start);
+            reply.accept(Base64.getEncoder().encodeToString(Arrays.copyOfRange(body, start, start + length)));
         });
         try (Server server = new Server(line -> line.startsWith("POST /start") ? response(307, "Location: /again\r\n", "")
                 : line.startsWith("POST /again") ? response(308, "Location: /final\r\n", "")

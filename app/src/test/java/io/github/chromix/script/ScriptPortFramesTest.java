@@ -21,14 +21,14 @@ public final class ScriptPortFramesTest {
 
     @Test public void concurrentReadsCanCompleteInReverseOrderWithoutCopying() {
         ScriptPortFrames frames = new ScriptPortFrames();
-        Packet first = send(frames, 1, 3, LIMIT);
+        Packet first = send(frames, 1, 3, MAX_PULL);
         Packet other = send(frames, 2, 1, 1);
-        byte[] tail = {42}, full = new byte[LIMIT];
+        byte[] tail = {42}, full = new byte[MAX_PULL];
         assertTrue(frames.receive(header(2, 1, -1)));
         assertTrue(frames.receive(tail));
         assertSame(tail, other.answer.poll());
         assertNull(first.answer.poll());
-        assertTrue(frames.receive(header(1, 3, -LIMIT)));
+        assertTrue(frames.receive(header(1, 3, -MAX_PULL)));
         assertTrue(frames.receive(full));
         assertSame(full, first.answer.poll());
         assertEquals(0, frames.waiting().length);
@@ -40,7 +40,7 @@ public final class ScriptPortFramesTest {
         Packet push = new Packet(2, 4, 24, new byte[]{11,12,13}, 2, () -> true);
         assertTrue(frames.add(push));
         push.sent = true;
-        assertArrayEquals(new byte[]{11,12}, java.util.Arrays.copyOfRange(push.frame,16,push.frame.length));
+        assertArrayEquals(new byte[]{11,12}, java.util.Arrays.copyOfRange(push.frame, HEADER_BYTES, push.frame.length));
         assertTrue(frames.receive(header(1,1,-12)));
         frames.remove(cancelled);
         Packet replacement = send(frames,1,2,12);
@@ -56,7 +56,7 @@ public final class ScriptPortFramesTest {
 
     @Test public void rejectInvalidRepliesWithoutDeliveringAnyBytes() {
         for (byte[] bad : new byte[][] {null, new byte[8], header(1,1,0), header(1,1,4),
-                header(1,2,-4), header(1,1,-3), header(1,1,Integer.MIN_VALUE), header(1,1,-LIMIT-1)}) {
+                header(1,2,-4), header(1,1,-3), header(1,1,Integer.MIN_VALUE), header(1,1,-MAX_PULL-1)}) {
             ScriptPortFrames frames = new ScriptPortFrames();
             Packet p = send(frames,1,1,4);
             assertFalse(frames.receive(bad));
@@ -94,7 +94,11 @@ public final class ScriptPortFramesTest {
         ScriptPortFrames frames = new ScriptPortFrames();
         for (int i=1; i<=8; ++i) send(frames,i,1,1);
         assertFalse(frames.add(new Packet(9,1,0,null,1,()->true)));
-        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,0,null,LIMIT+1,()->true));
-        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,Integer.MAX_VALUE,null,1,()->true));
+        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,0,null,MAX_PULL+1,()->true));
+        int oversized = ScriptResponseStream.CHUNK_BYTES + 1;
+        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,0,new byte[oversized],oversized,()->true));
+        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,(1L << 53) - 1,null,1,()->true));
+        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,Long.MAX_VALUE,null,1,()->true));
+        assertThrows(IllegalArgumentException.class, () -> new Packet(1,1,1L << 32,new byte[1],1,()->true));
     }
 }

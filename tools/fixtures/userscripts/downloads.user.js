@@ -9,6 +9,7 @@
 __CHECK__
   const root = new URL('./', location.href).href;
   const downloadPrefix = 'cx-' + new URL(root).pathname.split('/').at(-2);
+  const downloadMiB = __DOWNLOAD_MIB__;
   const downloadWithProgress =
 // The runner independently verifies published file sizes and digests.
 (options, verify) => new Promise((resolve, reject) => {
@@ -60,7 +61,7 @@ __CHECK__
     return downloadWithProgress({ url: root + 'large-download', name: downloadPrefix + '-capacity.bin', anonymous: true,
       onload() { loaded++; }, onloadend() { ended++; } }, async result => {
       assert(loaded === 1 && ended === 1, '大文件完成回调未恰好执行一次');
-      assert(result.loaded === 33 * 1024 * 1024 + 1, '大文件字节数错误');
+      assert(result.loaded === downloadMiB * 1024 * 1024 + 1, '大文件字节数错误');
       checkHttpResult(result, 'large-download');
     });
   }, 125000);
@@ -80,13 +81,24 @@ __CHECK__
         assert(error instanceof Error && error.message.includes(conflictAction), '未明确拒绝冲突策略');
       }
     }
-    const bytes = new Uint8Array(768 * 1024 + 1);
+    // Exercise a full 4 MiB port read and a one-byte tail even in the regular suite.
+    const blobMiB = downloadMiB === 256 ? 256 : 4;
+    const bytes = new Uint8Array(1024 * 1024);
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + 7) & 255;
-    let ended = 0, progress = 0;
-    const result = await GM.download({ url: new Blob([bytes]), name: downloadPrefix + '-direct.bin',
-      onprogress(event) { progress = event.loaded; }, onloadend() { ended++; } });
-    assert(result.loaded === bytes.length && progress === bytes.length && ended === 1, 'Blob 分块大小、进度或结束回调错误');
-    assert(result.response instanceof Blob && result.response.size === bytes.length, '本地下载未返回 Blob');
+    const block = new Blob([bytes]);
+    const blob = new Blob([...Array(blobMiB).fill(block), new Uint8Array([255])]);
+    let ended = 0, progress = 0, updates = 0, ordered = true;
+    const started = performance.now();
+    const result = await GM.download({ url: blob, name: downloadPrefix + '-direct.bin',
+      onprogress(event) {
+        ordered &&= event.loaded > progress && event.total === blob.size;
+        progress = event.loaded;
+        updates++;
+      }, onloadend() { ended++; } });
+    assert(result.loaded === blob.size && progress === blob.size && ended === 1, 'Blob 分块大小、进度或结束回调错误');
+    // The first write and successful flush can both report immediately.
+    assert(ordered && updates <= 2 + Math.floor((performance.now() - started) / 250), 'Blob 进度倒退或通知过于频繁');
+    assert(result.response instanceof Blob && result.response.size === blob.size, '本地下载未返回 Blob');
     const objectUrl = URL.createObjectURL(new Blob(['网页 Blob 下载 😀'], { type: 'text/plain' }));
     try {
       await new Promise((resolve, reject) => {

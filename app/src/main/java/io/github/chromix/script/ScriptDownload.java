@@ -16,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 
 /** A pending MediaStore item is published only after a complete, authorized download. */
 final class ScriptDownload implements AutoCloseable {
-    static final long MAX_BYTES = 256L * 1024 * 1024;
     private final ContentResolver resolver;
     private final Uri uri;
     private boolean published;
@@ -25,7 +24,8 @@ final class ScriptDownload implements AutoCloseable {
     void copyStarted() { copyProgressNanos = System.nanoTime(); }
 
     static void checkSize(long bytes) {
-        if (bytes < 0 || bytes > MAX_BYTES) throw new IllegalArgumentException("下载大小超出允许范围（0–256 MiB）");
+        // Blob.slice receives byte offsets as JavaScript Numbers.
+        if (bytes < 0 || bytes >= (1L << 53)) throw new IllegalArgumentException("无效的本地文件大小");
     }
 
     static String filename(String name) {

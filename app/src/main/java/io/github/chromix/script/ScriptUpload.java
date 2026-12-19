@@ -14,7 +14,7 @@ final class ScriptUpload {
     static final int CHUNK_BYTES = 384 * 1024;
     static final ScriptUpload EMPTY = of(new byte[0]);
     interface Reader {
-        void read(int offset, int length, Consumer<String> reply);
+        void read(long offset, int length, Consumer<String> reply);
     }
     private final int length;
     private final byte[] inline;
@@ -38,7 +38,7 @@ final class ScriptUpload {
 
     int length() { return length; }
 
-    static byte[] read(Reader reader, int offset, int count, ScriptNetwork.Cancellation cancel, long deadline)
+    static byte[] read(Reader reader, long offset, int count, ScriptNetwork.Cancellation cancel, long deadline)
             throws IOException {
         cancel.check();
         ScriptNetwork.remaining(deadline);
@@ -46,6 +46,8 @@ final class ScriptUpload {
             byte[] bytes = cancel.binary.pull(offset, count, deadline);
             if (bytes != null) return bytes;
         }
+        // A rejected first port pull retries the same offset through the smaller CDP bridge.
+        count = Math.min(count, CHUNK_BYTES);
         ArrayBlockingQueue<String> replies = new ArrayBlockingQueue<>(1);
         reader.read(offset, count, value -> replies.offer(value == null ? "" : value));
         long end = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(6));
