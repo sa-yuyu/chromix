@@ -620,7 +620,7 @@ public final class ScriptEngine {
 
     String earlyStatus(Object contents) { return early.status(contents); }
 
-    public io.github.chromix.core.ScriptDevTools reloadClient(Object contents) { return early.reloadClient(contents); }
+    public io.github.chromix.core.CdpClient reloadClient(Object contents) { return early.reloadClient(contents); }
 
     public void restoredNavigationStart(Object frame, Consumer<Object> callback) {
         evaluate(frame, "performance.getEntriesByType('navigation')[0]?.type === 'back_forward' ? performance.timeOrigin : null", callback);

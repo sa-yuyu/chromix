@@ -2,7 +2,9 @@
 package io.github.chromix.core;
 
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import org.json.JSONObject;
@@ -43,7 +45,14 @@ public final class CdpTargets {
         };
     }
 
-    /** Snapshot before invoking cleanup callbacks, which can mutate the owner map. */
+    /** Detach the whole branch before callbacks can attach replacements. A missing parent
+     * still has a key so its owner can cancel outstanding commands and clear frame state. */
+    public static <T extends Link> Map<String, T> detachSubtree(String session, Map<String, T> targets) {
+        Map<String, T> detached = new LinkedHashMap<>();
+        for (String id : subtree(session, targets.values())) detached.put(id, targets.remove(id));
+        return detached;
+    }
+
     public static Set<String> subtree(String session, Collection<? extends Link> targets) {
         if (session.isEmpty()) return Set.of();
         Set<String> removed = new LinkedHashSet<>();

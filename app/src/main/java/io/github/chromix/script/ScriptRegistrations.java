@@ -4,7 +4,8 @@ package io.github.chromix.script;
 import io.github.chromix.script.ScriptEarlyRuntime.Prepared;
 import io.github.chromix.script.ScriptEarlyRuntime.Target;
 import io.github.chromix.core.CdpErrors;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpScriptRegistry;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.concurrent.*;
@@ -23,13 +24,13 @@ final class ScriptRegistrations {
         this.anchorSource = anchorSource;
     }
 
-    CompletableFuture<JSONObject> addAnchor(Target target, ScriptDevTools cdp) throws Exception {
-        return cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", new JSONObject()
-                .put("worldName", "ChromeUserscripts-document").put("source", anchorSource.get())
-                .put("runImmediately", true), 10000, target.session.isEmpty());
+    CompletableFuture<JSONObject> addAnchor(Target target, CdpClient cdp) throws Exception {
+        return cdp.scripts(target.session).addAsync(
+                CdpScriptRegistry.parameters(anchorSource.get(), "ChromeUserscripts-document", true),
+                10000, target.session.isEmpty(), null);
     }
 
-    void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items, boolean initial) throws Exception {
+    void addMissing(Target target, CdpClient cdp, Collection<Prepared> items, boolean initial) throws Exception {
         boolean closeOnTimeout = target.session.isEmpty();
         CompletableFuture<JSONObject> anchorFuture = null;
         List<String> missing = new ArrayList<>();
@@ -43,8 +44,8 @@ final class ScriptRegistrations {
             if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) continue;
             for (Prepared.Part part : missingParts(target, item, cdp)) {
                 missing.add(part.key());
-                var add = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        parameters(item, part, initial), 10000, closeOnTimeout);
+                var add = cdp.scripts(target.session).addAsync(parameters(item, part, initial),
+                        10000, closeOnTimeout, null);
                 addFutures.add(add);
                 wave3.add(add);
             }
@@ -52,19 +53,19 @@ final class ScriptRegistrations {
         if (!wave3.isEmpty()) {
             try {
                 CompletableFuture.allOf(wave3.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
-                if (anchorFuture != null) target.anchorRegistration = anchorFuture.get().getString("identifier");
+                if (anchorFuture != null) target.anchorRegistration = CdpScriptRegistry.identifier(anchorFuture.get());
                 for (int i = 0; i < missing.size(); i++) {
-                    target.registrations.put(missing.get(i), addFutures.get(i).get().getString("identifier"));
+                    target.registrations.put(missing.get(i), CdpScriptRegistry.identifier(addFutures.get(i).get()));
                 }
             } catch (Exception failure) {
                 if (anchorFuture != null && anchorFuture.isDone() && !anchorFuture.isCompletedExceptionally()) {
-                    String id = anchorFuture.getNow(new JSONObject()).optString("identifier");
+                    String id = CdpScriptRegistry.optionalIdentifier(anchorFuture.getNow(null));
                     if (!id.isEmpty()) target.anchorRegistration = id;
                 }
                 for (int i = 0; i < missing.size(); i++) {
                     CompletableFuture<JSONObject> f = addFutures.get(i);
                     if (f.isDone() && !f.isCompletedExceptionally()) {
-                        String id = f.getNow(new JSONObject()).optString("identifier");
+                        String id = CdpScriptRegistry.optionalIdentifier(f.getNow(null));
                         if (!id.isEmpty()) target.registrations.put(missing.get(i), id);
                     }
                 }
@@ -85,12 +86,11 @@ final class ScriptRegistrations {
         // Both the value initializer and its launch need the same policy.
         UserScript script = item.entry.script;
         boolean catchUp = initial && item.realm.equals("content") && script.runsInSubframes() && !script.earlyRuntime();
-        JSONObject params = new JSONObject().put("source", part.source()).put("runImmediately", catchUp);
-        if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
-        return params;
+        String world = item.realm.equals("content") ? "ChromeUserscripts-" + item.entry.id : "";
+        return CdpScriptRegistry.parameters(part.source(), world, catchUp);
     }
 
-    private List<Prepared.Part> missingParts(Target target, Prepared item, ScriptDevTools cdp) throws Exception {
+    private List<Prepared.Part> missingParts(Target target, Prepared item, CdpClient cdp) throws Exception {
         // Partial inheritance can leave a launch without its base. Reinstall both in order.
         if (target.registrations.containsKey(item.announce)) {
             if (item.baseSource == null || target.registrations.containsKey(item.key)) return List.of();
@@ -101,14 +101,13 @@ final class ScriptRegistrations {
         return parts.size() == 2 && target.registrations.containsKey(item.key) ? parts.subList(1, 2) : parts;
     }
 
-    boolean register(Target target, Prepared item, ScriptDevTools cdp, boolean initial) throws Exception {
+    boolean register(Target target, Prepared item, CdpClient cdp, boolean initial) throws Exception {
         if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) return false;
         if (cdp == null || targets.get(target.session) != target) return false;
         try {
             List<Prepared.Part> missing = missingParts(target, item, cdp);
             for (Prepared.Part part : missing) {
-                String id = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        parameters(item, part, initial)).getString("identifier");
+                String id = cdp.scripts(target.session).add(parameters(item, part, initial));
                 target.registrations.put(part.key(), id);
             }
             return !missing.isEmpty();
@@ -123,23 +122,22 @@ final class ScriptRegistrations {
         }
     }
 
-    void removeRegistration(Target target, String key, ScriptDevTools cdp) throws Exception {
+    void removeRegistration(Target target, String key, CdpClient cdp) throws Exception {
         removeRegistration(target, key, cdp, false);
     }
 
-    void removeRegistration(Target target, String key, ScriptDevTools cdp, boolean valuesOnly) throws Exception {
+    void removeRegistration(Target target, String key, CdpClient cdp, boolean valuesOnly) throws Exception {
         String id = target.registrations.get(key);
         if (id == null || targets.get(target.session) != target) return;
         try {
-            cdp.commandAsync(target.session, "Page.removeScriptToEvaluateOnNewDocument",
-                    new JSONObject().put("identifier", id), 10000, target.session.isEmpty() && !valuesOnly)
+            cdp.scripts(target.session).removeAsync(id, 10000, target.session.isEmpty() && !valuesOnly)
                     .get(11, TimeUnit.SECONDS);
         } catch (Exception error) {
             if (targets.get(target.session) != target) return;
             // A busy renderer can also be handling a GM callback on this connection.
             // Keep the identifier until refresh retries the removal or confirms it is gone.
             if (valuesOnly && !cdp.isClosed() && (error instanceof TimeoutException
-                    || error.getCause() instanceof ScriptDevTools.CommandTimeoutException)) throw error;
+                    || error.getCause() instanceof CdpClient.CommandTimeoutException)) throw error;
             if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
                 evict.accept(target);
                 return;

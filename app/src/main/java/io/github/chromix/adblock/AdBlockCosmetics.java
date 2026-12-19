@@ -5,7 +5,8 @@ import io.github.chromix.core.RemoteUrls;
 
 
 import io.github.chromix.core.CdpErrors;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpScriptRegistry;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.*;
@@ -28,7 +29,7 @@ public final class AdBlockCosmetics {
     interface RuleSaver {
         CompletableFuture<JSONObject> save(String url, String selector, BooleanSupplier active);
     }
-    private final ScriptDevTools cdp;
+    private final CdpClient cdp;
     private final String session;
     private final AdBlockFrames frames;
     private final Supplier<AdBlockEngine> engine;
@@ -68,11 +69,11 @@ public final class AdBlockCosmetics {
             this.context = context; this.unique = unique; this.frame = frame; this.loader = loader;
         }
     }
-    AdBlockCosmetics(ScriptDevTools cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
+    AdBlockCosmetics(CdpClient cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
             Supplier<JSONObject> config, Executor loop, RuleSaver saver) {
         this(cdp, frames, engine, config, loop, saver, "");
     }
-    AdBlockCosmetics(ScriptDevTools cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
+    AdBlockCosmetics(CdpClient cdp, AdBlockFrames frames, Supplier<AdBlockEngine> engine,
             Supplier<JSONObject> config, Executor loop, RuleSaver saver, String session) {
         this.session = session;
         this.cdp = cdp; this.frames = frames; this.engine = engine; this.config = config; this.loop = loop; this.saver = saver;
@@ -87,11 +88,11 @@ public final class AdBlockCosmetics {
         CompletableFuture<JSONObject> runtime = setup("Runtime.enable", new JSONObject())
                 .thenComposeAsync(v -> setup("Runtime.addBinding", object("name", binding, "executionContextName", world)), loop);
         installation = CompletableFuture.allOf(css, runtime)
-                .thenComposeAsync(v -> setup("Page.addScriptToEvaluateOnNewDocument", object("source", source, "worldName", world)), loop)
+                .thenComposeAsync(v -> stopped || detached ? AdBlockCosmetics.<JSONObject>failed(new CancellationException())
+                        : cdp.scripts(session).addAsync(CdpScriptRegistry.parameters(source, world, false), 8000, false, null), loop)
                 .thenAcceptAsync(result -> {
                     if (detached) return;
-                    registration = result.optString("identifier");
-                    if (registration.isEmpty()) throw new IllegalStateException("元素隐藏注册未获确认");
+                    registration = CdpScriptRegistry.identifier(result);
                     if (!stopped) { enabled = true; status = "元素隐藏入口已连接"; tick(); }
                 }, loop);
         return installation;
@@ -434,7 +435,7 @@ public final class AdBlockCosmetics {
                 pending.add(documentCleanup(doc.styles));
             }
             documents.clear();
-            if (registration != null) pending.add(ignoreAlreadyRemoved(command("Page.removeScriptToEvaluateOnNewDocument", object("identifier", registration))));
+            if (registration != null) pending.add(ignoreAlreadyRemoved(cdp.scripts(session).removeAsync(registration, 8000, false)));
             pending.add(ignoreAlreadyRemoved(command("Runtime.removeBinding", object("name", binding))));
             return CompletableFuture.allOf(pending.toArray(new CompletableFuture<?>[0]));
         }, loop);

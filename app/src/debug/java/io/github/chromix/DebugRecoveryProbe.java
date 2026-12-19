@@ -1,7 +1,7 @@
 package io.github.chromix;
 
 import io.github.chromix.adblock.AdBlockService;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.script.ScriptEngine;
@@ -32,7 +32,7 @@ final class DebugRecoveryProbe {
         return ((WeakReference<?>) field(row, "contents")).get();
     }
 
-    private static int live(ScriptDevTools client) {
+    private static int live(CdpClient client) {
         return client == null || client.isClosed() ? 0 : System.identityHashCode(client);
     }
 
@@ -45,7 +45,7 @@ final class DebugRecoveryProbe {
                         || !url.equals(ChromeHost.frameUrl(ChromeHost.mainFrame(page)))) continue;
                 var sent = (java.util.Map<?, ?>) field(row, "onDemandSent");
                 int count = sent.values().stream().mapToInt(ids -> ((Set<?>) ids).size()).sum();
-                var script = (ScriptDevTools) field(row, "client");
+                var script = (CdpClient) field(row, "client");
                 return Integer.toUnsignedString(live(script)) + ":" + count;
             }
             return "pending";
@@ -73,10 +73,10 @@ final class DebugRecoveryProbe {
             for (Object tab : tabs) {
                 if (contents(tab) != owner) continue;
                 boolean hidden = ScriptBrowser.hiddenTab(owner);
-                var script = (ScriptDevTools) field(connection, "client");
+                var script = (CdpClient) field(connection, "client");
                 Object session = field(tab, "session");
                 var ads = session == null || !(boolean) field(session, "ready") ? null
-                        : (ScriptDevTools) field(session, "cdp");
+                        : (CdpClient) field(session, "cdp");
                 if (!action.equals("state")) {
                     if (!hidden || live(script) == 0 || live(ads) == 0 || used.size() >= 64 || !used.add(url))
                         return "invalid";

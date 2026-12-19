@@ -3,7 +3,7 @@ package io.github.chromix.adblock;
 import android.test.AndroidTestCase;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.DevToolsWire;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -25,9 +25,9 @@ public final class FetchReleaseDeviceTest extends AndroidTestCase {
         ByteArrayOutputStream output = new ByteArrayOutputStream() {
             @Override public void flush() { frames.incrementAndGet(); }
         };
-        var constructor = ScriptDevTools.class.getDeclaredConstructor(DevToolsWire.class);
+        var constructor = CdpClient.class.getDeclaredConstructor(DevToolsWire.class);
         constructor.setAccessible(true);
-        try (ScriptDevTools client = constructor.newInstance(new DevToolsWire(null, output))) {
+        try (CdpClient client = constructor.newInstance(new DevToolsWire(null, output))) {
             AdBlockSession session = new AdBlockSession(1, () -> null, () -> null, null, null, null, null);
             Field cdp = AdBlockSession.class.getDeclaredField("cdp");
             cdp.setAccessible(true);

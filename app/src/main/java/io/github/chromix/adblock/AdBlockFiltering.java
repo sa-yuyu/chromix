@@ -7,7 +7,7 @@ import io.github.chromix.adblock.AdBlockSession.FrameTarget;
 import io.github.chromix.adblock.AdBlockSession.WorkerChild;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.RemoteUrls;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import java.util.*;
 import java.util.concurrent.*;
 import org.json.JSONObject;
@@ -199,7 +199,7 @@ final class AdBlockFiltering {
             Runnable sendAction = () -> {
                 // Scriptlet registration can outlive the paused request.
                 if (owner.closed || !requests.send(item)) return;
-                ScriptDevTools transport = item.key.browser() ? owner.browser.client : owner.cdp;
+                CdpClient transport = item.key.browser() ? owner.browser.client : owner.cdp;
                 transport.commandAsync(item.key.browser() ? "" : item.key.session(), action.method, action.params, 3000, item.key.browser())
                         .whenComplete((response, error) -> owner.dispatch(() -> {
                     if (!requests.finish(item)) return;

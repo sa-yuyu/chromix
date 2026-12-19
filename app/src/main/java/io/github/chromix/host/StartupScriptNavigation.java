@@ -161,7 +161,8 @@ public final class StartupScriptNavigation {
                 boolean early = delegate.hasEarlyScript(address);
                 boolean filter = delegate.needsFilter(address);
                 if (!early && !filter) return;
-                if ((!early || delegate.earlyReady(contents)) && (!filter || delegate.filterReady(contents))) return;
+                if (NavigationReadiness.check(early, () -> delegate.earlyReady(contents),
+                        filter, () -> delegate.filterReady(contents)) == NavigationReadiness.READY) return;
                 if (!early) {
                     int launchType = -1;
                     try { launchType = (Integer) HostReflection.callMethod(tab, "getLaunchType"); }
@@ -216,17 +217,6 @@ public final class StartupScriptNavigation {
             // The original load must still run even when Chrome rejects the optional flag.
             return false;
         }
-    }
-
-    enum Readiness { READY, WAIT, PROCEED }
-
-    static Readiness readiness(Delegate delegate, Object contents, String address, boolean early,
-            boolean filter, boolean hiddenFilterOnly, boolean preparing) {
-        if (early && (!delegate.earlyReady(contents) || NativeDevToolsBridge.isPreparing())) return Readiness.WAIT;
-        if (!filter || delegate.filterReady(contents)) return Readiness.READY;
-        // A second auto-attacher during iframe creation can detach the script session.
-        if (hiddenFilterOnly || !delegate.canWaitForFilter(contents, address, preparing)) return Readiness.PROCEED;
-        return Readiness.WAIT;
     }
 
     public void onReady(Object contents) {
@@ -288,9 +278,10 @@ public final class StartupScriptNavigation {
                     delegate.prepareNavigation(contents, ChromeHost.tabId(tab), deadline, early, filter, address);
                 }
                 boolean hiddenFilterOnly = !early && (boolean) HostReflection.callMethod(tab, "isHidden");
-                Readiness state = readiness(delegate, contents, address, early, filter, hiddenFilterOnly, preparing);
-                ready = state == Readiness.READY;
-                if (state == Readiness.WAIT && SystemClock.uptimeMillis() < deadline) return;
+                NavigationReadiness state = NavigationReadiness.afterWarmup(delegate, contents, early, filter);
+                ready = state == NavigationReadiness.READY;
+                if (state.shouldWait(() -> !hiddenFilterOnly && delegate.canWaitForFilter(contents, address, preparing))
+                        && SystemClock.uptimeMillis() < deadline) return;
             } catch (Exception | LinkageError failure) {
                 HookInstaller.log("STARTUP_PREPARE " + failure.getClass().getSimpleName());
             }

@@ -2,7 +2,7 @@ package io.github.chromix.script;
 
 import android.test.AndroidTestCase;
 import io.github.chromix.core.DevToolsWire;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -94,8 +94,8 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
         } finally { f.delete(); }
     }
 
-    private static ScriptDevTools offlineClient() throws Exception {
-        var constructor = ScriptDevTools.class.getDeclaredConstructor(DevToolsWire.class);
+    private static CdpClient offlineClient() throws Exception {
+        var constructor = CdpClient.class.getDeclaredConstructor(DevToolsWire.class);
         constructor.setAccessible(true);
         return constructor.newInstance((DevToolsWire) null);
     }

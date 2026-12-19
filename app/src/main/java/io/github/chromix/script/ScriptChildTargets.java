@@ -5,7 +5,7 @@ import android.os.Handler;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.CdpTargets;
 import io.github.chromix.core.IframeAttachPolicy;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.script.ScriptEarlyRuntime.Connection;
 import io.github.chromix.script.ScriptEarlyRuntime.Target;
@@ -27,7 +27,7 @@ final class ScriptChildTargets {
         this.preparation = preparation;
     }
 
-    void discoverChildren(Target target, ScriptDevTools cdp) {
+    void discoverChildren(Target target, CdpClient cdp) {
         // Child attachment events can arrive before this command is acknowledged.
         // Let other sessions register while Chrome finishes discovering descendants.
         var options = new java.util.HashMap<>(IframeAttachPolicy.ENABLE);
@@ -60,7 +60,7 @@ final class ScriptChildTargets {
         }));
     }
 
-    private void resume(Target target, ScriptDevTools cdp) {
+    private void resume(Target target, CdpClient cdp) {
         if (!target.claimResume() || cdp.isClosed()) return;
         cdp.commandAsync(target.session, "Runtime.runIfWaitingForDebugger",
                 new JSONObject(), 1500, false).whenComplete((v, error) -> {
@@ -95,7 +95,7 @@ final class ScriptChildTargets {
         }
     }
 
-    void initializePending(Collection<Target> requested, ScriptDevTools cdp) {
+    void initializePending(Collection<Target> requested, CdpClient cdp) {
         initializePending(connection.targets, requested, target -> {
             if (connection.disposed || connection.client != cdp || !connection.needed()) return;
             try {
@@ -117,7 +117,7 @@ final class ScriptChildTargets {
         CdpTargets.Attachment attachment = CdpTargets.attached(parent, params);
         if (attachment == null) return;
         String session = attachment.session();
-        ScriptDevTools cdp = connection.client;
+        CdpClient cdp = connection.client;
         if (cdp == null) return; // An idle teardown already owns and closes the previous socket.
         Target target = new Target(session, parent);
         target.waitingForDebugger = attachment.paused();
@@ -159,9 +159,9 @@ final class ScriptChildTargets {
     }
 
     void detached(String session) {
-        Set<String> removed = CdpTargets.subtree(session, connection.targets.values());
-        for (String id : removed) { connection.targets.remove(id); connection.frames.clearSession(id); }
-        ScriptDevTools cdp = connection.client;
+        Set<String> removed = CdpTargets.detachSubtree(session, connection.targets).keySet();
+        removed.forEach(connection.frames::clearSession);
+        CdpClient cdp = connection.client;
         if (cdp != null) cdp.sessionsDetached(removed);
         connection.prune();
         main.post(() -> connection.notifyIfReady(cdp));

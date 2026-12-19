@@ -2,13 +2,11 @@
 package io.github.chromix.adblock;
 
 import io.github.chromix.core.RemoteUrls;
-
-
-
 import io.github.chromix.core.ScriptSource;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.CdpErrors;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpScriptRegistry;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.*;
@@ -17,7 +15,7 @@ import java.util.function.Supplier;
 
 /** Advertising registrations only. Mutable state runs on the owning session queue; no native bridge. */
 final class AdBlockScriptlets {
-    private final ScriptDevTools cdp;
+    private final CdpClient cdp;
     private final Supplier<AdBlockEngine> engine;
     private final Supplier<JSONObject> config;
     private final Executor loop;
@@ -44,15 +42,15 @@ final class AdBlockScriptlets {
     volatile long documents, errors;
     volatile String failure = "", status = "Scriptlet 尚未注册";
 
-    AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
+    AdBlockScriptlets(CdpClient cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
                      Executor loop) throws Exception {
         this(cdp, engine, config, loop, "", null);
     }
-    AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
+    AdBlockScriptlets(CdpClient cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
                      Executor loop, String session) throws Exception {
         this(cdp, engine, config, loop, session, null);
     }
-    AdBlockScriptlets(ScriptDevTools cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
+    AdBlockScriptlets(CdpClient cdp, Supplier<AdBlockEngine> engine, Supplier<JSONObject> config,
                      Executor loop, String session, Runnable onRefreshed) throws Exception {
         this.cdp = cdp; this.engine = engine; this.config = config; this.loop = loop;
         this.session = session;
@@ -280,16 +278,16 @@ final class AdBlockScriptlets {
                         }
                         String wrapped = wrap(program, settings, targetHost);
                         String worldName = target.equals("ISOLATED") ? world : "";
-                        JSONObject params = json("source", wrapped, "runImmediately", false);
-                        if (!worldName.isEmpty()) put(params, "worldName", worldName);
-                        return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", params, 15000, false,
+                        JSONObject params = CdpScriptRegistry.parameters(wrapped, worldName, false);
+                        return cdp.scripts(session).addAsync(params, 15000, false,
                                         releaseOnWrite ? onMainWritten : null)
                                 .thenAcceptAsync(response -> {
                                     if (detached) return;
-                                    String id = response.optString("identifier");
-                                    if (id.isEmpty()) {
+                                    String id;
+                                    try { id = CdpScriptRegistry.identifier(response); }
+                                    catch (IllegalStateException failure) {
                                         if (session.isEmpty()) cdp.close("Scriptlet 注册未获确认");
-                                        throw new IllegalStateException("Scriptlet 注册未获确认");
+                                        throw failure;
                                     }
                                     registrations.add(id);
                                     activeSpecs.put("adblock:" + target, new NativeDevToolsBridge.ScriptSpec("adblock:" + target, wrapped, worldName));
@@ -318,7 +316,7 @@ final class AdBlockScriptlets {
             // Partial registration must not keep executing after reporting a failure.
             // Never close the shared tab DevTools connection from a child OOPIF session.
             return removeRegistrations().handle((value, cleanupError) -> {
-                if (cleanupError != null && !detached && session.isEmpty() && !isAlreadyRemovedError(cleanupError)) {
+                if (cleanupError != null && !detached && session.isEmpty() && !CdpErrors.isAlreadyRemoved(cleanupError)) {
                     cdp.close("Scriptlet 清理失败：" + AdBlockService.message(cleanupError));
                 }
                 return (Void) null;
@@ -353,13 +351,12 @@ final class AdBlockScriptlets {
 
     private CompletableFuture<Void> installFrameScript(String name, String source,
                                                        AdBlockEngine selected, JSONObject settings, String generation) {
-        return cdp.commandAsync(session, "Page.addScriptToEvaluateOnNewDocument", json("source", source), 3000, false)
+        return cdp.scripts(session).addAsync(CdpScriptRegistry.parameters(source, "", false), 3000, false, null)
                 .thenComposeAsync(reply -> {
-                    String id = reply.optString("identifier");
+                    String id = CdpScriptRegistry.optionalIdentifier(reply);
                     if (id.isEmpty() || detached) return CompletableFuture.completedFuture(null);
                     if (stopped || !generation.equals(key) || selected != engine.get() || settings != config.get())
-                        return cdp.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
-                                json("identifier", id), 3000, false).thenApply(v -> (Void) null);
+                        return cdp.scripts(session).removeAsync(id, 3000, false).thenApply(v -> (Void) null);
                     registrations.add(id);
                     activeSpecs.put(name, new NativeDevToolsBridge.ScriptSpec(name, source, ""));
                     if (onRefreshed != null) onRefreshed.run();
@@ -511,34 +508,7 @@ final class AdBlockScriptlets {
         }
     }
     private CompletableFuture<Void> removeRegistrations() {
-        return removeAll(registrations, id -> cdp.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
-                json("identifier", id), 3000, false), loop);
-    }
-    static boolean isAlreadyRemovedError(Throwable error) {
-        return CdpErrors.isAlreadyRemoved(error);
-    }
-    static CompletableFuture<Void> removeAll(List<String> registrations,
-            java.util.function.Function<String, CompletableFuture<?>> remove, Executor loop) {
-        List<CompletableFuture<?>> pending = new ArrayList<>();
-        for (String id : new ArrayList<>(registrations)) {
-            try {
-                pending.add(remove.apply(id).handleAsync((ignored, err) -> {
-                    if (err == null || isAlreadyRemovedError(err)) {
-                        registrations.remove(id);
-                        return null;
-                    }
-                    throw err instanceof CompletionException ce ? ce : new CompletionException(err);
-                }, loop));
-            } catch (RuntimeException failure) {
-                if (isAlreadyRemovedError(failure)) {
-                    registrations.remove(id);
-                } else {
-                    CompletableFuture<Void> rejected = new CompletableFuture<>();
-                    rejected.completeExceptionally(failure); pending.add(rejected);
-                }
-            }
-        }
-        return CompletableFuture.allOf(pending.toArray(new CompletableFuture<?>[0]));
+        return cdp.scripts(session).removeAll(registrations, 3000, loop);
     }
     CompletableFuture<Void> close() {
         stopped = true; ready = false; hasRegisteredPrograms = false;

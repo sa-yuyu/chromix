@@ -2,7 +2,7 @@
 package io.github.chromix.script;
 
 import io.github.chromix.BuildConfig;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.script.ScriptEarlyRuntime.Connection;
 import io.github.chromix.script.ScriptEarlyRuntime.Prepared;
@@ -29,7 +29,7 @@ final class ScriptOnDemand {
     void injectContentNow(DeferredScript task, double timeOrigin, String url,
                           java.util.function.BooleanSupplier current, Consumer<DeferredScript.Result> done) {
         ScriptStore.Entry entry = task.entry;
-        ScriptDevTools cdp = connection.client;
+        CdpClient cdp = connection.client;
         ScriptFrames.Document doc = connection.frames.mainDocument();
         if (connection.disposed || cdp == null || cdp.isClosed() || doc == null || !connection.frames.assignTopTimeOrigin(timeOrigin)) {
             done.accept(DeferredScript.Result.NOT_SENT);

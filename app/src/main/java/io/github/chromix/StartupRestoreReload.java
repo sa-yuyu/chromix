@@ -8,12 +8,13 @@ import android.os.Process;
 import android.os.SystemClock;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.adblock.AdBlockSession;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.host.NavigationReadiness;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.reflect.Field;
@@ -95,8 +96,7 @@ final class StartupRestoreReload {
                     needsFilter = ads.needsColdReload(target);
                     if (!needsEarly && !needsFilter) return;
                     Object wc = HostReflection.callMethod(tab, "getWebContents");
-                    if (wc != null && (!needsEarly || scripts.earlyReady(wc))
-                            && (!needsFilter || ads.readySession(wc) != null)) return;
+                    if (wc != null && restoreReady(wc, needsEarly, needsFilter)) return;
                     armedAt = SystemClock.uptimeMillis();
                     if (NativeDevToolsBridge.beginRestore()) {
                         wasFrozen = wc == null;
@@ -154,13 +154,13 @@ final class StartupRestoreReload {
                                 if (owner != null && SystemClock.uptimeMillis() < end) {
                                     if (ChromeHostResolver.ready()) {
                                         if (!warmed) {
-                                            if (thawed) forgetProxy = ScriptDevTools.markThawedTab(ChromeHost.tabId(tab));
+                                            if (thawed) forgetProxy = CdpClient.markThawedTab(ChromeHost.tabId(tab));
                                             ChromeHostResolver.call("contents_warm_renderer", wc, "void 0");
                                             warmed = true;
                                             if (early) scripts.prepareNavigation(wc, ChromeHost.tabId(tab), end);
                                             if (filter) ads.observe(wc);
                                         }
-                                        ready = (!early || scripts.earlyReady(wc)) && (!filter || ads.readySession(wc) != null);
+                                        ready = restoreReady(wc, early, filter);
                                     }
                                     if (!ready) return;
                                 }
@@ -187,6 +187,11 @@ final class StartupRestoreReload {
         } catch (Exception | LinkageError error) {
             HookInstaller.log("STARTUP_RESTORE_UNAVAILABLE type=" + error.getClass().getSimpleName());
         }
+    }
+
+    private boolean restoreReady(Object wc, boolean early, boolean filter) {
+        return NavigationReadiness.check(early, () -> scripts.earlyReady(wc),
+                filter, () -> ads.readySession(wc) != null) == NavigationReadiness.READY;
     }
 
     void onHostReady() {
@@ -290,12 +295,13 @@ final class StartupRestoreReload {
                     check();
                 }));
             }
-            if (tab == null || !activity.hasWindowFocus() || (needScripts && !scripts.earlyReady(contents))
-                    || (needAds && (session == null || prepared != session))) {
+            if (tab == null || !activity.hasWindowFocus()
+                    || NavigationReadiness.check(needScripts, () -> scripts.earlyReady(contents),
+                            needAds, () -> session != null && prepared == session) != NavigationReadiness.READY) {
                 main.postDelayed(check, 50);
                 return;
             }
-            ScriptDevTools client = scripts.reloadClient(contents);
+            CdpClient client = scripts.reloadClient(contents);
             if ((client == null || client.isClosed()) && session != null) client = session.reloadClient();
             if (client == null || client.isClosed()
                     || ((!needScripts || !scripts.missedEarlyScript(page, url))

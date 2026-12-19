@@ -135,8 +135,11 @@ final class CreatedWindowNavigation {
                 if (wc == null || ChromeHost.destroyed(wc) || ChromeHost.incognito(wc)) return;
                 String address = ChromeHost.urlSpec(call.args[2]);
                 if (!delegate.isWebUrl(address)) return;
-                boolean early = delegate.hasEarlyScript(address) && !delegate.earlyReady(wc);
-                if (!early && (!delegate.needsFilter(address) || delegate.filterReady(wc))) return;
+                NavigationReadiness state = NavigationReadiness.pending(
+                        () -> delegate.hasEarlyScript(address) && !delegate.earlyReady(wc),
+                        () -> delegate.needsFilter(address) && !delegate.filterReady(wc));
+                if (state == NavigationReadiness.READY) return;
+                boolean early = state == NavigationReadiness.SCRIPTS_PENDING;
                 Method resume = ChromeHostResolver.require("resume_created_contents");
                 if (!resume.getDeclaringClass().isInstance(wc)) return;
                 Object tab = ScriptBrowser.findTab(wc);
@@ -211,8 +214,8 @@ final class CreatedWindowNavigation {
                             delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, early, filter, address);
                         }
                         if (pending.get(tab) != this) return;
-                        if (StartupScriptNavigation.readiness(delegate, wc, address, early, filter, false, true)
-                                == StartupScriptNavigation.Readiness.WAIT) {
+                        if (NavigationReadiness.afterWarmup(delegate, wc, early, filter)
+                                .shouldWait(() -> delegate.canWaitForFilter(wc, address, true))) {
                             waiting = main.postAtTime(this, Math.min(deadline, SystemClock.uptimeMillis() + RECHECK_MS));
                             if (waiting) return;
                         }

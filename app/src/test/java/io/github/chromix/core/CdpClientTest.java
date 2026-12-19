@@ -10,7 +10,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-public final class ScriptDevToolsTest {
+public final class CdpClientTest {
     @Test public void onlyRootTargetOrRendererExitRequiresCheckingWebContents() throws Exception {
         Set<String> recheck = Set.of("target_closed", "Render process gone.");
         for (String reason : new String[]{"target_closed", "Render process gone.", "Render process gone",
@@ -26,7 +26,7 @@ public final class ScriptDevToolsTest {
                 frame.write(payload.length);
                 frame.write(payload);
                 DevToolsWire wire = new DevToolsWire(new ByteArrayInputStream(frame.toByteArray()), null);
-                try (ScriptDevTools client = new ScriptDevTools(wire)) {
+                try (CdpClient client = new CdpClient(wire)) {
                     client.read();
                     client.close("target_closed");
                     assertEquals(reason, !child && recheck.contains(reason), client.needsTargetRecheck());
@@ -50,8 +50,8 @@ public final class ScriptDevToolsTest {
                     return super.opt(key);
                 }
             };
-            try (ScriptDevTools client = new ScriptDevTools(new DevToolsWire(null, output))) {
-                CompletableFuture<?> first = client.commandAsync("child", "Page.addScriptToEvaluateOnNewDocument",
+            try (CdpClient client = new CdpClient(new DevToolsWire(null, output))) {
+                CompletableFuture<?> first = client.scripts("child").addAsync(
                         params, mode.equals("timeout") ? 250 : 5000, false, written::incrementAndGet);
                 assertTrue(encoding.await(2, TimeUnit.SECONDS));
                 if (mode.equals("cancel")) first.cancel(false);

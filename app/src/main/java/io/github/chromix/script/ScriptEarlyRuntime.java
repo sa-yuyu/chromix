@@ -4,6 +4,7 @@ import io.github.chromix.script.ScriptAnnouncements.Match;
 import io.github.chromix.script.ScriptAnnouncements.Pending;
 import io.github.chromix.core.CdpTargets;
 import io.github.chromix.core.CdpFrame;
+import io.github.chromix.core.CdpFrameEvents;
 
 import io.github.chromix.core.RemoteUrls;
 
@@ -12,7 +13,8 @@ import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ReloadWorkers;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpScriptRegistry;
 import io.github.chromix.core.ScriptSource;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,7 +29,7 @@ import java.util.function.Consumer;
 public final class ScriptEarlyRuntime {
     static final class Handle {
         final Connection connection;
-        final ScriptDevTools client;
+        final CdpClient client;
         final ScriptStore.Entry entry;
         final String objectId, key, token, announce, url, realm;
         final boolean fallback;
@@ -173,7 +175,7 @@ public final class ScriptEarlyRuntime {
             if (target.pageFlushRegistration != null) identifiers.add(target.pageFlushRegistration);
             if (target.anchorRegistration != null) identifiers.add(target.anchorRegistration);
             for (String id : identifiers) cleanupCommand(transport, pending, target.session,
-                    "Page.removeScriptToEvaluateOnNewDocument", Map.of("identifier", id));
+                    CdpScriptRegistry.REMOVE, Map.of("identifier", id));
             cleanupCommand(transport, pending, target.session, "Runtime.removeBinding", Map.of("name", binding));
             cleanupCommand(transport, pending, target.session, "Runtime.disable", Collections.emptyMap());
             cleanupCommand(transport, pending, target.session, "Page.disable", Collections.emptyMap());
@@ -315,7 +317,7 @@ public final class ScriptEarlyRuntime {
         }
     }
 
-    ScriptDevTools reloadClient(Object contents) {
+    CdpClient reloadClient(Object contents) {
         Connection c = connection(contents);
         return c == null ? null : c.client;
     }
@@ -332,7 +334,7 @@ public final class ScriptEarlyRuntime {
         if (closed || c == null || c.busy) return false;
         // A failed connection also clears busy. Wait for the next connection callback
         // without spending a document's limited injection attempts during backoff.
-        ScriptDevTools client = c.client;
+        CdpClient client = c.client;
         return client != null && !client.isClosed();
     }
 
@@ -391,7 +393,7 @@ public final class ScriptEarlyRuntime {
 
     void evaluate(Handle handle, String method, JSONArray arguments, boolean stringify, Consumer<Object> callback) {
         if (closed) { callback.accept(null); return; }
-        ScriptDevTools cdp = handle.client;
+        CdpClient cdp = handle.client;
         if (cdp == null || !handle.live()) {
             handle.failure = "早期脚本连接已断开，请刷新页面";
             main.post(() -> callback.accept(null));
@@ -441,7 +443,7 @@ public final class ScriptEarlyRuntime {
         }
     }
 
-    final class Connection {
+    final class Connection implements CdpFrameEvents {
         final ScriptPreparation scripts = new ScriptPreparation(this, store, engine, startup, platform);
         final ScriptChildTargets children = new ScriptChildTargets(this, main, preparation);
         final ScriptOnDemand injection = new ScriptOnDemand(this, transport, platform, store);
@@ -466,7 +468,7 @@ public final class ScriptEarlyRuntime {
         volatile int connectionGeneration;
         final ScriptAnnouncements announcements = new ScriptAnnouncements(frames);
         final List<Handle> handles = new ArrayList<>();
-        volatile ScriptDevTools client;
+        volatile CdpClient client;
         volatile boolean busy, disposed;
         volatile String failure;
         volatile long revision = -1, appliedConfigRevision = -1, appliedValuesRevision = -1, valuesDirtySince, retryAfter;
@@ -513,7 +515,7 @@ public final class ScriptEarlyRuntime {
             resetForReconnect();
             targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
             announcements.clear();
-            client = new ScriptDevTools(tabId, message -> {
+            client = new CdpClient(tabId, message -> {
                 if (!disposed && connectionGeneration == generation) event(message);
             }, reason -> main.post(() -> {
                 if (!disposed && connectionGeneration == generation) {
@@ -810,7 +812,7 @@ public final class ScriptEarlyRuntime {
                         failure = "早期脚本入口不可用：" + CdpErrors.message(error);
                         revision = -1; appliedConfigRevision = -1;
                         NativeDevToolsBridge.removeRoot(inheritSecret);
-                        ScriptDevTools old = client; client = null; if (old != null) old.close();
+                        CdpClient old = client; client = null; if (old != null) old.close();
                         announcements.clear();
                         disconnectStreak++;
                         long nowUptime = android.os.SystemClock.uptimeMillis();
@@ -826,7 +828,7 @@ public final class ScriptEarlyRuntime {
                         else if (!disposed && client != null && !client.isClosed()) syncNativeRoot();
                         if (disposed) {
                             NativeDevToolsBridge.removeRoot(inheritSecret);
-                            ScriptDevTools old = client; client = null; if (old != null) old.close();
+                            CdpClient old = client; client = null; if (old != null) old.close();
                         }
                         busy = false;
                         if (!disposed) {
@@ -847,7 +849,7 @@ public final class ScriptEarlyRuntime {
 
         /** Unlike dispose(), this leaves the owner available for a later re-enable. */
         private void disconnectIdle() {
-            ScriptDevTools old = client;
+            CdpClient old = client;
             client = null; connectionGeneration++;
             try {
                 if (old != null && !old.isClosed()) releaseTargets(targets.values(), wakeBinding,
@@ -871,7 +873,7 @@ public final class ScriptEarlyRuntime {
             if (target == null || target.session.isEmpty() || !targets.remove(target.session, target)) return;
             frames.clearSession(target.session);
             prune();
-            ScriptDevTools cdp = client;
+            CdpClient cdp = client;
             main.post(() -> notifyIfReady(cdp));
         }
 
@@ -916,15 +918,13 @@ public final class ScriptEarlyRuntime {
         }
 
         private void refreshPageFlush(Target target) throws Exception {
-            ScriptDevTools cdp = client;
+            CdpClient cdp = client;
             if (cdp == null || targets.get(target.session) != target) return;
             // flush() is idempotent. A document must always have a flush registered.
-            String next = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                    new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
+            String next = cdp.scripts(target.session).add(CdpScriptRegistry.parameters(pageFlushSource(), "", false));
             if (target.pageFlushRegistration != null) {
                 try {
-                    cdp.command(target.session, "Page.removeScriptToEvaluateOnNewDocument",
-                            new JSONObject().put("identifier", target.pageFlushRegistration));
+                    cdp.scripts(target.session).remove(target.pageFlushRegistration);
                 } catch (Exception error) {
                     if (targets.get(target.session) != target) return;
                     if (CdpErrors.isGoneTarget(error) || !CdpErrors.isAlreadyRemoved(error)) {
@@ -938,7 +938,7 @@ public final class ScriptEarlyRuntime {
 
         void initialize(Target target) throws Exception {
             target.failure = null;
-            ScriptDevTools cdp = client;
+            CdpClient cdp = client;
             boolean closeOnTimeout = target.session.isEmpty();
             if (target.session.isEmpty() && target.childDiscovery == null) children.discoverChildren(target, cdp);
             CompletableFuture<JSONObject> pageEnabled = target.initialPageEnable;
@@ -965,8 +965,8 @@ public final class ScriptEarlyRuntime {
             if (frameTreeFuture != null) wave2.add(frameTreeFuture);
             CompletableFuture<JSONObject> primFuture = null;
             if (target.pagePrimRegistration == null) {
-                primFuture = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        new JSONObject().put("source", pagePrimSource()).put("runImmediately", true), 10000, closeOnTimeout);
+                primFuture = cdp.scripts(target.session).addAsync(
+                        CdpScriptRegistry.parameters(pagePrimSource(), "", true), 10000, closeOnTimeout, null);
                 wave2.add(primFuture);
             }
             // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
@@ -976,21 +976,20 @@ public final class ScriptEarlyRuntime {
             if (target.session.isEmpty() && announcements.active().isEmpty() && target.anchorRegistration == null
                     && target.pageFlushRegistration == null) {
                 anchor = registrations.addAnchor(target, cdp);
-                flush = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        new JSONObject().put("source", pageFlushSource()).put("runImmediately", false), 10000, true);
+                flush = cdp.scripts(target.session).addAsync(
+                        CdpScriptRegistry.parameters(pageFlushSource(), "", false), 10000, true, null);
                 wave2.add(anchor);
                 wave2.add(flush);
             }
             CompletableFuture.allOf(wave2.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
-            if (primFuture != null) target.pagePrimRegistration = primFuture.get().getString("identifier");
-            if (anchor != null) target.anchorRegistration = anchor.get().getString("identifier");
-            if (flush != null) target.pageFlushRegistration = flush.get().getString("identifier");
+            if (primFuture != null) target.pagePrimRegistration = CdpScriptRegistry.identifier(primFuture.get());
+            if (anchor != null) target.anchorRegistration = CdpScriptRegistry.identifier(anchor.get());
+            if (flush != null) target.pageFlushRegistration = CdpScriptRegistry.identifier(flush.get());
 
             registrations.addMissing(target, cdp, announcements.active(), !target.initialized && !restoring);
             if (targets.get(target.session) != target) return;
             if (target.pageFlushRegistration == null) {
-                target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        new JSONObject().put("source", pageFlushSource()).put("runImmediately", false)).getString("identifier");
+                target.pageFlushRegistration = cdp.scripts(target.session).add(CdpScriptRegistry.parameters(pageFlushSource(), "", false));
             }
             if (target.session.isEmpty()) syncNativeRoot();
             target.initialized = true;
@@ -1101,7 +1100,7 @@ public final class ScriptEarlyRuntime {
             main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
         }
 
-        void notifyIfReady(ScriptDevTools cdp) {
+        void notifyIfReady(CdpClient cdp) {
             Object owner = contents.get();
             if (!disposed && client == cdp && owner != null && ready(owner)) engine.onEarlyConnected(owner);
         }
@@ -1114,7 +1113,7 @@ public final class ScriptEarlyRuntime {
         private void fallback(Prepared item, ScriptFrames.Context context, double timeOrigin, String url) {
             if (!item.entry.script.autoWorld() || !frames.live(context)) return;
             if (!fallbacks.computeIfAbsent(context, ignored -> ConcurrentHashMap.newKeySet()).add(item.announce)) return;
-            ScriptDevTools cdp = client;
+            CdpClient cdp = client;
             transport.execute(() -> {
                 try {
                     if (disposed || cdp == null || cdp != client || !frames.live(context) || !stillRunnable(item.entry, url)) return;
@@ -1149,6 +1148,26 @@ public final class ScriptEarlyRuntime {
             });
         }
 
+        @Override public void frameAttached(String session, String id, String parent) {
+            frames.attached(session, id, parent);
+            flushPendingAnnouncements();
+        }
+
+        @Override public void frameNavigated(String session, CdpFrame frame) {
+            frame(frame, session);
+            prune();
+        }
+
+        @Override public void frameDetached(String session, String id, boolean swap) {
+            frames.detached(session, id, !swap);
+            flushPendingAnnouncements();
+            prune();
+        }
+
+        @Override public void withinDocument(String session, String id, String url) {
+            frames.withinDocument(id, url);
+        }
+
         void event(JSONObject message) {
             if (disposed) return;
             try {
@@ -1158,19 +1177,7 @@ public final class ScriptEarlyRuntime {
                 if (method.equals("Target.attachedToTarget")) { children.attached(params, session); return; }
                 String removed = CdpTargets.detached(method, session, params);
                 if (!removed.isEmpty()) { children.detached(removed); return; }
-                if (method.equals("Page.frameAttached")) {
-                    frames.attached(session, params.getString("frameId"), params.getString("parentFrameId"));
-                    flushPendingAnnouncements();
-                    return;
-                }
-                if (method.equals("Page.frameNavigated")) { frame(CdpFrame.read(params.getJSONObject("frame"), ""), session); prune(); return; }
-                if (method.equals("Page.navigatedWithinDocument")) { frames.withinDocument(params.getString("frameId"), params.getString("url")); return; }
-                if (method.equals("Page.frameDetached")) {
-                    frames.detached(session, params.getString("frameId"), !"swap".equals(params.optString("reason")));
-                    flushPendingAnnouncements();
-                    prune();
-                    return;
-                }
+                if (dispatchFrame(session, method, params)) return;
                 if (method.equals("Runtime.executionContextCreated")) {
                     JSONObject context = params.getJSONObject("context"), aux = context.optJSONObject("auxData");
                     if (aux != null) frames.created(session, context.getInt("id"), aux.optString("frameId"), context.optString("uniqueId"));
@@ -1256,7 +1263,7 @@ public final class ScriptEarlyRuntime {
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
             scripts.cancel();
-            ScriptDevTools old = client; client = null; if (old != null) old.close();
+            CdpClient old = client; client = null; if (old != null) old.close();
             synchronized (handles) { handles.clear(); }
             announcements.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemandSent.clear();
         }

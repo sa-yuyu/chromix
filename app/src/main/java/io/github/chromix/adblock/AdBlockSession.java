@@ -11,7 +11,8 @@ import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpScriptRegistry;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.*;
@@ -59,7 +60,7 @@ public final class AdBlockSession implements AutoCloseable {
     volatile long fetchEnabledAt;
     boolean startupServiceUnavailable;
     volatile String failure;
-    volatile ScriptDevTools cdp;
+    volatile CdpClient cdp;
     private final java.util.concurrent.atomic.AtomicInteger queued = new java.util.concurrent.atomic.AtomicInteger();
     volatile AdBlockFrameFetch browser;
     // Called on a setup thread. No request matching or CDP command waits on the reader.
@@ -69,7 +70,7 @@ public final class AdBlockSession implements AutoCloseable {
         this.tabId = tabId; this.engine = engine; this.configuration = configuration; this.log = log; this.saver = saver;
     }
     public boolean reloadPage() {
-        ScriptDevTools client = cdp;
+        CdpClient client = cdp;
         if (closed || client == null) return false;
         try {
             client.commandAsync("Page.reload", new JSONObject(), 5000, false);
@@ -185,7 +186,7 @@ public final class AdBlockSession implements AutoCloseable {
         }
         CompletableFuture<?> preparing = CompletableFuture.completedFuture(null);
 
-        FrameTarget(ScriptDevTools client, AdBlockFrames frames, String anchorId) throws Exception {
+        FrameTarget(CdpClient client, AdBlockFrames frames, String anchorId) throws Exception {
             this.session = "";
             this.frames = frames;
             this.scripts = new AdBlockScriptlets(client, engine, configuration, AdBlockSession.this::dispatch,
@@ -276,7 +277,7 @@ public final class AdBlockSession implements AutoCloseable {
             catch (Exception error) { styles.unavailable(error); }
         }
 
-        void syncResponseFetch(ScriptDevTools client, AdBlockEngine currentEngine, boolean needResp) {
+        void syncResponseFetch(CdpClient client, AdBlockEngine currentEngine, boolean needResp) {
             if (!stopping && !gone && responseFetchArmed != needResp) {
                 responseFetchArmed = needResp;
                 client.commandAsync(session, "Fetch.enable", fetchEnableParams(currentEngine), 1500, false);
@@ -292,7 +293,7 @@ public final class AdBlockSession implements AutoCloseable {
             return (!scripts.failure.isEmpty() || scripts.errors > 0);
         }
 
-        CompletableFuture<?> closeTarget(ScriptDevTools client) {
+        CompletableFuture<?> closeTarget(CdpClient client) {
             if (browser != null && !isRoot()) browser.unregister(frames.attachedRoot(), route);
             drainInitial(false);
             stopping = true;
@@ -303,15 +304,14 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<?> release = !activeClient ? CompletableFuture.completedFuture(null)
                     : client.commandAsync(session, "Fetch.disable", new JSONObject(), 1500, false)
                             .handle((v, e) -> {
-                                if (e == null || (!isRoot() && AdBlockScriptlets.isAlreadyRemovedError(e))) return null;
+                                if (e == null || (!isRoot() && CdpErrors.isAlreadyRemoved(e))) return null;
                                 throw e instanceof CompletionException ce ? ce : new CompletionException(e);
                             });
-            CompletableFuture<?> removeAnchor = !activeClient || anchorId == null
+            CompletableFuture<?> removeAnchor = !activeClient || anchorId == null || anchorId.isEmpty()
                     ? CompletableFuture.completedFuture(null)
-                    : client.commandAsync(session, "Page.removeScriptToEvaluateOnNewDocument",
-                                    AdBlockCosmetics.object("identifier", anchorId), 1500, false)
+                    : client.scripts(session).removeAsync(anchorId, 1500, false)
                             .handle((v, e) -> {
-                                if (e == null || (!isRoot() && AdBlockScriptlets.isAlreadyRemovedError(e))) return null;
+                                if (e == null || (!isRoot() && CdpErrors.isAlreadyRemoved(e))) return null;
                                 throw e instanceof CompletionException ce ? ce : new CompletionException(e);
                             });
             return CompletableFuture.allOf(release, removeAnchor, scripts.close(), styles.close(),
@@ -371,7 +371,7 @@ public final class AdBlockSession implements AutoCloseable {
         }, loop);
     }
 
-    public ScriptDevTools reloadClient() { return ready && !closed ? cdp : null; }
+    public CdpClient reloadClient() { return ready && !closed ? cdp : null; }
 
     public boolean filteringAt(long navigationElapsedMs) {
         return ready && fetchEnabledAt > 0 && fetchEnabledAt <= navigationElapsedMs;
@@ -387,7 +387,7 @@ public final class AdBlockSession implements AutoCloseable {
     void connect(Runnable onDisconnected) {
         disconnectListener = onDisconnected;
         try {
-            ScriptDevTools client = new ScriptDevTools(tabId, message -> {
+            CdpClient client = new CdpClient(tabId, message -> {
                 String method = message.optString("method");
                 if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget") || method.equals("Inspector.detached")
                         || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
@@ -413,12 +413,11 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<JSONObject> runtimeEnabled = client.commandAsync("Runtime.enable", new JSONObject(), 5000, false);
             CompletableFuture.allOf(pageEnabled, networkEnabled, runtimeEnabled).get(5, TimeUnit.SECONDS);
             if (closed) { client.close(); return; }
-            CompletableFuture<JSONObject> anchorFuture = client.commandAsync("Page.addScriptToEvaluateOnNewDocument",
-                    new JSONObject().put("source", anchorSource()).put("worldName", "ChromeAdblock-anchor")
-                            .put("runImmediately", false), 5000, false);
+            CompletableFuture<JSONObject> anchorFuture = client.scripts("").addAsync(
+                    CdpScriptRegistry.parameters(anchorSource(), "ChromeAdblock-anchor", false), 5000, false, null);
             CompletableFuture<JSONObject> treeFuture = client.commandAsync("Page.getFrameTree", new JSONObject(), 5000, false);
             CompletableFuture.allOf(anchorFuture, treeFuture).get(5, TimeUnit.SECONDS);
-            String anchorId = anchorFuture.get().optString("identifier", null);
+            String anchorId = CdpScriptRegistry.optionalIdentifier(anchorFuture.get());
             JSONObject tree = treeFuture.get().getJSONObject("frameTree");
             // Popup Fetch can precede the initial tree. Resolve its pending resources on the session loop.
             CompletableFuture<Void> seeded = new CompletableFuture<>();
@@ -630,7 +629,7 @@ public final class AdBlockSession implements AutoCloseable {
             JSONObject settings = configuration.get();
             AdBlockEngine currentEngine = engine.get();
             boolean needResp = currentEngine != null && currentEngine.hasResponseModifiers();
-            ScriptDevTools client = cdp;
+            CdpClient client = cdp;
             if (client != null && !client.isClosed() && ready) {
                 root.syncResponseFetch(client, currentEngine, needResp);
                 for (FrameTarget child : children.values()) child.syncResponseFetch(client, currentEngine, needResp);
@@ -703,7 +702,7 @@ public final class AdBlockSession implements AutoCloseable {
         NativeDevToolsBridge.removeRoot(inheritSecret);
         FrameTarget root = rootTarget;
         if (root != null) root.styles.revokePicker();
-        ScriptDevTools client = cdp;
+        CdpClient client = cdp;
         dispatch(() -> {
             CompletableFuture<?> frameCleanup = frameTargets == null ? CompletableFuture.completedFuture(null) : frameTargets.close();
             filtering.forgetRequests(null);

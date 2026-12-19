@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /** One persistent, process-authenticated CDP connection. Never opens a TCP port. */
-public final class ScriptDevTools implements AutoCloseable {
+public final class CdpClient implements AutoCloseable {
     public static final class CommandTimeoutException extends IOException {
         CommandTimeoutException(String reason) { super(reason); }
     }
@@ -48,13 +48,13 @@ public final class ScriptDevTools implements AutoCloseable {
     private volatile String closeReason;
     private volatile boolean needsTargetRecheck;
 
-    ScriptDevTools(DevToolsWire wire) {
+    CdpClient(DevToolsWire wire) {
         this.wire = wire;
         events = ignored -> {};
         disconnected = ignored -> {};
     }
 
-    public ScriptDevTools(int tabId, Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+    public CdpClient(int tabId, Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
         this.events = events; this.disconnected = disconnected;
         try {
             wire = connect();
@@ -76,11 +76,11 @@ public final class ScriptDevTools implements AutoCloseable {
         } catch (Exception failure) { close(); throw failure; }
     }
 
-    public static ScriptDevTools browser(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
-        return new ScriptDevTools(events, disconnected);
+    public static CdpClient browser(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+        return new CdpClient(events, disconnected);
     }
 
-    private ScriptDevTools(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+    private CdpClient(Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
         this.events = events;
         this.disconnected = disconnected;
         try {
@@ -138,12 +138,16 @@ public final class ScriptDevTools implements AutoCloseable {
 
     public static boolean reloadTab(int tabId) {
         if (tabId < 0) return false;
-        try (ScriptDevTools client = new ScriptDevTools(tabId, ignored -> {}, ignored -> {})) {
+        try (CdpClient client = new CdpClient(tabId, ignored -> {}, ignored -> {})) {
             client.command("Page.reload", new JSONObject());
             return true;
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    public CdpScriptRegistry scripts(String session) {
+        return new CdpScriptRegistry(this, session);
     }
 
     public JSONObject command(String method, JSONObject params) throws Exception {

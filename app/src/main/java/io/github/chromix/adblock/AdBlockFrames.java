@@ -2,11 +2,12 @@
 package io.github.chromix.adblock;
 
 import io.github.chromix.core.CdpFrame;
+import io.github.chromix.core.CdpFrameEvents;
 import org.json.JSONObject;
 import java.util.*;
 
 /** One CDP session's local frame map, with a verified parent link for remote roots. */
-final class AdBlockFrames {
+final class AdBlockFrames implements CdpFrameEvents {
     private final AdBlockFrames parent;
     private final String attachedRoot;
     private final Set<String> remote = new HashSet<>();
@@ -65,7 +66,32 @@ final class AdBlockFrames {
         for (CdpFrame frame : new ArrayList<>(frames.values())) if (id.equals(frame.parent())) detach(frame.id());
         if (root.equals(id)) { root = ""; documentId = ""; historyNavigation = false; }
     }
+
+    @Override public void frameAttached(String session, String id, String parentId) {
+        frames.putIfAbsent(id, new CdpFrame(id, parentId, "", "", ""));
+    }
+    @Override public void frameNavigated(String session, CdpFrame frame) {
+        navigated(frame);
+    }
+    @Override public void frameDetached(String session, String id, boolean swap) {
+        if (swap) {
+            for (CdpFrame frame : new ArrayList<>(frames.values()))
+                if (id.equals(frame.parent())) detach(frame.id());
+            remote.add(id);
+            navigating.remove(id);
+        } else detach(id);
+    }
+    @Override public void withinDocument(String session, String id, String url) {
+        CdpFrame frame = frames.get(id);
+        if (frame != null) {
+            frames.put(id, frame.withUrl(url));
+            if (root.equals(id)) updateDocumentId();
+        }
+    }
+
     void event(String method, JSONObject p) throws Exception {
+        // Each AdBlockFrames instance already belongs to one session.
+        if (dispatchFrame("", method, p)) return;
         switch (method) {
             // Cache restores skip the main document request. Loading can even stop
             // before the restored renderer reports its frame and loader.
@@ -77,26 +103,6 @@ final class AdBlockFrames {
             }
             case "Page.frameStoppedLoading" -> {
                 if (historyNavigation && root.equals(p.optString("frameId"))) historyStoppedAt = System.nanoTime();
-            }
-            case "Page.frameNavigated" -> navigated(CdpFrame.read(p.getJSONObject("frame"), ""));
-            case "Page.frameAttached" -> {
-                String id = p.getString("frameId");
-                frames.putIfAbsent(id, new CdpFrame(id, p.getString("parentFrameId"), "", "", ""));
-            }
-            case "Page.frameDetached" -> {
-                String id = p.getString("frameId");
-                if ("swap".equals(p.optString("reason"))) {
-                    for (CdpFrame frame : new ArrayList<>(frames.values()))
-                        if (id.equals(frame.parent())) detach(frame.id());
-                    remote.add(id); navigating.remove(id);
-                } else detach(id);
-            }
-            case "Page.navigatedWithinDocument" -> {
-                CdpFrame frame = frames.get(p.optString("frameId"));
-                if (frame != null) {
-                    frames.put(frame.id(), frame.withUrl(p.getString("url")));
-                    if (root.equals(p.optString("frameId"))) updateDocumentId();
-                }
             }
             case "Network.requestWillBeSent" -> {
                 String id = p.optString("requestId");

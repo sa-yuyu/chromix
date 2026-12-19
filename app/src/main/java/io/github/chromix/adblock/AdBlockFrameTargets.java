@@ -111,18 +111,20 @@ final class AdBlockFrameTargets {
                 }, loop);
     }
     void detached(String session) {
-        for (String id : CdpTargets.subtree(session, children.values())) {
-            Lease lease = children.get(id);
-            if (lease == null) continue;
+        CdpTargets.detachSubtree(session, children).forEach((id, lease) -> {
+            if (lease == null) return;
             lease.detached = true;
-            forget(lease);
+            releaseLease(lease);
             registrations.detached(id);
             if (lease.retirement != null) lease.retirement.complete(null);
-        }
+        });
     }
 
     private void forget(Lease lease) {
-        if (!children.remove(lease.session, lease)) return;
+        if (children.remove(lease.session, lease)) releaseLease(lease);
+    }
+
+    private void releaseLease(Lease lease) {
         if (lease.counted) {
             if (!lease.ready) waiting--; else connected--;
             lease.counted = false;

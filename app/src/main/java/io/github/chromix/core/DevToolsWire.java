@@ -105,7 +105,7 @@ public final class DevToolsWire {
             throws JSONException, IOException {
         JSONObject message = new JSONObject().put("id", id).put("method", method);
         if (!sessionId.isEmpty()) message.put("sessionId", sessionId);
-        if ("Page.addScriptToEvaluateOnNewDocument".equals(method) && params != null
+        if (CdpScriptRegistry.ADD.equals(method) && params != null
                 && params.opt("source") instanceof String source && source.length() >= 64 * 1024) {
             byte[] encoded = registration(message, params, source);
             if (encoded != null) return encoded;

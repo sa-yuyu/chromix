@@ -3,7 +3,7 @@ package io.github.chromix.adblock;
 
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.RemoteUrls;
-import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.CdpClient;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -37,11 +37,11 @@ final class AdBlockFrameFetch {
     private final AtomicInteger lookups = new AtomicInteger();
     private final AtomicInteger matching = new AtomicInteger();
     private final ConcurrentMap<String, Consumer<JSONObject>> routes = new ConcurrentHashMap<>();
-    final ScriptDevTools client;
+    final CdpClient client;
 
     private AdBlockFrameFetch(boolean fallback) throws Exception {
         this.fallback = fallback;
-        client = ScriptDevTools.browser(this::event, ignored -> clear());
+        client = CdpClient.browser(this::event, ignored -> clear());
         try {
             JSONArray patterns = new JSONArray();
             for (String type : fallback ? TYPES : List.of("XHR")) {
