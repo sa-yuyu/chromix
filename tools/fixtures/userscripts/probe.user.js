@@ -14,6 +14,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const report = phase => document.dispatchEvent(new Event('cx-' + phase));
   let ok = true;
   if (role === 'main') {
+    // Route a command beyond the original per-script limit and remove it on click.
+    for (let i = 0; i < 64; i++) {
+      GM_registerMenuCommand('Item ' + i, () => report('wrong'), {id: 'item-' + i});
+    }
     const id = GM_registerMenuCommand(title, () => {
       GM_unregisterMenuCommand(id);
       report('called');

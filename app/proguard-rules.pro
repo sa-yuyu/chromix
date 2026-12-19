@@ -12,6 +12,7 @@
 }
 
 # Native JNI bridge symbols exported in libchromix_devtools.so
+-keep class io.github.chromix.host.ChromeMessagePort { native <methods>; }
 -keep class io.github.chromix.host.NativeDevToolsBridge {
     native <methods>;
 }

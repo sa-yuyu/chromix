@@ -81,7 +81,6 @@ final class ScriptRequests {
                     }
                 }
                 case XHR, DOWNLOAD -> { transfers.submit(session, entry, id, data, operation == ScriptOperation.DOWNLOAD); return; }
-                case DOWNLOAD_CHUNK -> transfers.chunk(session, entry, data);
                 case ABORT -> transfers.abort(session, scriptId, data);
                 case NOTIFICATION -> { showNotification(session, entry, id, data); return; }
                 case NOTIFICATION_REMOVE -> {

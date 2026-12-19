@@ -6,7 +6,6 @@ import java.util.Iterator;
 /** Validate the GM persistence wire format, including older JSON wrappers in backups. */
 final class ScriptValues {
     static final String UNDEFINED = "{}";
-    static final int MAX_KEY_CHARS = 1024;
     static final int MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 
     static JSONObject difference(JSONObject previous, JSONObject next) throws Exception {
@@ -39,9 +38,7 @@ final class ScriptValues {
     }
 
     static String validateEntry(String key, Object encoded) throws Exception {
-        if (key == null || key.length() > MAX_KEY_CHARS) {
-            throw new IllegalArgumentException("脚本存储键名超过 1024 字符");
-        }
+        if (key == null) throw new IllegalArgumentException("无效的存储键");
         if (!(encoded instanceof String)) throw new IllegalArgumentException("无效的脚本存储值");
         String raw = (String) encoded;
         if (raw.startsWith("s") || raw.equals("btrue") || raw.equals("bfalse")

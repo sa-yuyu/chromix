@@ -30,6 +30,17 @@ public class DevToolsWireTest {
     private static DevToolsWire wire(byte[] bytes) {
         return new DevToolsWire(new ByteArrayInputStream(bytes), new ByteArrayOutputStream());
     }
+    @Test public void largeTextRepliesStillRequireValidUtf8() throws Exception {
+        String prefix = "x".repeat(512 * 1024);
+        String mixed = prefix + "下载😀";
+        byte[] invalid = joined(prefix.getBytes(StandardCharsets.US_ASCII), new byte[]{(byte) 0xc3});
+        DevToolsWire input = wire(joined(frame(1, true, prefix.getBytes(StandardCharsets.US_ASCII)),
+                frame(1, true, mixed.getBytes(StandardCharsets.UTF_8)), frame(1, true, invalid)));
+        assertEquals(prefix, input.receive());
+        assertEquals(mixed, input.receive());
+        assertThrows(IOException.class, input::receive);
+    }
+
     @Test public void fragmentedUnicodeWithInterleavedPing() throws Exception {
         byte[] text = "中文 Cookie".getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream output = new ByteArrayOutputStream();

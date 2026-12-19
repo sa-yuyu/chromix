@@ -25,9 +25,9 @@
     await report('reader', {value, changes});
   } else {
     // Reject the entire first batch, including its valid key, then commit a second write.
-    const bad = GM.setValues({ recovered: 1, ['x'.repeat(1025)]: 0 }).then(() => false, () => true);
+    const bad = GM.setValues({ recovered: 1, excess: '界'.repeat(3 * 1024 * 1024) }).then(() => false, () => true);
     const good = GM.setValue('recovered', 2);
-    if (!await bad) throw new Error('oversize key accepted');
+    if (!await bad) throw new Error('oversize batch accepted');
     await good;
     if (await GM.getValue('recovered') !== 2) throw new Error('stale write correction');
     const resets = [];

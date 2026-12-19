@@ -9,7 +9,6 @@ enum ScriptOperation {
             "GM_deleteValue", "GM.deleteValue", "GM_deleteValues", "GM.deleteValues"),
     XHR("xhr", "GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest"),
     DOWNLOAD("download", "GM_download", "GM.download"),
-    DOWNLOAD_CHUNK("downloadChunk", DOWNLOAD),
     NOTIFICATION("notification", "GM_notification", "GM.notification"),
     NOTIFICATION_REMOVE("notificationRemove", NOTIFICATION),
     NOTIFICATION_OPEN("notificationOpen", NOTIFICATION),

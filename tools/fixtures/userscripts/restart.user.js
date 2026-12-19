@@ -10,13 +10,14 @@
 (async () => {
   const trace = phase => fetch('trace/'+role, {method:'POST', body:JSON.stringify({phase})});
   trace('entered');
-  const old = await GM.getValue('saved', 'none');
+  const longKey = 'x'.repeat(1025);
+  const old = await GM.getValue(longKey, 'none');
   trace('read');
   if (role === 'a') {
     // Reject the entire first batch, including its valid key, then commit a second write.
-    const bad = GM.setValues({ recovered: 1, ['x'.repeat(1025)]: 0 }).then(() => false, () => true);
+    const bad = GM.setValues({ recovered: 1, excess: '界'.repeat(3 * 1024 * 1024) }).then(() => false, () => true);
     const good = GM.setValue('recovered', 2);
-    if (!await bad) throw new Error('oversize key accepted');
+    if (!await bad) throw new Error('oversize batch accepted');
     await good;
     if (await GM.getValue('recovered') !== 2) throw new Error('stale write correction');
     await GM.setValue('empty', 1);
@@ -32,7 +33,7 @@
       throw new Error('restart value mismatch');
     }
   }
-  await GM.setValue('saved', role);
+  await GM.setValue(longKey, role);
   trace('written');
-  await report(role, {old, value:await GM.getValue('saved')});
+  await report(role, {old, value:await GM.getValue(longKey)});
 })();

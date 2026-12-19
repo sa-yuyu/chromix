@@ -114,9 +114,11 @@
   const requestLimit = 16 * 1024 * 1024 - 256 * 1024;
   const uploadLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
   const uploads = new Map();
+  let bodyPort;
+  try { bodyPort = (__BODY_PORT__)(S, pending, uploads); } catch (_) { /* CDP remains available. */ }
   const maxPending = 64;
   // Preserve individual writes, grants and confirmations while the native mailbox drains.
-  // Bound the extra backlog by the storage key quota and one bridge message worth of text.
+  // Bound the write backlog independently of the number of keys in storage.
   const waitingValues = S.array([]);
   let waitingChars = 0;
   function enqueue(item) {
@@ -124,6 +126,7 @@
     queue.push(item);
   }
   function finishRequest(id) {
+    bodyPort?.forget(id);
     uploads.delete(id);
     if (!pending.delete(id)) return;
     // Give the freed slot to the oldest write before invoking reentrant callbacks.
@@ -137,9 +140,10 @@
     if (op !== 'values' && pending.size >= maxPending) throw new Error('Too many pending GM operations');
     const id = String(++sequence);
     const message = JSON.stringify({ __proto__: null, id, script: script.id, op, data });
-    const upload = (op === 'xhr' || op === 'download') && data.body != null;
-    const size = message.length + (read ? 4 * S.Math.ceil(data.uploadSize / 3) : 0);
-    if (size > (upload || read ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
+    // A local file stays in the renderer. Only HTTP request bodies count against the upload budget.
+    const upload = (op === 'xhr' || op === 'download') && (data.body != null || data.uploadSize != null);
+    const size = message.length + (upload && data.uploadSize != null ? 4 * S.Math.ceil(data.uploadSize / 3) : 0);
+    if (size > (upload ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
     const item = { __proto__: null, id, message, done };
     if (pending.size >= maxPending) {
       if (waitingValues.length >= 1024 || waitingChars + message.length > requestLimit)
@@ -147,7 +151,7 @@
       waitingValues.push(item);
       waitingChars += message.length;
     } else enqueue(item);
-    if (read) uploads.set(id, { __proto__: null, owner: script.id, size: data.uploadSize, read });
+    if (read) uploads.set(id, { __proto__: null, owner: script.id, size: data.streamSize ?? data.uploadSize, read });
     wakeNative();
     return id;
   }
@@ -181,6 +185,9 @@
       wire.output = JSON.stringify(runtime.exchange(...S.iterate(args)));
       return { __proto__: null, next: wire.size, ...runtime.readWire(token, id, 0) };
     },
+    preparePort(replyToken, offer, proof, ack) {
+      return replyToken === token && !!bodyPort && bodyPort.prepare(offer, proof, ack);
+    },
     readUpload(replyToken, owner, id, offset, length) {
       const source = uploads.get(id);
       if (replyToken !== token || !source || source.owner !== owner
@@ -198,14 +205,18 @@
       return { __proto__: null, offset, chunk, done: offset + chunk.length === wire.output.length };
     },
     stringify(value) { return JSON.stringify(value); },
-    snapshot(replyToken) {
+    snapshot(replyToken, menuLimit = Infinity) {
       if (replyToken !== token) return null;
-      return { __proto__: null, scripts: Array.from(records, ([id, record]) => ({ __proto__: null,
-        id, status: record.status, error: record.error, injectInto: realm,
-        menus: Array.from(record.menus, ([id, menu]) => ({ __proto__: null,
-          id, title: menu.title, hint: menu.hint, icon: menu.icon, autoClose: menu.autoClose
-        }))
-      })) };
+      return { __proto__: null, scripts: Array.from(records, ([id, record]) => {
+        const menus = S.array([]);
+        if (menuLimit > 0) for (const [key, menu] of record.menus) {
+          menus.push({ __proto__: null, id: key, title: menu.title, hint: menu.hint,
+            icon: menu.icon, autoClose: menu.autoClose });
+          if (menus.length >= menuLimit) break;
+        }
+        return { __proto__: null, id, status: record.status, error: record.error, injectInto: realm,
+          menuCount: record.menus.size, menus };
+      }) };
     },
     exchange(replyToken, replies, changes, acknowledgedBatch, partialValues = false, fullValues = S.array([])) {
       if (replyToken !== token) return null;
@@ -226,6 +237,7 @@
         if (done) {
           if (!reply.more) finishRequest(reply.id);
           done(reply);
+          if (reply.event === 'xhrEvent' && reply.phase === 'headers') bodyPort?.headers(reply.id);
         }
       }
       for (const [id, values] of S.iterate(Object.entries(changes))) {
@@ -298,6 +310,7 @@
           finishRequest(id);
         } else {
           // Reuse the in-flight slot for its cancellation until the host replies.
+          bodyPort?.forget(id);
           uploads.delete(id);
           pending.delete(id);
           request(script, 'abort', { __proto__: null, id }, () => {});

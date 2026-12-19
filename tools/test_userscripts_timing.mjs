@@ -92,6 +92,7 @@ function buildRuntime(configArgsExpr) {
     .replace('__GM_BODY_LIMIT__', String(16 * 1024 * 1024))
     .replace('__GM_WIRE_LIMIT__', String(Math.ceil(16 * 1024 * 1024 / 3) * 4 + 512 * 1024))
     .replace('__SAFE_GLOBALS__', () => readRes('sandbox-safe.js'))
+    .replace('__BODY_PORT__', () => readRes('script-port.js'))
     .replace('__GLOBAL_WRAPPER__', () => readRes('sandbox-global.js'))
     .replace('__GM_RUNTIME__', () => readRes('userscripts/gm.js'))
     .replace('__CONFIG__', () => configArgsExpr);
@@ -232,7 +233,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       requestData: () => lastBatch.requests.map(item => item.data),
       errors: () => Array.from(lastBatch.errors, ({ category, count }) => [category, count]),
       logCount: () => lastBatch.logs.length,
-      snapshot: () => rt.snapshot(token).scripts[0],
+      snapshot: menuLimit => rt.snapshot(token, menuLimit).scripts[0],
     };
   }
 

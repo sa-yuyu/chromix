@@ -31,9 +31,14 @@ public class ScriptValuesTest {
         assertEquals(2, replies.size());
     }
 
-    @Test public void keyLengthCountsCharactersRatherThanUtf8Bytes() throws Exception {
-        assertEquals("{}", ScriptValues.validateEntry("键".repeat(1024), "{}"));
-        assertThrows(IllegalArgumentException.class, () -> ScriptValues.validateEntry("键".repeat(1025), "{}"));
+    @Test public void longKeysUseTheSharedUtf8BudgetAndCanBeUpdatedAndDeleted() throws Exception {
+        String key = "键😀".repeat(4096);
+        var batch = ScriptValueBatch.empty().change(new JSONObject().put(key, "n1"), null);
+        assertEquals(7L * 4096 + 2, batch.totalBytes);
+        var changed = batch.change(new JSONObject().put(key, "supdated"), null);
+        assertEquals("supdated", changed.json().getString(key));
+        assertEquals(0, changed.change(null, new org.json.JSONArray().put(key)).totalBytes);
+        assertThrows(IllegalArgumentException.class, () -> ScriptValues.validateEntry(null, "n1"));
     }
 
     @Test public void taggedValuesRoundTripWithoutChangingSerializedData() throws Exception {

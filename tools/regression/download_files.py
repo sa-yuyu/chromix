@@ -18,7 +18,7 @@ class DownloadFiles:
         large.update(pattern[:1])
         self.hashes = {suffix: hashlib.sha256(body).hexdigest() for suffix, body in {
             'file.txt': b'file sample', 'default.bin': b'A', 'uniquify.bin': b'A',
-            'direct.bin': pattern*1200, 'object.txt':'网页 Blob 下载 😀'.encode(),
+            'direct.bin': pattern*3072+pattern[:1], 'object.txt':'网页 Blob 下载 😀'.encode(),
             'data.txt':'data 下载 中文 😀'.encode(), 'http.json': b'{"ok":true}',
         }.items()}
         self.hashes['capacity.bin'] = large.hexdigest()

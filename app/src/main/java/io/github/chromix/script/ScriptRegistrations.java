@@ -29,7 +29,7 @@ final class ScriptRegistrations {
                 .put("runImmediately", true), 10000, target.session.isEmpty());
     }
 
-    void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items) throws Exception {
+    void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items, boolean initial) throws Exception {
         boolean closeOnTimeout = target.session.isEmpty();
         CompletableFuture<JSONObject> anchorFuture = null;
         List<String> missing = new ArrayList<>();
@@ -44,7 +44,7 @@ final class ScriptRegistrations {
             for (Prepared.Part part : missingParts(target, item, cdp)) {
                 missing.add(part.key());
                 var add = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        parameters(item, part), 10000, closeOnTimeout);
+                        parameters(item, part, initial), 10000, closeOnTimeout);
                 addFutures.add(add);
                 wave3.add(add);
             }
@@ -79,8 +79,13 @@ final class ScriptRegistrations {
         }
     }
 
-    private static JSONObject parameters(Prepared item, Prepared.Part part) throws Exception {
-        JSONObject params = new JSONObject().put("source", part.source()).put("runImmediately", false);
+    static JSONObject parameters(Prepared item, Prepared.Part part, boolean initial) throws Exception {
+        // An iframe can commit while its target is opening. Blink visits existing local frames
+        // in the same named world, where the bootstrap already claims each document once.
+        // Both the value initializer and its launch need the same policy.
+        UserScript script = item.entry.script;
+        boolean catchUp = initial && item.realm.equals("content") && script.runsInSubframes() && !script.earlyRuntime();
+        JSONObject params = new JSONObject().put("source", part.source()).put("runImmediately", catchUp);
         if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
         return params;
     }
@@ -96,14 +101,14 @@ final class ScriptRegistrations {
         return parts.size() == 2 && target.registrations.containsKey(item.key) ? parts.subList(1, 2) : parts;
     }
 
-    boolean register(Target target, Prepared item, ScriptDevTools cdp) throws Exception {
+    boolean register(Target target, Prepared item, ScriptDevTools cdp, boolean initial) throws Exception {
         if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) return false;
         if (cdp == null || targets.get(target.session) != target) return false;
         try {
             List<Prepared.Part> missing = missingParts(target, item, cdp);
             for (Prepared.Part part : missing) {
                 String id = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
-                        parameters(item, part)).getString("identifier");
+                        parameters(item, part, initial)).getString("identifier");
                 target.registrations.put(part.key(), id);
             }
             return !missing.isEmpty();

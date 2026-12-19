@@ -17,6 +17,7 @@ struct NativeEntries {
     int (*unhook)(void*);
 };
 static decltype(NativeEntries::hook) native_hook;
+#include "message_port.h"
 extern "C" JNIEXPORT OnLibraryLoaded native_init(const NativeEntries* entries) {
     if (entries && entries->version == 2) native_hook = entries->hook;
     return nullptr;
@@ -71,6 +72,7 @@ std::string prepare(bool stable) {
         return inheritance_resolved ? inheritance_result : inheritance::unavailable(search.build_id, "invalid_elf_image");
     }
     if (!inline_resolved) {
+        ports::prepare(image, search.base, search.build_id, stable);
         inline_resolved = true;
         const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
         const std::string_view cur_restore(restore_status.load());

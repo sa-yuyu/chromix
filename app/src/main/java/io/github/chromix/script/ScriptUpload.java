@@ -38,7 +38,14 @@ final class ScriptUpload {
 
     int length() { return length; }
 
-    private byte[] read(int offset, int count, ScriptNetwork.Cancellation cancel, long deadline) throws IOException {
+    static byte[] read(Reader reader, int offset, int count, ScriptNetwork.Cancellation cancel, long deadline)
+            throws IOException {
+        cancel.check();
+        ScriptNetwork.remaining(deadline);
+        if (cancel.binary != null) {
+            byte[] bytes = cancel.binary.pull(offset, count, deadline);
+            if (bytes != null) return bytes;
+        }
         ArrayBlockingQueue<String> replies = new ArrayBlockingQueue<>(1);
         reader.read(offset, count, value -> replies.offer(value == null ? "" : value));
         long end = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(6));
@@ -46,16 +53,16 @@ final class ScriptUpload {
             for (;;) {
                 cancel.check();
                 long left = end - System.nanoTime();
-                if (left <= 0) throw new SocketTimeoutException("读取上传分块超时");
+                if (left <= 0) throw new SocketTimeoutException("读取数据分块超时");
                 String value = replies.poll(Math.min(left, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
                 if (value == null) continue;
-                if (value.length() != (count + 2) / 3 * 4) throw new IOException("上传分块长度错误");
+                if (value.length() != (count + 2) / 3 * 4) throw new IOException("数据分块长度错误");
                 byte[] chunk = Base64.getDecoder().decode(value);
-                if (chunk.length != count) throw new IOException("上传分块内容不完整");
+                if (chunk.length != count) throw new IOException("数据分块内容不完整");
                 return chunk;
             }
         } catch (IllegalArgumentException bad) {
-            throw new IOException("无效的上传分块", bad);
+            throw new IOException("无效的数据分块", bad);
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             throw new IOException("请求已取消", stopped);
@@ -71,7 +78,7 @@ final class ScriptUpload {
             cancel.check();
             ScriptNetwork.remaining(deadline);
             int count = Math.min(CHUNK_BYTES, length - offset);
-            byte[] bytes = inline == null ? read(offset, count, cancel, deadline) : inline;
+            byte[] bytes = inline == null ? read(reader, offset, count, cancel, deadline) : inline;
             int start = inline == null ? 0 : offset;
             for (int at = start; at < start + count;) {
                 cancel.check();

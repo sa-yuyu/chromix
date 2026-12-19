@@ -60,7 +60,7 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
     }
     public void testLargeValuesKeysBackupAndTransactionFailure() throws Exception {
         String id = store.save(null, SOURCE, true); store.changeValues(id, data(), new JSONArray());
-        String value = "容量😀".repeat(300000), longKey = "键".repeat(600);
+        String value = "容量😀".repeat(300000), longKey = "键😀".repeat(4096);
         JSONObject set = new JSONObject().put(longKey, new JSONObject().put("value", value).toString());
         for (int i = 0; i < 300; i++) set.put("key" + i, "{\"value\":" + i + "}");
         store.changeValues(id, set, new JSONArray());

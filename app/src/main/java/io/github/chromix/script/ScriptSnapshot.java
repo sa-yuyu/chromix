@@ -8,9 +8,9 @@ import org.json.JSONException;
 final class ScriptSnapshot {
     private ScriptSnapshot() {}
 
-    static void merge(JSONArray list, JSONObject incoming) throws JSONException {
+    static void merge(JSONArray list, JSONObject incoming, int limit) throws JSONException {
         // Eligibility belongs to the command's frame, even when another frame can run the script.
-        if (!incoming.optBoolean("runnable")) incoming.put("menus", new JSONArray());
+        if (!incoming.optBoolean("runnable")) incoming.put("menus", new JSONArray()).put("menuCount", 0);
         for (int i = 0; i < list.length(); i++) {
             JSONObject previous = list.getJSONObject(i);
             if (!incoming.getString("id").equals(previous.optString("id"))) continue;
@@ -24,7 +24,9 @@ final class ScriptSnapshot {
                 previous.put("status", "injected");
             }
             JSONArray menus = incoming.getJSONArray("menus"), destination = previous.getJSONArray("menus");
-            for (int j = 0; j < menus.length(); j++) destination.put(menus.get(j));
+            previous.put("menuCount", previous.getInt("menuCount") + incoming.getInt("menuCount"));
+            // Each frame supplied its own prefix. Only the first 'limit' rows in frame order are visible.
+            for (int j = 0; j < menus.length() && destination.length() < limit; j++) destination.put(menus.get(j));
             return;
         }
         list.put(incoming);

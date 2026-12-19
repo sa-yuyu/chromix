@@ -635,6 +635,7 @@
     <string name="stops_after_reload">" · Stops after reload"</string>
     <string name="source_changed_reload_the_page">Source changed. Reload the page.</string>
     <string name="command_failed_the_page_changed_the_script_was">Command failed. The page changed, the script was disabled, or the callback failed.</string>
+    <string name="load_more_commands">Load more commands</string>
     <string name="no_commands_registered">No commands registered</string>
     <string name="no_available_commands">No available commands</string>
     <string name="commands">" commands"</string>
@@ -714,6 +715,7 @@
     <string name="hook_loader">Chrome split initialization</string>
     <string name="hook_webrtc_profile">Chrome profile ready</string>
     <string name="hook_document_dom">Main document loaded</string>
+    <string name="hook_script_port">Userscript binary transfers</string>
     <string name="hook_document_page">Main page changed or restored</string>
     <string name="hook_document_navigation">Main-frame navigation complete</string>
     <string name="hook_ui_intent">Notification intent delivery</string>

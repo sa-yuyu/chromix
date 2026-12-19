@@ -681,6 +681,11 @@ public final class ScriptEngine {
     }
 
     public void snapshot(Session session, Consumer<JSONObject> callback) {
+        snapshot(session, null, callback);
+    }
+
+    /** The panel requests counts for collapsed scripts and a prefix for expanded scripts. */
+    public void snapshot(Session session, Map<String, Integer> menuLimits, Consumer<JSONObject> callback) {
         if (session == null || !currentPage(session) || !session.runtimeStarted) { callback.accept(null); return; }
         try {
             JSONArray scripts = new JSONArray();
@@ -696,12 +701,12 @@ public final class ScriptEngine {
                         .put("menus", new JSONArray()));
             }
             JSONObject base = new JSONObject().put("token", session.token).put("scripts", scripts);
-            snapshotChildren(session, new java.util.ArrayList<>(session.children), base, callback);
+            snapshotChildren(session, new java.util.ArrayList<>(session.children), base, menuLimits, callback);
         } catch (Exception ignored) { callback.accept(null); }
     }
 
     private void snapshotChildren(Session root, java.util.List<Instance> children,
-            JSONObject base, Consumer<JSONObject> callback) {
+            JSONObject base, Map<String, Integer> menuLimits, Consumer<JSONObject> callback) {
         if (closed || !currentPage(root)) { callback.accept(null); return; }
         java.util.List<Instance> live = new java.util.ArrayList<>(children.size());
         for (Instance child : children) if (currentInstance(child)) live.add(child);
@@ -711,13 +716,15 @@ public final class ScriptEngine {
         for (int idx = 0; idx < live.size(); idx++) {
             final int slot = idx;
             Instance child = live.get(idx);
-            snapshotOne(child, extra -> {
+            int limit = menuLimits == null ? Integer.MAX_VALUE
+                    : menuLimits.getOrDefault(child.earlyHandle.entry.id, 0);
+            snapshotOne(child, limit, extra -> {
                 try {
                     if (currentInstance(child)) {
                         String id = child.earlyHandle.entry.id;
                         JSONObject item = extra != null && extra.getJSONArray("scripts").length() > 0
                                 ? extra.getJSONArray("scripts").getJSONObject(0)
-                                : new JSONObject().put("id", id).put("status", "error").put("menus", new JSONArray())
+                                : new JSONObject().put("id", id).put("status", "error").put("menus", new JSONArray()).put("menuCount", 0)
                                         .put("error", child.earlyHandle.failure == null ? "框架脚本通信中断，请刷新页面" : child.earlyHandle.failure);
                         item.put("instances", 1).put("runnable", authorized(child, id) != null);
                         JSONArray menus = item.getJSONArray("menus");
@@ -737,7 +744,8 @@ public final class ScriptEngine {
                     try {
                         JSONArray list = base.getJSONArray("scripts");
                         for (JSONObject item : collected) {
-                            if (item != null) ScriptSnapshot.merge(list, item);
+                            if (item != null) ScriptSnapshot.merge(list, item, menuLimits == null ? Integer.MAX_VALUE
+                                    : menuLimits.getOrDefault(item.getString("id"), 0));
                         }
                         callback.accept(base);
                     } catch (Exception ignored) { callback.accept(null); }
@@ -746,9 +754,9 @@ public final class ScriptEngine {
         }
     }
 
-    private void snapshotOne(Instance instance, Consumer<JSONObject> callback) {
+    private void snapshotOne(Instance instance, int menuLimit, Consumer<JSONObject> callback) {
         if (!currentInstance(instance)) { callback.accept(null); return; }
-        evaluateBridge(instance, "snapshot", new JSONArray().put(instance.token), true, result -> {
+        evaluateBridge(instance, "snapshot", new JSONArray().put(instance.token).put(menuLimit), true, result -> {
             try {
                 JSONObject snapshot = result instanceof String ? new JSONObject((String) result) : null;
                 callback.accept(snapshot != null && snapshot.has("scripts") ? snapshot : null);
@@ -869,7 +877,7 @@ public final class ScriptEngine {
         early.evaluate(instance.earlyHandle, method, arguments, stringify, callback);
     }
 
-    private void evaluate(Object frame, String code, Consumer<Object> callback) {
+    void evaluate(Object frame, String code, Consumer<Object> callback) {
         AtomicBoolean completed = new AtomicBoolean();
         Runnable timeout = () -> { if (completed.compareAndSet(false, true)) callback.accept(null); };
         try {

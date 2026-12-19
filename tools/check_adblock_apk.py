@@ -10,7 +10,7 @@ from zipfile import ZipFile
 MAIN = Path(__file__).resolve().parents[1] / "app/src/main"
 PREFIX = "io/github/chromix/"
 SCRIPTS = (
-    "userscripts/gm.js", "userscripts.js", "sandbox-safe.js", "sandbox-global.js",
+    "userscripts/gm.js", "userscripts.js", "sandbox-safe.js", "sandbox-global.js", "script-port.js",
     "early-bootstrap.js", "url-pattern.js", "page-prim.js", "page-flush.js",
     "adblock/page.js", "adblock/cosmetic-runtime.js", "adblock/element-picker.js",
     "adblock/scriptlet-bootstrap.js",

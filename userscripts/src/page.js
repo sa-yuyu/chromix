@@ -73,7 +73,6 @@
     return { __proto__: null,
       publish(key, options) {
         const id = String(key);
-        if (!rows.has(id) && rows.size >= 50) throw new Error('At most 50 menu commands per script');
         let icon = imageAddress(options.icon);
         const hint = options.title != null ? S.slice(String(options.title), 0, 512) : '';
         const previous = rows.get(id);

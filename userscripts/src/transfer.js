@@ -40,6 +40,10 @@
     return btoa(raw);
   };
 
+  const blobReader = blob => (offset, length, binary = false) =>
+    S.then(S.blobBuffer(S.blobSlice(blob, offset, offset + length)),
+      buffer => binary ? buffer : encodeChunk(new Uint8Array(buffer)));
+
   const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
     const started = S.now();
     const options = networkOptions(details);
@@ -88,8 +92,7 @@
     let upload;
     const setUpload = blob => {
       data.uploadSize = S.blobSize(blob);
-      upload = (offset, length) => S.then(S.blobBuffer(S.blobSlice(blob, offset, offset + length)),
-        buffer => encodeChunk(new Uint8Array(buffer)));
+      upload = blobReader(blob);
     };
     const encodeBytes = bytes => {
       checkSize(S.byteLength(bytes));
@@ -230,7 +233,7 @@
     let id, terminal, started = false, sequence = 0, received = 0;
     const initial = { __proto__: null, readyState: 1, status: 0, statusText: '', responseHeaders: '',
       response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false };
-    const flow = { __proto__: null, send, fail, abort, cancelRequest, get id() { return id; },
+    const flow = { __proto__: null, send, fail,
       get finished() { return !!terminal; }, get received() { return received; } };
     const adapter = bind(backend, details, modern, prepared, flow, initial, dispatch);
 
@@ -286,7 +289,7 @@
         if (op === 'xhr' && reply.event === 'xhrData') {
           if (reply.offset < received) return;
           if (reply.offset !== received) throw new Error('Response chunk out of order');
-          const bytes = S.fromBase64(reply.base64);
+          const bytes = reply.binary || S.fromBase64(reply.base64);
           received += bytes.length;
           adapter.chunk(bytes);
         } else {
@@ -308,5 +311,5 @@
     Promise.resolve().then(start);
     return abort;
   }
-  return { __proto__: null, create, prepareRequest };
+  return { __proto__: null, create, prepareRequest, blobReader };
 }

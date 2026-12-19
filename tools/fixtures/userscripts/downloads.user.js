@@ -80,7 +80,7 @@ __CHECK__
         assert(error instanceof Error && error.message.includes(conflictAction), '未明确拒绝冲突策略');
       }
     }
-    const bytes = new Uint8Array(300 * 1024);
+    const bytes = new Uint8Array(768 * 1024 + 1);
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + 7) & 255;
     let ended = 0, progress = 0;
     const result = await GM.download({ url: new Blob([bytes]), name: downloadPrefix + '-direct.bin',

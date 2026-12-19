@@ -68,6 +68,7 @@ public final class ScriptNetwork {
     }
     static final class Cancellation {
         volatile boolean cancelled;
+        ScriptPortTransfer binary;
         long deadline = Long.MAX_VALUE;
         volatile Runnable dequeue;
         volatile Call connection;

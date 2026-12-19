@@ -43,6 +43,10 @@
     return btoa(raw);
   };
 
+  const blobReader = blob => (offset, length, binary = false) =>
+    S.then(S.blobBuffer(S.blobSlice(blob, offset, offset + length)),
+      buffer => binary ? buffer : encodeChunk(new Uint8Array(buffer)));
+
   const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
     const started = S.now();
     const options = networkOptions(details);
@@ -91,8 +95,7 @@
     let upload;
     const setUpload = blob => {
       data.uploadSize = S.blobSize(blob);
-      upload = (offset, length) => S.then(S.blobBuffer(S.blobSlice(blob, offset, offset + length)),
-        buffer => encodeChunk(new Uint8Array(buffer)));
+      upload = blobReader(blob);
     };
     const encodeBytes = bytes => {
       checkSize(S.byteLength(bytes));
@@ -233,7 +236,7 @@
     let id, terminal, started = false, sequence = 0, received = 0;
     const initial = { __proto__: null, readyState: 1, status: 0, statusText: '', responseHeaders: '',
       response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false };
-    const flow = { __proto__: null, send, fail, abort, cancelRequest, get id() { return id; },
+    const flow = { __proto__: null, send, fail,
       get finished() { return !!terminal; }, get received() { return received; } };
     const adapter = bind(backend, details, modern, prepared, flow, initial, dispatch);
 
@@ -289,7 +292,7 @@
         if (op === 'xhr' && reply.event === 'xhrData') {
           if (reply.offset < received) return;
           if (reply.offset !== received) throw new Error('Response chunk out of order');
-          const bytes = S.fromBase64(reply.base64);
+          const bytes = reply.binary || S.fromBase64(reply.base64);
           received += bytes.length;
           adapter.chunk(bytes);
         } else {
@@ -311,7 +314,7 @@
     Promise.resolve().then(start);
     return abort;
   }
-  return { __proto__: null, create, prepareRequest };
+  return { __proto__: null, create, prepareRequest, blobReader };
 })(S, bodyLimit);
   const browser = (// Android transport adapter for VM's tabs.js and notifications.js.
 // Keep native request identities, ownership and platform limits out of the ported cores.
@@ -765,7 +768,6 @@ return host.init();
     return { __proto__: null,
       publish(key, options) {
         const id = String(key);
-        if (!rows.has(id) && rows.size >= 50) throw new Error('At most 50 menu commands per script');
         let icon = imageAddress(options.icon);
         const hint = options.title != null ? S.slice(String(options.title), 0, 512) : '';
         const previous = rows.get(id);
@@ -929,8 +931,7 @@ return host.init();
 // File publication, queue cancellation and cumulative progress remain host-specific.
 (S, transfer) => {
   'use strict';
-  const { String, Number, Promise, Error, URL, Uint8Array, TextEncoder, Math, location, btoa } = S;
-  const CHUNK_BYTES = 192 * 1024;
+  const { String, Number, Promise, Error, URL, TextEncoder, Math, location } = S;
   const prepareDownload = details => {
     if (details.conflictAction && details.conflictAction !== 'uniquify') {
       throw new Error('overwrite/prompt conflict policies are not supported');
@@ -950,7 +951,8 @@ return host.init();
     }
     if (local) {
       const { timeout } = details;
-      return { __proto__: null, local: true, data: { __proto__: null, name, timeout, saveAs: !!details.saveAs },
+      return { __proto__: null, local: true, data: { __proto__: null, name, timeout, saveAs: !!details.saveAs,
+          progress: !!details.events[0].progress },
         load(controller) {
           return blob ? Promise.resolve(blob) : S.then(S.localFetch(url.href, { __proto__: null, signal: controller.signal }), S.responseBlob);
         }, needsFetch: !blob };
@@ -964,7 +966,7 @@ return host.init();
 
   return transfer.create('download', prepareDownload, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data } = prepared;
-    let chunkId, localBlob, controller, timer, ready = false, offset = 0;
+    let localBlob, controller, timer;
     let latest = { __proto__: null, ...initial, responseText: null };
     const callback = (name, value) => deliver(S.slice(name, 2), { __proto__: null, ...value }, 'application/octet-stream', false);
     const start = () => callback('onloadstart', { __proto__: null, ...latest });
@@ -985,49 +987,20 @@ return host.init();
     const clearTimer = () => {
       if (timer != null) { S.unschedule(timer); timer = null; }
     };
-    const release = cancel => {
+    const release = () => {
       clearTimer();
       if (controller) controller.abort();
-      if (chunkId) {
-        if (cancel) flow.cancelRequest(chunkId);
-        else backend.forget(chunkId);
-      }
+      if (prepared.local) prepared.upload = null;
       localBlob = null;
     };
     const event = reply => {
       if (reply.event === 'downloadSaving') {
         // The host bounds the picker and file copy separately from the transfer.
         clearTimer();
-      } else if (reply.event === 'downloadReady') {
-        if (!prepared.local || ready) return;
-        ready = true; nextChunk();
       } else if (reply.event === 'downloadProgress') {
         latest = { __proto__: null, ...latest, loaded: reply.loaded, total: Math.max(0, reply.total), lengthComputable: reply.total >= 0 };
         callback('onprogress', { __proto__: null, ...latest });
       }
-    };
-    const nextChunk = () => {
-      if (flow.finished) return;
-      const size = S.blobSize(localBlob), end = offset + CHUNK_BYTES < size ? offset + CHUNK_BYTES : size;
-      Promise.resolve().then(() => {
-        if (!flow.finished) return S.blobBuffer(S.blobSlice(localBlob, offset, end));
-      }).then(buffer => {
-        if (flow.finished) return;
-        const bytes = new Uint8Array(buffer);
-        if (bytes.length !== end - offset) throw new Error('Blob chunk length changed');
-        let binary = '';
-        for (let at = 0; at < bytes.length; at += 8192)
-          binary += String.fromCharCode(...S.iterate(bytes.subarray(at, at + 8192)));
-        const last = end === size;
-        chunkId = backend.request('downloadChunk', { __proto__: null, transfer: flow.id, offset, base64: btoa(binary), last }, reply => {
-          chunkId = null;
-          if (flow.finished) return;
-          if (S.own(reply, 'error')) { flow.fail(reply.error); return; }
-          offset = end;
-          if (last && data.saveAs) clearTimer();
-          if (!last) nextChunk();
-        });
-      }).catch(flow.fail);
     };
     const load = () => {
       if (data.timeout) timer = S.schedule(() => flow.fail('Local download timed out', 'timeout'), data.timeout);
@@ -1042,6 +1015,7 @@ return host.init();
         if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid Blob size');
         if (size > 256 * 1024 * 1024) throw new Error('Download exceeds 256 MiB');
         data.streamSize = size; data.mime = S.blobType(blob);
+        prepared.upload = transfer.blobReader(blob);
         flow.send();
       }).catch(flow.fail);
     };

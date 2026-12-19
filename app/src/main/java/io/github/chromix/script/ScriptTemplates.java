@@ -12,6 +12,7 @@ record ScriptTemplates(String runtime, String bootstrap, String urlPattern, Stri
                 .replace("__GM_WIRE_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_TRANSFER_CHARS))
                 .replace("__GM_BODY_LIMIT__", Integer.toString(ScriptBridgeWire.MAX_BODY_BYTES))
                 .replace("__SAFE_GLOBALS__", read("sandbox-safe.js"))
+                .replace("__BODY_PORT__", read("script-port.js"))
                 .replace("__GLOBAL_WRAPPER__", read("sandbox-global.js"))
                 .replace("__GM_RUNTIME__", read("userscripts/gm.js"));
         return new ScriptTemplates(runtime, read("early-bootstrap.js"), read("url-pattern.js"),

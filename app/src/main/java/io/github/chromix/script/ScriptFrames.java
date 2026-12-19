@@ -11,6 +11,8 @@ final class ScriptFrames {
     private static final int MAX_UNATTACHED_PLACEHOLDERS = 64;
 
     static final class Document {
+        // Main thread only. Distinct script runtimes must not see each other's data.
+        ScriptBodyPort bodyPort;
         final String id;
         volatile String parent;
         volatile String loader;

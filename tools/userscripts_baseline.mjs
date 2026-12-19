@@ -478,7 +478,7 @@ async function checkWriteBackpressure(createHarness) {
   const rt = execute(createHarness, ['GM_setValue', 'GM.setValue', 'GM_getValue', 'GM.deleteValue'], `
     __onScriptRun({ put: GM_setValue, set: GM.setValue, get: GM_getValue, remove: GM.deleteValue });
   `);
-  // Reuse a single key to exercise bridge capacity independently of the key quota.
+  // Reuse a single key to exercise bridge capacity independently of the storage size.
   const { put, get, set, remove } = rt.value;
   for (let i = 0; i < 64 + 1024; i++) put('busy', i);
   const active = [];
@@ -752,17 +752,40 @@ async function checkDownloadResults(createHarness) {
       assert.equal(events.join(), 'progress,' + terminal + ',end' + settlement);
       expectOps(rt.exchange(), []);
     }
-    // Cancel while the first local chunk is waiting for acknowledgement.
+    // The host pulls only the requested ranges, including the short final chunk.
+    const bytes = new Uint8Array(384 * 1024 + 1);
+    bytes.set([0, 127, 255], bytes.length - 3);
+    const file = rt.value({ url: new Blob([bytes]) });
+    await tick();
+    const [source] = expectOps(rt.exchange(), ['download']);
+    const [data] = rt.requestData();
+    assert.equal(data.streamSize, bytes.length);
+    assert.equal(data.progress, true);
+    assert(!('base64' in data || 'uploadSize' in data));
+    assert.equal(rt.readUpload(source, 0, 1, 'other'), null);
+    assert.equal(rt.readUpload(source, 0, bytes.length), null);
+    assert.equal(rt.readUpload(source, bytes.length, 1), null);
+    assert.equal(await rt.readUpload(source, bytes.length - 3, 3), 'AH//');
+    assert.equal(await rt.readUpload(source, bytes.length - 1, 1), '/w==');
+    expectOps(rt.exchange([{ id: source, more: true, event: 'downloadProgress',
+      sequence: 1, loaded: bytes.length, total: bytes.length },
+    { id: source, result: { loaded: bytes.length } }]), []);
+    assert.equal(rt.readUpload(source, 0, 1), null);
+    if (modern) {
+      const result = await file.task;
+      assert.deepEqual(new Uint8Array(await result.response.arrayBuffer()), bytes);
+    }
+    await tick();
+    assert.equal(file.events.join(), 'progress,load,end' + (modern ? ',resolve' : ''));
+    // A local file uses one request slot. Abort invalidates its reader immediately.
     const local = rt.value({ url: new Blob(['fixture']) });
     await tick();
     const [transfer] = expectOps(rt.exchange(), ['download']);
-    expectOps(rt.exchange([{ id: transfer, event: 'downloadReady', more: true }]), []);
-    await tick();
-    const [chunk] = expectOps(rt.exchange(), ['downloadChunk']);
+    assert.equal(await rt.readUpload(transfer, 0, 7), 'Zml4dHVyZQ==');
     local.task.abort(); local.task.abort();
-    const cancels = expectOps(rt.exchange(), ['abort', 'abort']);
-    expectOps(rt.exchange([{ id: chunk }, { id: transfer, result: { loaded: 7 } },
-      ...cancels.map(id => ({ id }))]), []);
+    assert.equal(rt.readUpload(transfer, 0, 1), null);
+    const [cancel] = expectOps(rt.exchange(), ['abort']);
+    expectOps(rt.exchange([{ id: transfer, result: { loaded: 7 } }, { id: cancel }]), []);
     await tick();
     assert.equal(local.events.join(), 'abort,end');
     expectOps(rt.exchange(), []);
@@ -1432,11 +1455,21 @@ function checkMenuUpdates(createHarness, prefix) {
   api.add('x'.repeat(161), 'k0', 51, { title: 'y'.repeat(513) });
   const row = rt.snapshot().menus[0];
   assert.deepEqual([row.title.length, row.hint.length, row.autoClose], [160, 512, false]);
-  assert.throws(() => api.add('extra', 'overflow', 52), /50/);
-  assert(!rt.command('overflow'));
+  for (let i = 50; i < 128; i++) api.add('item', 'k' + i, i);
+  assert.equal(rt.snapshot().menus.length, 128);
+  assert.equal(rt.snapshot(0).menuCount, 128);
+  assert.equal(rt.snapshot(0).menus.length, 0);
+  assert.equal(rt.snapshot(24).menus.length, 24);
+  assert.equal(rt.snapshot(72).menus[50].id, 'k50');
+  assert(rt.command('k50'));
+  api.add('updated', 'k127', 128);
+  assert(rt.command('k127'));
+  api.remove('k127');
+  assert(!rt.command('k127'));
   assert(rt.command('k0'));
-  assert.equal(api.calls.join(), '3,51');
-  assert.equal(rt.snapshot().menus.length, 50);
+  assert.equal(api.calls.join(), '3,50,128,51');
+  assert.equal(rt.snapshot().menus.length, 127);
+  assert.equal(rt.snapshot(0).menuCount, 127);
   const icon = 'data:image/png;base64,' + 'A'.repeat(270000);
   api.add('icon', 'k1', 1, { icon });
   api.add('icon', 'k2', 2, { icon });

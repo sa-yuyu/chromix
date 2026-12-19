@@ -410,7 +410,7 @@ public final class ScriptEarlyRuntime {
             if (stringify) code = "runtime.stringify(" + code + ")";
             // Wire, upload and snapshot methods verify handle.token internally.
             String body = "command".equals(method)
-                    ? "return runtime.snapshot(" + JSONObject.quote(handle.token) + ") !== null ? (" + code + ") : null;"
+                    ? "return runtime.snapshot(" + JSONObject.quote(handle.token) + ",0) !== null ? (" + code + ") : null;"
                     : "return " + code + ";";
             JSONObject invocation = new JSONObject()
                     .put("functionDeclaration", "function(runtime" + (signature.isEmpty() ? "" : "," + signature)
@@ -719,7 +719,7 @@ public final class ScriptEarlyRuntime {
                                 if (valuesOnly) {
                                     announcements.install(item);
                                     for (Target target : new ArrayList<>(targets.values())) {
-                                        if (target.initialized && registrations.register(target, item, client)
+                                        if (target.initialized && registrations.register(target, item, client, false)
                                                 && item.realm.equals("page")) flushTargets.add(target);
                                     }
                                 }
@@ -741,7 +741,7 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
-                            registrations.addMissing(root, client, toInstall);
+                            registrations.addMissing(root, client, toInstall, true);
                             if (toInstall.stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
                                 flushTargets.add(root);
                         }
@@ -754,7 +754,8 @@ public final class ScriptEarlyRuntime {
                             if (target.pageFlushRegistration == null) flushTargets.add(target);
                             for (Prepared item : pending) {
                                 try {
-                                    if (registrations.register(target, item, client) && item.realm.equals("page")) flushTargets.add(target);
+                                    // A child may have initialized before the first batch was prepared.
+                                    if (registrations.register(target, item, client, batch) && item.realm.equals("page")) flushTargets.add(target);
                                 } catch (Exception error) {
                                     if (target.session.isEmpty()) lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
                                     else target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
@@ -892,6 +893,12 @@ public final class ScriptEarlyRuntime {
         }
 
         private void syncNativeRoot() {
+            // Inherited registrations only cover future documents. With no early frame
+            // scripts, let each CDP target install its anchor and catch up live frames.
+            if (!earlyFrames()) {
+                NativeDevToolsBridge.removeRoot(inheritSecret);
+                return;
+            }
             List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
             specs.add(new NativeDevToolsBridge.ScriptSpec("__page_prim__", pagePrimSource(), ""));
             specs.add(new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeUserscripts-document"));
@@ -977,7 +984,7 @@ public final class ScriptEarlyRuntime {
             if (anchor != null) target.anchorRegistration = anchor.get().getString("identifier");
             if (flush != null) target.pageFlushRegistration = flush.get().getString("identifier");
 
-            registrations.addMissing(target, cdp, announcements.active());
+            registrations.addMissing(target, cdp, announcements.active(), !target.initialized && !restoring);
             if (targets.get(target.session) != target) return;
             if (target.pageFlushRegistration == null) {
                 target.pageFlushRegistration = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
@@ -1180,6 +1187,10 @@ public final class ScriptEarlyRuntime {
                     if (!wakeBinding.equals(params.optString("name"))) return;
                     String payload = params.optString("payload");
                     if (payload.length() > 64) return;
+                    if (payload.startsWith("port-") && payload.length() == 41) {
+                        ScriptBodyPort.observed(payload, context);
+                        return;
+                    }
                     synchronized (handles) {
                         for (Handle handle : handles) if (handle.context == context && handle.announce.equals(payload)
                                 && handle.live() && !handle.wakeQueued) {

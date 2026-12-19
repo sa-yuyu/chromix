@@ -176,8 +176,7 @@ public final class DevToolsWire {
     }
 
     public String receive() throws IOException {
-        ByteArrayOutputStream message = new ByteArrayOutputStream();
-        boolean started = false;
+        ByteArrayOutputStream message = null;
         while (true) {
             int first = readByte(), second = readByte(), opcode = first & 15;
             boolean fin = (first & 128) != 0, control = (opcode & 8) != 0;
@@ -192,7 +191,7 @@ public final class DevToolsWire {
                     length = (length << 8) | b;
                 }
             }
-            if (length > MAX_MESSAGE || !control && length > MAX_MESSAGE - message.size()
+            if (length > MAX_MESSAGE || !control && message != null && length > MAX_MESSAGE - message.size()
                     || control && (!fin || length > 125)) throw new IOException("CDP 调试消息过大或分片无效");
             if (control) {
                 byte[] payload = read((int) length);
@@ -201,8 +200,11 @@ public final class DevToolsWire {
                 else if (opcode != 10) throw new IOException("CDP 调试控制帧无效");
                 continue;
             }
-            if (opcode == 1 && !started) started = true;
-            else if (opcode != 0 || !started) throw new IOException("CDP 调试消息类型无效");
+            if (message == null) {
+                if (opcode != 1) throw new IOException("CDP 调试消息类型无效");
+                if (fin) return utf8(read((int) length));
+                message = new ByteArrayOutputStream((int) length);
+            } else if (opcode != 0) throw new IOException("CDP 调试消息类型无效");
             message.write(read((int) length));
             if (fin) return utf8(message.toByteArray());
         }
@@ -225,6 +227,12 @@ public final class DevToolsWire {
     }
 
     private static String utf8(byte[] bytes) throws IOException {
+        // Large Base64 replies are ASCII. Avoid a full UTF-16 buffer for these frames.
+        if (bytes.length >= 8192) {
+            int i = 0;
+            while (i < bytes.length && bytes[i] >= 0) i++;
+            if (i == bytes.length) return new String(bytes, StandardCharsets.US_ASCII);
+        }
         try { return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(); }
         catch (CharacterCodingException failure) { throw new IOException("CDP 调试响应编码无效"); }
     }

@@ -32,14 +32,15 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
 
 /** Current-page userscript floating panel and per-script exclusion rule editors. */
 final class ScriptPagePanel {
+    private static final int COMMAND_BATCH = 24;
+
     private ScriptPagePanel() {}
 
     static void show(NativeScriptUi ui, ScriptEngine engine, Activity activity) {
@@ -121,7 +122,7 @@ final class ScriptPagePanel {
             boolean fetching;
             View activeEditor;
             String previous = "";
-            final Set<String> expanded = new HashSet<>();
+            final Map<String, Integer> expanded = new HashMap<>();
             @Override public void run() {
                 ui.main.removeCallbacks(this);
                 if (!host.isShowing()) return;
@@ -131,22 +132,25 @@ final class ScriptPagePanel {
                 ScriptEngine.Session session = candidate != null
                         && candidate.url.split("#", 2)[0].equals(url.split("#", 2)[0]) ? candidate : null;
                 fetching = true;
+                Map<String, Integer> requested = Map.copyOf(expanded);
                 Consumer<JSONObject> received = snapshot -> {
                     fetching = false;
                     if (!host.isShowing()) return;
                     if (!ui.current(activity, tab, url)) { host.dismiss(); return; }
+                    // An expand or collapse can arrive while a previous snapshot is in flight.
+                    if (!requested.equals(expanded)) { run(); return; }
                     ui.attempt(context, () -> render(snapshot, session));
                     if (host.isShowing()) ui.main.postDelayed(this, 2500);
                 };
                 if (session == null || privateTab) received.accept(null);
-                else engine.snapshot(session, received);
+                else engine.snapshot(session, requested, received);
             }
             private void render(JSONObject snapshot, ScriptEngine.Session session) {
                 // Keep the actual EditText and its selection/IME while the user types.
                 if (activeEditor != null) return;
                 Map<String, String> sources = session == null ? java.util.Collections.emptyMap() : session.panelSources();
                 List<ScriptStore.Entry> entries = new ArrayList<>();
-                StringBuilder fingerprint = new StringBuilder().append(snapshot).append(ui.store.allowed("global"))
+                StringBuilder fingerprint = new StringBuilder().append(expanded).append(snapshot).append(ui.store.allowed("global"))
                         .append(ui.store.allowed("site:" + site));
                 for (ScriptStore.Entry entry : ui.store.all()) {
                     boolean started = sources.containsKey(entry.id);
@@ -248,14 +252,14 @@ final class ScriptPagePanel {
                         TextView detail = ui.secondary(commands, status);
                         detail.setPadding(0, NativeScriptUi.dp(context, 4), 0, NativeScriptUi.dp(context, 8));
                     }
-                    ScriptCommandLayout commandItems = new ScriptCommandLayout(context);
-                    commands.addView(commandItems, new LinearLayout.LayoutParams(-1, -2));
-                    int commandCount = 0;
-                    if (runnable && sameSource && state != null && session != null) {
-                        JSONArray menus = state.optJSONArray("menus");
-                        if (menus != null) for (int i = 0; i < menus.length(); i++) {
+                    JSONArray menus = runnable && sameSource && state != null && session != null
+                            ? state.optJSONArray("menus") : null;
+                    int commandCount = menus == null ? 0 : state.optInt("menuCount");
+                    if (expanded.containsKey(e.id) && commandCount > 0) {
+                        ScriptCommandLayout commandItems = new ScriptCommandLayout(context);
+                        commands.addView(commandItems, new LinearLayout.LayoutParams(-1, -2));
+                        for (int i = 0; i < menus.length(); i++) {
                             JSONObject command = menus.optJSONObject(i); if (command == null) continue;
-                            commandCount++;
                             TextView item = ui.text(commandItems, command.optString("title"), 14);
                             item.setPadding(NativeScriptUi.dp(context, 8), NativeScriptUi.dp(context, 8),
                                     NativeScriptUi.dp(context, 8), NativeScriptUi.dp(context, 8));
@@ -282,12 +286,18 @@ final class ScriptPagePanel {
                                 });
                             }));
                         }
+                        if (menus.length() < commandCount) {
+                            ui.button(commands, string(activity, R.string.load_more_commands), () -> {
+                                expanded.put(e.id, menus.length() + COMMAND_BATCH);
+                                run();
+                            });
+                        }
                     }
                     if (commandCount == 0) ui.secondary(commands, runnable && sameSource && state != null
                             ? string(activity, R.string.no_commands_registered) : string(activity, R.string.no_available_commands));
                     String description = e.script.displayName(ModuleStrings.locale(activity)) + "，" + status + "，" + commandCount + string(activity, R.string.commands);
                     Runnable showCommands = () -> {
-                        boolean open = expanded.contains(e.id);
+                        boolean open = expanded.containsKey(e.id);
                         commands.setVisibility(open ? View.VISIBLE : View.GONE);
                         disclosure.setRotation(open ? 180 : 0);
                         trigger.setContentDescription(description + (open ? string(activity, R.string.collapse_commands) : string(activity, R.string.expand_commands)));
@@ -298,12 +308,12 @@ final class ScriptPagePanel {
                             if (activeEditor == rules) return;
                             if (activeEditor != null) { ui.hideKeyboard(activeEditor); activeEditor.setVisibility(View.GONE); }
                             activeEditor = rules;
-                            boolean restoreCommands = expanded.contains(e.id);
-                            expanded.remove(e.id); showCommands.run();
+                            Integer restoreCommands = expanded.remove(e.id);
+                            showCommands.run();
                             rules.removeAllViews(); rules.setVisibility(View.VISIBLE);
                             Runnable close = () -> {
                                 ui.hideKeyboard(rules); rules.setVisibility(View.GONE); activeEditor = null;
-                                if (restoreCommands) expanded.add(e.id);
+                                if (restoreCommands != null) expanded.put(e.id, restoreCommands);
                                 showCommands.run(); previous = ""; run();
                             };
                             EditText input = exclusionEditor(ui, rules, e.id, url, changed, close);
@@ -326,8 +336,9 @@ final class ScriptPagePanel {
                         if (activeEditor == rules) {
                             ui.hideKeyboard(rules); rules.setVisibility(View.GONE); activeEditor = null; previous = "";
                         }
-                        if (!expanded.remove(e.id)) expanded.add(e.id);
-                        showCommands.run();
+                        if (expanded.remove(e.id) == null) expanded.put(e.id, COMMAND_BATCH);
+                        else showCommands.run();
+                        run();
                     });
                     showCommands.run();
                 }

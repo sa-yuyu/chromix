@@ -28,6 +28,12 @@ public final class HookInstaller {
     }
     private static volatile XposedInterface framework;
 
+    // Chrome R8 specializes MessageCallback to a concrete Custom Tabs class.
+    // Only used to enable receipt on ports whose onMessage we consume ourselves.
+    static Object messageCallbackMarker(Class<?> type) throws ReflectiveOperationException {
+        return framework.getInvoker(Object.class.getConstructor()).newInstanceSpecial(type);
+    }
+
     public static void initialize(XposedInterface api) {
         if (api.getApiVersion() < XposedInterface.API_102) throw new IllegalStateException("API 102 required");
         framework = api;

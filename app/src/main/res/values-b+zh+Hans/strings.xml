@@ -634,6 +634,7 @@
     <string name="stops_after_reload">" · 刷新后停止"</string>
     <string name="source_changed_reload_the_page">源码已修改，请刷新页面</string>
     <string name="command_failed_the_page_changed_the_script_was">命令未执行：页面已变化、脚本已停用或回调异常</string>
+    <string name="load_more_commands">加载更多命令</string>
     <string name="no_commands_registered">此脚本未注册命令</string>
     <string name="no_available_commands">当前没有可用命令</string>
     <string name="commands">" 个命令"</string>
@@ -713,6 +714,7 @@
     <string name="hook_loader">Chrome 分包初始化</string>
     <string name="hook_webrtc_profile">Chrome 配置文件就绪</string>
     <string name="hook_document_dom">主文档加载完成</string>
+    <string name="hook_script_port">用户脚本二进制传输</string>
     <string name="hook_document_page">主页面切换与恢复</string>
     <string name="hook_document_navigation">主框架导航完成</string>
     <string name="hook_ui_intent">通知 Intent 交付</string>

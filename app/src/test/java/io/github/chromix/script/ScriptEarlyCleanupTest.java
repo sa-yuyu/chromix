@@ -180,11 +180,4 @@ public final class ScriptEarlyCleanupTest {
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(true, true, 0L));
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, false, 0L));
     }
-
-    @Test public void scriptValuesAllowsLongUnicodeKeysUpToLimit() throws Exception {
-        JSONObject ok = new JSONObject().put("键".repeat(600), "{\"value\":\"long key\"}");
-        ScriptValues.validate(ok);
-        JSONObject tooLong = new JSONObject().put("键".repeat(ScriptValues.MAX_KEY_CHARS + 1), "{\"value\":1}");
-        assertThrows(IllegalArgumentException.class, () -> ScriptValues.validate(tooLong));
-    }
 }

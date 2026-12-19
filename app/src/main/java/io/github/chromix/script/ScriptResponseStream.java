@@ -46,6 +46,11 @@ final class ScriptResponseStream extends OutputStream {
     }
     @Override public void flush() throws IOException {
         if (size == 0) return;
+        check();
+        if (cancel.binary != null && cancel.binary.push(buffer, size, Math.min(deadline, cancel.deadline))) {
+            size = 0;
+            return;
+        }
         byte[] part = Arrays.copyOf(buffer, size);
         try {
             for (;;) {
