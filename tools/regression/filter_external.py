@@ -17,7 +17,8 @@ from regression.runner import Failure, Uncovered
 WORKER = """
 async function request(event) {
   const response = await fetch('probe/rewrite?track=1&keep=2');
-  event.ports[0].postMessage(await response.text());
+  const query = await response.text();
+  event.ports[0].postMessage(typeof imports === 'undefined' ? query : {query, imports});
 }
 """
 
@@ -50,6 +51,12 @@ def verify(mode, rows, hits, enabled=True):
     if mode in ('shared','service'):
         if row.get('worker') == 'unsupported':
             raise Uncovered(mode+' Worker unavailable')
+        if mode == 'shared':
+            expected['probe/control.js'] += 1
+            if not enabled:
+                expected['probe/blocked.js'] += 1
+            if row.get('imports') != [1, 0 if enabled else 1, enabled]:
+                raise Failure('unexpected Shared Worker import result')
         expected[mode+'.js'] += 1
         query = 'keep=2' if enabled else 'track=1&keep=2'
         expected['probe/rewrite?'+query] += 1
@@ -102,7 +109,16 @@ def run(ctx, mode, enabled=True):
                 key = name[:-3].replace('/','')
                 self.reply(f'window.{key}=(window.{key}||0)+1')
             elif name == 'shared.js':
-                self.reply(WORKER+'onconnect=e=>{ e.ports[0].onmessage=request; };')
+                self.reply('''
+self.control = self.blocked = 0;
+importScripts('probe/control.js');
+let rejected = false;
+try { importScripts('probe/blocked.js'); } catch (_) { rejected = true; }
+const imports = [control,blocked,rejected];
+onconnect = e => { e.ports[0].onmessage = request; };
+''' + WORKER)
+            elif name in ('probe/control.js', 'probe/blocked.js'):
+                self.reply('self.'+name[6:-3]+'++')
             elif name == 'service.js':
                 self.reply(WORKER+'onmessage=e=>e.waitUntil(request(e));')
             elif name in ('probe/rewrite?track=1&keep=2','probe/rewrite?keep=2'):
@@ -157,7 +173,7 @@ def run(ctx, mode, enabled=True):
         with changed:
             changed.wait_for(lambda: len(rows) >= count or any(r.get('failed') for r in rows),35)
             ctx.event('external_filter',mode=mode,enabled=enabled,requests=dict(hits),
-                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','external','failed')
+                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','imports','external','failed')
                                 if k in r} for r in rows])
             if len(rows) != count or any(r.get('failed') for r in rows):
                 raise Failure(mode+' missing or failed browser probe')

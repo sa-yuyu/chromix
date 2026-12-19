@@ -39,10 +39,15 @@ class ExternalEvidenceTest(unittest.TestCase):
         hits = Counter(['a','afirst/control.js','service.js','probe/rewrite?keep=2'])
         rows = [page('afirst','one',worker='keep=2')]
         verify('service',rows,hits)
-        shared = hits - Counter(['service.js']) + Counter(['shared.js'])
-        verify('shared',rows,shared)
+        shared = hits - Counter(['service.js']) + Counter(['shared.js','probe/control.js'])
+        samples = [dict(rows[0], imports=[1,0,True])]
+        verify('shared',samples,shared)
         with self.assertRaises(Failure):
-            verify('shared',rows,shared+Counter(['probe/rewrite?track=1&keep=2']))
+            verify('shared',samples,shared+Counter(['probe/rewrite?track=1&keep=2']))
+        with self.assertRaises(Failure):
+            verify('shared',samples,shared+Counter(['probe/blocked.js']))
+        with self.assertRaises(Failure):
+            verify('shared',[dict(rows[0], imports=[1,1,False])],shared)
         with self.assertRaises(Failure):
             verify('service',rows,hits+Counter(['probe/rewrite?track=1&keep=2']))
         with self.assertRaises(Failure):

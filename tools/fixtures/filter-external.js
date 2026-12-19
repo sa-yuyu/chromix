@@ -41,7 +41,12 @@
     const pair = await Promise.all(['control','blocked'].map(name=>script(stage,name)));
     const data = {stage,pair,opener:!!window.opener};
     if (mode === 'popup') data.runs = [popupFirst,window.cxPopupRuns || 0];
-    if (mode === 'shared' || mode === 'service') data.worker = await worker(mode);
+    if (mode === 'shared') {
+      const result = await worker(mode);
+      data.worker = result.query ?? result;
+      data.imports = result.imports;
+    }
+    if (mode === 'service') data.worker = await worker(mode);
     if (mode === 'scriptlets') {
       const key = 'cxRemove'+id;
       const obj = JSON.parse(JSON.stringify({[key]:1,keep:2}));

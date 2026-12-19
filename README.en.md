@@ -78,7 +78,7 @@ Download confirmation passed device tests on every build below. Main-frame Messa
 
 On Android arm64, query parameter removal for HTTP requests was verified with dedicated Workers in Chrome `158.0.8127.107` and with both dedicated and shared Workers in `159.0.8154.112`. Neither build reports a CDP Fetch pause for WebSocket handshakes, so `$websocket` rules cannot apply during the handshake.
 
-On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can run the opener’s registered main-world scriptlets before its first page script. Rules that depend on the destination document’s DOM or full URL may still miss that first script.
+On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can run the opener’s registered main-world scriptlets before its first page script. Rules that depend on the destination document’s DOM or full URL may still miss that first script. If the opener’s CSP blocks inline scripts, the initial blank page may also block the scriptlet.
 
 ## Usage notes
 

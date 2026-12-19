@@ -78,7 +78,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 在 Android arm64 真机上，Chrome `158.0.8127.107` 的专用 Worker 和 `159.0.8154.112` 的专用及共享 Worker 均能按规则清理 HTTP 请求的查询参数。两个版本的 WebSocket 握手都不会触发 CDP Fetch 暂停事件，握手阶段无法执行 `$websocket` 规则。
 
-在 Chrome `159.0.8154.112` 上，保留 `window.opener` 的同源弹窗可在页面首段脚本执行前应用父页已就绪的主世界 Scriptlet。依赖目标文档 DOM 或完整网址的规则仍可能错过首段。
+在 Chrome `159.0.8154.112` 上，保留 `window.opener` 的同源弹窗可在页面首段脚本执行前应用父页已就绪的主世界 Scriptlet。依赖目标文档 DOM 或完整网址的规则仍可能错过首段。如果父页的 CSP 禁止内联脚本，初始空白页也可能拒绝执行这段 Scriptlet。
 
 ## 使用提示
 
