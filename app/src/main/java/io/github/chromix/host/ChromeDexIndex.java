@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 37;
+    public static final int SCHEMA = 38;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";

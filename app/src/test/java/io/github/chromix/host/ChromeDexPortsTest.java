@@ -72,7 +72,24 @@ public final class ChromeDexPortsTest {
         assertEquals("write", ok.members().get("port_send").name());
         assertTrue(ok.members().containsKey("port_receive"));
         assertTrue(callbacks(0x11, PAYLOAD, ARRAY).failures().containsKey("port_begin"));
-        assertTrue(callbacks(0x1011, PAYLOAD, ARRAY, ChromeDexIndex.STRING).failures().containsKey("port_receive"));
+    }
+
+    @Test public void receiverAllowsOnlyTheOptionalTrailingSenderOrigin() {
+        String text = ChromeDexIndex.STRING;
+        var receiver = callbacks(0x1011, PAYLOAD, ARRAY, text).members().get("port_receive");
+        assertNotNull(receiver);
+        assertEquals(List.of(PAYLOAD, ARRAY, text), receiver.parameters());
+        assertEquals(receiver, ChromeDexIndex.Member.decode(receiver.encode()));
+        assertTrue(callbacks(0x1011, PAYLOAD, text, ARRAY).failures().containsKey("port_receive"));
+        assertTrue(callbacks(0x1011, PAYLOAD, ARRAY, "I").failures().containsKey("port_receive"));
+        assertTrue(callbacks(0x1011, PAYLOAD, ARRAY, text, text).failures().containsKey("port_receive"));
+    }
+
+    @Test public void ambiguousMessageReceiversDoNotInstallAHook() {
+        var result = ChromeDexIndex.scanClasses(List.of(type(IMPL, PORT,
+                method(IMPL, "onMessage", "V", PAYLOAD, ARRAY),
+                method(IMPL, "onMessage", "V", PAYLOAD, ARRAY, ChromeDexIndex.STRING))));
+        assertFalse(result.members().containsKey("port_receive"));
     }
 
     @Test public void onlyChildDeliveryNeedsFrameBindingsAndNativeSupport() {

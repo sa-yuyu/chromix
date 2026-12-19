@@ -65,6 +65,27 @@ inline DownloadPair locateDownload(const devtools::Image& image) {
     return {candidate, release};
 }
 
+// page.GetMainDocument() loads x19. The intervening agent-cluster ID store
+// uses either a base register or a temporary formed from the stack pointer.
+inline bool selectsMainFrame(const devtools::Image& image, uintptr_t post, uintptr_t call) {
+    bool found = false;
+    for (auto pc = post + 4; pc + 16 < call; pc += 4) {
+        if (image.word(pc) != 0xf940ba73) continue; // ldr x19, [x19, #0x170]
+        if (found || !directCall(image, pc - 4) || image.word(pc + 4) != 0x3dc00000) return false;
+        auto store = pc + 8;
+        if (image.word(store) == 0x9109e7e8) { // add x8, sp, #0x279
+            store += 4;
+            if (image.word(store) != 0x3c8ff100) return false; // stur q0, [x8, #255]
+        } else if (image.word(store) != 0x3c8b82c0) return false; // stur q0, [x22, #184]
+        const auto guard = image.word(store + 4);
+        if ((guard & 0xff00001f) != 0xb4000013) return false; // cbz x19
+        const auto skip = store + 4 + ((guard >> 5) & 0x7ffffu) * 4;
+        if (skip <= call || skip >= post + 0x3a8) return false;
+        found = true;
+    }
+    return found;
+}
+
 // RenderFrameHostAndroid holds the frame pointer at +8. Check the loads in
 // two JNI cases before accepting the WebContents message delivery path.
 inline FramePort locateFramePort(const devtools::Image& image) {
@@ -81,8 +102,7 @@ inline FramePort locateFramePort(const devtools::Image& image) {
         if (!target || image.word(pc - 4) != 0xaa1403e1 || image.word(pc - 8) != 0x910083e5
                 || image.word(pc - 12) != 0x9100c3e4 || image.word(pc - 16) != 0x910003e3
                 || image.word(pc - 20) != 0xd10063a2 || !exactFunction(image, target, 0x3a8)
-                || image.word(target) != 0xd503233f || image.word(target + 0x38) != 0xaa0003f3
-                || image.word(target + 0x270) != 0xf940ba73) continue;
+                || image.word(target) != 0xd503233f || image.word(target + 0x38) != 0xaa0003f3) continue;
         if (post) return {};
         post = target;
     }
@@ -94,7 +114,7 @@ inline FramePort locateFramePort(const devtools::Image& image) {
         if (image.word(pc - 12) != 0xaa1303e0 || image.word(pc - 8) != 0xaa1403e2
                 || image.word(pc - 4) != 0xaa1703e3) continue;
         const auto target = directCall(image, pc);
-        if (route.dispatch || !exactFunction(image, target, 0x130)
+        if (route.dispatch || !selectsMainFrame(image, post, pc) || !exactFunction(image, target, 0x130)
                 || image.word(target) != 0xd503233f || image.word(target + 4) != 0xa9bc7bfd
                 || image.word(target + 8) != 0xa9015ffc || image.word(target + 12) != 0x910003fd
                 || image.word(target + 0x20) != 0xb9415081 || image.word(target + 0x30) != 0xaa0003f6

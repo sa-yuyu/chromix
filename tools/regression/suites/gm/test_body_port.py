@@ -17,6 +17,8 @@ from regression.runner import Failure
 
 # Independent of the observed handshakes. Losing native delivery on a verified build must fail.
 NATIVE_FRAME_BUILDS = {
+    '4241b90810b05d26e9680e6ed87faa1b2c49fd4c',  # 159.0.8154.58 arm64
+    '78c0925cfb1a288f8d3f09d775b86f786dee34dc',  # 159.0.8154.80 arm64
     '1291ae5a10324018e84b8c302bb0bef26c29a813',  # 159.0.8154.107 arm64
     '0e8506b0ec015d70284040f1052f2ab5248d4541',  # 159.0.8154.112 arm64
 }
@@ -25,6 +27,7 @@ NATIVE_FRAME_BUILDS = {
 @case(id='gm.network.body_port', name='Document MessagePort reuse, concurrent bodies and fallback',
       tags=['network','body_port'], requires=['device','chrome','debug'], timeout=140,
       paths=['tools/watch_oopif.mjs','tools/fixtures/userscripts/body-port.user.js','app/src/main/cpp/message_port.h',
+             'app/src/main/cpp/compat/chrome_dynamic.h','app/src/main/cpp/compat/chrome_159.h',
              'app/src/main/resources/io/github/chromix/script-port.js',
              'app/src/main/java/io/github/chromix/host/ChromeDexPorts.java',
              'app/src/main/java/io/github/chromix/host/ChromeMessagePort.java',

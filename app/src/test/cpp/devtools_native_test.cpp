@@ -263,6 +263,15 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     if (port.dispatch) {
         bool linked = false;
         assert(Image::decodeBranchTarget(port.caller - 4, image.word(port.caller - 4), &linked) == port.dispatch && linked);
+        // The message may only be redirected from a verified main-document selection.
+        Function post{};
+        assert(image.function(port.caller - 4, post));
+        uintptr_t load = 0, guard = 0;
+        for (auto pc = post.start; pc < port.caller - 4; pc += 4) {
+            if (image.word(pc) == 0xf940ba73) load = pc;
+            if (load && (image.word(pc) & 0xff00001f) == 0xb4000013) guard = pc;
+        }
+        assert(load && guard);
         // Mimic an additional valid dispatch site with a different return address.
         auto* site = reinterpret_cast<uint32_t*>(port.caller);
         uint32_t old[4]{};
@@ -272,7 +281,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         const auto duplicateRoute = chromix::verified::detail::locateFramePort(image);
         std::memcpy(site, old, sizeof(old));
         assert(!duplicateRoute.dispatch && !duplicateRoute.caller);
-        for (const auto address : {port.dispatch, port.caller - 4, image.findDynamicSymbol("Java_J_N_OJ") + 0x80}) {
+        for (const auto address : {port.dispatch, port.caller - 4, load, guard, image.findDynamicSymbol("Java_J_N_OJ") + 0x80}) {
             const auto bad = corrupt(address);
             assert(!bad.frame_port.dispatch && !bad.frame_port.caller);
             assert(bad.download == ok.download && bad.release == ok.release && bad.restore == ok.restore);

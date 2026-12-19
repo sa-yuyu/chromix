@@ -25,10 +25,10 @@ final class ChromeDexPorts {
         index.resolve("port_begin", () -> declared(PORT, IMPL, this::callbackSetter));
         index.resolve("port_send", () -> declared(PORT, IMPL, m -> signature(m, "V", PAYLOAD)));
         index.resolve("port_close", () -> declared(PORT, IMPL, m -> m.getName().equals("close") && signature(m, "V")));
-        // Native-to-Java callback. A changed argument layout requires a separate review.
+        // Some builds append a nullable senderOrigin. Payload and transferred ports keep their slots.
         index.resolve("port_receive", () -> unique(index.methods(IMPL), m -> instance(m)
                 && m.getImplementation() != null && m.getName().equals("onMessage")
-                && signature(m, "V", PAYLOAD, PORTS)));
+                && (signature(m, "V", PAYLOAD, PORTS) || signature(m, "V", PAYLOAD, PORTS, STRING))));
         index.resolve("port_pack", () -> codec(PAYLOAD, "[B"));
         index.resolve("port_text", () -> codec(PAYLOAD, STRING));
         index.resolve("port_unpack", () -> codec("[B", PAYLOAD));

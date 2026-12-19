@@ -68,8 +68,8 @@ Download confirmation passed device tests on every build below. Main-frame Messa
 | --- | --- | --- | --- |
 | `159.0.8154.112` | Supported | Supported | Supported |
 | `159.0.8154.107` | Supported | Supported | Supported |
-| `159.0.8154.80` | Disabled | Supported | Supported |
-| `159.0.8154.58` | Disabled | Supported | Supported |
+| `159.0.8154.80` | Supported | Supported | Supported |
+| `159.0.8154.58` | Supported | Supported | Supported |
 | `158.0.8127.125` | Disabled | Supported | Supported |
 | `158.0.8127.107` | Disabled | Supported | Disabled |
 

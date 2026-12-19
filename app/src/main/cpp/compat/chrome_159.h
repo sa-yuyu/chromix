@@ -64,7 +64,7 @@ inline constexpr Build chrome159[] = {
     },
     { // 159.0.8154.80 (815408004, arm64-v8a)
         .id = "78c0925cfb1a288f8d3f09d775b86f786dee34dc",
-        .download = true,
+        .download = true, .frame_port = true,
         .inheritance = {
             .command = {0x76f3c8c, 0x30, {{0, 0xd503233f}, {4, 0xd10483ff},
                                          {0x24, 0xaa0203f4}, {0x2c, 0xf9401728}}},
@@ -92,7 +92,7 @@ inline constexpr Build chrome159[] = {
     },
     { // 159.0.8154.58 (815405804, arm64-v8a)
         .id = "4241b90810b05d26e9680e6ed87faa1b2c49fd4c",
-        .download = true,
+        .download = true, .frame_port = true,
         .inheritance = {
             .command = {0x76f3c8c, 0x30, {{0, 0xd503233f}, {0x4, 0xd10483ff}, {0x24, 0xaa0203f4},
                                           {0x2c, 0xf9401728}}},
