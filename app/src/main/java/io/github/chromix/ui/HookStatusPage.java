@@ -10,7 +10,6 @@ import io.github.chromix.R;
 
 
 import io.github.chromix.adblock.AdBlockHookStatus;
-import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
 import android.app.Activity;
@@ -38,15 +37,15 @@ public final class HookStatusPage {
     private final Activity activity;
     private final Context context;
     private final NativeUi material;
-    private final AdBlockService adblock;
+    private final NativeScriptUi ui;
     private final LinearLayout contents;
 
-    HookStatusPage(ChromeSettingsPages.Page page, NativeUi material, AdBlockService adblock) {
+    HookStatusPage(ChromeSettingsPages.Page page, NativeScriptUi ui) {
         this.page = page;
         this.activity = page.activity;
         this.context = NativeUi.settingsContext(activity);
-        this.material = material;
-        this.adblock = adblock;
+        this.material = ui.material;
+        this.ui = ui;
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -73,11 +72,8 @@ public final class HookStatusPage {
         scroll.post(() -> scroll.scrollTo(0, page.args.getInt("hook_status_scroll_y")));
     }
 
-    private void refresh(boolean announce) {
-        HookStatus.check();
-        List<HookStatus.Entry> hooks = HookStatus.all();
-        List<AdBlockHookStatus.Entry> adEntries = adblock.hookStatus();
-        Item nativeBridge = nativeBridgeItem();
+    private ChromeCompatibility refresh(boolean announce) {
+        ChromeCompatibility snapshot = ChromeCompatibility.inspect(ui);
 
         List<Item> coreItems = new ArrayList<>();
         List<Item> settingsItems = new ArrayList<>();
@@ -85,8 +81,13 @@ public final class HookStatusPage {
         List<Item> adItems = new ArrayList<>();
         List<Item> errorItems = new ArrayList<>();
 
-        coreItems.add(nativeBridge);
-        for (HookStatus.Entry entry : hooks) {
+        if (snapshot.bridge() != HookStatus.Health.OFF) coreItems.add(nativeBridgeItem(snapshot.bridge()));
+        for (var capability : snapshot.capabilities()) {
+            String summary = string(context, capability.summary());
+            coreItems.add(new Item(string(context, capability.title()), summary, summary, capability.health(),
+                    string(context, badgeFor(capability.health()))));
+        }
+        for (HookStatus.Entry entry : snapshot.hooks()) {
             boolean off = entry.health == HookStatus.Health.OFF;
             Item item = new Item(string(context, entry.titleResource),
                     off ? string(context, R.string.disabled) : diagnostic(entry.summary()),
@@ -98,7 +99,7 @@ public final class HookStatusPage {
                 default -> settingsItems.add(item);
             }
         }
-        for (AdBlockHookStatus.Entry entry : adEntries) {
+        for (AdBlockHookStatus.Entry entry : snapshot.ads()) {
             adItems.add(new Item(adTitle(entry), diagnostic(entry.summary()), diagnostic(entry.summary()) + "\n" + diagnostic(entry.details()),
                     entry.health(), string(context, badgeFor(entry.health()))));
         }
@@ -113,7 +114,7 @@ public final class HookStatusPage {
             switch (item.health) {
                 case OK -> ok++;
                 case PENDING -> pending++;
-                case DEGRADED -> degraded++;
+                case DEGRADED -> { degraded++; errorItems.add(item); }
                 case ERROR -> { errors++; errorItems.add(item); }
                 case DONE, OFF, NO_RULES -> done++;
             }
@@ -177,14 +178,14 @@ public final class HookStatusPage {
         hero.addView(actions, actLp);
         contents.addView(hero, heroLp);
 
-        // 2. Pinned Errors (only when present)
+        // Pinned failures and fallbacks.
         if (!errorItems.isEmpty()) {
             addRows(contents, errorItems);
         }
 
         // 3. Compact Runtime Environment Card
         addSectionHeader(string(context, R.string.runtime_environment), NativeUi.accent(context));
-        String envText = diagnostic(HookStatus.runtimeCore()) + "\nChrome：" + chromeVersion();
+        String envText = diagnostic(HookStatus.runtimeCore()) + "\nChrome：" + ChromeCompatibility.version(activity);
         TextView envCard = label(envText, 13, false, secondary());
         envCard.setLineSpacing(0f, 1.35f);
         envCard.setTextIsSelectable(true);
@@ -211,10 +212,11 @@ public final class HookStatusPage {
         if (announce) {
             NativeUi.snackbar(root, string(context, R.string.checked) + headline, null, null);
         }
+        return snapshot;
     }
 
     private void addSection(String id, int titleId, List<Item> items) {
-        items.removeIf(item -> item.health == HookStatus.Health.ERROR);
+        items.removeIf(item -> item.health == HookStatus.Health.ERROR || item.health == HookStatus.Health.DEGRADED);
         if (items.isEmpty()) return;
         String key = "hooks_expanded_" + id;
         LinearLayout section = new LinearLayout(context);
@@ -388,14 +390,18 @@ public final class HookStatusPage {
     }
 
     private void copyFullReport() {
-        refresh(false);
+        ChromeCompatibility snapshot = refresh(false);
         StringBuilder report = new StringBuilder(string(context, R.string.chromix_hook_status)).append(diagnostic(HookStatus.runtime()));
-        String version = chromeVersion();
+        String version = ChromeCompatibility.version(activity);
         if (!version.equals(string(context, R.string.unknown))) report.append("\nChrome：").append(version);
-        for (HookStatus.Entry entry : HookStatus.all()) {
+        report.append("\n").append(string(context, snapshot.status().label));
+        for (var capability : snapshot.capabilities()) {
+            report.append("\n\n").append(string(context, capability.title())).append("\n").append(string(context, capability.summary()));
+        }
+        for (HookStatus.Entry entry : snapshot.hooks()) {
             report.append("\n\n").append(string(context, entry.titleResource)).append("\n").append(diagnostic(entry.details()));
         }
-        for (AdBlockHookStatus.Entry entry : adblock.hookStatus()) {
+        for (AdBlockHookStatus.Entry entry : snapshot.ads()) {
             report.append("\n\n").append(adTitle(entry)).append("\n")
                     .append(diagnostic(entry.summary())).append("\n").append(diagnostic(entry.details()));
         }
@@ -406,19 +412,9 @@ public final class HookStatusPage {
         NativeUi.copyText(activity, root, label, text, message);
     }
 
-    private String chromeVersion() {
-        try {
-            String v = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
-            return v == null || v.isEmpty() ? string(context, R.string.unknown) : v;
-        } catch (Exception ignored) {
-            return string(context, R.string.unknown);
-        }
-    }
-
-    Item nativeBridgeItem() {
+    private Item nativeBridgeItem(HookStatus.Health health) {
         NativeDevToolsBridge.State bridgeState = NativeDevToolsBridge.bridgeState();
         String status = diagnostic(NativeDevToolsBridge.status());
-        HookStatus.Health health = nativeBridgeHealth(bridgeState, NativeDevToolsBridge.degradeReason());
         String summary;
         String badge;
         switch (bridgeState) {

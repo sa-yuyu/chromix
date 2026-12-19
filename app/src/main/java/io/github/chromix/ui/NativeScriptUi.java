@@ -17,7 +17,6 @@ import io.github.chromix.adblock.AdBlockSession;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.OpenSourceLicenses;
 import io.github.chromix.core.ReloadWorkers;
@@ -338,7 +337,7 @@ public final class NativeScriptUi {
                             selected -> transfers.startBackupExport(page.activity, selected),
                             () -> transfers.selectFile(page.activity, BackupTransferController.IMPORT_BACKUP)).root;
                 }
-                case "hooks" -> new HookStatusPage(page, material, adblock).root;
+                case "hooks" -> new HookStatusPage(page, this).root;
                 case "adblock_subscriptions" -> new AdBlockSubscriptionPage(this, page).root;
                 case "adblock_rules" -> new AdBlockListPage(this, page, false).layout;
                 case "adblock_sites" -> new AdBlockListPage(this, page, true).layout;
@@ -451,23 +450,28 @@ public final class NativeScriptUi {
                             page.refresh.run();
                         });
                 Object adSwitch = prefs.toggle(features, strings.getString(R.string.enable_filter), strings.getString(R.string.filter_summary),
-                        () -> adblockConfig().optBoolean("enabled"), value -> saveAdblock("enabled", value));
+                        () -> adblockConfig().optBoolean("enabled"), value -> {
+                            saveAdblock("enabled", value);
+                            page.refresh.run();
+                        });
                 prefs.link(features, strings.getString(R.string.chrome_settings), strings.getString(R.string.chrome_summary), "chrome_settings");
-                page.refresh = () -> {
-                    prefs.summary(scripts, strings.getString(store.allowed("global") ? R.string.scripts_enabled_summary : R.string.scripts_disabled_summary));
-                    prefs.checked(adSwitch, adblockConfig().optBoolean("enabled"));
-                };
                 Object data = prefs.category(strings.getString(R.string.data_management));
                 prefs.link(data, strings.getString(R.string.backups), strings.getString(R.string.backup_summary), "backups");
                 Object debug = prefs.category(strings.getString(R.string.debug));
                 prefs.link(debug, strings.getString(R.string.module_log), strings.getString(R.string.log_summary), "module_log");
                 prefs.link(debug, strings.getString(R.string.hooks), strings.getString(R.string.hook_summary), "hooks");
                 Object about = prefs.category(strings.getString(R.string.about));
-                prefs.row(about, strings.getString(R.string.version), BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+                prefs.row(about, strings.getString(R.string.module_version), BuildConfig.VERSION_NAME,
                         () -> attempt(activity, () -> activity.startActivity(
                                 new Intent(Intent.ACTION_VIEW, Uri.parse(OpenSourceLicenses.REPO_URL))
                                         .setPackage(activity.getPackageName()))));
-                prefs.row(about, strings.getString(R.string.tested_chrome), ChromixPolicy.TESTED_VERSION, null);
+                prefs.row(about, strings.getString(R.string.chrome_version), ChromeCompatibility.version(activity), null);
+                var compatibility = prefs.compatibility(about);
+                page.refresh = () -> {
+                    prefs.summary(scripts, strings.getString(store.allowed("global") ? R.string.scripts_enabled_summary : R.string.scripts_disabled_summary));
+                    prefs.checked(adSwitch, adblockConfig().optBoolean("enabled"));
+                    compatibility.accept(ChromeCompatibility.inspect(this).status());
+                };
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
             case "script_settings" -> {

@@ -2,15 +2,9 @@
 package io.github.chromix.host;
 
 import java.util.*;
-import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Method;
-import org.jf.dexlib2.iface.instruction.Instruction;
-import org.jf.dexlib2.iface.instruction.OneRegisterInstruction;
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction;
-import org.jf.dexlib2.iface.instruction.RegisterRangeInstruction;
-import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
-import org.jf.dexlib2.iface.reference.FieldReference;
 import org.jf.dexlib2.iface.reference.MethodReference;
 import static io.github.chromix.host.ChromeDexIndex.*;
 
@@ -23,7 +17,7 @@ final class ChromeDexNavigation {
 
     void discoverWarmup() {
         try {
-            index.resolved.put("replace_warmup_entry", Member.of(replaceWarmupEntry(), false));
+            index.resolved.put("replace_warmup_entry", Member.of(ChromeDexWarmup.replacement(index), false));
         } catch (RuntimeException unavailable) {
             index.failures.put("replace_warmup_entry", "Navigation replacement flag unavailable");
         }
@@ -174,42 +168,6 @@ final class ChromeDexNavigation {
             }
         }
         return unique(candidates, method -> true);
-    }
-
-    // NavigationControllerImpl.loadUrl, Chromium 159: the JNI boolean tail is
-    // local resources, renderer initiated, replace entry, gesture, clear history, PDF, redirect.
-    // Reject changed layouts rather than ever writing a neighboring flag (notably clear history).
-    private FieldReference replaceWarmupEntry() {
-        if (!index.verifiedWarmupDex) throw new IllegalStateException("Unverified navigation controller");
-        String params = "Lorg/chromium/content_public/browser/LoadUrlParams;";
-        Method load = unique(index.methods(NAVIGATION_CONTROLLER),
-                m -> instance(m) && signature(m, "Lorg/chromium/content_public/browser/NavigationResult;", params));
-        List<FieldReference> flags = fieldReferences(load, "iget-boolean").stream()
-                .filter(f -> params.equals(f.getDefiningClass())).collect(java.util.stream.Collectors.toList());
-        if (new HashSet<>(flags).size() != 6 || flags.size() != 6) throw new IllegalStateException();
-        Map<Integer, FieldReference> registers = new HashMap<>();
-        FieldReference candidate = null;
-        for (Instruction ins : load.getImplementation().getInstructions()) {
-            if (ins.getOpcode() == Opcode.INVOKE_STATIC_RANGE && ins instanceof RegisterRangeInstruction call
-                    && ins instanceof ReferenceInstruction ref && ref.getReference() instanceof MethodReference method
-                    && method.getDefiningClass().equals("LJ/N;") && method.getName().equals("OIIIIJJJOOOOOOOOOOZZZZZZZ")) {
-                int start = call.getStartRegister() + call.getRegisterCount() - flags.size();
-                if (candidate != null) throw new IllegalStateException();
-                for (int i = 0; i < flags.size(); i++) {
-                    if (!flags.get(i).equals(registers.get(start + i))) throw new IllegalStateException();
-                }
-                candidate = flags.get(1);
-            }
-            if (ins.getOpcode().setsRegister() && ins instanceof OneRegisterInstruction dest) {
-                FieldReference value = null;
-                if (ins.getOpcode() == Opcode.IGET_BOOLEAN && ins instanceof ReferenceInstruction ref
-                        && ref.getReference() instanceof FieldReference field) value = field;
-                else if (ins.getOpcode().name.startsWith("move") && ins instanceof TwoRegisterInstruction move)
-                    value = registers.get(move.getRegisterB());
-                registers.put(dest.getRegisterA(), value);
-            }
-        }
-        return Objects.requireNonNull(candidate);
     }
 
     private boolean isolatedWorldCall(Method method) {

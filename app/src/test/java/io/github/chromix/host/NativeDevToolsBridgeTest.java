@@ -60,8 +60,8 @@ public final class NativeDevToolsBridgeTest {
         assertEquals(List.of("3", "4", "1"), removedIds);
     }
 
-    @Test public void restoreStatusHelpersRecognizeVerifiedAndDynamicStates() {
-        assertTrue(NativeDevToolsBridge.isRestorePrepared("prepared"));
+    @Test public void restoreStatusHelpersAcceptOnlyDynamicRestoreStates() {
+        assertFalse(NativeDevToolsBridge.isRestorePrepared("prepared"));
         assertTrue(NativeDevToolsBridge.isRestorePrepared("prepared_dynamic"));
         assertFalse(NativeDevToolsBridge.isRestorePrepared("installed"));
         assertFalse(NativeDevToolsBridge.isRestorePrepared("installed_dynamic"));
@@ -70,7 +70,7 @@ public final class NativeDevToolsBridgeTest {
         assertFalse(NativeDevToolsBridge.isRestorePrepared("restore_ambiguous"));
         assertFalse(NativeDevToolsBridge.isRestorePrepared(null));
 
-        assertTrue(NativeDevToolsBridge.isRestoreInstalled("installed"));
+        assertFalse(NativeDevToolsBridge.isRestoreInstalled("installed"));
         assertTrue(NativeDevToolsBridge.isRestoreInstalled("installed_dynamic"));
         assertFalse(NativeDevToolsBridge.isRestoreInstalled("prepared"));
         assertFalse(NativeDevToolsBridge.isRestoreInstalled("prepared_dynamic"));

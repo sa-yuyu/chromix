@@ -89,7 +89,7 @@ def run_scope(rounds, *, noframes):
                 hits[url.path] += 1
             if url.path.endswith('/report'):
                 query = parse_qs(url.query)
-                events.put((name, {k: query[k][0] for k in ('first', 'count', 'gm', 'nav') if k in query}))
+                events.put((name, {k: query[k][0] for k in ('first', 'count', 'gm', 'nav', 'history') if k in query}))
                 body = b'ok'
             elif url.path.endswith('/gm'):
                 body = b'ok'
@@ -99,7 +99,7 @@ const first = document.documentElement.dataset.runs || '0';
 setTimeout(async () => {
   await fetch(location.pathname + '/report?' + new URLSearchParams({first,
     count: document.documentElement.dataset.runs || 0, gm: document.documentElement.dataset.gm || 0,
-    nav: performance.getEntriesByType('navigation')[0].type}));
+    history: history.length, nav: performance.getEntriesByType('navigation')[0].type}));
   if (location.pathname.endsWith('/next-tab')) location.assign(location.pathname + '/same-tab');
 }, 1100);
 </script><body>Chromix warm navigation test</body>'''
@@ -217,6 +217,7 @@ else {
             n = int(name != 'unmatched')
             row.update(gets=counts[path], reports=counts[path + '/report'], requests=counts[path + '/gm'])
             row['passed'] = (row['gets'] == row['reports'] == 1 and row['requests'] == n
+                             and row.get('history') == ('2' if name.endswith('/same-tab') else '1')
                              and row.get('nav') == 'navigate' and row.get('first') == row.get('count') == row.get('gm') == str(n))
             if name not in started:
                 row['status'] = 'not_run'

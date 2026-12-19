@@ -199,6 +199,42 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
         }
     }
 
+    public void testCompatibilityRowUpdatesAndOpensHookDetails() throws Throwable {
+        runTestOnUiThread(() -> {
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                    for (boolean dark : new boolean[]{false, true}) {
+                        Context theme = narrowTheme(locale, dark);
+                        Host activity = new Host(theme);
+                        var pages = new ChromeSettingsPages(theme.getClassLoader(), null);
+                        var page = pages.new Page(null, activity, ChromeSettingsPages.args("module"));
+                        var routes = new java.util.ArrayList<String>();
+                        var prefs = new NativePreferences(page, routes::add);
+                        var update = prefs.compatibility(prefs.screen);
+                        var row = find(prefs.contents, View.class, View::isClickable);
+                        assertNotNull(row);
+                        for (var state : ChromeCompatibility.Status.values()) {
+                            update.accept(state);
+                            TextView label = find(row, TextView.class, v -> theme.getString(state.label).contentEquals(v.getText()));
+                            assertNotNull(label);
+                            assertNotNull(label.getCompoundDrawablesRelative()[0]);
+                            int width = NativeUi.dp(theme, 280);
+                            row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                            row.layout(0, 0, width, row.getMeasuredHeight());
+                            assertTrue(row.getHeight() >= NativeUi.dp(theme, 48));
+                            assertTrue(label.getLineCount() > 0);
+                            assertEquals(0, label.getLayout().getEllipsisCount(label.getLineCount() - 1));
+                        }
+                        assertTrue(row.performClick());
+                        assertEquals(java.util.List.of("hooks"), routes);
+                    }
+                }
+            } finally { ModuleStrings.initialize(null); }
+        });
+    }
+
     private Context narrowTheme(Locale locale, boolean dark) {
         Configuration config = new Configuration();
         config.setLocale(locale);

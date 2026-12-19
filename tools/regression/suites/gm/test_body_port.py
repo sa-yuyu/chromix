@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import queue
 import re
+import runpy
 import shlex
 import threading
 import time
@@ -15,12 +16,15 @@ from regression.runner import Failure
 
 
 # Independent of the observed handshakes. Losing native delivery on a verified build must fail.
-NATIVE_FRAME_BUILDS = {'1291ae5a10324018e84b8c302bb0bef26c29a813'}  # 159.0.8154.107 arm64
+NATIVE_FRAME_BUILDS = {
+    '1291ae5a10324018e84b8c302bb0bef26c29a813',  # 159.0.8154.107 arm64
+    '0e8506b0ec015d70284040f1052f2ab5248d4541',  # 159.0.8154.112 arm64
+}
 
 
 @case(id='gm.network.body_port', name='Document MessagePort reuse, concurrent bodies and fallback',
       tags=['network','body_port'], requires=['device','chrome','debug'], timeout=140,
-      paths=['tools/fixtures/userscripts/body-port.user.js','app/src/main/cpp/message_port.h',
+      paths=['tools/watch_oopif.mjs','tools/fixtures/userscripts/body-port.user.js','app/src/main/cpp/message_port.h',
              'app/src/main/resources/io/github/chromix/script-port.js',
              'app/src/main/java/io/github/chromix/host/ChromeDexPorts.java',
              'app/src/main/java/io/github/chromix/host/ChromeMessagePort.java',
@@ -112,6 +116,13 @@ def test_body_port(ctx):
                 results.append(reports.get(timeout=25))
             except queue.Empty:
                 raise Failure('missing transfer report') from None
+        if mode == 'top':
+            watch = runpy.run_path(str(ROOT/'tools/test'))['watch_frames']
+            with watch(ctx.adb) as observer:
+                observed = observer.communicate(input=f'{port} {path}child child\n', timeout=7)[0].strip()
+            ctx.event('separate-child', observed=observed == 'child')
+            if observed != 'child':
+                raise Failure('isolated iframe target missing for the child fixture')
         close()
     for _ in range(30):
         log = adb('logcat','-d','--pid='+pid,'-s','ChromixPort:D','*:S')

@@ -683,11 +683,12 @@ public final class ScriptEarlyRuntime {
                         if (disposed || generation != connectionGeneration || contents.get() == null
                                 || configRevision != store.scriptConfigurationRevision()) return;
                         if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
-                        for (Target target : new ArrayList<>(targets.values())) {
+                        List<Target> attached = new ArrayList<>(targets.values());
+                        for (Target target : attached) {
                             try {
                                 if (target.discoveryFailed() || target.pauseChildren != demand().earlyFrames)
                                     children.discoverChildren(target, client);
-                                if (!target.initialized) initialize(target);
+                                if (target.session.isEmpty() && !target.initialized) initialize(target);
                                 if (target.initialized) target.failure = null;
                             } catch (Exception error) {
                                 if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
@@ -699,6 +700,7 @@ public final class ScriptEarlyRuntime {
                                 }
                             }
                         }
+                        children.initializePending(attached, client);
                         for (Prepared old : new ArrayList<>(announcements.active())) {
                             if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
                                 announcements.purge(old.entry.id);

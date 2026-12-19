@@ -17,6 +17,8 @@ from regression.runner import Failure
 @case(id='scripts.documents.late_frames', name='Late content in existing and new frames without early scripts',
       tags=['phase2','documents','frames','late_frames'], requires=['device','chrome','debug'], timeout=100,
       paths=['tools/watch_oopif.mjs','app/src/main/java/io/github/chromix/script/ScriptRegistrations.java',
+             'app/src/main/java/io/github/chromix/script/ScriptChildTargets.java',
+             'app/src/main/java/io/github/chromix/script/ScriptFrames.java',
              'app/src/main/java/io/github/chromix/script/ScriptEarlyRuntime.java'])
 def test_late_frames(ctx):
     from test_cold_start import adb, CHROME

@@ -69,7 +69,7 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
     *prologue = 0x14000001u;
     const auto badPrologue = chromix::verified::resolve(image, image.bias, "unknown", true, true);
     *prologue = savedPrologue;
-    assert(!badPrologue.restore && !badPrologue.restore_dynamic
+    assert(!badPrologue.restore
            && badPrologue.restore_error && std::string_view(badPrologue.restore_error) == "restore_not_found");
     assert(badPrologue.download_error && std::string_view(badPrologue.download_error) == "unverified_build");
 
@@ -79,7 +79,7 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
     *metricByte ^= 1;
     const auto missingStr = chromix::verified::resolve(image, image.bias, "unknown", true, true);
     *metricByte ^= 1;
-    assert(!missingStr.restore && !missingStr.restore_dynamic
+    assert(!missingStr.restore
            && missingStr.restore_error && std::string_view(missingStr.restore_error) == "restore_not_found");
 }
 
@@ -191,20 +191,22 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
     const auto ok = check();
-    assert(!ok.restore_error && ok.restore && !ok.restore_dynamic);
+    assert(!ok.restore_error && ok.restore);
     assert(!ok.download_error && ok.download && ok.release);
     auto rejectedAll = [](const auto& result, const char* expectedError) {
         assert(result.restore_error && std::string_view(result.restore_error) == expectedError);
         assert(result.download_error && std::string_view(result.download_error) == expectedError);
-        assert(!result.restore && !result.restore_dynamic && !result.download && !result.release);
+        assert(!result.restore && !result.download && !result.release);
+        assert(!result.frame_port.dispatch && !result.frame_port.caller);
     };
     rejectedAll(resolve(image, base, id, false, true), "non_stable");
     rejectedAll(resolve(image, base, id, true, false), "hook_unavailable");
 
     const auto dynamicOnly = resolve(image, base, "unknown", true, true);
-    assert(!dynamicOnly.restore_error && dynamicOnly.restore == ok.restore && dynamicOnly.restore_dynamic);
+    assert(!dynamicOnly.restore_error && dynamicOnly.restore == ok.restore);
     assert(dynamicOnly.download_error && std::string_view(dynamicOnly.download_error) == "unverified_build");
     assert(!dynamicOnly.download && !dynamicOnly.release);
+    assert(!dynamicOnly.frame_port.dispatch && !dynamicOnly.frame_port.caller);
 
     using chromix::verified::resolveInheritance;
     Located loc{};
@@ -220,16 +222,72 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         return result;
     };
     rejectedAll(corrupt(base + offsetof(Elf64_Ehdr, e_machine)), "unsupported_abi");
-    const auto noRestore = corrupt(ok.restore + 0xb4);
-    assert(!noRestore.restore && !noRestore.restore_dynamic
-           && noRestore.restore_error && std::string_view(noRestore.restore_error) == "restore_signature_mismatch");
+    // A verified download record must never bypass the dynamic restore checks.
+    const auto metric = image.findUniqueString("Navigation.LoadIfNecessaryType");
+    assert(metric);
+    const auto noRestore = corrupt(metric);
+    assert(!noRestore.restore && noRestore.restore_error
+           && std::string_view(noRestore.restore_error) == "restore_not_found");
     assert(!noRestore.download_error && noRestore.download == ok.download && noRestore.release == ok.release);
     assertDynamicRestoreRejections(image, ok.restore);
-    assert(ok.download && ok.release);
+    const auto* build = chromix::verified::findBuild(id);
+    assert(build && build->download);
+    const auto port = ok.frame_port;
+    assert(bool(port.dispatch) == build->frame_port && bool(port.caller) == build->frame_port);
+    std::printf("download=%#lx release=%#lx frame=%#lx caller=%#lx\n", ok.download - base, ok.release - base,
+                port.dispatch ? port.dispatch - base : 0, port.caller ? port.caller - base : 0);
+    for (const auto address : {ok.download + 0xe8, ok.download + 0x118, ok.release + 0x10}) {
+        const auto noDownload = corrupt(address);
+        assert(noDownload.restore == ok.restore && !noDownload.restore_error
+               && noDownload.download_error && std::string_view(noDownload.download_error) == "download_signature_mismatch"
+               && !noDownload.download && !noDownload.release);
+        assert(noDownload.frame_port.dispatch == port.dispatch && noDownload.frame_port.caller == port.caller);
+    }
+    // A second matching body must disable the pair even if its release calls differ.
+    uintptr_t duplicate = 0;
+    image.visitFunctionSpans(0x174, [&](uintptr_t address) {
+        Function fn{};
+        if (address == ok.download || address == ok.restore || !image.function(address, fn, true)
+                || fn.size != 0x174) return true;
+        duplicate = address;
+        return false;
+    });
+    assert(duplicate);
+    std::array<uint8_t, 0x174> saved{};
+    auto* copy = reinterpret_cast<void*>(duplicate);
+    std::memcpy(saved.data(), copy, saved.size());
+    std::memcpy(copy, reinterpret_cast<const void*>(ok.download), saved.size());
+    const auto ambiguous = chromix::verified::detail::locateDownload(image);
+    std::memcpy(copy, saved.data(), saved.size());
+    assert(!ambiguous.entry && !ambiguous.release);
+    if (port.dispatch) {
+        bool linked = false;
+        assert(Image::decodeBranchTarget(port.caller - 4, image.word(port.caller - 4), &linked) == port.dispatch && linked);
+        // Mimic an additional valid dispatch site with a different return address.
+        auto* site = reinterpret_cast<uint32_t*>(port.caller);
+        uint32_t old[4]{};
+        std::memcpy(old, site, sizeof(old));
+        std::memcpy(site, site - 4, sizeof(old));
+        site[3] -= 4; // move the BL by four instructions, keeping its callee
+        const auto duplicateRoute = chromix::verified::detail::locateFramePort(image);
+        std::memcpy(site, old, sizeof(old));
+        assert(!duplicateRoute.dispatch && !duplicateRoute.caller);
+        for (const auto address : {port.dispatch, port.caller - 4, image.findDynamicSymbol("Java_J_N_OJ") + 0x80}) {
+            const auto bad = corrupt(address);
+            assert(!bad.frame_port.dispatch && !bad.frame_port.caller);
+            assert(bad.download == ok.download && bad.release == ok.release && bad.restore == ok.restore);
+        }
+    }
+    if (!build->inheritance.vtable) {
+        assert(resolveInheritance(image, base, id, true, loc) && !loc.rfh_vtable);
+        assert(chromix::verified::resolvePage(image, base, id, true, loc, true).error);
+        std::puts("PASS independently verified capabilities without inheritance");
+        return;
+    }
     Located scan{};
     assert(!resolveInheritance(image, base, id, true, loc));
     using chromix::verified::resolvePage;
-    const auto& page = chromix::verified::findBuild(id)->page;
+    const auto& page = build->page;
     assert(resolvePage(image, base, id, false, loc, true).error);
     assert(resolvePage(image, base, "unknown", true, loc, true).error);
     assert(resolvePage(image, base, id, true, loc, false).error);
@@ -286,12 +344,6 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         assert(unaffected.restore && unaffected.download && unaffected.release);
         *byte ^= 1;
     }
-    for (const auto address : {ok.download + 0xe8, ok.release + 0x10}) {
-        const auto noDownload = corrupt(address);
-        assert(noDownload.restore == ok.restore && !noDownload.restore_error
-               && noDownload.download_error && std::string_view(noDownload.download_error) == "download_signature_mismatch"
-               && !noDownload.download && !noDownload.release);
-    }
     std::puts("PASS verified Chrome hooks: build, channel, ABI, framework and independent fallback");
 }
 
@@ -333,7 +385,7 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
         return;
     }
     const auto unknown = chromix::verified::resolve(img, base, id, true, true);
-    assert(!unknown.restore_error && unknown.restore && unknown.restore_dynamic);
+    assert(!unknown.restore_error && unknown.restore);
     assert(unknown.download_error && std::string_view(unknown.download_error) == "unverified_build");
     assert(!unknown.download && !unknown.release);
     if (mode == LibraryMode::DynamicRestoreOnly) {
@@ -577,6 +629,11 @@ static void testDynamicRestoreLookup() {
     };
     constexpr char symbol[] = "Java_J_N_VJ";
     constexpr char marker[] = "Navigation.LoadIfNecessaryType";
+    Elf64_Ehdr header{};
+    header.e_machine = EM_AARCH64;
+    header.e_ident[EI_CLASS] = ELFCLASS64;
+    header.e_ident[EI_DATA] = ELFDATA2LSB;
+    put(0, header);
     put(0x40, marker);
     put(0x81, symbol);
     Elf64_Sym sym{};
@@ -649,6 +706,12 @@ static void testDynamicRestoreLookup() {
     uintptr_t out = 0;
     using chromix::verified::locateRestoreDynamic;
     assert(!locateRestoreDynamic(image, out) && out == base + 0x500);
+    // Even a known Build ID must use the entry in this image.
+    auto known = [&] {
+        return chromix::verified::resolve(image, base, chromix::verified::chrome159[0].id, true, true);
+    };
+    const auto resolved = known();
+    assert(!resolved.restore_error && resolved.restore == out);
     auto reject = [&](std::string_view expected) {
         out = base + 0x500;
         const char* reason = locateRestoreDynamic(image, out);
@@ -664,6 +727,9 @@ static void testDynamicRestoreLookup() {
     reject("restore_ambiguous"); // A changed prologue must not hide the first match.
     put(0x500, body);
     reject("restore_ambiguous");
+    const auto ambiguous = known();
+    assert(!ambiguous.restore && ambiguous.restore_error
+           && std::string_view(ambiguous.restore_error) == "restore_ambiguous");
     put(0x600, 0u);
     reject("restore_ambiguous");
     put(0x40 + sizeof(marker) - 1, 'x');

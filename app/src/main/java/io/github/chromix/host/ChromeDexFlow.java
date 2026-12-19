@@ -16,8 +16,17 @@ final class ChromeDexFlow {
         void visit(Instruction instruction, Map<Integer, Object> origins, int[] arguments);
     }
 
+    // Optional method-specific provenance for field reads, allocations and calls.
+    interface Source {
+        Object origin(ReferenceInstruction instruction, Map<Integer, Object> values, int[] arguments);
+    }
+
     // Origins: Integer = parameter index (-1 = this), Long = literal, FieldReference = static key.
     static void visit(Method method, Visitor visitor) {
+        visit(method, null, visitor);
+    }
+
+    static void visit(Method method, Source source, Visitor visitor) {
         var body = method.getImplementation();
         if (body == null || !body.getTryBlocks().isEmpty())
             throw new IllegalStateException("Unsupported provenance body or exception edges");
@@ -52,7 +61,7 @@ final class ChromeDexFlow {
             int index = pending.removeFirst();
             Instruction instruction = code.get(index);
             Map<Integer, Object> outgoing = new HashMap<>(incoming.get(index));
-            transfer(instruction, outgoing);
+            transfer(instruction, outgoing, source);
             String op = instruction.getOpcode().name;
             if (instruction instanceof OffsetInstruction branch) {
                 if (!op.startsWith("if-") && !op.startsWith("goto"))
@@ -87,7 +96,7 @@ final class ChromeDexFlow {
         if (value == null) values.remove(register); else values.put(register, value);
     }
 
-    private static void transfer(Instruction instruction, Map<Integer, Object> values) {
+    private static void transfer(Instruction instruction, Map<Integer, Object> values, Source source) {
         String op = instruction.getOpcode().name;
         Object result = values.remove(RESULT);
         if (op.startsWith("move-result") && instruction instanceof OneRegisterInstruction one) {
@@ -100,6 +109,12 @@ final class ChromeDexFlow {
             return;
         }
         if (instruction instanceof ReferenceInstruction reference) {
+            if (source != null && (op.startsWith("invoke") || op.equals("new-instance")
+                    || op.equals("iget-object") || op.equals("iget-boolean"))) {
+                int destination = op.startsWith("invoke") ? RESULT : ((OneRegisterInstruction) instruction).getRegisterA();
+                put(values, destination, source.origin(reference, values, arguments(instruction)));
+                return;
+            }
             if (op.startsWith("sget") && reference.getReference() instanceof FieldReference field
                     && instruction instanceof OneRegisterInstruction one) {
                 values.put(one.getRegisterA(), field);

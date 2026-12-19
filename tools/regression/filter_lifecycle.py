@@ -32,6 +32,18 @@ def verify(docs, gets, churn, finish, enabled):
         raise Failure('top document replaced or scriptlet repeated')
 
 
+def verify_bridge(delta, enabled, page_ready):
+    if not enabled:
+        if delta['pageSeeded'] or delta['pageSkipped']:
+            raise Failure('Page restore attempted with filtering off')
+        return
+    # Two generations of two live OOPIFs. Short-lived targets may detach before registration.
+    if delta['inherited'] < 4:
+        raise Failure('native inheritance evidence missing')
+    if page_ready and (delta['pageSeeded'] < 4 or delta['pageSkipped']):
+        raise Failure('incomplete Page restore')
+
+
 def run(ctx, enabled):
     from test_cold_start import adb, CHROME
     import debug_settings as ds
@@ -132,7 +144,7 @@ def run(ctx, enabled):
 
     def bridge():
         item = ds.broadcast('status',key='hooks.status')['nativeBridge']
-        return item['active'], item['health'], tools['parse_bridge_counters'](item['status'])
+        return item['active'], item['health'], tools['parse_bridge_counters'](item['status']), 'pageRestore=ready' in item['status'].split()
 
     def state():
         return script_probe(adb,CHROME,nonce,port,'frame_state')
@@ -150,7 +162,7 @@ def run(ctx, enabled):
                 raise Failure('owned tab still present')
             time.sleep(.1)
 
-    active,health,before = bridge()
+    active,health,before,page_ready = bridge()
     initial = state()
     if not initial.startswith('absent:'):
         raise Failure('unexpected initial state '+initial)
@@ -196,9 +208,9 @@ def run(ctx, enabled):
         gate+=1
     wait(lambda:done,'post-churn request')
     snapshot('post_churn',0)
-    active_now,health_now,after=bridge()
+    active_now,health_now,after,page_ready_now=bridge()
     delta={k:after[k]-before[k] for k in before}
-    ctx.event('lifecycle',active=active,health=health,delta=delta,churn=sum(churn.values()),
+    ctx.event('lifecycle',active=active,health=health,page_ready=page_ready_now,delta=delta,churn=sum(churn.values()),
               counts=[[docs[key]['initial'],docs[key]['final']] for key in DOCS],
               rewrites=len(rewrite),removed=sum(removed.values()))
     if len(tabs())!=1 or adb('shell','pidof','-s',CHROME)!=pid:
@@ -214,10 +226,11 @@ def run(ctx, enabled):
             raise Failure('connection not released: '+last)
         time.sleep(.1)
     ctx.event('released',state=last)
+    if enabled and (not active or not active_now or health!='OK' or health_now!='OK'):
+        raise Uncovered('native inheritance unavailable')
+    if enabled and page_ready != page_ready_now:
+        raise Failure('Page restore availability changed')
+    verify_bridge(delta, enabled, page_ready)
     if enabled:
-        if not active or not active_now or health!='OK' or health_now!='OK':
-            raise Uncovered('native inheritance unavailable')
-        if delta['inherited']<4:
-            raise Failure('native inheritance evidence missing')
         for key in ('connection','native_bridge','web_scriptlet_early','web_scriptlet_frames','web_oopif_churn'):
             ctx.event('execution',legacy=key,count=1,ok=True)

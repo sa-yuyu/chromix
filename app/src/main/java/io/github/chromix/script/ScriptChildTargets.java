@@ -11,6 +11,7 @@ import io.github.chromix.script.ScriptEarlyRuntime.Connection;
 import io.github.chromix.script.ScriptEarlyRuntime.Target;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import org.json.JSONObject;
 
 /** Owns recursive discovery and the bounded release of attached child targets. */
@@ -68,6 +69,50 @@ final class ScriptChildTargets {
         });
     }
 
+    // Under registrationLock, either a nested worker or refresh can reach an iframe first.
+    // Seed each parent document before Runtime.enable can replay the child's contexts.
+    // Never wait for another worker or for recursive Target.setAutoAttach to finish.
+    static void initializePending(Map<String, Target> targets, Collection<Target> requested, Consumer<Target> initialize) {
+        Set<Target> visited = new HashSet<>();
+        Deque<Target> pending = new ArrayDeque<>();
+        for (Target target : requested) {
+            if (targets.get(target.session) != target) continue;
+            Target parent = target;
+            while (parent != null && !parent.initialized && !parent.session.isEmpty() && visited.add(parent)) {
+                pending.push(parent);
+                parent = targets.get(parent.parent);
+            }
+            while (!pending.isEmpty()) {
+                Target child = pending.pop();
+                if (parent == null || !parent.initialized || targets.get(child.parent) != parent
+                        || targets.get(child.session) != child) {
+                    pending.clear();
+                    break;
+                }
+                initialize.accept(child);
+                parent = child;
+            }
+        }
+    }
+
+    void initializePending(Collection<Target> requested, ScriptDevTools cdp) {
+        initializePending(connection.targets, requested, target -> {
+            if (connection.disposed || connection.client != cdp || !connection.needed()) return;
+            try {
+                connection.initialize(target);
+                if (target.initialized) target.failure = null;
+            } catch (Exception error) {
+                if (connection.client != cdp || connection.targets.get(target.session) != target) return;
+                if (CdpErrors.isAlreadyRemoved(error)) {
+                    connection.evictTarget(target);
+                } else {
+                    target.failure = "iframe 预注册失败：" + CdpErrors.message(error);
+                    connection.revision = -1;
+                }
+            }
+        });
+    }
+
     void attached(JSONObject params, String parent) throws Exception {
         CdpTargets.Attachment attachment = CdpTargets.attached(parent, params);
         if (attachment == null) return;
@@ -93,19 +138,9 @@ final class ScriptChildTargets {
             preparation.execute(() -> {
                 try {
                     synchronized (connection.registrationLock) {
-                        if (connection.disposed || connection.client != cdp || connection.targets.get(session) != target || !connection.needed()) return;
-                        if (!target.initialized) connection.initialize(target);
+                        initializePending(List.of(target), cdp);
                     }
                     main.post(() -> connection.notifyIfReady(cdp));
-                } catch (Exception error) {
-                    if (connection.client == cdp && connection.targets.get(session) == target) {
-                        if (CdpErrors.isAlreadyRemoved(error)) {
-                            connection.evictTarget(target);
-                        } else {
-                            target.failure = "iframe 预注册失败：" + CdpErrors.message(error);
-                            connection.revision = -1;
-                        }
-                    }
                 } finally {
                     if (wait) {
                         main.removeCallbacks(release);

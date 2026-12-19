@@ -670,7 +670,7 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
 
 def parse_bridge_counters(status_text: str) -> dict[str, int]:
     out: dict[str, int] = {}
-    for key in ("hosts", "inherited", "nested"):
+    for key in ("hosts", "inherited", "nested", "pageSeeded", "pageSkipped"):
         m = re.search(rf"\b{key}=(\d+)", status_text or "")
         out[key] = int(m[1]) if m else 0
     return out

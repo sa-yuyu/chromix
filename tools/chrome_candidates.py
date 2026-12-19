@@ -117,7 +117,7 @@ def page_diff(reference, current):
     return result
 
 
-def inspect(path, features=()):
+def inspect(path, cpp=None):
     with path.open('rb') as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data[:6] != b'\x7fELF\x02\x01' or data[18:20] != b'\xb7\x00':
             raise ValueError('expected a little-endian AArch64 ELF64 library')
@@ -177,7 +177,7 @@ def inspect(path, features=()):
                         and matches(release + 16, bytes.fromhex('130040f9'), True)):
                     download.append({'entry': hex(entry), 'release': hex(release)})
         digest = hashlib.sha256(data).hexdigest()
-        if not features:
+        if not cpp:
             return {'build_id': ids[0], 'sha256': digest,
                     'restore_candidates': restore, 'download_candidates': download,
                     'page_candidates': page_candidates(data, segments)}
@@ -195,30 +195,15 @@ def inspect(path, features=()):
             raise ValueError('signature outside executable segment')
 
         lines = [f'// Candidate only. libchrome.so SHA-256: {digest}', '{', f'    .id = "{ids[0]}",']
-        if 'restore' in features:
-            if len(restore) != 1:
-                raise ValueError(f'expected one restore candidate, found {len(restore)}')
-            entry = int(restore[0]['entry'], 16)
-            ref = int(restore[0]['metric_ref'], 16)
-            sig = signature(entry, ref + 16, (0, 0x18, 0x78, ref, ref + 4))
-            lines.append(f'    .restore = {sig},')
-        if 'download' in features:
-            if len(download) != 1:
-                raise ValueError(f'expected one download pair, found {len(download)}')
-            entry = int(download[0]['entry'], 16)
-            release = int(download[0]['release'], 16)
-            lines.append(f'    .download = {signature(entry, 0xec, (0, 0x1c, 0xdc, 0xe0, 0xe8))},')
-            lines.append(f'    .release = {signature(release, 24, (0, 16))},')
-        if 'page' in features:
-            lines.extend(page_initializer(page_candidates(data, segments), signature))
+        lines.extend(page_initializer(page_candidates(data, segments), signature))
         return '\n'.join(lines + ['},'])
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('libraries', type=Path, nargs='+')
-    parser.add_argument('--cpp', action='append', choices=('restore', 'download', 'page'),
-                        help='emit a candidate Build initializer for this feature (repeatable)')
+    parser.add_argument('--cpp', choices=('page',),
+                        help='emit a candidate Build initializer for Page restoration')
     args = parser.parse_args()
     try:
         records = [inspect(path, args.cpp) for path in args.libraries]

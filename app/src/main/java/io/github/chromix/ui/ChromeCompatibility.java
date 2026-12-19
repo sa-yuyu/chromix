@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.ui;
+
+import android.content.Context;
+import io.github.chromix.R;
+import io.github.chromix.adblock.AdBlockHookStatus;
+import io.github.chromix.host.ChromeHostResolver;
+import io.github.chromix.host.ChromeMessagePort;
+import io.github.chromix.host.ChromeNetworkPolicy;
+import io.github.chromix.host.HookStatus;
+import io.github.chromix.host.HookStatus.Health;
+import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.script.ChromeFlag;
+import io.github.chromix.script.ScriptStore;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
+
+/** A read-only snapshot shared by the module settings and hook diagnostics. */
+record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdBlockHookStatus.Entry> ads,
+                           Health bridge, List<Capability> capabilities) {
+    enum Status {
+        FULL(R.string.compatibility_full), PARTIAL(R.string.compatibility_partial),
+        NONE(R.string.compatibility_none), UNKNOWN(R.string.compatibility_unknown);
+
+        final int label;
+        Status(int label) { this.label = label; }
+    }
+
+    record Capability(int title, int summary, Health health) {}
+
+    static String version(Context context) {
+        try {
+            String name = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+            if (name != null && !name.isEmpty()) return name;
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            // The rest of the diagnostics are still useful without a version string.
+        }
+        return ModuleStrings.string(context, R.string.unknown);
+    }
+
+    static ChromeCompatibility inspect(NativeScriptUi ui) {
+        HookStatus.check();
+        ScriptStore store = ui.store;
+        boolean scripts = store.allowed("global");
+        boolean filter = ui.adblock.enabled();
+        boolean ready = ChromeHostResolver.ready();
+        List<HookStatus.Entry> hooks = new ArrayList<>();
+        for (var entry : HookStatus.all()) {
+            if (enabled(entry.id, entry.group, scripts, filter, store::chrome)) hooks.add(entry);
+        }
+        var ads = ui.adblock.hookStatus();
+        Health nativeHealth = HookStatusPage.nativeBridgeHealth(
+                NativeDevToolsBridge.bridgeState(), NativeDevToolsBridge.degradeReason());
+        Health bridge = scripts || filter ? nativeHealth : Health.OFF;
+        boolean nativeReady = nativeHealth != Health.PENDING;
+        List<Capability> capabilities = new ArrayList<>();
+        if (scripts && ready) {
+            capabilities.add(port(true, ChromeMessagePort.available(true)));
+            if (nativeReady) capabilities.add(port(false, ChromeMessagePort.available(false)));
+            if (!ChromeHostResolver.has("replace_warmup_entry"))
+                capabilities.add(new Capability(R.string.hook_startup_tab_load, R.string.warm_entry_fallback, Health.DEGRADED));
+        }
+        if (nativeReady && (scripts || filter) && !NativeDevToolsBridge.restoreAvailable())
+            capabilities.add(new Capability(R.string.hook_startup_tab_restore, R.string.native_restore_fallback, Health.DEGRADED));
+        if (nativeReady && store.chrome(ChromeFlag.CONFIRM_DOWNLOAD) && !NativeDevToolsBridge.downloadInstalled())
+            capabilities.add(new Capability(R.string.confirm_before_download, R.string.native_download_fallback, Health.DEGRADED));
+        if (store.webRtcBlocked() && ChromeNetworkPolicy.webRtcState() == ChromeNetworkPolicy.State.UNAVAILABLE)
+            capabilities.add(new Capability(R.string.disable_webrtc, R.string.unavailable, Health.ERROR));
+        if (store.quicDisabled() && ChromeNetworkPolicy.quicState() == ChromeNetworkPolicy.State.UNAVAILABLE)
+            capabilities.add(new Capability(R.string.disable_quic, R.string.unavailable, Health.ERROR));
+        return new ChromeCompatibility(classify(ready, hooks, ads, bridge, capabilities), hooks, ads, bridge, capabilities);
+    }
+
+    static Capability port(boolean main, boolean available) {
+        return new Capability(main ? R.string.port_main : R.string.port_child,
+                available ? R.string.port_available : R.string.port_fallback, available ? Health.OK : Health.DEGRADED);
+    }
+
+    static boolean enabled(String id, HookStatus.Group group, boolean scripts, boolean filter,
+                           Predicate<ChromeFlag> on) {
+        return switch (group) {
+            case OMNIBOX -> on.test(ChromeFlag.HIDE_SEARCH_HISTORY);
+            case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY);
+            case PAGE_INFO -> on.test(ChromeFlag.PAGE_INFO_ENTRY);
+            case DOWNLOAD_HOME -> on.test(ChromeFlag.DOWNLOADER_ENABLED);
+            case DOWNLOAD -> on.test(ChromeFlag.DOWNLOADER_ENABLED) || on.test(ChromeFlag.CONFIRM_DOWNLOAD);
+            case INSTALL, SYSTEM -> scripts;
+            default -> switch (id) {
+                case "webrtc_profile" -> on.test(ChromeFlag.DISABLE_WEB_RTC) || on.test(ChromeFlag.DISABLE_QUIC);
+                case "startup_new_tab" -> on.test(ChromeFlag.STARTUP_NEW_TAB);
+                case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
+                case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
+                case "script_port", "created_window", "created_window_resume" -> scripts;
+                default -> group != HookStatus.Group.PAGE || scripts || filter;
+            };
+        };
+    }
+
+    static Status classify(boolean ready, List<HookStatus.Entry> hooks, List<AdBlockHookStatus.Entry> ads,
+                           Health bridge, List<Capability> capabilities) {
+        boolean checked = false;
+        boolean partial = impaired(bridge);
+        for (var hook : hooks) {
+            boolean core = switch (hook.id) {
+                case "attach", "loader", "settings_main", "settings_view",
+                        "document_dom", "document_page", "document_navigation" -> true;
+                default -> false;
+            };
+            if (core && hook.health == Health.ERROR) return Status.NONE;
+            if (core && (hook.health == Health.OK || hook.checked)) checked = true;
+            partial |= impaired(hook.health);
+        }
+        if (!ready) return Status.UNKNOWN;
+        if (partial || ads.stream().anyMatch(ad -> impaired(ad.health()))
+                || capabilities.stream().anyMatch(capability -> impaired(capability.health()))) return Status.PARTIAL;
+        // An installed, checked entry may wait indefinitely for a user action.
+        return checked && bridge != Health.PENDING ? Status.FULL : Status.UNKNOWN;
+    }
+
+    private static boolean impaired(Health health) {
+        return health == Health.DEGRADED || health == Health.ERROR;
+    }
+}

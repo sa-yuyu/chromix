@@ -68,12 +68,16 @@ public final class NativeDevToolsBridge {
 
     public static String restoreStatus() { return loaded ? restoreState : state; }
 
+    public static boolean restoreAvailable() {
+        return loaded && (isRestorePrepared(restoreState) || isRestoreInstalled(restoreState));
+    }
+
     static boolean isRestorePrepared(String status) {
-        return "prepared".equals(status) || "prepared_dynamic".equals(status);
+        return "prepared_dynamic".equals(status);
     }
 
     static boolean isRestoreInstalled(String status) {
-        return "installed".equals(status) || "installed_dynamic".equals(status);
+        return "installed_dynamic".equals(status);
     }
 
     public static boolean isPreparing() { return preparing; }
@@ -293,11 +297,7 @@ public final class NativeDevToolsBridge {
         if (!installing && !isRestoreInstalled(current)) return false;
         try {
             boolean armed = nativeBeginRestore();
-            if (installing) {
-                restoreState = armed
-                        ? ("prepared_dynamic".equals(current) ? "installed_dynamic" : "installed")
-                        : "install_failed";
-            }
+            if (installing) restoreState = armed ? "installed_dynamic" : "install_failed";
             return armed;
         } catch (LinkageError missing) { restoreState = "jni_unavailable"; return false; }
     }

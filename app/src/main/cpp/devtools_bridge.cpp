@@ -72,15 +72,12 @@ std::string prepare(bool stable) {
         return inheritance_resolved ? inheritance_result : inheritance::unavailable(search.build_id, "invalid_elf_image");
     }
     if (!inline_resolved) {
-        ports::prepare(image, search.base, search.build_id, stable);
         inline_resolved = true;
         const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
-        const std::string_view cur_restore(restore_status.load());
-        if (cur_restore != "installed" && cur_restore != "installed_dynamic") {
+        ports::prepare(targets.frame_port);
+        if (std::string_view(restore_status.load()) != "installed_dynamic") {
             restore::prepare(targets.restore);
-            restore_status = targets.restore
-                    ? (targets.restore_dynamic ? "prepared_dynamic" : "prepared")
-                    : (targets.restore_error ? targets.restore_error : "restore_not_found");
+            restore_status = targets.restore_error ? targets.restore_error : "prepared_dynamic";
         }
         if (std::string_view(download_status.load()) != "installed") {
             download::prepare(targets.download, targets.release);
@@ -126,10 +123,9 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeBeginRestore(JNIEnv*, jclass) {
     const std::string_view cur(restore_status.load());
-    const bool dynamic = cur == "prepared_dynamic" || cur == "installed_dynamic";
     const bool armed = restore::begin(native_hook);
-    if (armed) restore_status = dynamic ? "installed_dynamic" : "installed";
-    else if (cur == "prepared" || cur == "prepared_dynamic") restore_status = "install_failed";
+    if (armed) restore_status = "installed_dynamic";
+    else if (cur == "prepared_dynamic") restore_status = "install_failed";
     return armed;
 }
 

@@ -339,6 +339,21 @@ public:
         return i < count_ ? addSigned(eh_, delta(entries_ + static_cast<uint64_t>(i) * 8)) : 0;
     }
 
+    // Only a prefilter. The caller must verify the FDE and executable range with function().
+    template <class F>
+    void visitFunctionSpans(uint32_t bytes, F visit) const {
+        if (!valid_) return;
+        uintptr_t start = first_function_;
+        for (uint32_t i = 1; i < count_; ++i) {
+            const uintptr_t next = functionStart(i);
+            if (next - start == bytes && !visit(start)) return;
+            start = next;
+        }
+        // The final entry has no successor to bound its size.
+        Function last{};
+        if (function(start, last, true) && last.size == bytes) visit(start);
+    }
+
     bool function(uintptr_t p, Function& out, bool exact = false) const {
         if (!valid_ || p < first_function_) return false;
         uint32_t lo = 0, hi = count_;

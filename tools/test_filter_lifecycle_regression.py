@@ -1,7 +1,7 @@
 from collections import Counter
 import unittest
 
-from regression.filter_lifecycle import DOCS, verify
+from regression.filter_lifecycle import DOCS, verify, verify_bridge
 from regression.runner import Failure
 
 
@@ -35,3 +35,17 @@ class FilterLifecycleTest(unittest.TestCase):
         self.finish['result']='track=1&keep=2'
         with self.assertRaisesRegex(Failure,'post-churn'):
             self.validate()
+
+    def test_page_evidence_depends_on_filter_and_capability(self):
+        delta = dict(inherited=4, pageSeeded=0, pageSkipped=0)
+        verify_bridge(delta, True, False)
+        verify_bridge(delta, False, True)
+        with self.assertRaisesRegex(Failure, 'incomplete Page'):
+            verify_bridge(delta, True, True)
+        delta['pageSeeded'] = 4
+        verify_bridge(delta, True, True)
+        with self.assertRaisesRegex(Failure, 'filtering off'):
+            verify_bridge(delta, False, True)
+        delta.update(inherited=5, pageSkipped=1)
+        with self.assertRaisesRegex(Failure, 'incomplete Page'):
+            verify_bridge(delta, True, True)

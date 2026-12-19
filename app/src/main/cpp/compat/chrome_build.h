@@ -32,10 +32,10 @@ struct PageRestore {
     std::string_view enabled_key;
 };
 
-// Empty fields disable a feature for this build. A download needs both functions.
+// Empty fields disable a feature for this build. Dynamic locators still require a verified ABI.
 struct Build {
     std::string_view id;
-    Signature restore{}, download{}, release{};
+    bool download = false, frame_port = false;
     Inheritance inheritance{};
     PageRestore page{};
 };

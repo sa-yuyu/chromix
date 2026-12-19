@@ -1,4 +1,4 @@
-// Observe only the two frames on the current regression server, never attach to them.
+// Observe only the requested frames on the current regression server, never attach to them.
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 
@@ -6,7 +6,7 @@ const port = process.argv[2];
 const base = 'http://127.0.0.1:' + port;
 const lines = createInterface({input: process.stdin});
 const [spec] = await once(lines, 'line');
-const [sitePort, expectedPath] = spec.split(' ');
+const [sitePort, expectedPath, mode] = spec.split(' ');
 lines.close();
 const version = await (await fetch(base + '/json/version', {signal: AbortSignal.timeout(3000)})).json();
 const ws = new WebSocket('ws://127.0.0.1:' + port + new URL(version.webSocketDebuggerUrl).pathname);
@@ -22,7 +22,16 @@ ws.addEventListener('message', ({data}) => {
   frames.delete(info.targetId);
   if (!URL.canParse(info.url)) return;
   const url = new URL(info.url);
-  if (url.protocol !== 'http:' || url.port !== sitePort || !url.pathname.endsWith('/scriptlet-frame')) return;
+  if (url.protocol !== 'http:' || url.port !== sitePort) return;
+  if (mode === 'child') {
+    if (url.href === 'http://localhost:' + sitePort + expectedPath) {
+      observed = true;
+      console.log('child');
+      ws.close();
+    }
+    return;
+  }
+  if (!url.pathname.endsWith('/scriptlet-frame')) return;
   if (expectedPath && url.pathname !== expectedPath) return;
   const kind = url.searchParams.get('case');
   if ((kind === 'cross' && url.hostname === 'localhost') ||

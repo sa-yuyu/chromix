@@ -19,8 +19,4 @@ public class NavigationGuardTest {
         assertTrue(StartupScriptNavigation.markReplacement(Params.class.getField("replace"), params));
         assertTrue(params.replace);
     }
-
-    @Test public void unknownDexCannotAuthorizeNavigationFlagWrites() {
-        assertFalse(ChromeDexIndex.verifiedWarmupDex(new byte[32]));
-    }
 }

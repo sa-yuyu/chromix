@@ -3,7 +3,7 @@
 
 #include "chrome_158.h"
 #include "chrome_159.h"
-#include "../devtools_locator.h"
+#include "chrome_dynamic.h"
 
 namespace chromix::verified {
 
@@ -40,7 +40,7 @@ struct Targets {
     const char* restore_error = nullptr;
     const char* download_error = nullptr;
     uintptr_t restore = 0, download = 0, release = 0;
-    bool restore_dynamic = false;
+    FramePort frame_port{};
 };
 
 namespace detail {
@@ -217,26 +217,17 @@ inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string
     if (!stable) return {"non_stable", "non_stable"};
     if (!hookAvailable) return {"hook_unavailable", "hook_unavailable"};
     if (const char* error = checkAbi(image, base)) return {error, error};
-    const auto* build = findBuild(id);
     Targets targets;
-    if (build && build->restore.offset) {
-        targets.restore = match(image, base, build->restore);
-        if (!targets.restore) targets.restore_error = "restore_signature_mismatch";
+    targets.restore_error = locateRestoreDynamic(image, targets.restore);
+    const auto* build = findBuild(id);
+    if (build && build->frame_port) targets.frame_port = detail::locateFramePort(image);
+    if (build && build->download) {
+        const auto pair = detail::locateDownload(image);
+        targets.download = pair.entry;
+        targets.release = pair.release;
+        if (!pair.entry) targets.download_error = "download_signature_mismatch";
     } else {
-        targets.restore_error = locateRestoreDynamic(image, targets.restore);
-        targets.restore_dynamic = targets.restore != 0;
-    }
-    if (!build) {
         targets.download_error = "unverified_build";
-        return targets;
-    }
-    const auto download = match(image, base, build->download);
-    const auto release = match(image, base, build->release);
-    if (download && release) {
-        targets.download = download;
-        targets.release = release;
-    } else {
-        targets.download_error = "download_signature_mismatch";
     }
     return targets;
 }

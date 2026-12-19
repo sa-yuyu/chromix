@@ -106,6 +106,9 @@ def check(case, automatic=False):
         adb('reverse', '--no-rebind', 'tcp:' + port, 'tcp:' + port)
         cleanup.callback(adb, 'reverse', '--remove', 'tcp:' + port)
         url = f'http://127.0.0.1:{port}/'
+        if automatic:
+            from test_warm_navigation import close_pages
+            cleanup.callback(close_pages, {url})
         adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url, '-p', 'com.android.chrome')
         if automatic:
             if not ready.wait(12) or not chrome_ui.fullscreen() or not chrome_ui.unobstructed():

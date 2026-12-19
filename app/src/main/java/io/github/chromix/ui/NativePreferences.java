@@ -84,6 +84,27 @@ final class NativePreferences {
     Object link(Object parent, String title, String summary, String route) {
         return row(parent, title, summary, () -> navigate.accept(route));
     }
+    Consumer<ChromeCompatibility.Status> compatibility(Object parent) {
+        Row row = (Row) link(parent, string(activity, R.string.compatibility_status), "", "hooks");
+        View arrow = AboutPage.chevronView(context, NativeUi.color(context, android.R.attr.textColorSecondary));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(18), dp(18));
+        params.setMarginStart(dp(12));
+        row.addView(arrow, params);
+        row.description.setCompoundDrawablePadding(dp(6));
+        return status -> {
+            row.summary(string(activity, status.label));
+            var dot = new android.graphics.drawable.GradientDrawable();
+            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dot.setSize(dp(9), dp(9));
+            dot.setColor(switch (status) {
+                case FULL -> NativeUi.success(context);
+                case PARTIAL -> NativeUi.warning(context);
+                case NONE -> NativeUi.error(context);
+                case UNKNOWN -> NativeUi.color(context, android.R.attr.textColorSecondary);
+            });
+            row.description.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+        };
+    }
     void summary(Object row, String value) { ((Row) row).summary(value); }
     void checked(Object row, boolean checked) { ((Row) row).checked(checked); }
     void choiceVisible(Object item, boolean visible) {

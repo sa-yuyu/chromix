@@ -8,7 +8,7 @@ chromix is an LSPosed module for Google Chrome on Android. Install userscripts, 
 
 ## Getting started
 
-You need Android 9 or later (`arm64-v8a`), LSPosed (API 102) and Google Chrome Stable (`com.android.chrome`). The current device-tested build is **`159.0.8154.107`**. Check your [full Chrome version](#chrome-compatibility) before installing.
+You need Android 9 or later (`arm64-v8a`), LSPosed (API 102) and Google Chrome Stable (`com.android.chrome`). Chrome **`159.0.8154.112`** passed the native compatibility checks. Check your [full Chrome version](#chrome-compatibility) before installing.
 
 1. Download and install an APK from [Releases](https://github.com/sa-yuyu/chromix/releases). Choose a stable release for everyday use or a pre-release to try features in development.
 2. Enable **chromix** in **LSPosed Manager**. Select only **Chrome** (`com.android.chrome`) in the module scope.
@@ -62,17 +62,18 @@ Export userscripts, ad blocking and Chrome settings to a ZIP archive with a mani
 
 ## Chrome compatibility
 
-Device tests confirmed cold-start tab restoration, download confirmation and userscript inheritance in cross-process iframes on the builds below. New compatibility work targets the latest stable Chrome release for Android. Older builds retain verified features. Beta and Dev are for development testing only.
+Download confirmation passed device tests on every build below. Main-frame MessagePort support is checked independently. Child frames fall back to CDP when direct delivery is unavailable. New compatibility work targets the latest stable Chrome release for Android. Older builds retain verified features. Beta and Dev are for development testing only.
 
-| Full Chrome version | Status | Page state restoration for ad-blocking scriptlets in cross-process iframes |
-| --- | --- | --- |
-| `159.0.8154.107` | Current | Supported |
-| `159.0.8154.80` | Verified | Supported |
-| `159.0.8154.58` | Verified | Supported |
-| `158.0.8127.125` | Legacy | Supported |
-| `158.0.8127.107` | Legacy | Disabled |
+| Full Chrome version | Direct iframe MessagePort delivery | Cross-process iframe script inheritance | Ad-blocking Page state restoration |
+| --- | --- | --- | --- |
+| `159.0.8154.112` | Supported | Supported | Supported |
+| `159.0.8154.107` | Supported | Supported | Supported |
+| `159.0.8154.80` | Disabled | Supported | Supported |
+| `159.0.8154.58` | Disabled | Supported | Supported |
+| `158.0.8127.125` | Disabled | Supported | Supported |
+| `158.0.8127.107` | Disabled | Supported | Disabled |
 
-**Compatibility is not guaranteed for unlisted builds, even if only the patch number differs.** chromix locates Java entry points automatically and checks the Chrome native library’s Build ID and internal structure for each native feature. If a check fails, the affected feature falls back or is disabled. Without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page’s first script.
+**Compatibility is not guaranteed for unlisted builds, even if only the patch number differs.** chromix automatically locates Java entry points, cold-start tab restoration, download confirmation and iframe MessagePort delivery. Download confirmation and direct iframe delivery each require a verified Build ID and matching native structures. If a check fails, the affected feature falls back or is disabled. Without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page’s first script.
 
 On Chrome `158.0.8127.107` for Android arm64, device tests confirmed query parameter removal for HTTP requests made by dedicated Workers. WebSocket handshakes on this build do not trigger a CDP Fetch pause event, so chromix cannot enforce `$websocket` rules during the handshake.
 

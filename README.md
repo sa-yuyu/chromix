@@ -8,7 +8,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ## 快速上手
 
-需要 Android 9 或更高版本（`arm64-v8a`）、LSPosed（API 102）和 Google Chrome 稳定版（`com.android.chrome`）。当前适配并通过真机验证的 Chrome 版本为 **`159.0.8154.107`**。安装前请核对[完整版本号](#chrome-版本适配)。
+需要 Android 9 或更高版本（`arm64-v8a`）、LSPosed（API 102）和 Google Chrome 稳定版（`com.android.chrome`）。Chrome **`159.0.8154.112`** 已通过原生适配验收。安装前请核对[完整版本号](#chrome-版本适配)。
 
 1. 从 [Releases](https://github.com/sa-yuyu/chromix/releases) 下载并安装 APK。日常使用选正式版，体验开发中的功能可选 Pre-release。
 2. 在 **LSPosed 管理器**中启用 **chromix**，作用域只勾选 **Chrome**（`com.android.chrome`）。
@@ -62,17 +62,18 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ## Chrome 版本适配
 
-以下版本均在 Android 真机上验证过冷启动标签页恢复、下载确认和跨进程 iframe 用户脚本继承。新增适配只面向 Android Chrome 最新稳定版。旧版保留已验证的功能，Beta 和 Dev 仅用于开发测试。
+以下版本均在 Android 真机上验证过下载确认。主框架的 MessagePort 传输独立检测，子框架无法直投时回退到 CDP。新增适配只面向 Android Chrome 最新稳定版。旧版保留已验证的功能，Beta 和 Dev 仅用于开发测试。
 
-| Chrome 完整版本 | 维护状态 | 跨进程 iframe 广告脚本的 Page 状态恢复 |
-| :--- | :--- | :--- |
-| `159.0.8154.107` | 当前适配 | 支持 |
-| `159.0.8154.80` | 已验证 | 支持 |
-| `159.0.8154.58` | 已验证 | 支持 |
-| `158.0.8127.125` | 历史适配 | 支持 |
-| `158.0.8127.107` | 历史适配 | 不启用 |
+| Chrome 完整版本 | iframe MessagePort 直投 | 跨进程 iframe 脚本继承 | 广告 Page 状态恢复 |
+| --- | --- | --- | --- |
+| `159.0.8154.112` | 支持 | 支持 | 支持 |
+| `159.0.8154.107` | 支持 | 支持 | 支持 |
+| `159.0.8154.80` | 未启用 | 支持 | 支持 |
+| `159.0.8154.58` | 未启用 | 支持 | 支持 |
+| `158.0.8127.125` | 未启用 | 支持 | 支持 |
+| `158.0.8127.107` | 未启用 | 支持 | 未启用 |
 
-**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动查找 Java 入口，并按功能校验 Chrome 原生库的 Build ID 和内部结构。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
+**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动定位 Java 入口、冷启动恢复、下载确认和 iframe MessagePort 投递入口。下载确认和 iframe 直投还需分别通过 Build ID 和结构校验。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
 
 在 Chrome `158.0.8127.107` 的 Android arm64 真机测试中，专用 Worker 的 HTTP 请求可以清理查询参数。该版本的 WebSocket 握手不会触发 CDP Fetch 暂停事件，因此握手阶段无法执行 `$websocket` 规则。
 

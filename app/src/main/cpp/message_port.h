@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Android stable 159.0.8154.107. Only the WebContents call that transfers our
+// Only the verified WebContents call that transfers our
 // temporary endpoint may address a child. Chrome retains origin checks and ownership.
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -15,23 +15,15 @@ struct Route {
 };
 thread_local Route* in_flight = nullptr;
 std::atomic<uintptr_t> checked_entry{};
+uintptr_t checked_caller = 0;
 void* previous_dispatch = nullptr;
 
-void prepare(const devtools::Image& image, uintptr_t base, const std::string& id, bool stable) {
+// Published once under prepare_mutex before the UI thread can install the hook.
+void prepare(verified::FramePort route) {
 #if defined(__aarch64__)
-    if (!stable || verified::checkAbi(image,base) || id!="1291ae5a10324018e84b8c302bb0bef26c29a813") return;
-    struct Instruction { uintptr_t address; uint32_t word; };
-    constexpr Instruction expected[] = {
-        {0x73fe348,0xf9400660},{0x73fdd90,0xf9400668},
-        {0x2718958,0x943ca15e},{0x3640ed0,0xd503233f},{0x3640f08,0xaa0003f3},
-        {0x3641140,0xf940ba73},{0x364117c,0xaa1303e0},{0x3641188,0x94043702},
-        {0x374ed90,0xd503233f},{0x374ed94,0xa9bc7bfd},{0x374ed98,0xa9015ffc},
-        {0x374ed9c,0x910003fd},{0x374edb0,0xb9415081},{0x374edc0,0xaa0003f6},
-        {0x374edd4,0xf944eec8},{0x374ee30,0x97e89e00}
-    };
-    for (auto spec : expected)
-        if (!image.contains(base+spec.address,4,PF_R|PF_X) || image.word(base+spec.address)!=spec.word) return;
-    checked_entry.store(base+0x374ed90,std::memory_order_release);
+    if (!route.dispatch || !route.caller) return;
+    checked_caller = route.caller;
+    checked_entry.store(route.dispatch, std::memory_order_release);
 #endif
 }
 
@@ -40,7 +32,7 @@ void dispatchMessage(void* frame, const void* src_frame, const void* src, const 
     auto* route=in_flight;
     auto caller=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
     if (route && !route->delivered && frame==route->main && !src && dst && msg &&
-            caller==checked_entry.load(std::memory_order_acquire)-0x374ed90+0x364118c) {
+            caller==checked_caller) {
         frame=route->target;
         route->delivered=true;
         in_flight=nullptr;

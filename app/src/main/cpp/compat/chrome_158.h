@@ -8,11 +8,7 @@ namespace chromix::verified {
 inline constexpr Build chrome158[] = {
     { // 158.0.8127.125
         .id = "b744f8836986c002349fa5a6df0f17b55351b7f6",
-        .restore = {0x3708d24, 0xc0, {{0, 0xd503233f}, {0x18, 0xaa0003f4}, {0x78, 0x39420288},
-                                      {0xb0, 0x90fe5bc0}, {0xb4, 0x91269000}}},
-        .download = {0xa5a600c, 0xec, {{0, 0xd503233f}, {0x1c, 0xaa0303f6}, {0xdc, 0xf9400408},
-                                      {0xe0, 0xd63f0100}, {0xe8, 0x96f7376f}}},
-        .release = {0x6373eb0, 24, {{0, 0xd503233f}, {0x10, 0xf9400013}}},
+        .download = true,
         .inheritance = {
             .command = {0x756246c, 0x30, {{0, 0xd503233f}, {4, 0xd10483ff},
                                          {0x24, 0xaa0203f4}, {0x2c, 0xf9401728}}},
@@ -39,11 +35,7 @@ inline constexpr Build chrome158[] = {
     },
     { // 158.0.8127.107
         .id = "12bc2fc5eb8176410e9dff1799a0dc9304705c30",
-        .restore = {0x3708d24, 0xc0, {{0, 0xd503233f}, {0x18, 0xaa0003f4}, {0x78, 0x39420288},
-                                      {0xb0, 0x90fe5bc0}, {0xb4, 0x91268c00}}},
-        .download = {0xa5a600c, 0xec, {{0, 0xd503233f}, {0x1c, 0xaa0303f6}, {0xdc, 0xf9400408},
-                                      {0xe0, 0xd63f0100}, {0xe8, 0x96f7376f}}},
-        .release = {0x6373eb0, 24, {{0, 0xd503233f}, {0x10, 0xf9400013}}},
+        .download = true,
         .inheritance = {
             .command = {0x756246c, 0x30, {{0, 0xd503233f}, {4, 0xd10483ff},
                                          {0x24, 0xaa0203f4}, {0x2c, 0xf9401728}}},

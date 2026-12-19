@@ -26,12 +26,15 @@ public final class HookStatus {
         public final HookStatus.Group group;
         public final String id, title, state, target, error;
         public final Health health;
+        public final boolean checked;
         public final int titleResource;
         private final String checks;
         Entry(Mutable value) {
             titleResource = value.titleResource;
             id = value.id; group = value.group; title = value.title; state = state(value);
             health = health(value);
+            checked = value.phase == Phase.ACTIVE && !value.targets.isEmpty()
+                    && value.targets.stream().allMatch(point -> point.checked);
             target = value.target; error = value.error;
             StringBuilder detail = new StringBuilder();
             for (Target point : value.targets) {

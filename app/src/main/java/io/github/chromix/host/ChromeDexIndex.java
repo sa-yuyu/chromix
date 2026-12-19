@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 36;
+    public static final int SCHEMA = 37;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -94,22 +94,6 @@ public final class ChromeDexIndex {
 
     static final String NAVIGATION_CONTROLLER =
             "Lorg/chromium/content/browser/framehost/NavigationControllerImpl;";
-    // Chrome 159.0.8154.58 arm64, split_chrome.apk/classes.dex. JNI boolean
-    // positions alone cannot distinguish a future swap of same-typed flags.
-    private static final String WARMUP_DEX_SHA256 =
-            "5d0605853f247171be484fff08ac46dbc0ca29d21be8ef2e78e2fb16ff676360";
-    boolean verifiedWarmupDex;
-
-    static boolean verifiedWarmupDex(byte[] bytes) {
-        try {
-            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-            StringBuilder hex = new StringBuilder(64);
-            for (byte b : hash) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
-            return WARMUP_DEX_SHA256.contentEquals(hex);
-        } catch (java.security.NoSuchAlgorithmException unavailable) {
-            return false;
-        }
-    }
 
     public static Result scan(List<File> apks) throws IOException {
         ChromeDexIndex index = new ChromeDexIndex();
@@ -120,9 +104,6 @@ public final class ChromeDexIndex {
                 if (dex == null) throw new IOException("Missing dex entry");
                 var dexFile = dex.getDexFile();
                 for (ClassDef definition : dexFile.getClasses()) {
-                    if (NAVIGATION_CONTROLLER.equals(definition.getType())) {
-                        index.verifiedWarmupDex = verifiedWarmupDex(dexFile.getBuffer().getBuf());
-                    }
                     if (index.classes.putIfAbsent(definition.getType(), definition) != null)
                         throw new IOException("Duplicate host class definition");
                 }
