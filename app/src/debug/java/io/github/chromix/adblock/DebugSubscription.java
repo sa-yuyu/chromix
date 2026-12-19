@@ -51,6 +51,23 @@ public final class DebugSubscription {
 
     public String check(Context context, String nonce, int port, String op) {
         String address = "http://127.0.0.1:" + port + "/" + nonce + "/";
+        if (op.equals("lists_public")) {
+            try {
+                for (Object tab : (Collection<?>) field(service, "tabs")) {
+                    var log = (AdBlockPageLog) field(tab, "pageLog");
+                    if (!log.matches(address + "public/a")) continue;
+                    String target = "https://raw.githubusercontent.com/sa-yuyu/chromix/main/README.md?cx=" + nonce + "-deny";
+                    return "blocks:" + log.snapshot().entries().stream()
+                            .filter(e -> io.github.chromix.core.ModuleLog.safeUrl(target).equals(e.address()) && e.rule().contains(nonce)).count();
+                }
+            } catch (ReflectiveOperationException ignored) { }
+            return "absent";
+        }
+        if (op.equals("lists_live") && root == null && !DebugFilterRules.active()) {
+            root = address;
+            state = "working";
+            new Thread(() -> live(context, nonce), "ChromixPublicList").start();
+        }
         if (op.equals("lists_start") && root == null && !DebugFilterRules.active()) {
             root = address;
             state = "working";
@@ -61,6 +78,58 @@ public final class DebugSubscription {
             try { return records(); } catch (Exception unavailable) { return "record_error"; }
         }
         return state;
+    }
+
+    // Opt-in only. Use the built-in, untrusted EasyList in an isolated database.
+    private void live(Context context, String nonce) {
+        File db = new File(context.getNoBackupFilesDir(), "chromix-live-" + nonce + ".db");
+        String result = "failed";
+        try {
+            var presets = new JSONArray();
+            AdBlockPresets.addMissing(presets, "");
+            JSONObject list = null;
+            for (int i = 0; i < presets.length(); i++) {
+                var candidate = presets.getJSONObject(i);
+                if ("EasyList".equals(candidate.getString("title"))) list = candidate;
+            }
+            require(list != null && !list.optBoolean("trusted"));
+            String source = list.getString("url");
+            require(source.startsWith("https://"));
+            JSONObject config = AdBlockConfig.defaults().toJson().put("enabled", true)
+                    .put("subscriptions", new JSONArray().put(list)).put("customRules", "");
+            var client = new OkHttpClient.Builder().dns(io.github.chromix.core.SafeNetworkDns.PUBLIC_ONLY)
+                    .followRedirects(false).followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES)
+                    .callTimeout(20, TimeUnit.SECONDS).addInterceptor(chain -> {
+                        if (!source.equals(chain.request().url().toString())) throw new IOException("unexpected endpoint");
+                        return chain.proceed(chain.request());
+                    }).build();
+            var planner = new AdBlockListDirectives();
+            long end = SystemClock.elapsedRealtime() + 35000;
+            try (var store = new AdBlockLists(context, client, db.getAbsolutePath());
+                 var engine = new AdBlockEngine(module, planner)) {
+                step = "download";
+                var batch = store.prepare(config, Set.of(source), () -> SystemClock.elapsedRealtime() < end, planner);
+                var rootList = batch.lists.getJSONObject(0);
+                require(source.equals(rootList.getString("id")) && rootList.getString("text").contains("EasyList"));
+                step = "compile";
+                engine.prepare(config, batch.lists, null);
+                step = "match";
+                require(match(engine, "control.js").getString("action").equals("allow"));
+                var ad = new JSONObject().put("url", "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js")
+                        .put("type", "script").put("method", "GET").put("originURL", root).put("topURL", root);
+                var blocked = engine.match(ad, true).get(5, TimeUnit.SECONDS);
+                require("block".equals(blocked.getString("action")));
+                require(source.equals(blocked.getJSONArray("origins").getJSONObject(0).getString("source")));
+                store.commit(batch);
+                require(store.updateDates().containsKey(source));
+                result = "verified";
+            }
+        } catch (Exception error) {
+            result = "failed_" + step + "_" + error.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
+        } finally {
+            SQLiteDatabase.deleteDatabase(db);
+            state = db.exists() ? "failed_cleanup" : result;
+        }
     }
 
     private void run(Context context, String nonce) {

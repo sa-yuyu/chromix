@@ -33,6 +33,73 @@ public final class AdBlockFramesTest {
         frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://new.example/',loaderId:'l2'}}"));
         assertEquals("https://new.example/", request("top", "Script").getString("topURL"));
     }
+    @Test public void popupWithoutNetworkIdNeedsItsFirstCommittedRootAndExactAddress() throws Exception {
+        String url = "https://news.example/";
+        assertEquals("", new AdBlockFrames().openingDocument("top", url));
+        assertEquals("", frames.openingDocument("child", url));
+        assertEquals("", frames.openingDocument("top", url + "redirect"));
+        assertEquals("", frames.openingDocument("top", null));
+        assertEquals(url, frames.openingDocument("top", url));
+        request("top", "Document");
+        assertEquals("", frames.openingDocument("top", url));
+        frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://news.example/',loaderId:'l2'}}"));
+        assertEquals("", frames.openingDocument("top", url));
+    }
+    @Test public void popupRequiresSameOriginAndCurrentEnabledSite() throws Exception {
+        JSONObject config = new JSONObject("{enabled:true}");
+        var popup = new AdBlockScriptlets.Popup("https://news.example", "program", null, config);
+        String url = "https://news.example:443/article";
+        assertEquals("program", popup.forTarget(url, null, config));
+        assertNull(popup.forTarget("https://news.example:8443/", null, config));
+        assertNull(popup.forTarget("http://news.example/", null, config));
+        assertNull(popup.forTarget("https://other.example/", null, config));
+        assertNull(popup.forTarget("about:blank", null, config));
+        assertNull(popup.forTarget(url, null, new JSONObject(config.toString())));
+        assertNull(popup.forTarget(url, null, config.put("enabled", false)));
+        config.put("enabled", true).put("disabledSites", new org.json.JSONArray().put("NEWS.EXAMPLE"));
+        assertNull(popup.forTarget(url, null, config));
+    }
+    @Test public void sharedWorkerRequiresItsOwnProfileAndEnabledSite() throws Exception {
+        JSONObject info = new JSONObject("{type:'shared_worker',targetId:'worker',browserContextId:'profile',url:'https://worker.example/a.js'}");
+        var worker = AdBlockFrameFetch.Worker.read("worker", info);
+        assertNotNull(worker);
+        assertNull(AdBlockFrameFetch.Worker.read("unrelated", info));
+        assertNull(AdBlockFrameFetch.Worker.read("", info));
+        assertNull(AdBlockFrameFetch.Worker.read("worker", null));
+        assertNull(AdBlockFrameFetch.Worker.read("worker", new JSONObject(info.toString()).put("type", "page")));
+        JSONObject config = new JSONObject("{enabled:true,disabledSites:['other.example']}");
+        assertTrue(worker.accepts("profile", config));
+        assertFalse(worker.accepts("private", config));
+        assertFalse(worker.accepts("profile", new JSONObject("{enabled:false}")));
+        assertFalse(worker.accepts("profile", new JSONObject("{enabled:true,disabledSites:['WORKER.EXAMPLE']}")));
+        assertNull(AdBlockFrameFetch.Worker.read("worker", info.put("browserContextId", "")));
+        assertNull(AdBlockFrameFetch.Worker.read("worker", info.put("browserContextId", "profile").put("type", "worker")));
+        assertNull(AdBlockFrameFetch.Worker.read("worker", info.put("type", "shared_worker").put("url", "blob:null/a")));
+    }
+    @Test public void historyRestoreCanPauseBeforeBothNetworkAndCommit() throws Exception {
+        // Chrome 159 can report loading stopped before the cached renderer reports its document.
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'top',navigationType:'historyDifferentDocument'}"));
+        frames.event("Page.frameStoppedLoading", new JSONObject("{frameId:'top'}"));
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        assertFalse(frames.awaitingRootCommit("child", "script"));
+        assertFalse(frames.awaitingRootCommit("top", ""));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'script',frameId:'top',loaderId:'cached',type:'Script'}"));
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        assertEquals("", frames.committedRootUrl("top", "script"));
+        frames.event("Page.frameNavigated", new JSONObject("{type:'BackForwardCacheRestore',frame:{id:'top',url:'https://cached.example/',loaderId:'cached'}}"));
+        assertEquals("https://cached.example/", frames.committedRootUrl("top", "script"));
+        assertFalse(frames.awaitingRootCommit("top", "next"));
+    }
+    @Test public void historyHintDoesNotInvalidateTheOutgoingDocument() throws Exception {
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'child',navigationType:'historyDifferentDocument'}"));
+        assertFalse(frames.awaitingRootCommit("top", "script"));
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'top',navigationType:'historyDifferentDocument'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'old',frameId:'top',loaderId:'l1',type:'Script'}"));
+        assertFalse(frames.awaitingRootCommit("top", "old"));
+        assertEquals("https://news.example/", frames.committedRootUrl("top", "old"));
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'top',navigationType:'historySameDocument'}"));
+        assertFalse(frames.awaitingRootCommit("top", "script"));
+    }
     @Test public void earlyScriptNeedsBothCommitAndMatchingNetworkLoader() throws Exception {
         request("top", "Document");
         assertTrue(frames.awaitingRootCommit("top", "script"));

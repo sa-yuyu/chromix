@@ -68,6 +68,22 @@ final class DebugScriptProbe extends BroadcastReceiver {
         String role = intent.getStringExtra("role");
         int port = intent.getIntExtra("port", 0);
         if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
+                && "revoke_fixture".equals(role)) {
+            try {
+                var field = ScriptEngine.class.getDeclaredField("store");
+                field.setAccessible(true);
+                var store = (io.github.chromix.script.ScriptStore) field.get(engine);
+                String mark = "// @include http://127.0.0.1:" + port + "/" + key + "/revoke\n// @description revoke-target\n";
+                var matches = store.all().stream().filter(e -> e.enabled && e.id.matches("chromix-cold-[0-9a-f]{32}")
+                        && e.script.source.startsWith("// ==UserScript==\n// @name " + e.id + "\n" + mark)).collect(java.util.stream.Collectors.toList());
+                if (matches.size() != 1) return;
+                String id = matches.get(0).id;
+                store.enable(id, false);
+                if (!store.find(id).enabled) setResult(Activity.RESULT_OK, "disabled", null);
+            } catch (ReflectiveOperationException ignored) { }
+            return;
+        }
+        if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
                 && "popup_state".equals(role)) {
             String url = "http://127.0.0.1:" + port + "/" + key + "/child/first";
             setResult(Activity.RESULT_OK, recovery.popupState(url), null);
@@ -79,7 +95,7 @@ final class DebugScriptProbe extends BroadcastReceiver {
             return;
         }
         if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
-                && role != null && role.matches("lists_(start|state|records)")) {
+                && role != null && role.matches("lists_(start|state|records|live|public)")) {
             setResult(Activity.RESULT_OK, subscription.check(context, key, port, role), null);
             return;
         }

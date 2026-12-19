@@ -447,10 +447,50 @@ final class AdBlockScriptlets {
         return added;
     }
 
+    record Popup(String origin, String source, AdBlockEngine engine, JSONObject config) {
+        String forTarget(String url, AdBlockEngine selected, JSONObject settings) {
+            return engine == selected && config == settings && settings != null && settings.optBoolean("enabled")
+                    && RemoteUrls.sameOrigin(origin, url) && AdBlockService.siteEnabled(settings, RemoteUrls.site(url))
+                    ? source : null;
+        }
+    }
+
+    // Only reuse a confirmed MAIN registration for the opener's own origin.
+    Popup popup(String url) {
+        String host = RemoteUrls.site(url);
+        if (stopped || !session.isEmpty() || host.isEmpty() || !matchesHost(host)
+                || registeredMain.isEmpty() || !host.equals(registeredHost) || previousConfig == null
+                || !previousConfig.optBoolean("enabled") || !AdBlockService.siteEnabled(previousConfig, host)) return null;
+        java.net.URI address = RemoteUrls.webUri(url);
+        String origin = address.getScheme() + "://" + address.getRawAuthority();
+        String script = wrap(registeredMain, previousConfig, host, origin);
+        // The frame API runs in an isolated world. Insert only the MAIN program
+        // into the inherited blank document and remove its element synchronously.
+        String source = """
+                (() => {
+                  try {
+                    if (location.href !== 'about:blank' || !opener || self !== top
+                        || self.origin !== __ORIGIN__ || opener.location.origin !== self.origin) return;
+                    const script = document.createElement('script');
+                    script.textContent = __SCRIPT__;
+                    try { document.documentElement.appendChild(script); }
+                    finally { script.remove(); }
+                  } catch (_) { /* The initial document may already be gone. */ }
+                })();
+                """.replace("__ORIGIN__", ScriptSource.asciiJson(JSONObject.quote(origin)))
+                   .replace("__SCRIPT__", JSONObject.quote(script));
+        return new Popup(origin, source, previousEngine, previousConfig);
+    }
+
     private String wrap(String source, JSONObject settings, String host) {
+        return wrap(source, settings, host, null);
+    }
+
+    private String wrap(String source, JSONObject settings, String host, String popupOrigin) {
         JSONArray sites = settings.optJSONArray("disabledSites");
         JSONObject options = json("key", key, "host", host, "enabled", settings.optBoolean("enabled"),
                 "disabledSites", sites == null ? new JSONArray() : sites);
+        if (popupOrigin != null) put(options, "popupOrigin", popupOrigin);
         // Insert the program last so placeholder-like subscription arguments remain literal data.
         return ScriptSource.requireAscii(bootstrap.replace("__CONFIG__", ScriptSource.asciiJson(options.toString()))
                 .replace("__PROGRAM__", ScriptSource.asciiJson(source)));

@@ -76,7 +76,9 @@ Download confirmation passed device tests on every build below. Main-frame Messa
 
 **Compatibility is not guaranteed for unlisted builds, even if only the patch number differs.** chromix automatically locates Java entry points, cold-start tab restoration, download confirmation and iframe MessagePort delivery. Download confirmation and direct iframe delivery each require a verified Build ID and matching native structures. If a check fails, the affected feature falls back or is disabled. Without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page’s first script.
 
-On Chrome `158.0.8127.107` for Android arm64, device tests confirmed query parameter removal for HTTP requests made by dedicated Workers. WebSocket handshakes on this build do not trigger a CDP Fetch pause event, so chromix cannot enforce `$websocket` rules during the handshake.
+On Android arm64, query parameter removal for HTTP requests was verified with dedicated Workers in Chrome `158.0.8127.107` and with both dedicated and shared Workers in `159.0.8154.112`. Neither build reports a CDP Fetch pause for WebSocket handshakes, so `$websocket` rules cannot apply during the handshake.
+
+On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can run the opener’s registered main-world scriptlets before its first page script. Rules that depend on the destination document’s DOM or full URL may still miss that first script.
 
 ## Usage notes
 
@@ -85,7 +87,7 @@ On Chrome `158.0.8127.107` for Android arm64, device tests confirmed query param
 
 ## Userscript compatibility
 
-- On Chrome `159.0.8154.107`, new windows that retain `window.opener` can miss `document-start` injection.
+- On Chrome `159.0.8154.107` and `159.0.8154.112`, new windows that retain `window.opener` can miss `document-start` userscript injection.
 - GM storage is limited to **8 MiB** per script, including key names and encoded values.
 - Request bodies for XHR and HTTP(S) downloads are limited to **16 MiB**. XHR responses are capped at **64 MiB** for HTTP(S) and **16 MiB** for decoded `data:` URLs.
 - Userscript downloads automatically rename files to avoid conflicts. The `prompt` and `overwrite` options are unsupported.

@@ -137,6 +137,10 @@ public final class ChromixModule extends XposedModule {
                     StartupNewTab.install(activity, enabled, enabled && store.chrome(ChromeFlag.KEEP_STARTUP_TABS));
                 } catch (Exception | LinkageError failure) { error("STARTUP_NEW_TAB", failure); }
             }
+            @Override public String popupScript(Object opener, String url) {
+                var session = adblock.readySession(opener);
+                return session == null ? null : session.popupScript(url);
+            }
             @Override public void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url) {
                 if (early) userscripts.prepareNavigation(contents, tabId, deadline);
                 if (filter) adblock.observe(contents, tabId, url);

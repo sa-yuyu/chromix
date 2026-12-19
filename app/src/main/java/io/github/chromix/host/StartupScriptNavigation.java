@@ -31,6 +31,7 @@ public final class StartupScriptNavigation {
         boolean canWaitForFilter(Object contents, String url, boolean observed);
         void launcherStart(Activity activity);
         default void coldLauncherStart(Activity activity) {}
+        default String popupScript(Object opener, String url) { return null; }
         void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url);
     }
 
@@ -175,7 +176,7 @@ public final class StartupScriptNavigation {
                 // A spare renderer can defer CDP enable until a document commits. Only create
                 // a real warmup document when the replay can replace its history entry.
                 Field replace = null;
-                if (early && ChromeHostResolver.ready()) {
+                if (ChromeHostResolver.ready()) {
                     try { replace = ChromeHostResolver.requireField("replace_warmup_entry"); }
                     catch (IllegalStateException ignored) { /* Use the non-committing warmup. */ }
                 }

@@ -175,6 +175,8 @@ public final class AdBlockService {
             if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
             for (Tab tab : tabs) {
                 if (tab.contents.get() == contents) {
+                    if (tab.session == null && url != null && ScriptBrowser.openedWithOpener(contents))
+                        tab.initialUrl = url;
                     connections.connectIfReady(tab);
                     return tab.session != null || engine == null;
                 }
@@ -190,6 +192,7 @@ public final class AdBlockService {
                 return false;
             }
             Tab tab = connections.new Tab(contents, resolvedId);
+            tab.initialUrl = ScriptBrowser.openedWithOpener(contents) ? url : null;
             tabs.add(tab);
             connections.connectIfReady(tab);
             return tab.session != null || engine == null;
@@ -590,7 +593,7 @@ public final class AdBlockService {
     public boolean storedSiteEnabled(String site) throws Exception {
         return siteEnabled(config(), site);
     }
-    private static boolean siteEnabled(JSONObject config, String site) {
+    static boolean siteEnabled(JSONObject config, String site) {
         JSONArray sites = config.optJSONArray("disabledSites");
         if (sites == null) return true;
         for (int i = 0; i < sites.length(); i++) if (site.equalsIgnoreCase(sites.optString(i))) return false;

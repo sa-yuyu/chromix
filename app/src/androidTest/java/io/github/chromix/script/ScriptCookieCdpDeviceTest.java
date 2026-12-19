@@ -14,6 +14,63 @@ public final class ScriptCookieCdpDeviceTest extends AndroidTestCase {
                 .put("path", "/").put("secure", true).put("httpOnly", false)
                 .put("session", true).put("expires", -1).put("sameSite", "Lax");
     }
+    public void testIncognitoRejectedBeforeResolvingTab() throws Exception {
+        var task = new java.util.concurrent.FutureTask<Void>(() -> {
+            var client = new ScriptCookies();
+            Object contents = new Object() {
+                public boolean isIncognito() { return true; }
+            };
+            String url = "https://www.example.test/";
+            ScriptCookies.Callback unexpected = (rows, error, timedOut) -> fail("unexpected callback");
+            try {
+                for (String op : new String[]{"list", "set", "delete"}) {
+                    try {
+                        if ("list".equals(op)) {
+                            client.list(contents, new ScriptCookieQuery(script, url, Map.of()), unexpected);
+                        } else {
+                            var mutation = new ScriptCookieMutation(op, script, url, Map.of("name", "synthetic"),
+                                    ignored -> true, false);
+                            client.mutate(contents, mutation, () -> fail("unexpected operation"), unexpected);
+                        }
+                        fail("private tab accepted");
+                    } catch (IllegalStateException expected) {
+                        assertTrue(expected.getMessage().contains("无痕"));
+                    }
+                }
+            } finally { client.close(); }
+            return null;
+        });
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(task);
+        task.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    public void testPermissionMatrixForIndependentScripts() throws Exception {
+        String database = "matrix-" + java.util.UUID.randomUUID() + ".db";
+        String url = "https://www.example.test/";
+        var query = new ScriptCookieQuery(script, url, Map.of());
+        JSONArray rows = new JSONArray().put(cookie("normal", "www.example.test"))
+                .put(cookie("protected", "www.example.test").put("httpOnly", true))
+                .put(cookie("partitioned", "www.example.test").put("partitionKeyOpaque", true));
+        try (ScriptStore store = new ScriptStore(getContext(), database)) {
+            String first = store.save(null, script.source, true);
+            String second = store.save(null, script.source.replace("Cookie CDP", "Control"), true);
+            for (boolean global : new boolean[]{false, true}) {
+                store.policy(ScriptStore.COOKIE_HTTP_ONLY, global);
+                for (boolean local : new boolean[]{false, true}) {
+                    store.policy(ScriptStore.cookiePermission(first), local);
+                    store.policy(ScriptStore.cookiePermission(second), !local);
+                    for (String id : new String[]{first, second}) {
+                        var visible = ScriptCookies.select(rows, store.find(id).script, query, store.cookieHttpOnly(id));
+                        boolean allowed = global && (id.equals(first) ? local : !local);
+                        assertEquals(allowed ? 2 : 1, visible.length());
+                        assertEquals("normal", visible.getJSONObject(0).getString("name"));
+                        if (allowed) assertEquals("protected", visible.getJSONObject(1).getString("name"));
+                    }
+                }
+            }
+        } finally { getContext().deleteDatabase(database); }
+    }
+
     public void testPermissionsPartitionAndMetadata() throws Exception {
         JSONArray input = new JSONArray().put(cookie("normal", "www.example.test"))
                 .put(cookie("hidden", ".example.test").put("httpOnly", true))

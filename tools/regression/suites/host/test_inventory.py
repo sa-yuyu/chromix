@@ -48,6 +48,9 @@ def test_inventory(ctx):
                 related = c.get('related', [])
                 if not selected or selected != set(related) or len(selected) != len(related):
                     raise Failure('incomplete external mapping: ' + suite)
+                bundle = catalog.get(c['target'])
+                if not bundle or set(bundle.depends) != selected or len(bundle.depends) != len(selected):
+                    raise Failure('external dependencies differ from inventory: ' + suite)
                 if any('external' not in catalog[key].tags for key in selected):
                     raise Failure('missing combined external tag: ' + suite)
                 if c.get('remaining') and (c['state'] == 'verified' or c['coverage'] == 'device_checked'):

@@ -1,0 +1,58 @@
+from collections import Counter
+import unittest
+
+from regression.boundaries import validate
+from regression.filter_external import verify
+from regression.runner import Failure
+
+
+def page(stage, doc, **fields):
+    return dict(stage=stage,role=stage[0],doc=doc,early=True,opener=False,
+                pair=[['load',1],['error',0]],**fields)
+
+
+class ExternalEvidenceTest(unittest.TestCase):
+    def test_history_needs_original_document_and_fresh_request(self):
+        rows = [page('afirst','one'),page('bfirst','two'),page('aback','one')]
+        hits = Counter(['a','b','afirst/control.js','bfirst/control.js','aback/control.js'])
+        verify('history',rows,hits)
+        with self.assertRaises(Failure):
+            verify('history',rows,hits-Counter(['aback/control.js']))
+        with self.assertRaises(Failure):
+            verify('history',rows[:2]+[page('aback','another')],hits)
+
+    def test_popup_requires_network_block_and_first_scriptlet(self):
+        rows = [page('afirst','one'),dict(page('bfirst','two'),opener=True,runs=[1,1])]
+        hits = Counter(['a','b','afirst/control.js','bfirst/control.js'])
+        verify('popup',rows,hits)
+        for runs in ([0,1],[1,2],None):
+            with self.assertRaises(Failure):
+                verify('popup',[rows[0],dict(rows[1],runs=runs)],hits)
+        with self.assertRaises(Failure):
+            verify('popup',rows,hits+Counter(['bfirst/blocked.js']))
+        with self.assertRaises(Failure):
+            verify('popup',[rows[0],dict(rows[1],early=False)],hits)
+        with self.assertRaises(Failure):
+            verify('popup',[rows[0],dict(rows[1],opener=False)],hits)
+
+    def test_worker_needs_exact_query_and_matching_server_observation(self):
+        hits = Counter(['a','afirst/control.js','service.js','probe/rewrite?keep=2'])
+        rows = [page('afirst','one',worker='keep=2')]
+        verify('service',rows,hits)
+        shared = hits - Counter(['service.js']) + Counter(['shared.js'])
+        verify('shared',rows,shared)
+        with self.assertRaises(Failure):
+            verify('shared',rows,shared+Counter(['probe/rewrite?track=1&keep=2']))
+        with self.assertRaises(Failure):
+            verify('service',rows,hits+Counter(['probe/rewrite?track=1&keep=2']))
+        with self.assertRaises(Failure):
+            verify('service',[page('afirst','one',worker='timeout')],hits)
+
+    def test_peer_survives_revocation(self):
+        hits = Counter(['revoke','peer','slow'])
+        rows = [{'peer':['load','end']}]
+        validate('revoke',hits,rows,True)
+        with self.assertRaises(Failure):
+            validate('revoke',hits,rows,False)
+        with self.assertRaises(Failure):
+            validate('revoke',hits,[{'peer':['abort','end']}],True)

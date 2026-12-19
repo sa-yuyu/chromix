@@ -76,7 +76,9 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 **未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动定位 Java 入口、冷启动恢复、下载确认和 iframe MessagePort 投递入口。下载确认和 iframe 直投还需分别通过 Build ID 和结构校验。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
 
-在 Chrome `158.0.8127.107` 的 Android arm64 真机测试中，专用 Worker 的 HTTP 请求可以清理查询参数。该版本的 WebSocket 握手不会触发 CDP Fetch 暂停事件，因此握手阶段无法执行 `$websocket` 规则。
+在 Android arm64 真机上，Chrome `158.0.8127.107` 的专用 Worker 和 `159.0.8154.112` 的专用及共享 Worker 均能按规则清理 HTTP 请求的查询参数。两个版本的 WebSocket 握手都不会触发 CDP Fetch 暂停事件，握手阶段无法执行 `$websocket` 规则。
+
+在 Chrome `159.0.8154.112` 上，保留 `window.opener` 的同源弹窗可在页面首段脚本执行前应用父页已就绪的主世界 Scriptlet。依赖目标文档 DOM 或完整网址的规则仍可能错过首段。
 
 ## 使用提示
 
@@ -85,7 +87,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ## 脚本兼容性
 
-- 在 Chrome `159.0.8154.107` 上，保留 `window.opener` 的新窗口可能错过 `document-start` 注入。
+- 在 Chrome `159.0.8154.107` 和 `159.0.8154.112` 上，保留 `window.opener` 的新窗口可能错过用户脚本的 `document-start` 注入。
 - 每个脚本的 GM 存储上限为 **8 MiB**，包括键名和编码后的值。
 - XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**。XHR 的 HTTP(S) 响应上限为 **64 MiB**，`data:` 解码后上限为 **16 MiB**。
 - 脚本下载遇到同名文件时自动重命名，暂不支持 `prompt` 和 `overwrite`。

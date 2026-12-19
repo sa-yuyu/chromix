@@ -3,7 +3,13 @@
   const config = __CONFIG__;
   try {
     if (!config.enabled || self.origin === 'null') return;
-    const rawUrl = new URL(location.href);
+    let rawUrl = new URL(location.href);
+    if (config.popupOrigin) {
+      const expected = new URL(config.popupOrigin);
+      if (window !== window.top || !window.opener || location.href !== 'about:blank'
+          || self.origin !== expected.origin || window.opener.location.origin !== expected.origin) return;
+      rawUrl = expected;
+    }
     const isBlankSubframe = window !== window.top
       && (location.href === 'about:blank' || location.href === 'about:srcdoc');
     if (!/^https?:$/.test(rawUrl.protocol) && !isBlankSubframe) return;

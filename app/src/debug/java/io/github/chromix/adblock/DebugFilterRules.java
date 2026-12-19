@@ -13,6 +13,9 @@ public final class DebugFilterRules {
         String root = fixtureRoot;
         if (root == null) return template;
         String remote = root.replace("127.0.0.1", "localhost");
+        template = template.replace("__PROGRAM__", "if ((config.popupOrigin && window.opener.location.href === '"
+                + root + "popup/a') || url.href === '" + root + "popup/b') "
+                + "globalThis.cxPopupRuns=(globalThis.cxPopupRuns||0)+1;\n__PROGRAM__");
         return template.replace("__PROGRAM__", "if ((url.href.startsWith('" + root
                 + "') || url.href.startsWith('" + remote + "')) && url.pathname.endsWith('/scriptlet-frame')) "
                 + "globalThis.cxProgramRuns=(globalThis.cxProgramRuns||0)+1;\n__PROGRAM__");
@@ -34,6 +37,9 @@ public final class DebugFilterRules {
                 .append(root).append("allow.js$script\n@@").append(root).append("allow.js$script\n")
                 .append(root).append("rewrite?$removeparam=track\n");
         }
+        text.append("|https://raw.githubusercontent.com/sa-yuyu/chromix/main/README.md?cx=").append(id).append("-deny\n")
+            .append(sites).append("##+js(json-prune, cxRemove").append(id).append(")\n")
+            .append(sites).append("##+js(abort-on-property-read, cxAbort").append(id).append(")\n");
         for (String kind : new String[]{"Static", "Dynamic", "Keep"})
             text.append(sites).append("##.cx").append(kind).append(id).append('\n');
         text.append(sites).append("#@#.cxKeep").append(id).append('\n')

@@ -12,7 +12,7 @@ from regression.pages import prepare_browser
 from regression.plan import ROOT
 from regression.runner import Failure
 
-DOWNLOAD = ('timeout', 'leave', 'disable')
+DOWNLOAD = ('timeout', 'leave', 'disable', 'revoke')
 ASSETS = ROOT / 'tools/fixtures/userscripts'
 
 
@@ -24,6 +24,8 @@ def validate(kind, counts, rows, disconnected):
             raise Failure('download connection not cancelled')
     if kind == 'csp':
         expected.update(['allowed.js','allowed.css'])
+    if kind == 'revoke':
+        expected['peer'] = 1
     if counts != expected:
         raise Failure('missing or repeated fixture request')
     if kind in ('leave','disable'):
@@ -35,11 +37,14 @@ def validate(kind, counts, rows, disconnected):
     result = rows[0]
     if kind == 'csp' and result.get('inlineStyle') is not False:
         raise Failure('missing or unexpected strict CSP inline style outcome')
-    if kind == 'timeout':
+    if kind == 'revoke':
+        if result != {'peer': ['load', 'end']}:
+            raise Failure('unrelated download failed')
+    elif kind == 'timeout':
         if result.get('events') != ['timeout','end'] or result.get('settled') is not False:
             raise Failure('bad timeout callback sequence')
     else:
-        fields = ('read','write','remove','unchanged','cleaned','control') if kind == 'scope' else (
+        fields = ('read','write','remove','unchanged','cleaned','control') if kind in ('scope','profile') else (
             'script','style','executed','applied','denied','attached')
         for field in fields:
             if result.get(field) is not True:
@@ -54,6 +59,7 @@ def run(ctx, kind):
     counts, rows = Counter(), []
     started, dropped, stopping = threading.Event(), threading.Event(), threading.Event()
     changed = threading.Condition()
+    peer_started, release_peer = threading.Event(), threading.Event()
 
     class Site(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -61,13 +67,22 @@ def run(ctx, kind):
 
         def do_GET(self):
             name = self.path.removeprefix(prefix)
-            if self.path != prefix+name or name not in (kind,'allowed.js','allowed.css','slow'):
+            if self.path != prefix+name or name not in (kind,'allowed.js','allowed.css','slow','peer'):
                 return self.send_error(404)
             with changed:
                 counts[name] += 1
                 changed.notify_all()
             self.send_response(200)
             self.send_header('Cache-Control','no-store')
+            if name == 'peer':
+                self.send_header('Content-Type','application/octet-stream')
+                self.send_header('Content-Length','8192')
+                self.end_headers()
+                self.wfile.write(b'a'*4096)
+                peer_started.set()
+                if release_peer.wait(15):
+                    self.wfile.write(b'b'*4096)
+                return
             if name == 'slow':
                 self.send_header('Content-Type','application/octet-stream')
                 self.send_header('Content-Length',str(1024*1024))
@@ -125,8 +140,17 @@ def run(ctx, kind):
     base = 'http://127.0.0.1:'+port+prefix
     url = base+kind
     fixture = 'download' if kind in DOWNLOAD else kind
-    script = '// @include '+url+'\n'+(ASSETS/('boundary-'+fixture+'.user.js')).read_text()
-    pid, _, _, query = prepare_browser(ctx, [(kind,script)], filtering=False)
+    if kind == 'profile':
+        fixture = 'scope'
+    include = '// @include '+url+'\n'
+    script = include+(ASSETS/('boundary-'+fixture+'.user.js')).read_text()
+    fixtures = [(kind,script)]
+    if kind == 'revoke':
+        ctx.defer('release peer',release_peer.set)
+        target = include+'// @description revoke-target\n'+(ASSETS/'boundary-download.user.js').read_text()
+        peer = include+(ASSETS/'boundary-peer.user.js').read_text()
+        fixtures = [(kind,target),('peer',peer)]
+    pid, _, _, query = prepare_browser(ctx, fixtures, filtering=False)
 
     def targets():
         return [x['id'] for x in json.loads(query('list')) if x.get('type') == 'page'
@@ -165,14 +189,28 @@ def run(ctx, kind):
         elif kind == 'disable':
             ctx.defer('enable scripts',toggle,True)
             toggle(False)
+        elif kind == 'revoke':
+            from regression.actions import script_probe
+            if not peer_started.wait(6) or dropped.is_set():
+                raise Failure('downloads did not overlap')
+            if script_probe(adb, CHROME, nonce, port, 'revoke_fixture') != 'disabled':
+                raise Failure('single fixture was not disabled')
         if not dropped.wait(9):
             raise Failure('stream still connected')
         if not empty():
             raise Failure('aborted download left a file')
+    if kind == 'revoke':
+        release_peer.set()
     if kind not in ('leave','disable'):
         with changed:
             if not changed.wait_for(lambda: rows,12):
                 raise Failure('fixture did not report')
+    if kind == 'revoke':
+        import hashlib
+        digest = hashlib.sha256(b'a'*4096+b'b'*4096).hexdigest()
+        result = adb('shell','sha256sum /sdcard/Download/cx-'+nonce+'-*').split()
+        if result != [digest, '/sdcard/Download/cx-'+nonce+'-peer.bin']:
+            raise Failure('unexpected surviving file or payload')
     if adb('shell','pidof','-s',CHROME) != pid:
         raise Failure('browser process changed')
     with changed:

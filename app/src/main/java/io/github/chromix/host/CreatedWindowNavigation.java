@@ -54,6 +54,19 @@ final class CreatedWindowNavigation {
         this.visibleUrl = visibleUrl;
     }
 
+    // Chrome may reuse the initial window for the first same-origin document.
+    // Send the prepared program while the original addNewContents callback owns both tabs.
+    private void injectPopup(Object opener, Object contents, String url) {
+        try {
+            if (opener == null || opener == contents || ChromeHost.destroyed(opener) || ChromeHost.incognito(opener)) return;
+            String source = delegate.popupScript(opener, url);
+            if (source == null) return;
+            Object frame = ChromeHost.mainFrame(contents);
+            if (frame != null && ChromeHost.nativePointer(frame) != 0 && ChromeHost.active(frame))
+                ChromeHost.evaluate(frame, source, null);
+        } catch (Exception | LinkageError ignored) { /* Keep the ordinary page registration. */ }
+    }
+
     void install(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroidImpl", false, loader);
         Class<?> contents = Class.forName("org.chromium.content_public.browser.WebContents", false, loader);
@@ -98,7 +111,19 @@ final class CreatedWindowNavigation {
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 candidate = null;
-                if (ScriptBrowser.openedWithOpener(call.args[1])) return;
+                if (ScriptBrowser.openedWithOpener(call.args[1])) {
+                    Object contents = call.args[1];
+                    if (Boolean.TRUE.equals(call.getResult()) && ChromeHostResolver.ready()
+                            && contents != null && !ChromeHost.destroyed(contents) && !ChromeHost.incognito(contents)) {
+                        String url = ChromeHost.urlSpec(call.args[2]);
+                        if (delegate.isWebUrl(url) && delegate.needsFilter(url)) {
+                            injectPopup(call.args[0], contents, url);
+                            delegate.prepareNavigation(contents, ChromeHost.tabId(ScriptBrowser.findTab(contents)),
+                                    0L, false, true, url);
+                        }
+                    }
+                    return;
+                }
                 order.addedWithoutOpener(call.thisObject);
                 if (!main.post(() -> { order.clear(); candidate = null; })) {
                     order.clear();
@@ -109,11 +134,13 @@ final class CreatedWindowNavigation {
                 Object wc = call.args[1];
                 if (wc == null || ChromeHost.destroyed(wc) || ChromeHost.incognito(wc)) return;
                 String address = ChromeHost.urlSpec(call.args[2]);
-                if (!delegate.isWebUrl(address) || !delegate.hasEarlyScript(address) || delegate.earlyReady(wc)) return;
+                if (!delegate.isWebUrl(address)) return;
+                boolean early = delegate.hasEarlyScript(address) && !delegate.earlyReady(wc);
+                if (!early && (!delegate.needsFilter(address) || delegate.filterReady(wc))) return;
                 Method resume = ChromeHostResolver.require("resume_created_contents");
                 if (!resume.getDeclaringClass().isInstance(wc)) return;
                 Object tab = ScriptBrowser.findTab(wc);
-                candidate = new Window(call.thisObject, tab, wc, address, resume);
+                candidate = new Window(call.thisObject, tab, wc, address, resume, early);
             }
         });
     }
@@ -140,12 +167,14 @@ final class CreatedWindowNavigation {
         final Object owner, tab, wc;
         final String address;
         final Method resume;
+        final boolean early;
         final long deadline = SystemClock.uptimeMillis() + StartupScriptNavigation.WAIT_MS;
         Object warmup;
         boolean filter;
         boolean waiting;
 
-        Window(Object owner, Object tab, Object wc, String address, Method resume) {
+        Window(Object owner, Object tab, Object wc, String address, Method resume, boolean early) {
+            this.early = early;
             this.owner = owner;
             this.tab = tab;
             this.wc = wc;
@@ -179,10 +208,10 @@ final class CreatedWindowNavigation {
                             load.invoke(tab, warmup);
                             if (!current()) return;
                             filter = delegate.needsFilter(address);
-                            delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, true, filter, address);
+                            delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, early, filter, address);
                         }
                         if (pending.get(tab) != this) return;
-                        if (StartupScriptNavigation.readiness(delegate, wc, address, true, filter, false, true)
+                        if (StartupScriptNavigation.readiness(delegate, wc, address, early, filter, false, true)
                                 == StartupScriptNavigation.Readiness.WAIT) {
                             waiting = main.postAtTime(this, Math.min(deadline, SystemClock.uptimeMillis() + RECHECK_MS));
                             if (waiting) return;

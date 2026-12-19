@@ -95,13 +95,14 @@ final class AdBlockFiltering {
         String frameId = params.optString("frameId");
         boolean document = "Document".equals(params.optString("resourceType"));
         String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
-        if (!document && session.isEmpty() && context.awaitingRootCommit(frameId, networkId)) {
+        if (!document && session.isEmpty() && (context.awaitingRootCommit(frameId, networkId)
+                || (owner.initialUrl != null && context.root().isEmpty() && !frameId.isEmpty()))) {
             // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
             ScheduledFuture<?> timeout = owner.loop.schedule(() -> {
                 if (earlyResources.remove(key) == null || owner.closed) return;
                 owner.failOpenRequests++;
                 owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
-            }, 150, TimeUnit.MILLISECONDS);
+            }, AdBlockFrames.EARLY_RESOURCE_MS, TimeUnit.MILLISECONDS);
             earlyResources.put(key, new EarlyResource(frameId, networkId, details, origin, timeout));
             return;
         }
@@ -136,6 +137,8 @@ final class AdBlockFiltering {
             var entry = iterator.next();
             EarlyResource resource = entry.getValue();
             String url = owner.rootFrames.committedRootUrl(resource.frameId(), resource.networkId());
+            if (url.isEmpty() && resource.networkId().isEmpty())
+                url = owner.rootFrames.openingDocument(resource.frameId(), owner.initialUrl);
             if (url.isEmpty()) continue;
             RequestKey key = entry.getKey();
             iterator.remove();

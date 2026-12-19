@@ -15,6 +15,9 @@ final class AdBlockFrames {
     private final Set<String> navigating = new HashSet<>();
     private String root = "", documentId = "";
     private boolean seededParent;
+    private boolean historyNavigation;
+    private long historyStoppedAt;
+    static final long EARLY_RESOURCE_MS = 150;
     private final String connectionId = UUID.randomUUID().toString();
     private long documentSequence;
     AdBlockFrames() { this(null, ""); }
@@ -60,10 +63,21 @@ final class AdBlockFrames {
     private void detach(String id) {
         frames.remove(id); navigating.remove(id); remote.remove(id);
         for (CdpFrame frame : new ArrayList<>(frames.values())) if (id.equals(frame.parent())) detach(frame.id());
-        if (root.equals(id)) { root = ""; documentId = ""; }
+        if (root.equals(id)) { root = ""; documentId = ""; historyNavigation = false; }
     }
     void event(String method, JSONObject p) throws Exception {
         switch (method) {
+            // Cache restores skip the main document request. Loading can even stop
+            // before the restored renderer reports its frame and loader.
+            case "Page.frameStartedNavigating" -> {
+                if (parent == null && !root.isEmpty() && root.equals(p.optString("frameId"))) {
+                    historyNavigation = "historyDifferentDocument".equals(p.optString("navigationType"));
+                    historyStoppedAt = 0;
+                }
+            }
+            case "Page.frameStoppedLoading" -> {
+                if (historyNavigation && root.equals(p.optString("frameId"))) historyStoppedAt = System.nanoTime();
+            }
             case "Page.frameNavigated" -> navigated(CdpFrame.read(p.getJSONObject("frame"), ""));
             case "Page.frameAttached" -> {
                 String id = p.getString("frameId");
@@ -124,8 +138,13 @@ final class AdBlockFrames {
     String topUrl() { return parent == null ? documentUrl(root)
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
     boolean awaitingRootCommit(String frameId, String networkId) {
-        return parent == null && !networkId.isEmpty() && !root.isEmpty() && root.equals(frameId)
-                && navigating.contains(root);
+        if (parent != null || networkId.isEmpty() || root.isEmpty() || !root.equals(frameId)) return false;
+        if (navigating.contains(root)) return true;
+        if (!historyNavigation) return false;
+        // An aborted traversal may never commit. Bound the hint without suspending the outgoing page.
+        if (historyStoppedAt != 0 && System.nanoTime() - historyStoppedAt >=
+                java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(EARLY_RESOURCE_MS)) return false;
+        return committedRootUrl(frameId, networkId).isEmpty();
     }
     // Fetch can precede both Network.requestWillBeSent and Page.frameNavigated.
     // A later commit alone is not proof that a paused subresource belongs to it.
@@ -135,6 +154,13 @@ final class AdBlockFrames {
         if (sent == null || !frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return "";
         String loader = sent.optString("loaderId");
         return !loader.isEmpty() && loader.equals(loader(root)) ? documentUrl(root) : "";
+    }
+    // A new popup can report Fetch before Network.enable, without a networkId.
+    // Only its first main document can use the URL supplied by addNewContents.
+    String openingDocument(String frameId, String expected) {
+        if (parent != null || root.isEmpty() || !root.equals(frameId) || documentSequence != 1
+                || expected == null || expected.isEmpty() || !expected.equals(topUrl())) return "";
+        return expected;
     }
     private String attachmentOrigin(String id) {
         CdpFrame frame = frames.get(id);

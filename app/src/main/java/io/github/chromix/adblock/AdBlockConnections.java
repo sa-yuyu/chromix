@@ -44,6 +44,7 @@ final class AdBlockConnections {
     void shutdown() { connections.shutdownNow(); }
 
     final class Tab {
+        String initialUrl;
         final WeakReference<Object> contents;
         final AdBlockCounts.Tab counts = AdBlockConnections.this.counts.new Tab();
         final AdBlockPageLog pageLog = new AdBlockPageLog();
@@ -89,6 +90,8 @@ final class AdBlockConnections {
             // Keep backing off repeated failures on hidden tabs under load.
             if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
             AdBlockSession session = new AdBlockSession(tab.id, () -> service.engine, () -> service.config, log, tab.counts, tab.pageLog, service::saveElement);
+            session.initialUrl = tab.initialUrl;
+            tab.initialUrl = null;
             sessions.add(session);
             tab.session = session;
             connections.execute(() -> {

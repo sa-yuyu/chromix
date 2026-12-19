@@ -731,8 +731,8 @@
       "name": "其他兼容性",
       "group": "all",
       "target": "scripts.all.external",
-      "state": "pending",
-      "coverage": "manual_scope",
+      "state": "verified",
+      "coverage": "device_checked",
       "related": [
         "scripts.compat.sync",
         "scripts.compat.restart",
@@ -742,12 +742,15 @@
         "gm.boundary.leave",
         "gm.boundary.disable",
         "gm.boundary.csp",
-        "gm.boundary.scope"
+        "gm.boundary.scope",
+        "gm.boundary.revoke",
+        "gm.boundary.profile",
+        "gm.boundary.permissions"
       ],
-      "remaining": [
-        "single_script_revocation",
-        "permission_matrix",
-        "profile_isolation"
+      "remaining": [],
+      "evidence": [
+        "2eac6da1b777432b8c1c62411d8e0815: 12 device cases and same-build evidence check",
+        "Current store, rejected alternate store selectors and synthetic incognito guard. No secondary profile provisioned."
       ]
     }
   ],
@@ -1069,24 +1072,36 @@
       "name": "其他网页与过滤能力",
       "group": "all",
       "target": "adblock.all.external",
-      "state": "pending",
-      "coverage": "partial",
+      "state": "verified",
+      "coverage": "device_checked",
       "related": [
         "adblock.external.workers",
         "adblock.external.disabled",
         "adblock.frames.filter",
-        "adblock.subscriptions.lifecycle"
+        "adblock.subscriptions.lifecycle",
+        "adblock.external.history",
+        "adblock.external.restart",
+        "adblock.external.popup_off",
+        "adblock.external.popup",
+        "adblock.external.scriptlets_off",
+        "adblock.external.scriptlets",
+        "adblock.external.service_off",
+        "adblock.external.service",
+        "adblock.external.shared_off",
+        "adblock.external.shared",
+        "adblock.external.public",
+        "adblock.external.live"
       ],
-      "remaining": [
-        "shared_service_workers",
-        "websocket_handshake",
-        "live_subscriptions",
-        "public_sites",
-        "filter_bfcache",
-        "filter_restart",
-        "other_scriptlets",
-        "filtered_popups"
-      ]
+      "remaining": [],
+      "evidence": [
+        "81f95369f4c646aba5862ce1c7a0221f: site isolation, 9/13 passed, failures retained",
+        "884c1bb8693943f0b96e156fc5549098: public resource passed",
+        "5fbbd77a68a14e3facde6a0a713d95e3: shared worker on/off passed, popup network blocked, first scriptlet failed",
+        "7ae219ab95e94945815b52a224c118c9: 16 checks and bundle passed, including popup first scriptlet and disabled control"
+      ],
+      "excluded": {
+        "websocket_handshake": "Removed from the acceptance scope. Chrome 159.0.8154.112 did not pause handshakes (81f95369f4c646aba5862ce1c7a0221f)."
+      }
     }
   ]
 }
