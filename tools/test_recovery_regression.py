@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 
 from regression.runner import Failure, Uncovered, run_plan
-from regression.plan import discover, select
+from regression.plan import Case, discover, select
 from regression.recovery import State, validate
 from regression.pages import PageLedger
 
@@ -67,7 +67,10 @@ class RecoveryTests(unittest.TestCase):
             os.kill(os.getpid(),signal.SIGTERM)
         with tempfile.TemporaryDirectory() as root, redirect_stdout(StringIO()):
             path = Path(root) / 'terminated'
-            selected = select(discover(),'regression')[:2]
+            selected = [
+                (Case(f'host.signal.{name}', name, (), (), 5), 'SIGTERM test')
+                for name in ('first', 'second')
+            ]
             self.assertNotEqual(run_plan(selected,None,path,stop),0)
             self.assertEqual(done,[True])
             self.assertEqual([v['status'] for v in json.loads((path/'summary.json').read_text()).values()],
