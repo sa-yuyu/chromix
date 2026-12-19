@@ -1,22 +1,53 @@
-// Persist VM patches. Keep confirmed data separate from the optimistic VM cache.
+// Use the decoded snapshot as VM's cache. Only optimistic writes need rollback data.
 (S) => {
   'use strict';
   const { Object, JSON, Map, Error, Promise } = S;
-  return function createStorage(id, initial, backend, handlers) {
-    const values = Object.create(null), committed = Object.create(null);
+  return function createStorage(id, initial, backend, handlers, edits) {
+    const values = Object.setPrototypeOf(JSON.parse(initial), null);
+    const dirty = new Map();
     let encode;
     const normalize = raw => raw?.[0] === '{' ? encode(JSON.parse(raw).value) : raw;
-    function remember(key, raw) {
-      if (raw) committed[key] = normalize(raw);
-      else delete committed[key];
-    }
     function init(codec) {
       encode = codec;
-      for (const key of S.iterate(Object.keys(initial || {}))) {
-        remember(key, initial[key]);
-        if (committed[key]) values[key] = committed[key];
+      // The store emits compact JSON. Only old backup wrappers begin with '{'.
+      if (S.string.includes(initial, ':"{')) {
+        for (const key of S.iterate(Object.keys(values))) {
+          const raw = normalize(values[key]);
+          if (raw) values[key] = raw;
+          else delete values[key];
+        }
+      }
+      initial = null;
+      // Replay before VM exposes the API. Delete then reinsert must move a key
+      // to the end of the enumeration, so keep committed batches in order.
+      if (edits) {
+        for (const patch of S.iterate(JSON.parse(edits))) {
+          for (const key of S.iterate(Object.keys(patch))) {
+            const raw = normalize(patch[key]);
+            if (raw) values[key] = raw;
+            else delete values[key];
+          }
+        }
+        edits = null;
       }
     }
+    // VM mutates each key before notifying listeners and posting the batch. Capture
+    // its original value here without evaluating getters or iterating user input twice.
+    function remember(key) {
+      if (!dirty.has(key)) dirty.set(key, { __proto__: null, pending: 0, confirmed: 0, raw: values[key] ?? null });
+    }
+    const writable = new S.NativeProxy(values, {
+      __proto__: null,
+      set(target, key, raw) {
+        if (target[key] !== raw) remember(key);
+        target[key] = raw;
+        return true;
+      },
+      deleteProperty(target, key) {
+        if (target[key] !== null) remember(key);
+        return delete target[key];
+      },
+    });
     function publish(key, raw) {
       handlers.UpdatedValues({ __proto__: null, [id]: { __proto__: null, [key]: raw } });
     }
@@ -24,21 +55,20 @@
       // A listener on the first key may start a write to the next key.
       for (const key of S.iterate(Object.keys(update))) {
         if (skip(key)) continue;
-        remember(key, update[key]);
-        publish(key, committed[key]);
+        dirty.delete(key);
+        publish(key, normalize(update[key]));
       }
     }
     // Keep UpdatedValues separate from the write acknowledgement. A null
     // entry is enumerable until the next exchange, unless overwritten.
     let cleared;
-    const dirty = new Map();
     let sequence = 0;
     // A listener for an earlier key can write a later key in the same patch.
-    const syncPartial = next => applyPartialUpdate(next, key => dirty.has(key));
+    const syncPartial = next => applyPartialUpdate(next, key => dirty.get(key)?.pending);
     const flush = () => {
       const patch = cleared;
       cleared = null;
-      if (patch) applyPartialUpdate(patch, key => dirty.has(key) || values[key] !== null);
+      if (patch) applyPartialUpdate(patch, key => dirty.get(key)?.pending || values[key] !== null);
     };
     const sync = next => {
       const update = Object.assign(Object.create(null), next);
@@ -60,7 +90,6 @@
         if (--state.pending) continue;
         dirty.delete(name);
         if (!reply.error && state.raw == null && values[name] === null) {
-          delete committed[name];
           (cleared ||= Object.create(null))[name] = null;
         } else settled[name] = state.raw;
       }
@@ -85,16 +114,13 @@
         for (const name of S.iterate(names)) {
           if (values[name] !== (set ? update[name] : undefined)) continue;
           const state = dirty.get(name);
-          publish(name, state ? state.latest : committed[name]);
+          publish(name, state.pending ? state.latest : state.raw);
+          if (!state.pending) dirty.delete(name);
         }
         throw error;
       }
       for (const name of S.iterate(names)) {
-        let state = dirty.get(name);
-        if (!state) {
-          state = { __proto__: null, pending: 0, confirmed: 0, raw: committed[name] ?? null };
-          dirty.set(name, state);
-        }
+        const state = dirty.get(name);
         state.latest = update[name];
         state.pending++;
       }
@@ -105,6 +131,6 @@
       });
       enqueue(set, update, false, error => { if (error) backend.fail(error); });
     }
-    return { __proto__: null, init, post, values, sync, syncPartial, flush };
+    return { __proto__: null, init, post, values, writable, sync, syncPartial, flush };
   };
 }

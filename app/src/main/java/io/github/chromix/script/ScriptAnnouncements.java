@@ -35,6 +35,14 @@ final class ScriptAnnouncements {
 
     Collection<Prepared> active() { return active.values(); }
     boolean registered(String key) { return active.containsKey(key); }
+    boolean owns(String key) {
+        return registered(key) || active.values().stream().anyMatch(item -> item.baseSource != null && item.key.equals(key));
+    }
+
+    boolean sharedBase(Prepared removing) {
+        return active.values().stream().anyMatch(other -> other != removing && removing.sharesBase(other));
+    }
+
     void install(Prepared item) { active.put(item.announce, item); }
     void remove(Prepared item) { active.remove(item.announce, item); }
     void retire(Prepared item) { retired.put(item.announce, item); }

@@ -32,6 +32,32 @@ public class ScriptAnnouncementsTest {
         assertNull(events.find(item.announce));
     }
 
+    @Test public void replacingOrRollingBackALaunchKeepsTheSharedBaseUntilLastRemoval() {
+        item.baseSource = "base";
+        item.source = "old";
+        var next = new Prepared(item.entry, item.realm, item);
+        next.baseSource = item.baseSource;
+        next.source = "new";
+        events.install(item);
+        events.install(next);
+        assertTrue(events.sharedBase(item));
+        assertTrue(events.sharedBase(next));
+        assertSame(item, events.find(item.announce).item());
+        assertSame(next, events.find(next.fallbackAnnounce).item());
+        events.remove(next);
+        assertTrue(events.owns(item.key));
+        assertFalse(events.owns(next.announce));
+        assertFalse(events.sharedBase(item));
+        events.install(next);
+        events.retire(item);
+        events.remove(item);
+        assertTrue(events.owns(next.key));
+        assertFalse(events.owns(item.announce));
+        assertSame(item, events.find(item.fallbackAnnounce).item());
+        events.remove(next);
+        assertFalse(events.owns(item.key));
+    }
+
     @Test public void queuedAnnouncementDeliveredOnceWhenDocumentBecomesKnown() {
         Pending event = waiting();
         assertTrue(events.defer(event));

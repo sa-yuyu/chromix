@@ -521,6 +521,60 @@ async function checkWriteBackpressure(createHarness) {
   assert.deepEqual(order, Array.from({ length: 65 }, (_, i) => 'n' + i));
 }
 
+async function checkSnapshotRollback(createHarness) {
+  const h = createHarness({ readyState: 'complete' });
+  const values = { ['__proto__']: 'n7', constructor: 'sok', legacy: '{"value":false}', k: 'n1' };
+  const rt = h.runScript(false, { values, runAt: 'document-end',
+    grants: ['GM_getValue', 'GM_listValues', 'GM.setValues', 'GM.deleteValues', 'GM_addValueChangeListener'],
+    source: `
+      const events = [];
+      GM_addValueChangeListener('k', (key, old, value, remote) => events.push([old, value, remote]));
+      __onScriptRun({ get: GM_getValue, keys: GM_listValues, set: GM.setValues, del: GM.deleteValues, events });
+    ` });
+  const { get, keys, set, del, events } = h.counts().lastSeenTag;
+  assert.deepEqual([...keys()], Object.keys(values));
+  assert.equal(get('toString', 'missing'), 'missing');
+  assert.equal(get('legacy'), false);
+  assert.equal(get('__proto__'), 7);
+  assert.equal(get('constructor'), 'ok');
+  let reads = 0;
+  const write = set({ get k() { reads++; return 2; }, ['__proto__']: 42 });
+  const remove = del(['k', 'constructor']);
+  const [a, b] = expectOps(rt.exchange(), ['values', 'values']);
+  expectOps(rt.exchange([{ id: b, error: 'rejected' }, { id: a, error: 'rejected' }]), []);
+  await Promise.all([assert.rejects(write, /rejected/), assert.rejects(remove, /rejected/)]);
+  assert.equal(reads, 1);
+  assert.equal(get('k'), 1);
+  assert.equal(get('__proto__'), 7);
+  assert.equal(get('constructor'), 'ok');
+  assert.deepEqual(structuredClone(events), [[1, 2, false], [2, undefined, false], [undefined, 1, true]]);
+}
+
+function checkStorageReplay(createHarness) {
+  const h = createHarness({ readyState: 'loading', documentElement: {} });
+  const rt = h.runScript(true, {
+    grants: ['GM_getValue', 'GM_listValues', 'GM_addValueChangeListener'],
+    values: { a: 'n1', gone: 'sremove', b: 'n2', ['__proto__']: 'n0' },
+    valueEdits: [
+      { a: null, gone: null, ['__proto__']: 's中文' },
+      { a: '{"value":3}', b: 'n4', constructor: 'onull' },
+    ],
+    source: `
+      const events = [];
+      GM_addValueChangeListener('a', (key, old, value, remote) => events.push([old, value, remote]));
+      const keys = GM_listValues();
+      __onScriptRun({ keys, initial: keys.map(k => GM_getValue(k)), events });
+    `,
+  });
+  const { keys, initial, events } = h.counts().lastSeenTag;
+  assert.deepEqual([...keys], ['b', '__proto__', 'a', 'constructor']);
+  assert.deepEqual([...initial], [4, '中文', 3, null]);
+  expectOps(rt.exchange(), []);
+  assert.equal(events.length, 0);
+  expectOps(rt.exchange([], { 'ds-test': { a: 'n5' } }), []);
+  assert.deepEqual(structuredClone(events), [[3, 5, true]]);
+}
+
 async function checkStorageEdges(createHarness) {
   const rt = execute(createHarness, ['GM_getValue', 'GM_getValues', 'GM_listValues', 'GM_setValues',
     'GM_setValue', 'GM_deleteValue', 'GM.setValues', 'GM.setValue', 'GM.getValues', 'GM_addValueChangeListener'], `
@@ -1384,6 +1438,8 @@ export async function runGmBaseline(createHarness) {
   await checkReplies(createHarness);
   await checkWriteBurst(createHarness);
   await checkWriteBackpressure(createHarness);
+  await checkSnapshotRollback(createHarness);
+  checkStorageReplay(createHarness);
   await checkStorageEdges(createHarness);
   await checkWriteOrder(createHarness);
   await checkListenerOrder(createHarness);

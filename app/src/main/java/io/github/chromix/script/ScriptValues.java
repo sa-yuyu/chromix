@@ -6,7 +6,6 @@ import java.util.Iterator;
 /** Validate the GM persistence wire format, including older JSON wrappers in backups. */
 final class ScriptValues {
     static final String UNDEFINED = "{}";
-    static final int MAX_KEYS = 1024;
     static final int MAX_KEY_CHARS = 1024;
     static final int MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 

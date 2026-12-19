@@ -126,6 +126,7 @@ final class ScriptBackup {
             // Chrome settings own the ui: policies.
             db.delete("policy", "key NOT LIKE 'ui:%'", null);
             db.delete("script_values", null, null);
+            db.delete("script_value_changes", null, null);
             db.delete("script_assets", null, null);
             db.delete("script_rules", null, null);
         }

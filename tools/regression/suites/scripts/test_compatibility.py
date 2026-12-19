@@ -16,6 +16,13 @@ def test_values_start(ctx):
     run(ctx, 'value_navigation', 'document-start')
 
 
+@case(id='scripts.compat.values_page', name='Page-world document-start reads committed edits before site scripts',
+      tags=['phase2', 'compatibility', 'values_navigation'], requires=['device', 'chrome', 'debug'], timeout=90,
+      paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/value_navigation.user.js'])
+def test_values_page(ctx):
+    run(ctx, 'value_navigation', 'document-start', realm='page')
+
+
 @case(id='scripts.compat.values_end', name='Confirmed writes before immediate document-end navigation',
       tags=['phase2', 'compatibility', 'values_navigation'], requires=['device', 'chrome', 'debug'], timeout=90,
       paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/value_navigation.user.js'])

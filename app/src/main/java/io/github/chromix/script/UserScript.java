@@ -45,6 +45,9 @@ public final class UserScript {
     private final List<ScriptUrlPattern> includes = new ArrayList<>(), excludes = new ArrayList<>();
     private final boolean validPatterns;
     final boolean usesTld;
+    final boolean usesValues;
+    private static final Pattern VALUE_GRANT = Pattern.compile(
+            "GM[_.]((get|set|delete)Values?|listValues|(add|remove)ValueChangeListener)");
     private final Map<String, int[][]> regexPrograms = new LinkedHashMap<>();
 
     private record Header(String source, Map<String, List<String>> fields, int start, int end) {}
@@ -71,6 +74,7 @@ public final class UserScript {
             for (String value : values(key)) tld |= validateMatch(value);
         }
         usesTld = tld;
+        usesValues = values("grant").stream().anyMatch(name -> VALUE_GRANT.matcher(name).matches());
         List<String> unsupported = new ArrayList<>();
         if (!Arrays.asList("document-start", "document-body", "document-end", "document-idle").contains(runAt)) unsupported.add("@run-at " + runAt);
         for (String key : Arrays.asList("unwrap")) {

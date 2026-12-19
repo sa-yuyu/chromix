@@ -13,8 +13,19 @@ final class ScriptValueSync {
     private final Map<String, JSONObject> snapshots = new HashMap<>();
     private final Map<JSONObject, Long> confirmations = new LinkedHashMap<>();
     private long revision = -1;
+    private final boolean enabled;
+    private final String injectedId;
+    private long injectedRevision;
 
-    void invalidate() { revision = -1; }
+    ScriptValueSync() { this(null, -1); }
+
+    ScriptValueSync(ScriptStore.Entry entry, long injectedRevision) {
+        enabled = entry == null || entry.script.usesValues;
+        injectedId = entry == null ? null : entry.id;
+        this.injectedRevision = injectedRevision;
+    }
+
+    void invalidate() { revision = injectedRevision = -1; }
     void reset() { snapshots.clear(); invalidate(); }
     boolean known(String id) { return snapshots.containsKey(id); }
 
@@ -46,10 +57,13 @@ final class ScriptValueSync {
         Map<String, JSONObject> pending = new HashMap<>();
         // The renderer skips keys with outstanding writes. Keep peer changes pending until
         // the exchange that delivers the write acknowledgements before applying the diff.
-        if (!awaitingPublication() && current != revision) {
+        if (enabled && !awaitingPublication() && current != revision) {
             for (String id : ids) if (allowed.test(id)) {
                 JSONObject next = store.values(id);
                 pending.put(id, next);
+                // Keep a baseline for later peer diffs even when this registration
+                // already delivered the data. A retired registration can arrive late.
+                if (current == injectedRevision && id.equals(injectedId) && current == store.valuesRevision()) continue;
                 changes.put(id, ScriptValues.difference(snapshots.get(id), next));
             }
         }
@@ -59,20 +73,17 @@ final class ScriptValueSync {
     }
 
     void acknowledge(long delivered, Map<String, JSONObject> pending) {
+        if (injectedId != null && pending.containsKey(injectedId)) injectedRevision = -1;
         revision = delivered;
         snapshots.putAll(pending);
     }
 
     void write(ScriptStore store, String scriptId, JSONObject set, JSONArray remove, JSONObject reply) throws Exception {
         long beforeRevision = store.valuesRevision();
-        JSONObject saved = store.changeValues(scriptId, set, remove), patch = new JSONObject();
-        for (java.util.Iterator<String> keys = set.keys(); keys.hasNext();) {
-            String name = keys.next(); patch.put(name, saved.opt(name) == null ? JSONObject.NULL : saved.get(name));
-        }
-        for (int i = 0; i < remove.length(); i++) patch.put(remove.getString(i), JSONObject.NULL);
+        JSONObject patch = store.changeValues(scriptId, set, remove);
         reply.put("valuePatch", patch);
         // The renderer applies this reply before the next diff. Mirror only its keys:
-        // the rest of 'saved' may contain peer changes this frame has never seen.
+        // the store may contain peer changes this frame has never seen.
         JSONObject snapshot = snapshots.get(scriptId);
         if (snapshot == null) return; // The next exchange sends a full snapshot.
         for (var keys = patch.keys(); keys.hasNext();) {

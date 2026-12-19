@@ -5,7 +5,12 @@ export { changeHooks, decodeValue } from './gm-values';
 // from this invocation even when a listener performs a nested write.
 export function dumpValue(ctx, add, values) {
   const previous = host.setting;
+  const current = host.storages[ctx.id];
+  host.storages[ctx.id] = host.storage.writable;
   host.setting = add;
   try { return change(ctx, add, values); }
-  finally { host.setting = previous; }
+  finally {
+    host.setting = previous;
+    host.storages[ctx.id] = current;
+  }
 }

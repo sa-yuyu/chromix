@@ -9,7 +9,8 @@ final class DeferredScript {
 
     final ScriptStore.Entry entry;
     final boolean sameOriginPopup;
-    JSONObject config;
+    record Config(JSONObject metadata, ScriptStore.ValueSnapshot values) {}
+    Config config;
     volatile boolean cancelled;
     private int attempts;
     private boolean inFlight;

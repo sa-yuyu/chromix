@@ -24,21 +24,21 @@ public final class ScriptValueBatchTest {
         assertEquals("nInfinity", base.json().getString("a"));
     }
 
-    @Test public void keyLimitAppliesAfterDeletesAndToWholeBackups() throws Exception {
-        var full = new JSONObject();
-        for (int i = 0; i < 1024; i++) full.put("key" + i, "nNaN");
-        var base = ScriptValueBatch.stored(ScriptValues.validate(full));
-        var extra = new JSONObject().put("extra", "nNaN");
-        assertThrows(IllegalArgumentException.class, () -> base.change(extra, null));
-        var swapped = base.change(extra, new JSONArray().put("key0"));
-        assertEquals(1024, swapped.json().length());
-        assertTrue(swapped.json().has("extra"));
-        assertFalse(swapped.json().has("key0"));
-        var reset = base.change(extra.put("key0", "{}"), new JSONArray());
-        assertEquals(swapped.totalBytes, reset.totalBytes);
-        assertFalse(reset.json().has("key0"));
-        full.put("extra", "nNaN");
-        assertThrows(IllegalArgumentException.class, () -> ScriptValues.validate(full));
+    @Test public void manySmallKeysRoundTripAndCanStillBeUpdatedAndRemoved() throws Exception {
+        var data = new JSONObject();
+        for (int i = 0; i < 100_000; i++) data.put("k" + i, "btrue");
+        var base = ScriptValueBatch.stored(ScriptValues.validate(data));
+        assertEquals(100_000, base.json().length());
+        var next = base.change(new JSONObject().put("k3", "bfalse").put("new", "nNaN")
+                .put("k4", "{}"), new JSONArray().put("k5").put("k5"));
+        JSONObject saved = next.json();
+        assertEquals(99_999, saved.length());
+        assertEquals("bfalse", saved.getString("k3"));
+        assertEquals("nNaN", saved.getString("new"));
+        assertFalse(saved.has("k4"));
+        assertFalse(saved.has("k5"));
+        assertEquals("btrue", base.json().getString("k3"));
+        assertEquals(next.totalBytes, ScriptValueBatch.stored(saved).totalBytes);
     }
 
     @Test public void unicodeReplacementAndReloadUseTheSameEncodedSize() throws Exception {

@@ -93,7 +93,7 @@ public final class ScriptEngine {
         final boolean bridge;
         final Map<String, String> sources = new HashMap<>();
         final ScriptTransfers.State transfers = new ScriptTransfers.State();
-        final ScriptValueSync values = new ScriptValueSync();
+        final ScriptValueSync values;
         final Map<String, Runnable> cookieRequests = new HashMap<>();
         final java.util.List<PendingCookieRead> pendingCookieReads = new java.util.ArrayList<>();
         final java.util.List<JSONObject> replies = new java.util.ArrayList<>();
@@ -107,6 +107,8 @@ public final class ScriptEngine {
         Instance(Session parent, ScriptEarlyRuntime.Handle earlyHandle, String url, boolean bridge) {
             this.parent = parent;
             this.earlyHandle = earlyHandle;
+            values = earlyHandle == null ? new ScriptValueSync()
+                    : new ScriptValueSync(earlyHandle.entry, earlyHandle.valuesRevision);
             this.token = earlyHandle == null ? UUID.randomUUID().toString() : earlyHandle.token;
             this.initialUrl = url;
             this.url = url;
@@ -254,7 +256,7 @@ public final class ScriptEngine {
         var cancellation = new ScriptNetwork.Cancellation();
         session.preparation = cancellation;
         preparation.submit(() -> {
-            Map<String, JSONObject> configs = new HashMap<>();
+            Map<String, DeferredScript.Config> configs = new HashMap<>();
             Map<String, String> errors = new HashMap<>();
             for (DeferredScript task : pending) {
                 if (cancellation.cancelled) return;
@@ -263,7 +265,7 @@ public final class ScriptEngine {
                 try {
                     JSONObject config = configuration(entry, cancellation);
                     if (config.has("error")) errors.put(entry.id, config.getString("error"));
-                    else configs.put(entry.id, config);
+                    else configs.put(entry.id, new DeferredScript.Config(config, store.valueSnapshot(entry)));
                 } catch (Exception failure) {
                     errors.put(entry.id, "准备失败 · " + failure.getClass().getSimpleName());
                 }
@@ -600,9 +602,9 @@ public final class ScriptEngine {
     }
 
     private static boolean needsBridge(UserScript script) {
-        return grant(script, "window.onurlchange", "window.close", "window.focus")
+        return script.usesValues || grant(script, "window.onurlchange", "window.close", "window.focus")
                 || script.values("grant").stream().anyMatch(grant -> grant.matches(
-                "GM[_.](getValue[s]?|setValue[s]?|deleteValue[s]?|listValues|addValueChangeListener|removeValueChangeListener|xml[Hh]ttpRequest|setClipboard|openInTab|download|notification|cookie|log)"));
+                "GM[_.](xml[Hh]ttpRequest|setClipboard|openInTab|download|notification|cookie|log)"));
     }
 
     static int documentCount(Instance instance, java.util.function.ToIntFunction<Instance> count) {
@@ -795,7 +797,7 @@ public final class ScriptEngine {
         } catch (Exception failure) {
             assets = new JSONObject().put("error", "依赖加载失败：" + failure.getMessage());
         }
-        return ScriptConfiguration.build(entry, assets).put("values", store.values(entry.id));
+        return ScriptConfiguration.build(entry, assets);
     }
 
     boolean attachEarly(Object contents, ScriptEarlyRuntime.Handle handle) {

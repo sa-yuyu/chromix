@@ -13,6 +13,7 @@ import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.core.ScriptDevTools;
+import io.github.chromix.core.ScriptSource;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONArray;
@@ -36,10 +37,12 @@ public final class ScriptEarlyRuntime {
         boolean wakeQueued;
         volatile String failure;
         final double timeOrigin;
+        final long valuesRevision;
         Handle(Connection connection, Prepared prepared, String objectId, String url,
                 ScriptFrames.Context context, double timeOrigin, boolean fallback) {
             this.connection = connection; this.client = connection.client; this.entry = prepared.entry; this.objectId = objectId;
             this.fallback = fallback;
+            valuesRevision = prepared.valuesRevision;
             this.key = prepared.key; this.token = prepared.token; this.announce = fallback ? prepared.fallbackAnnounce : prepared.announce;
             this.url = url; this.context = context; this.timeOrigin = timeOrigin;
             realm = fallback ? "content" : prepared.realm;
@@ -58,7 +61,25 @@ public final class ScriptEarlyRuntime {
         final ScriptStore.Entry entry;
         final String key, token, announce, fallbackAnnounce;
         final String realm;
-        String source, fallbackSource, policy, values;
+        String source, fallbackSource, policy, values, changes, baseSource;
+
+        record Part(String key, String source) {}
+
+        boolean sharesBase(Prepared other) {
+            return baseSource != null && other.baseSource != null && key.equals(other.key);
+        }
+
+        List<Part> parts() {
+            Part launch = new Part(announce, source);
+            return baseSource == null ? List.of(launch) : List.of(new Part(key, baseSource), launch);
+        }
+
+        String arguments(boolean fallback) {
+            String patch = changes == null ? "null" : ScriptSource.asciiJson(JSONObject.quote(changes));
+            return "(" + JSONObject.quote(fallback ? fallbackAnnounce : announce) + "," + patch + ")";
+        }
+        // A replayed context can have applied updates since injection. Reconcile it in full.
+        long valuesRevision = -1;
 
         // Retain only script identity, never the old transport or remote object.
         Prepared(Handle previous) {
@@ -74,8 +95,11 @@ public final class ScriptEarlyRuntime {
             this(entry, entry.script.pageWorld() || entry.script.autoWorld() ? "page" : "content");
         }
         Prepared(ScriptStore.Entry entry, String realm) {
-            key = "__userscript_" + UUID.randomUUID().toString().replace("-", "");
-            token = UUID.randomUUID().toString();
+            this(entry, realm, null);
+        }
+        Prepared(ScriptStore.Entry entry, String realm, Prepared reuse) {
+            key = reuse == null ? "__userscript_" + UUID.randomUUID().toString().replace("-", "") : reuse.key;
+            token = reuse == null ? UUID.randomUUID().toString() : reuse.token;
             announce = UUID.randomUUID().toString();
             fallbackAnnounce = UUID.randomUUID().toString();
             this.entry = entry; this.realm = realm;
@@ -688,7 +712,9 @@ public final class ScriptEarlyRuntime {
                             try {
                                 // A nested frame can commit during a GM write. Keep the old
                                 // registration until its replacement covers every live target.
-                                boolean valuesOnly = !configChanged && valuesChanged;
+                                Prepared prior = existingById.get(item.entry.id);
+                                boolean valuesOnly = (!configChanged && valuesChanged)
+                                        || (prior != null && item.sharesBase(prior));
                                 if (valuesOnly) {
                                     announcements.install(item);
                                     for (Target target : new ArrayList<>(targets.values())) {
@@ -871,7 +897,9 @@ public final class ScriptEarlyRuntime {
             for (Prepared item : announcements.active()) {
                 if (!item.entry.script.runsInSubframes()) continue;
                 String world = item.realm.equals("content") ? "ChromeUserscripts-" + item.entry.id : "";
-                specs.add(new NativeDevToolsBridge.ScriptSpec(item.announce, item.source, world));
+                for (Prepared.Part part : item.parts()) {
+                    specs.add(new NativeDevToolsBridge.ScriptSpec(part.key(), part.source(), world));
+                }
             }
             specs.add(new NativeDevToolsBridge.ScriptSpec("__page_flush__", pageFlushSource(), ""));
             NativeDevToolsBridge.updateRoot(inheritSecret, specs);
@@ -921,7 +949,7 @@ public final class ScriptEarlyRuntime {
             wave2.add(cdp.commandAsync(target.session, "Runtime.addBinding", new JSONObject().put("name", wakeBinding), 5000, false)
                     .handle((v, error) -> null)); // Optional wake hints; polling still works.
             for (String key : new ArrayList<>(target.registrations.keySet())) {
-                if (!announcements.registered(key)) registrations.removeRegistration(target, key, cdp);
+                if (!announcements.owns(key)) registrations.removeRegistration(target, key, cdp);
             }
             CompletableFuture<JSONObject> frameTreeFuture = restoring ? null : cdp.commandAsync(target.session, "Page.getFrameTree", new JSONObject(), 10000, closeOnTimeout);
             if (frameTreeFuture != null) wave2.add(frameTreeFuture);
@@ -963,9 +991,15 @@ public final class ScriptEarlyRuntime {
             for (Target target : new ArrayList<>(targets.values())) {
                 registrations.removeRegistration(target, item.announce, client, valuesOnly);
             }
+            if (item.baseSource != null && !announcements.sharedBase(item)) {
+                for (Target target : new ArrayList<>(targets.values())) {
+                    registrations.removeRegistration(target, item.key, client, valuesOnly);
+                }
+            }
             announcements.remove(item);
-            // Late announcements need the identity and auto fallback, not the embedded snapshot.
-            item.source = item.values = null;
+            // A late auto fallback still needs its original patch sequence.
+            item.source = item.values = item.baseSource = null;
+            if (item.fallbackSource == null) item.changes = null;
         }
 
         private void tree(JSONObject tree, String session) {
@@ -1090,7 +1124,8 @@ public final class ScriptEarlyRuntime {
                     }
                     if (!frames.live(context) || isolated == null || isolated.document != context.document) return;
                     // Check the original document before evaluating any source. Context IDs may be reused.
-                    String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.fallbackSource + "}";
+                    String arguments = item.entry.script.usesValues ? item.arguments(true) : "";
+                    String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.fallbackSource + arguments + "}";
                     JSONObject evaluation = new JSONObject().put("expression", expression);
                     if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                     else evaluation.put("contextId", id);

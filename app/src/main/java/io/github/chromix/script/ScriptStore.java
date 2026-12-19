@@ -84,7 +84,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     /** A null name creates a private in-memory database for the built-in diagnostic run. */
     public ScriptStore(Context context, String name) {
         super(context.getApplicationContext() == null ? context : context.getApplicationContext(),
-                name, null, 9);
+                name, null, 10);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
@@ -99,6 +99,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         db.execSQL("CREATE TABLE policy (key TEXT PRIMARY KEY, enabled INTEGER NOT NULL)");
         ModuleSettings.createModuleSettings(db);
         createValues(db);
+        ScriptValueStore.createChanges(db);
         createRules(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db, int before, int after) {
@@ -119,6 +120,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                 }
             } catch (JSONException invalid) { throw new IllegalStateException("广告订阅配置无效", invalid); }
         }
+        if (before < 10) ScriptValueStore.createChanges(db);
         if (before < 9) db.delete("module_settings", "section = ?", new String[]{"mcp"});
     }
 
@@ -164,7 +166,22 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     long valuesRevision() { return storage.revision(); }
 
+    record ValueSnapshot(String text, long revision) {}
+
+    // Bind this registration to the revision of the exact text it embeds.
+    synchronized ValueSnapshot valueSnapshot(Entry entry) throws JSONException {
+        return entry.script.usesValues ? new ValueSnapshot(storage.valuesText(entry.id), storage.revision())
+                : new ValueSnapshot(null, -1);
+    }
+
+    synchronized ScriptValueStore.Registration registrationValues(Entry entry) throws JSONException {
+        return entry.script.usesValues ? storage.registration(entry.id)
+                : new ScriptValueStore.Registration(null, null, -1);
+    }
+
     synchronized JSONObject values(String id) throws JSONException { return storage.values(id); }
+
+    synchronized String valuesText(String id) throws JSONException { return storage.valuesText(id); }
 
     synchronized JSONObject changeValues(String id, JSONObject set, JSONArray remove) throws Exception {
         return storage.changeValues(id, set, remove);

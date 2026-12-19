@@ -32,7 +32,7 @@ final class ScriptRegistrations {
     void addMissing(Target target, ScriptDevTools cdp, Collection<Prepared> items) throws Exception {
         boolean closeOnTimeout = target.session.isEmpty();
         CompletableFuture<JSONObject> anchorFuture = null;
-        List<Prepared> missing = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
         List<CompletableFuture<JSONObject>> addFutures = new ArrayList<>();
         List<CompletableFuture<?>> wave3 = new ArrayList<>();
         if (target.anchorRegistration == null) {
@@ -41,20 +41,20 @@ final class ScriptRegistrations {
         }
         for (Prepared item : items) {
             if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) continue;
-            if (target.registrations.containsKey(item.announce)) continue;
-            JSONObject params = new JSONObject().put("source", item.source).put("runImmediately", false);
-            if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
-            missing.add(item);
-            CompletableFuture<JSONObject> addFuture = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument", params, 10000, closeOnTimeout);
-            addFutures.add(addFuture);
-            wave3.add(addFuture);
+            for (Prepared.Part part : missingParts(target, item, cdp)) {
+                missing.add(part.key());
+                var add = cdp.commandAsync(target.session, "Page.addScriptToEvaluateOnNewDocument",
+                        parameters(item, part), 10000, closeOnTimeout);
+                addFutures.add(add);
+                wave3.add(add);
+            }
         }
         if (!wave3.isEmpty()) {
             try {
                 CompletableFuture.allOf(wave3.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
                 if (anchorFuture != null) target.anchorRegistration = anchorFuture.get().getString("identifier");
                 for (int i = 0; i < missing.size(); i++) {
-                    target.registrations.put(missing.get(i).announce, addFutures.get(i).get().getString("identifier"));
+                    target.registrations.put(missing.get(i), addFutures.get(i).get().getString("identifier"));
                 }
             } catch (Exception failure) {
                 if (anchorFuture != null && anchorFuture.isDone() && !anchorFuture.isCompletedExceptionally()) {
@@ -65,7 +65,7 @@ final class ScriptRegistrations {
                     CompletableFuture<JSONObject> f = addFutures.get(i);
                     if (f.isDone() && !f.isCompletedExceptionally()) {
                         String id = f.getNow(new JSONObject()).optString("identifier");
-                        if (!id.isEmpty()) target.registrations.put(missing.get(i).announce, id);
+                        if (!id.isEmpty()) target.registrations.put(missing.get(i), id);
                     }
                 }
                 if (targets.get(target.session) != target) return;
@@ -79,16 +79,34 @@ final class ScriptRegistrations {
         }
     }
 
+    private static JSONObject parameters(Prepared item, Prepared.Part part) throws Exception {
+        JSONObject params = new JSONObject().put("source", part.source()).put("runImmediately", false);
+        if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
+        return params;
+    }
+
+    private List<Prepared.Part> missingParts(Target target, Prepared item, ScriptDevTools cdp) throws Exception {
+        // Partial inheritance can leave a launch without its base. Reinstall both in order.
+        if (target.registrations.containsKey(item.announce)) {
+            if (item.baseSource == null || target.registrations.containsKey(item.key)) return List.of();
+            removeRegistration(target, item.announce, cdp);
+        }
+        if (targets.get(target.session) != target) return List.of();
+        List<Prepared.Part> parts = item.parts();
+        return parts.size() == 2 && target.registrations.containsKey(item.key) ? parts.subList(1, 2) : parts;
+    }
+
     boolean register(Target target, Prepared item, ScriptDevTools cdp) throws Exception {
         if (!target.session.isEmpty() && !item.entry.script.runsInSubframes()) return false;
-        if (target.registrations.containsKey(item.announce)) return false;
-        JSONObject params = new JSONObject().put("source", item.source).put("runImmediately", false);
-        if (item.realm.equals("content")) params.put("worldName", "ChromeUserscripts-" + item.entry.id);
         if (cdp == null || targets.get(target.session) != target) return false;
         try {
-            String id = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument", params).getString("identifier");
-            target.registrations.put(item.announce, id);
-            return true;
+            List<Prepared.Part> missing = missingParts(target, item, cdp);
+            for (Prepared.Part part : missing) {
+                String id = cdp.command(target.session, "Page.addScriptToEvaluateOnNewDocument",
+                        parameters(item, part)).getString("identifier");
+                target.registrations.put(part.key(), id);
+            }
+            return !missing.isEmpty();
         } catch (Exception failure) {
             if (targets.get(target.session) != target) return false; // Detaching removed this session's registrations.
             if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(failure)) {

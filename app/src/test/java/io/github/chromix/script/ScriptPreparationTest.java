@@ -29,6 +29,21 @@ public final class ScriptPreparationTest {
         }
     }
 
+    @Test public void loadsValuesForBothApiSpellingsIncludingWriteOnlyAndListeners() throws Exception {
+        for (String api : List.of("getValue", "getValues", "listValues", "deleteValue", "deleteValues",
+                "setValue", "setValues", "addValueChangeListener", "removeValueChangeListener",
+                "log", "cookie", "getResourceURL", "getValueExtra")) {
+            for (String prefix : List.of("GM.", "GM_")) {
+                String grant = prefix + api;
+                String source = "// ==UserScript==\n// @name Test\n// @match <all_urls>\n// @grant "
+                        + grant + "\n// ==/UserScript==\nvoid 0;";
+                var entry = new ScriptStore.Entry("one", source, true, "", 1);
+                assertEquals(grant, !List.of("log", "cookie", "getResourceURL", "getValueExtra").contains(api),
+                        entry.script.usesValues);
+            }
+        }
+    }
+
     @Test public void reuseRequiresIdenticalCodePolicyAndValues() throws Exception {
         String source = "// ==UserScript==\n// @name Test\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
         var entry = new ScriptStore.Entry("one", source, true, "", 1);

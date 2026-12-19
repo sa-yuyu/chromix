@@ -44,6 +44,7 @@ public final class ColdStartFixture {
                     try {
                         String[] argsId = {id};
                         db.delete("script_values", "script_id = ?", argsId);
+                        db.delete("script_value_changes", "script_id = ?", argsId);
                         db.delete("script_assets", "script_id = ?", argsId);
                         db.delete("scripts", "id = ?", argsId);
                         db.setTransactionSuccessful();

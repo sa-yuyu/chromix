@@ -1,5 +1,5 @@
 // Registered by Page.addScriptToEvaluateOnNewDocument, before site scripts.
-(() => {
+((metadata, valueText, valueEdits) => {
   'use strict';
   const primKey = __PAGE_PRIM_KEY__;
   const stageSecret = __PAGE_STAGE_SECRET__;
@@ -24,7 +24,7 @@
   const reExec = prim ? (re, s) => call(prim.reExec, re, s) : (re, s) => re.exec(s);
   const pageProto = prim && prim.readProto ? call(prim.readProto, location) : location.protocol;
   if (!reExec(/^https?:$/, pageProto)) return;
-  const config = parseJson(__SCRIPT_CONFIG__);
+  const config = { __proto__: null, ...parseJson(metadata), values: valueText, valueEdits };
   if (config.info.noframes && window !== top) return;
   const pageUrl = prim && prim.readHref ? call(prim.readHref, location) : location.href;
   const url = prim ? new prim.URL(pageUrl) : new URL(pageUrl);
@@ -141,4 +141,4 @@
   } else {
     runtime.start(config.environmentError || '');
   }
-})()
+})(__SCRIPT_CONFIG__)

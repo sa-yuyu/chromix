@@ -42,7 +42,7 @@ final class ScriptOnDemand {
         }
         if (task.sameOriginPopup && entry.script.plainPopup()) {
             try {
-                String expression = PlainPopup.expression(task.config, timeOrigin, url, BuildConfig.VERSION_NAME, platform);
+                String expression = PlainPopup.expression(task.config.metadata(), timeOrigin, url, BuildConfig.VERSION_NAME, platform);
                 transport.execute(() -> {
                     CompletableFuture<JSONObject> evaluation;
                     try {
@@ -82,7 +82,9 @@ final class ScriptOnDemand {
         Prepared item = new Prepared(entry, "content");
         try {
             ScriptExclusions exclusions = store.exclusions(entry.id);
-            JSONObject config = new JSONObject(task.config.toString());
+            item.values = task.config.values().text();
+            item.valuesRevision = task.config.values().revision();
+            JSONObject config = new JSONObject(task.config.metadata().toString());
             ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, new JSONArray(store.disabledSites(entry.id)));
             item.source = connection.scripts.source(item, config, null, false, false);
             transport.execute(() -> {
@@ -110,6 +112,8 @@ final class ScriptOnDemand {
                         result = DeferredScript.Result.SUCCESS;
                         return;
                     }
+                    // The announcement cache needs only the identity and injected revision.
+                    item.source = item.values = null;
                     connection.announcements.onDemand(item);
                     // Once evaluation starts, even a lost reply may have run the script.
                     result = DeferredScript.Result.FAILED;

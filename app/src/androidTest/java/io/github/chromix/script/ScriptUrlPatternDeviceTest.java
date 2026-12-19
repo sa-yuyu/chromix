@@ -105,15 +105,18 @@ public final class ScriptUrlPatternDeviceTest extends AndroidTestCase {
     }
 
     private String prefix(JSONObject config, String address) {
-        // Exercise the production bootstrap through its execution gate; only the later runtime is stubbed.
-        String gate = bootstrap.substring(0, bootstrap.indexOf("  // Capture announcement helpers"))
-                + "globalThis.__eligible = true; })(); return globalThis.__eligible;";
-        gate = gate.replace("__PAGE_WORLD__", "false")
+        // Keep the complete bootstrap, including its arguments. Stub only the runtime.
+        String gate = bootstrap.replace("__PAGE_WORLD__", "false")
+                .replace("__PLAIN_POPUP__", "false")
+                .replace("__OPENED_WITH_OPENER__", "false")
+                .replace("__WAKE_BINDING__", "\"\"")
+                .replace("__ANNOUNCE__", "\"\"")
+                .replace("__RUNTIME__", "({start(){globalThis.__eligible = true;}})")
                 .replace("__PAGE_PRIM_KEY__", "\"\"")
                 .replace("__PAGE_STAGE_SECRET__", "\"\"")
                 .replace("__URL_PATTERN__", matcher)
-                .replace("__SCRIPT_CONFIG__", JSONObject.quote(config.toString()));
+                .replace("__SCRIPT_CONFIG__", ScriptStartupCache.argument(null, config, null));
         return "(() => { globalThis.__eligible = false; const window = {}, top = window, location = new URL("
-                + JSONObject.quote(address) + ");" + gate + "})()";
+                + JSONObject.quote(address) + ");" + gate + "; return globalThis.__eligible; })()";
     }
 }

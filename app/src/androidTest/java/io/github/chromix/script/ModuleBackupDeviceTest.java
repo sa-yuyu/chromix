@@ -186,7 +186,7 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         db.execSQL("INSERT INTO policy VALUES ('global', 0)"); db.setVersion(1); db.close();
         store = new ScriptStore(getContext());
         assertEquals(SOURCE, store.find(id).script.source); assertFalse(store.find(id).enabled);
-        assertFalse(store.allowed("global")); assertEquals(9, store.getReadableDatabase().getVersion());
+        assertFalse(store.allowed("global")); assertEquals(10, store.getReadableDatabase().getVersion());
         JSONObject regional = AdBlockConfig.defaults().toJson();
         AdBlockPresets.addMissing(regional.getJSONArray("subscriptions"), AdBlockPresets.systemCountry());
         assertEquals(regional.toString(), store.adBlockConfig().toJson().toString());

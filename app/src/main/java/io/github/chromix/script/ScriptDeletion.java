@@ -72,7 +72,8 @@ final class ScriptDeletion {
         released = true;
     }
 
-    private static final List<String> RELATED_TABLES = List.of("script_values", "script_assets", "script_rules");
+    private static final List<String> RELATED_TABLES = List.of(
+            "script_values", "script_value_changes", "script_assets", "script_rules");
 
     static void delete(SQLiteDatabase db, String id, ScriptDeletion undo) {
         db.beginTransaction();

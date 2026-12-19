@@ -50,6 +50,9 @@ def validate(kind, loads, rows):
         elif kind == 'value_navigation':
             if role == 'b' and (row.get('first') != 10 or row.get('value') != 10 or row.get('removed') is not False):
                 raise Failure('stale GM values on immediate navigation')
+            if role == 'b' and (row.get('keys') != ['counter', 'keep', 'moved']
+                                or row.get('moved') != '新值' or row.get('keep') != 'stable'):
+                raise Failure('incorrect key order or value after deletion and reinsertion')
             if row.get('counter') != 10 + i:
                 raise Failure('incorrect GM counter after read-modify-write')
         elif kind == 'fallback':
@@ -65,7 +68,7 @@ def validate(kind, loads, rows):
         raise Failure('documents not distinct')
 
 
-def run(ctx, kind, run_at=None, *, broken_dependency=False):
+def run(ctx, kind, run_at=None, *, broken_dependency=False, realm='content'):
     from test_cold_start import adb, CHROME, stop
     prefix = '/'+uuid.uuid4().hex+'/'
     loads, rows, lifecycle = Counter(), [], []
@@ -146,6 +149,8 @@ def run(ctx, kind, run_at=None, *, broken_dependency=False):
         urls[role] = f'http://{host}:{port}{prefix}{role}'
     meta = ''.join('// @include '+u+'\n' for u in urls.values())
     source = (ASSETS/(kind+'.user.js')).read_text().replace('// ==/UserScript==','// ==/UserScript=='+REPORT)
+    if kind == 'value_navigation':
+        source = source.replace('__REALM__', realm)
     if run_at:
         source = source.replace('__RUN_AT__', run_at)
     fixtures = [(kind, meta+source)]

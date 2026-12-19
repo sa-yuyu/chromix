@@ -12,7 +12,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** One-shot, connection-independent part of early-bootstrap's JSON.parse argument. */
+/** Connection-independent metadata prefix for early-bootstrap. Never caches GM values. */
 final class ScriptStartupCache {
     private static final int LIMIT = 16 * 1024 * 1024;
     private static final int DIGEST = 32;
@@ -67,9 +67,11 @@ final class ScriptStartupCache {
         return quoted.substring(0, quoted.length() - 1) + ",";
     }
 
-    static String argument(String prefix, JSONObject dynamic) {
+    static String argument(String prefix, JSONObject dynamic, String values) {
+        // Keep the snapshot opaque until a matching document installs the script.
         String quoted = ScriptSource.asciiJson(JSONObject.quote(dynamic.toString()));
-        return prefix == null ? quoted : prefix + quoted.substring(2);
+        String metadata = prefix == null ? quoted : prefix + quoted.substring(2);
+        return values == null ? metadata : metadata + "," + ScriptSource.asciiJson(JSONObject.quote(values));
     }
 
     static byte[] key(ScriptStore.Entry entry, String payload) throws Exception {

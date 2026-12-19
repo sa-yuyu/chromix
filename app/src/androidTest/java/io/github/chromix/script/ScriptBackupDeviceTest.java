@@ -117,7 +117,7 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
     public void testOverflowRollsBackEarlierRowsAndLeavesRevisionsUnchanged() throws Exception {
         String id = store.save(null, SOURCE, true);
         JSONObject full = new JSONObject();
-        for (int i = 0; i < ScriptValues.MAX_KEYS; i++) full.put("k" + i, "nNaN");
+        full.put("k", "s" + "x".repeat(ScriptValues.MAX_TOTAL_BYTES - 2));
         store.changeValues(id, full, null);
         try (var incoming = new ScriptStore(getContext(), null)) {
             incoming.save(null, SOURCE.replace("original", "added"), true);
@@ -136,7 +136,8 @@ public final class ScriptBackupDeviceTest extends AndroidTestCase {
         assertEquals(1, store.all().size());
         assertEquals(SOURCE, store.find(id).script.source);
         assertTrue(store.find(id).enabled);
-        assertEquals(ScriptValues.MAX_KEYS, store.values(id).length());
+        assertEquals(1, store.values(id).length());
+        assertEquals(full.getString("k"), store.values(id).getString("k"));
         assertFalse(store.values(id).has("extra"));
     }
 }

@@ -35,7 +35,7 @@ final class ScriptPreparation {
 
     static boolean unchanged(Prepared previous, ScriptStore.Entry entry, String policy, String values) {
         return previous != null && previous.entry.sameContent(entry)
-                && policy.equals(previous.policy) && values.equals(previous.values);
+                && policy.equals(previous.policy) && Objects.equals(values, previous.values);
     }
 
     String prepareScripts(long configRevision, Map<String, Prepared> existingById,
@@ -48,19 +48,36 @@ final class ScriptPreparation {
                 JSONObject policy = new JSONObject()
                         .put("excludeMatch", new JSONArray(exclusions.rules))
                         .put("disabledSites", new JSONArray(store.disabledSites(entry.id)));
-                String policyText = policy.toString(), valuesText = store.values(entry.id).toString();
+                String policyText = policy.toString();
+                var snapshot = store.registrationValues(entry);
                 Prepared previous = existingById.get(entry.id);
-                if (unchanged(previous, entry, policyText, valuesText)) continue;
-                Prepared item = new Prepared(entry);
+                boolean reuse = unchanged(previous, entry, policyText, snapshot.base());
+                if (reuse && Objects.equals(previous.changes, snapshot.changes())) continue;
+                Prepared item = reuse ? new Prepared(entry, previous.realm, previous) : new Prepared(entry);
+                item.policy = policyText;
+                item.values = snapshot.base();
+                item.valuesRevision = snapshot.revision();
+                item.changes = snapshot.changes();
+                if (reuse) {
+                    item.baseSource = previous.baseSource;
+                    item.fallbackSource = previous.fallbackSource;
+                    item.source = launch(item);
+                    toInstall.add(item);
+                    continue;
+                }
                 ScriptNetwork.Cancellation cancellation = new ScriptNetwork.Cancellation(); loading = cancellation;
                 if (connection.disposed) { cancellation.abort(); break; }
                 String prefix = startup.take(entry);
                 JSONObject config = prefix == null ? engine.configuration(entry, cancellation)
-                        : new JSONObject().put("values", store.values(entry.id));
+                        : new JSONObject();
                 if (config.has("error")) throw new IllegalStateException(config.getString("error"));
                 attachPolicyAndRegex(entry, config, exclusions, policy.getJSONArray("disabledSites"));
-                item.policy = policyText; item.values = config.getJSONObject("values").toString();
-                item.source = source(item, config, prefix, false, true);
+                String boot = source(item, config, prefix, false, true);
+                if (item.values == null) item.source = boot;
+                else {
+                    item.baseSource = "let " + item.key + "=" + boot + ";";
+                    item.source = launch(item);
+                }
                 if (entry.script.autoWorld()) item.fallbackSource = source(item, config, prefix, true, true);
                 if (connection.disposed || configRevision != store.scriptConfigurationRevision()) break;
                 toInstall.add(item);
@@ -72,6 +89,15 @@ final class ScriptPreparation {
             }
         }
         return lastFailure;
+    }
+
+    // Blink runs registrations in numeric order in the same named world. Keep the
+    // initializer in a random lexical binding (never on window) and consume it once.
+    // During a replacement either launch can run first, but only one can start it.
+    static String launch(Prepared item) {
+        String key = item.key;
+        return "if(typeof " + key + "==='function'){const run=" + key + ";" + key + "=null;run"
+                + item.arguments(false) + ";}";
     }
 
     static void attachPolicyAndRegex(ScriptStore.Entry entry, JSONObject config,
@@ -102,14 +128,17 @@ final class ScriptPreparation {
                 + ",[config]," + JSONObject.quote(BuildConfig.VERSION_NAME) + "," + ScriptSource.asciiJson(platform.toString())
                 + ",{realm:" + JSONObject.quote(realm) + ",private:true,early:" + (!fallback && earlyMode)
                 + ",waitForDom:true,deferInstall:true,wake:notifyNative}");
-        return ScriptSource.requireAscii(templates.bootstrap().replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
+        boolean staged = earlyMode && item.values != null;
+        String args = ScriptStartupCache.argument(prefix, config, item.values);
+        String bootstrap = templates.bootstrap().replace("__PAGE_WORLD__", String.valueOf(realm.equals("page")))
                 .replace("__PLAIN_POPUP__", String.valueOf(item.entry.script.plainPopup()))
                 .replace("__OPENED_WITH_OPENER__", String.valueOf(ScriptBrowser.openedWithOpener(connection.contents.get())))
                 .replace("__PAGE_PRIM_KEY__", JSONObject.quote(connection.pagePrimKey))
                 .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(connection.pageStageSecret))
-                .replace("__ANNOUNCE__", JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
+                .replace("__ANNOUNCE__", staged ? "announcement" : JSONObject.quote(fallback ? item.fallbackAnnounce : item.announce))
                 .replace("__WAKE_BINDING__", JSONObject.quote(connection.wakeBinding))
                 .replace("__URL_PATTERN__", templates.urlPattern()).replace("__RUNTIME__", embedded)
-                .replace("__SCRIPT_CONFIG__", ScriptStartupCache.argument(prefix, config)));
+                .replace("__SCRIPT_CONFIG__", staged ? args + ",edits" : args);
+        return ScriptSource.requireAscii(staged ? "((announcement,edits)=>{" + bootstrap + "\n})" : bootstrap);
     }
 }

@@ -32,9 +32,17 @@ function checkEarlyMatching() {
     const ctx = vm.createContext({ URL, Location: URL, Window: class {}, Performance: class {},
       location: new URL('https://example.test/'), performance: { timeOrigin: 1 }, runs: [] });
     vm.runInContext('window = top = globalThis', ctx);
+    vm.runInContext(`
+      const parse = JSON.parse;
+      const snapshots = [];
+      JSON.parse = text => {
+        if (text.startsWith('{"stored":')) snapshots.push(text);
+        return parse(text);
+      };
+    `, ctx);
     if (page) vm.runInContext(template('page-prim.js'), ctx);
     const install = (id, value, rule = '<all_urls>', excludeMatch = [], custom = []) => {
-      const config = { id, value, info: { matches: [rule], includes: [], excludes: [], excludeMatches: excludeMatch },
+      const config = { id, info: { matches: [rule], includes: [], excludes: [], excludeMatches: excludeMatch },
         disabledSites: [], excludeMatch: custom, publicSuffixes: ' co.uk github.io *.ck !www.ck ' };
       const source = template('early-bootstrap.js', page ? 'testPrim' : id)
         .replaceAll('__PAGE_WORLD__', String(page))
@@ -42,8 +50,9 @@ function checkEarlyMatching() {
         .replaceAll('__OPENED_WITH_OPENER__', 'false')
         .replaceAll('__ANNOUNCE__', '"test"')
         .replace('__URL_PATTERN__', 'null')
-        .replace('__SCRIPT_CONFIG__', JSON.stringify(JSON.stringify(config)))
-        .replace('__RUNTIME__', '({start(){runs.push(config.value)}})');
+        .replace('__SCRIPT_CONFIG__', () => JSON.stringify(JSON.stringify(config)) + ','
+          + JSON.stringify(JSON.stringify({ stored: value })))
+        .replace('__RUNTIME__', '({start(){runs.push(parseJson(config.values).stored)}})');
       vm.runInContext(source, ctx);
     };
     install('first', 1);
@@ -72,6 +81,7 @@ function checkEarlyMatching() {
       vm.runInContext(template('page-flush.js'), ctx);
     }
     assert.deepEqual(ctx.runs, expected);
+    assert.equal(vm.runInContext('snapshots.length', ctx), expected.length);
   }
 }
 
@@ -191,7 +201,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
   doc.defaultView = ctx;
 
   function runScript(early = true, { runAt = 'document-start', grants = ['none'], realm = 'content', waitForDom = true,
-      resources = {}, declarations = [], enabled = true, injectInto = '', values = {},
+      resources = {}, declarations = [], enabled = true, injectInto = '', values = {}, valueEdits,
       source = 'globalThis.__onScriptRun(document.documentElement ? document.documentElement.tagName : "NULL");' } = {}) {
     const token = 'vm-token';
     const script = {
@@ -203,7 +213,9 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       info: { name: 'DS', version: '1.0', grant: grants, injectInto, resources: declarations }, resources,
       requires: [],
       source,
-      values,
+      values: grants.some(name => /^GM[_.]((get|set|delete)Values?|listValues|(add|remove)ValueChangeListener)$/.test(name))
+        ? JSON.stringify(values) : undefined,
+      valueEdits: JSON.stringify(valueEdits),
     };
     const cfg = `"k", "${token}", ${JSON.stringify(enabled ? [script] : [])}, "0.4.108", "android", { __proto__: null, realm: ${JSON.stringify(realm)}, early: ${early}, waitForDom: ${waitForDom}, wake: () => {} }`;
     const rt = vm.runInContext(buildRuntime(cfg), ctx);
@@ -685,7 +697,6 @@ async function runChromeTests() {
       info: { name: 'OrderCheck', version: '1.0' },
       requires: [],
       source: 'window.__order = window.__order || []; window.__order.push("userscript:" + document.documentElement.tagName);',
-      values: {},
     };
     const cfg = `"kc", "${token}", ${JSON.stringify([orderScript])}, "0.4.108", "android", { __proto__: null, realm: "page", early: true, waitForDom: true, wake: () => {} }`;
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -702,7 +713,6 @@ async function runChromeTests() {
       info: { name: 'BodyCheck', version: '1.0' },
       requires: [],
       source: 'window.__bodyRan = (window.__bodyRan || 0) + (document.body ? 1 : 0);',
-      values: {},
     };
     const bodyCfg = `"kb", "${bodyToken}", ${JSON.stringify([bodyScript])}, "0.4.108", "android", { __proto__: null, realm: "page", early: true, waitForDom: true, wake: () => {} }`;
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {

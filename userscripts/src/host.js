@@ -6,10 +6,14 @@
   return (script, record, backend, context) => {
     const { id } = script;
     const handlers = S.nullObject();
-    const storage = createStorage(id, script.values, backend, handlers);
-    record.sync = storage.sync;
-    record.syncPartial = storage.syncPartial;
-    record.flush = storage.flush;
+    const storage = script.values == null ? null : createStorage(id, script.values, backend, handlers, script.valueEdits);
+    delete script.values;
+    delete script.valueEdits;
+    if (storage) {
+      record.sync = storage.sync;
+      record.syncPartial = storage.syncPartial;
+      record.flush = storage.flush;
+    }
     const resources = page.resources(script);
     const menus = page.menus(record.menus, context.imageAddress);
     const actions = browser.forScript(id, script.info?.name, backend, context.imageAddress, handlers);
@@ -24,7 +28,7 @@
       info: { __proto__: null, gmi: S.nullObject(), ua: context.platform, uad: context.uaData },
       displayNames: { __proto__: null, [id]: meta.name },
       commands: { __proto__: null, [id]: commands },
-      storages: { __proto__: null, [id]: storage.values },
+      storages: { __proto__: null, [id]: storage?.values },
       reportLog: context.reportLog,
       wrap: gm => gm,
       addHandlers: map => Object.assign(handlers, map),

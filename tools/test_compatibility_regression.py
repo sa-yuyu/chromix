@@ -8,9 +8,11 @@ from regression.runner import Failure
 class CompatibilityEvidenceTest(unittest.TestCase):
     def test_late_resync_cannot_mask_stale_first_reads_or_a_missed_deletion(self):
         saved = ('a', dict(stage='saved', doc=1, counter=10))
-        result = dict(stage='incremented', doc=2, first=10, value=10, removed=False, counter=11)
+        result = dict(stage='incremented', doc=2, first=10, value=10, removed=False, counter=11,
+                      keys=['counter', 'keep', 'moved'], moved='新值', keep='stable')
         validate('value_navigation', Counter('ab'), [saved, ('b', result)])
-        for change in ({'first': 0}, {'value': 0}, {'removed': True}, {'counter': 1}):
+        for change in ({'first': 0}, {'value': 0}, {'removed': True}, {'counter': 1},
+                       {'keys': ['counter', 'moved', 'keep']}, {'moved': 'old'}, {'keep': None}):
             with self.subTest(change=change), self.assertRaises(Failure):
                 validate('value_navigation', Counter('ab'), [saved, ('b', dict(result, **change))])
 

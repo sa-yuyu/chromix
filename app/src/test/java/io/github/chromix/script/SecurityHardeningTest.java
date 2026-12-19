@@ -131,11 +131,7 @@ public final class SecurityHardeningTest {
         assertFalse(excl.matches("https://example.test/" + "a".repeat(200) + "!"));
     }
 
-    @Test public void scriptValuesEnforcesQuotasAndAdBlockRequestActionHardensResponseHeaders() throws Exception {
-        JSONObject tooManyKeys = new JSONObject();
-        for (int i = 0; i <= ScriptValues.MAX_KEYS; i++) tooManyKeys.put("k" + i, "{\"value\":1}");
-        assertThrows(IllegalArgumentException.class, () -> ScriptValues.validate(tooManyKeys));
-
+    @Test public void adBlockRequestActionHardensResponseHeaders() throws Exception {
         // AdBlockConfig retains http:// support while dropping unknown extra keys and enforcing uBO HTTPS-only trust
         JSONObject cfg = AdBlockConfig.defaults().toJson()
                 .put("extraKey", "ignored")

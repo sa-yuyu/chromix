@@ -6,7 +6,6 @@ import io.github.chromix.core.ScriptDevTools;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.json.JSONTokener;
 import java.io.File;
 import java.io.RandomAccessFile;
 
@@ -30,13 +29,18 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
                 String prefix = cache.take(entry);
                 assertNotNull(prefix);
                 assertNull(cache.take(entry));
-                JSONObject dynamic = new JSONObject().put("values", new JSONObject().put("counter", value))
+                JSONObject dynamic = new JSONObject()
                         .put("environmentError", "测试").put("disabledSites", new JSONArray().put("example.test"));
-                String argument = ScriptStartupCache.argument(prefix, dynamic);
-                JSONObject decoded = new JSONObject((String) new JSONTokener(argument).nextValue());
+                String values = new JSONObject().put("counter", value).put("special", SOURCE).toString();
+                String argument = ScriptStartupCache.argument(prefix, dynamic, values);
+                JSONArray arguments = new JSONArray("[" + argument + "]");
+                JSONObject decoded = new JSONObject(arguments.getString(0));
+                assertFalse(decoded.has("values"));
+                JSONObject snapshot = new JSONObject(arguments.getString(1));
                 assertEquals(SOURCE, decoded.getString("source"));
                 assertEquals(assets.getJSONArray("requires").toString(), decoded.getJSONArray("requires").toString());
-                assertEquals(value, decoded.getJSONObject("values").getInt("counter"));
+                assertEquals(value, snapshot.getInt("counter"));
+                assertEquals(SOURCE, snapshot.getString("special"));
                 assertEquals("测试", decoded.getString("environmentError"));
                 assertEquals("example.test", decoded.getJSONArray("disabledSites").getString(0));
             }

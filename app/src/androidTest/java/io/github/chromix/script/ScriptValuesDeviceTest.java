@@ -79,6 +79,90 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         assertEquals(restored, store.backup());
     }
 
+    public void testRegisteredValuesReplayCommittedEditsInOrderAcrossCompaction() throws Exception {
+        String id = store.save(null, SOURCE.replace("// @match", "// @grant GM_getValue\n// @match"), true);
+        var entry = store.find(id);
+        store.changeValues(id, new JSONObject().put("a", "n1").put("b", "n2").put("keep", "btrue"), null);
+        var original = store.registrationValues(entry);
+        assertNull(original.changes());
+        store.changeValues(id, null, new JSONArray().put("a"));
+        var removed = store.registrationValues(entry);
+        store.changeValues(id, new JSONObject().put("a", "n3"), null);
+        var latest = store.registrationValues(entry);
+        assertSame(original.base(), latest.base());
+        assertEquals(1, new JSONArray(removed.changes()).length());
+        var patches = new JSONArray(latest.changes());
+        assertEquals(2, patches.length());
+        assertSame(JSONObject.NULL, patches.getJSONObject(0).get("a"));
+        assertEquals("n3", patches.getJSONObject(1).getString("a"));
+        assertEquals(store.valuesRevision(), latest.revision());
+        store.changeValues(id, new JSONObject().put("a", "n3"), null);
+        assertEquals(latest, store.registrationValues(entry));
+        for (int i = 2; i < 64; i++) store.changeValues(id, new JSONObject().put("b", "n" + (i + 1)), null);
+        assertEquals(64, new JSONArray(store.registrationValues(entry).changes()).length());
+        store.changeValues(id, new JSONObject().put("b", "n65"), null);
+        var merged = store.registrationValues(entry);
+        assertNull(merged.changes());
+        assertEquals(store.valuesText(id), merged.base());
+        assertEquals("[\"b\",\"keep\",\"a\"]", new JSONObject(merged.base()).names().toString());
+        store.changeValues(id, new JSONObject().put("a", "s" + "x".repeat(256 * 1024)), null);
+        assertNull(store.registrationValues(entry).changes());
+        store.changeValues(id, new JSONObject().put("a", "safter"), null);
+        assertNotNull(store.registrationValues(entry).changes());
+        String expected = store.valuesText(id);
+        store.close();
+        store = new ScriptStore(getContext(), DB);
+        var reopened = store.registrationValues(store.find(id));
+        assertEquals(expected, reopened.base());
+        assertNull(reopened.changes());
+    }
+
+    public void testInjectedSnapshotSkipsOnlyTheMatchingFirstDelivery() throws Exception {
+        String id = store.save(null, SOURCE.replace("// @match", "// @grant GM.getValue\n// @match"), true);
+        var entry = store.find(id);
+        var ids = java.util.Set.of(id);
+        store.changeValues(id, new JSONObject().put("keep", "n1").put("gone", "n2"), null);
+        var injected = store.valueSnapshot(entry);
+        assertEquals(store.values(id).toString(), injected.text());
+        var sync = new ScriptValueSync(entry, injected.revision());
+        var first = sync.pending(store, ids, key -> true);
+        assertEquals(0, first.changes().length());
+        assertFalse(sync.known(id));
+
+        // A peer deletes a key while the bridge is waiting for the first reply.
+        store.changeValues(id, new JSONObject().put("added", "n3"), new JSONArray().put("gone"));
+        sync.acknowledge(first.revision(), first.pending());
+        assertTrue(sync.known(id));
+        var delta = sync.pending(store, ids, key -> true).changes().getJSONObject(id);
+        assertFalse(delta.has("keep"));
+        assertSame(JSONObject.NULL, delta.get("gone"));
+        assertEquals("n3", delta.getString("added"));
+
+        var late = new ScriptValueSync(entry, injected.revision());
+        var current = store.valueSnapshot(entry);
+        var lost = new ScriptValueSync(entry, current.revision());
+        lost.reset();
+        for (var retry : java.util.List.of(late, lost, new ScriptValueSync(entry, -1))) {
+            assertFalse(retry.known(id));
+            assertEquals(current.text(), retry.pending(store, ids, key -> true).changes().getJSONObject(id).toString());
+        }
+    }
+
+    public void testNonStorageBridgeOmitsOldValuesAfterGrantChange() throws Exception {
+        String id = store.save(null, SOURCE.replace("// @match", "// @grant GM_setValue\n// @match"), true);
+        store.changeValues(id, new JSONObject().put("old", "n1"), null);
+        store.save(id, SOURCE.replace("// @match", "// @grant GM_log\n// @match"), true);
+        var entry = store.find(id);
+        assertNull(store.valueSnapshot(entry).text());
+        assertNull(store.registrationValues(entry).base());
+        assertNull(store.registrationValues(entry).changes());
+        var sync = new ScriptValueSync(entry, -1);
+        var next = sync.pending(store, java.util.Set.of(id), key -> true);
+        assertEquals(0, next.changes().length());
+        assertTrue(next.pending().isEmpty());
+        assertEquals("n1", store.values(id).getString("old"));
+    }
+
     public void testPeerWriteDuringPublicationSurvivesAnInterveningExchange() throws Exception {
         String id = store.save(null, SOURCE, true);
         var ids = java.util.Set.of(id);
@@ -151,4 +235,79 @@ public final class ScriptValuesDeviceTest extends AndroidTestCase {
         sync.acknowledge(resumed.revision(), resumed.pending());
         assertEquals(0, sync.pending(store, ids, allowed).changes().length());
     }
+
+    public void testLargeStoreSurvivesCompactionUndoAndBackup() throws Exception {
+        String id = store.save(null, SOURCE, true);
+        JSONObject values = new JSONObject();
+        for (int i = 0; i < 100_000; i++) values.put("key" + i, "btrue");
+        store.changeValues(id, values, null);
+        String first = store.valuesText(id);
+        for (int i = 0; i < 70; i++) {
+            var patch = store.changeValues(id, new JSONObject().put("key0", "s" + i), null);
+            assertEquals(1, patch.length());
+            assertEquals("s" + i, patch.getString("key0"));
+        }
+        assertFalse(first.equals(store.valuesText(id)));
+        store.changeValues(id, new JSONObject().put("__proto__", "s中文").put("key1", "{}"),
+                new JSONArray().put("key2").put("key2"));
+        store.changeValues(id, new JSONObject().put("key1", "bfalse"), null);
+        store.close();
+        store = new ScriptStore(getContext(), DB);
+        JSONObject actual = store.values(id);
+        assertEquals(100_000, actual.length());
+        assertEquals("s69", actual.getString("key0"));
+        assertEquals("bfalse", actual.getString("key1"));
+        assertFalse(actual.has("key2"));
+        assertEquals("s中文", actual.getString("__proto__"));
+        assertEquals("btrue", actual.getString("key99999"));
+        assertTrue(actual.toString().endsWith("\"key1\":\"bfalse\"}"));
+        String backup = store.backup();
+        try (var deleted = store.deleteForUndo(id)) {
+            assertEquals(0, store.values(id).length());
+            deleted.restore();
+        }
+        assertEquals(actual.toString(), store.valuesText(id));
+        store.changeValues(id, new JSONObject().put("key0", "sdiscard"), null);
+        store.restore(backup);
+        assertEquals(actual.toString(), store.valuesText(id));
+    }
+
+    public void testMigrationPeerEditsAndFailedJournalWrite() throws Exception {
+        String id = store.save(null, SOURCE.replace("// @match", "// @grant GM_getValue\n// @match"), true);
+        var db = store.getWritableDatabase();
+        db.execSQL("DROP TABLE script_value_changes");
+        db.execSQL("INSERT INTO script_values VALUES (?,?)",
+                new Object[]{id, new JSONObject().put("a", "n1").put("b", "n2").toString()});
+        db.setVersion(9);
+        store.close();
+        store = new ScriptStore(getContext(), DB);
+        assertEquals("n1", store.values(id).getString("a"));
+        try (var peer = new ScriptStore(getContext(), DB)) {
+            peer.changeValues(id, new JSONObject().put("a", "n3"), null);
+            store.changeValues(id, new JSONObject().put("b", "n4"), null);
+            assertEquals("n3", store.values(id).getString("a"));
+        }
+        var before = store.valuesText(id);
+        var published = store.registrationValues(store.find(id));
+        long revision = store.valuesRevision();
+        db = store.getWritableDatabase();
+        db.execSQL("CREATE TRIGGER reject_edit BEFORE INSERT ON script_value_changes "
+                + "BEGIN SELECT RAISE(ABORT,'failure'); END");
+        try {
+            store.changeValues(id, new JSONObject().put("a", "n5"), null);
+            fail("failed journal write accepted");
+        } catch (android.database.sqlite.SQLiteException expected) { }
+        try {
+            store.changeValues(id, new JSONObject().put("a", "n6").put("b", "n7"), null);
+            fail("failed snapshot accepted");
+        } catch (android.database.sqlite.SQLiteException expected) { }
+        db.execSQL("DROP TRIGGER reject_edit");
+        assertEquals(revision, store.valuesRevision());
+        assertEquals(published, store.registrationValues(store.find(id)));
+        assertEquals(before, store.valuesText(id));
+        store.close();
+        store = new ScriptStore(getContext(), DB);
+        assertEquals(before, store.valuesText(id));
+    }
+
 }

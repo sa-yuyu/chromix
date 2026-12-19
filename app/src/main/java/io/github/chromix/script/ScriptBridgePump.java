@@ -84,7 +84,9 @@ final class ScriptBridgePump {
             Map<String, JSONObject> snapshots) throws Exception {
         JSONArray replies = new JSONArray(delivered);
         JSONArray fullValues = new JSONArray();
-        for (String id : snapshots.keySet()) if (!instance.values.known(id)) fullValues.put(id);
+        for (String id : snapshots.keySet()) {
+            if (changes.has(id) && !instance.values.known(id)) fullValues.put(id);
+        }
         JSONArray arguments = new JSONArray().put(instance.token).put(replies).put(changes).put(instance.batch).put(true).put(fullValues);
         long policyRevision = store.scriptConfigurationRevision();
         ScriptBridgeWire.exchange(instance.token, Long.toString(++instance.wireSequence), arguments,

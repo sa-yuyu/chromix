@@ -54,7 +54,7 @@ host.init = () => {
     }
     return S.call(add, this, key, fn);
   };
-  host.storage.init(value => dumpScriptValue(value, jsonDump));
+  host.storage?.init(value => dumpScriptValue(value, jsonDump));
   const { gm } = makeGmApiWrapper(script);
   // Reserve even ungranted names against page globals. The real wrapper is
   // installed by the compiler after all of these bindings have been prepared.
