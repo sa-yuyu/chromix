@@ -72,18 +72,13 @@ final class ScriptTransfers {
         final ScriptResponseStream stream;
         long offset;
         boolean headersQueued;
-        boolean download;
-        JSONObject completion;
         NetworkResponse(String script, String id, String mime, ScriptNetwork.Cancellation cancel, int timeout, Runnable onReady) {
-            this(script, id, mime, cancel, timeout, false, onReady);
-        }
-        NetworkResponse(String script, String id, String mime, ScriptNetwork.Cancellation cancel, int timeout, boolean immediate, Runnable onReady) {
             this.script = script; this.id = id; this.mime = mime; this.cancel = cancel;
-            stream = new ScriptResponseStream(cancel, timeout, immediate, onReady);
+            stream = new ScriptResponseStream(cancel, timeout, onReady);
         }
         boolean ready() {
             return !cancel.cancelled && (headersQueued || stream.failure != null)
-                    && stream.ready(!download || completion != null);
+                    && stream.ready();
         }
     }
 
@@ -127,14 +122,12 @@ final class ScriptTransfers {
         String address = data.getString("url"), method = data.getString("method");
         String overrideMime = data.optString("overrideMimeType");
         if (overrideMime.length() > 256 || overrideMime.contains("\r") || overrideMime.contains("\n")) throw new IllegalArgumentException("无效的 MIME 类型");
-        ScriptNetwork.Redirect redirect = ScriptNetwork.redirect(data.optString("redirect", "follow"));
-        boolean streamResponse = "stream".equals(data.optString("responseType"));
         ScriptNetwork.Authentication authentication = data.has("user") || data.has("password")
                 ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
         boolean upload = data.optBoolean("upload");
         int timeout = requestTimeout(data);
         ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation(); session.transfers.requests.put(scriptId + ":" + id, cancel);
-        NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamResponse, streamWaker(session));
+        NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamWaker(session));
         session.transfers.responses.put(scriptId + ":" + id, transfer);
         ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, data.optBoolean("anonymous"));
         long started = android.os.SystemClock.elapsedRealtime();
@@ -169,7 +162,7 @@ final class ScriptTransfers {
             try {
                 ScriptNetwork.Response result = ScriptNetwork.xhr(address, method, headers, body, timeout,
                         url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
-                        64L * 1024 * 1024, observer, authentication, cookieAccess, redirect);
+                        64L * 1024 * 1024, observer, authentication, cookieAccess);
                 transfer.stream.complete(result);
                 if (log.recording() || result.status >= 400) log.networkResult(
                         "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,
@@ -210,19 +203,12 @@ final class ScriptTransfers {
                 ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
         String address = data.optString("url"), encoded = data.optString("base64"), method = data.optString("method", "GET");
         if (encoded.length() > 22 * 1024 * 1024) throw new IllegalArgumentException("下载数据超过 16 MiB 上限");
-        ScriptNetwork.Redirect redirect = ScriptNetwork.redirect(data.optString("redirect", "follow"));
         int timeout = requestTimeout(data);
         ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation();
         long streamSize = streamed ? data.getLong("streamSize") : 0;
         if (streamed && data.getDouble("streamSize") != streamSize) throw new IllegalArgumentException("无效的下载大小");
         if (streamed) ScriptDownload.checkSize(streamSize);
         ScriptDownloadStream stream = streamed ? new ScriptDownloadStream(streamSize, Math.max(0, timeout), cancel) : null;
-        NetworkResponse responseBody = !blob && data.optBoolean("returnBody")
-                ? new NetworkResponse(scriptId, id, "application/octet-stream", cancel, timeout, streamWaker(session)) : null;
-        if (responseBody != null) {
-            responseBody.download = true; responseBody.headersQueued = true;
-            session.transfers.responses.put(scriptId + ":" + id, responseBody);
-        }
         session.transfers.requests.put(scriptId + ":" + id, cancel);
         if (stream != null) session.transfers.downloads.put(scriptId + ":" + id, stream);
         ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, blob || anonymous);
@@ -246,7 +232,8 @@ final class ScriptTransfers {
             try {
                 cancel.check(); download = new ScriptDownload(context, name);
                 String mime;
-                JSONObject outcome = new JSONObject().put("name", name);
+                JSONObject outcome = new JSONObject();
+                if (blob) outcome.put("name", name);
                 try (java.io.OutputStream output = download.open()) {
                     if (stream != null) {
                         main.post(() -> {
@@ -265,14 +252,13 @@ final class ScriptTransfers {
                     } else {
                         ScriptNetwork.Response result = ScriptNetwork.transfer(address, method, headers, body,
                                 timeout, url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel,
-                                responseBody == null ? output : responseBody.stream.tee(output),
-                                ScriptDownload.MAX_BYTES, progress, null, authentication, cookieAccess, redirect);
+                                output,
+                                ScriptDownload.MAX_BYTES, progress, null, authentication, cookieAccess);
                         if (result.status < 200 || result.status >= 300) throw new ScriptNetwork.HttpStatusException(result.status);
                         mime = result.mime;
                         outcome.put("loaded", result.loaded).put("total", Math.max(0, result.total))
                                 .put("lengthComputable", result.total >= 0).put("status", result.status).put("finalUrl", result.url)
                                 .put("statusText", result.statusText).put("responseHeaders", result.headers);
-                        if (responseBody != null) responseBody.stream.complete(result);
                     }
                 }
                 cancel.check();
@@ -303,7 +289,7 @@ final class ScriptTransfers {
                                         } catch (Exception failure) {
                                             try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
                                         }
-                                        finishDownload(session, scriptId, id, reply, responseBody);
+                                        finishDownload(session, scriptId, id, reply);
                                     });
                             handedToPicker = true;
                             session.transfers.downloads.remove(scriptId + ":" + id);
@@ -320,7 +306,7 @@ final class ScriptTransfers {
                             completed.close();
                         }
                     }
-                    finishDownload(session, scriptId, id, reply, responseBody);
+                    finishDownload(session, scriptId, id, reply);
                 });
             } catch (Exception failure) {
                 if (download != null) download.close();
@@ -330,7 +316,7 @@ final class ScriptTransfers {
                         .put("timeout", failure instanceof java.net.SocketTimeoutException); } catch (Exception ignored) { }
                 main.post(() -> {
                     if (session.transfers.requests.get(scriptId + ":" + id) != cancel || cancel.cancelled) return;
-                    finishDownload(session, scriptId, id, reply, responseBody);
+                    finishDownload(session, scriptId, id, reply);
                 });
             }
         });
@@ -439,7 +425,7 @@ final class ScriptTransfers {
             if (work.cancel.cancelled || !session.transfers.requests.containsKey(item.getKey()) || engine.authorized(session, work.script) == null) {
                 work.cancel.abort(); iterator.remove(); continue;
             }
-            String event = work.download ? "downloadData" : "xhrData";
+            String event = "xhrData";
             if (session.replies.stream().anyMatch(reply -> work.id.equals(reply.optString("id")) && event.equals(reply.optString("event")))) continue;
             if (!work.headersQueued && work.stream.failure == null) continue;
             // Observe completion before polling: completion may enqueue its last chunk.
@@ -449,29 +435,26 @@ final class ScriptTransfers {
                 session.replies.add(new JSONObject().put("id", work.id).put("event", event).put("more", true).put("offset", work.offset)
                         .put("base64", java.util.Base64.getEncoder().encodeToString(chunk)));
                 work.offset += chunk.length;
-            } else if (complete && (!work.download || work.completion != null)) {
-                JSONObject reply = work.download ? work.completion.put("streamed", true) : new JSONObject().put("id", work.id);
+            } else if (complete) {
+                JSONObject reply = new JSONObject().put("id", work.id);
                 if (work.stream.failure != null) reply.put("error", String.valueOf(work.stream.failure.getMessage()))
                         .put("timeout", work.stream.failure instanceof java.net.SocketTimeoutException);
-                else if (!work.download) reply.put("result", xhrResponse(work.stream.result, work.mime)).put("streamed", true);
+                else reply.put("result", xhrResponse(work.stream.result, work.mime)).put("streamed", true);
                 session.transfers.requests.remove(item.getKey()); iterator.remove(); session.replies.add(reply);
             }
         }
     }
 
-    private void finishDownload(Instance session, String script, String id, JSONObject reply, NetworkResponse body) {
+    private void finishDownload(Instance session, String script, String id, JSONObject reply) {
         String key = script + ":" + id;
         session.transfers.downloads.remove(key);
-        // Picker cancellation aborts the stream as well. Deliver its terminal result directly,
-        // before the response drainer discards cancelled work.
-        if (reply.has("error")) {
-            session.transfers.responses.remove(key); session.transfers.requests.remove(key); engine.enqueueReply(session, reply);
-        } else if (body != null) { body.completion = reply; engine.wakePumpNow(session); }
-        else { session.transfers.requests.remove(key); engine.enqueueReply(session, reply); }
+        session.transfers.requests.remove(key);
+        engine.enqueueReply(session, reply);
     }
 
     private void downloadResult(JSONObject reply, JSONObject outcome, String script, String name, String uri) throws Exception {
-        reply.put("result", outcome.put("url", uri));
+        if (!outcome.has("finalUrl")) outcome.put("url", uri);
+        reply.put("result", outcome);
         log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
                 "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
     }

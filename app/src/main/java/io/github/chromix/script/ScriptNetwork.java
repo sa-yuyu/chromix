@@ -42,13 +42,6 @@ import java.util.function.Predicate;
 
 /** Java HTTP transport. Browser cookies are supplied only by an authorized request-local adapter. */
 public final class ScriptNetwork {
-    enum Redirect { FOLLOW, MANUAL, ERROR }
-    static Redirect redirect(String mode) {
-        if (mode == null || mode.isEmpty() || mode.equals("follow")) return Redirect.FOLLOW;
-        if (mode.equals("manual")) return Redirect.MANUAL;
-        if (mode.equals("error")) return Redirect.ERROR;
-        throw new IllegalArgumentException("不支持的重定向模式：" + mode);
-    }
     static final class HttpStatusException extends IOException implements io.github.chromix.core.HttpStatusCarrier {
         final int status;
         HttpStatusException(int status) { super("HTTP " + status); this.status = status; }
@@ -171,24 +164,18 @@ public final class ScriptNetwork {
     static Response fetch(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes, Observer observer,
             Authentication authentication, CookieAccess cookies) throws IOException {
-        return fetch(address, method, headers, body, timeout, allowed, cancel, maxBytes, observer, authentication, cookies, Redirect.FOLLOW);
+        return fetchWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, maxBytes, observer, authentication, cookies);
     }
 
     static Response fetchPublic(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes) throws IOException {
         OkHttpClient client = HTTP_PUBLIC;
-        return fetchWithClient(client, address, method, headers, body, timeout, allowed, cancel, maxBytes, null, null, null, Redirect.FOLLOW);
-    }
-
-    static Response fetch(String address, String method, Map<String, String> headers, byte[] body,
-            int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes, Observer observer,
-            Authentication authentication, CookieAccess cookies, Redirect redirect) throws IOException {
-        return fetchWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, maxBytes, observer, authentication, cookies, redirect);
+        return fetchWithClient(client, address, method, headers, body, timeout, allowed, cancel, maxBytes, null, null, null);
     }
 
     private static Response fetchWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, int maxBytes, Observer observer,
-            Authentication authentication, CookieAccess cookies, Redirect redirect) throws IOException {
+            Authentication authentication, CookieAccess cookies) throws IOException {
         try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             Observer snapshot = observer == null ? null : new Observer() {
                 @Override public void headers(Response response) { observer.headers(response); }
@@ -198,7 +185,7 @@ public final class ScriptNetwork {
                 }
             };
             Response result = transferWithClient(client, address, method, headers, body, timeout, allowed, cancel,
-                    output, maxBytes, null, snapshot, authentication, cookies, redirect, false);
+                    output, maxBytes, null, snapshot, authentication, cookies, false);
             result.bytes = output.toByteArray(); return result;
         }
     }
@@ -212,28 +199,20 @@ public final class ScriptNetwork {
     static Response transfer(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress) throws IOException {
-        return transfer(address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, null, null, null, Redirect.FOLLOW);
+        return transfer(address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, null, null, null);
     }
 
     static Response transfer(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
-        return transfer(address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, Redirect.FOLLOW);
-    }
-
-    static Response transfer(String address, String method, Map<String, String> headers, byte[] body,
-            int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
-            long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
-            Redirect redirect) throws IOException {
-        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, redirect, false);
+        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, false);
     }
 
     static Response xhr(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
-            long maxBytes, Observer observer, Authentication authentication, CookieAccess cookies,
-            Redirect redirect) throws IOException {
+            long maxBytes, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
         return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
-                maxBytes, null, observer, authentication, cookies, redirect, true);
+                maxBytes, null, observer, authentication, cookies, true);
     }
 
     private static final class ConnectionAttempt extends EventListener {
@@ -270,8 +249,7 @@ public final class ScriptNetwork {
     private static Response transferWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
-            Redirect redirect, boolean retryStale) throws IOException {
-        if (redirect == null) redirect = Redirect.FOLLOW;
+            boolean retryStale) throws IOException {
         String target = ScriptRemote.url(address);
         String upperMethod = method.toUpperCase(Locale.ROOT);
         if (!method.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || List.of("CONNECT", "TRACE", "TRACK").contains(upperMethod))
@@ -369,28 +347,25 @@ public final class ScriptNetwork {
                         }
                     }
                     if (List.of(301, 302, 303, 307, 308).contains(status)) {
-                        if (redirect == Redirect.ERROR) throw new IOException("已阻止重定向（HTTP " + status + "）");
-                        if (redirect == Redirect.FOLLOW) {
-                            if (redirects++ >= 5) throw new IOException("重定向次数过多");
-                            String location = response.header("Location");
-                            if (location == null) throw new IOException("重定向缺少地址");
-                            String next = ScriptRemote.url(URI.create(target).resolve(location).toString());
-                            if (URI.create(target).getScheme().equalsIgnoreCase("https")
-                                    && !URI.create(next).getScheme().equalsIgnoreCase("https")) throw new IOException("拒绝 HTTPS 降级");
-                            if (!RemoteUrls.sameOrigin(target, next)) {
-                                requestHeaders.keySet().removeIf(key -> key.equalsIgnoreCase("Authorization")
-                                        || key.equalsIgnoreCase("Proxy-Authorization")
-                                        || key.equalsIgnoreCase("Cookie") || key.equalsIgnoreCase("Cookie2"));
-                                authentication = null; // Cannot reintroduce credentials on a later challenge, even after a round trip.
-                            }
-                            if (status == 303 || ((status == 301 || status == 302) && method.equals("POST"))) {
-                                if (!method.equals("HEAD")) method = "GET";
-                                body = null;
-                                requestHeaders.keySet().removeIf(key -> key.equalsIgnoreCase("Content-Type")
-                                        || key.equalsIgnoreCase("Content-Encoding"));
-                            }
-                            target = next; continue;
+                        if (redirects++ >= 5) throw new IOException("重定向次数过多");
+                        String location = response.header("Location");
+                        if (location == null) throw new IOException("重定向缺少地址");
+                        String next = ScriptRemote.url(URI.create(target).resolve(location).toString());
+                        if (URI.create(target).getScheme().equalsIgnoreCase("https")
+                                && !URI.create(next).getScheme().equalsIgnoreCase("https")) throw new IOException("拒绝 HTTPS 降级");
+                        if (!RemoteUrls.sameOrigin(target, next)) {
+                            requestHeaders.keySet().removeIf(key -> key.equalsIgnoreCase("Authorization")
+                                    || key.equalsIgnoreCase("Proxy-Authorization")
+                                    || key.equalsIgnoreCase("Cookie") || key.equalsIgnoreCase("Cookie2"));
+                            authentication = null; // Cannot reintroduce credentials on a later challenge, even after a round trip.
                         }
+                        if (status == 303 || ((status == 301 || status == 302) && method.equals("POST"))) {
+                            if (!method.equals("HEAD")) method = "GET";
+                            body = null;
+                            requestHeaders.keySet().removeIf(key -> key.equalsIgnoreCase("Content-Type")
+                                    || key.equalsIgnoreCase("Content-Encoding"));
+                        }
+                        target = next; continue;
                     }
                     // A 304 can describe the cached representation's length without sending any bytes.
                     boolean hasBody = !method.equals("HEAD") && status != 304 && status != 204 && status != 205;

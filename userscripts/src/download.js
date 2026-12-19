@@ -2,13 +2,13 @@
 // File publication, queue cancellation and cumulative progress remain host-specific.
 (S, transfer) => {
   'use strict';
-  const { String, Number, Promise, Error, URL, Uint8Array, Blob, TextEncoder, Math, location, btoa } = S;
+  const { String, Number, Promise, Error, URL, Uint8Array, TextEncoder, Math, location, btoa } = S;
   const CHUNK_BYTES = 192 * 1024;
   const prepareDownload = details => {
     if (details.conflictAction && details.conflictAction !== 'uniquify') {
       throw new Error('overwrite/prompt conflict policies are not supported');
     }
-    const name = details.name;
+    const name = details.fileName;
     if (!name || S.regex(/^\s+$/).test(name) || name === '.' || name === '..' || S.regex(/[\\/\x00-\x1f\x7f:*?"<>|]/).test(name)
         || S.encode(new TextEncoder(), name).length > 180) throw new Error('Invalid download filename');
     const blob = S.isBlob(details.url) ? details.url : null;
@@ -29,6 +29,7 @@
         }, needsFetch: !blob };
     }
     const prepared = transfer.prepareRequest(details, url);
+    if (prepared.error) return prepared;
     prepared.data.name = name;
     prepared.data.saveAs = !!details.saveAs;
     return prepared;
@@ -36,16 +37,13 @@
 
   return transfer.create('download', prepareDownload, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data } = prepared;
-    data.returnBody = !prepared.local && (modern || typeof details.onload === 'function' || typeof details.onloadend === 'function');
     let chunkId, localBlob, controller, timer, ready = false, offset = 0;
-    let parts = S.array([]);
     let latest = { __proto__: null, ...initial, responseText: null };
     const callback = (name, value) => deliver(S.slice(name, 2), { __proto__: null, ...value }, 'application/octet-stream', false);
     const start = () => callback('onloadstart', { __proto__: null, ...latest });
-    const body = (result, streamed) => {
-      const type = 'application/octet-stream';
-      const response = prepared.local ? S.blobSlice(localBlob, 0, S.blobSize(localBlob), type)
-        : streamed ? new Blob(parts, { __proto__: null, type }) : null;
+    const body = result => {
+      if (!prepared.local) return result;
+      const response = S.blobSlice(localBlob, 0, S.blobSize(localBlob), 'application/octet-stream');
       return { __proto__: null, ...result, response };
     };
     const complete = (event, result, success) => {
@@ -55,7 +53,7 @@
       }
       callback(event, result);
       callback('onloadend', result);
-      if (!success && !modern && typeof details[event] !== 'function') backend.fail(result.details);
+      if (!success && !modern && !details.events[0][S.slice(event, 2)]) backend.fail(result.details);
     };
     const clearTimer = () => {
       if (timer != null) { S.unschedule(timer); timer = null; }
@@ -67,7 +65,7 @@
         if (cancel) flow.cancelRequest(chunkId);
         else backend.forget(chunkId);
       }
-      parts = S.array([]); localBlob = null;
+      localBlob = null;
     };
     const event = reply => {
       if (reply.event === 'downloadSaving') {
@@ -121,6 +119,6 @@
       }).catch(flow.fail);
     };
     return { __proto__: null, start, body, event, complete, release, load,
-      chunk: bytes => parts.push(bytes), latest: () => latest };
+      latest: () => latest };
   });
 }

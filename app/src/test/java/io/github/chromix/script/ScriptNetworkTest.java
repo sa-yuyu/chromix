@@ -418,29 +418,19 @@ public final class ScriptNetworkTest {
         }
     }
 
-    @Test public void redirectManualAndErrorModesControlRedirectHandling() throws Exception {
-        assertEquals(ScriptNetwork.Redirect.FOLLOW, ScriptNetwork.redirect(null));
-        assertEquals(ScriptNetwork.Redirect.FOLLOW, ScriptNetwork.redirect("follow"));
-        assertEquals(ScriptNetwork.Redirect.MANUAL, ScriptNetwork.redirect("manual"));
-        assertEquals(ScriptNetwork.Redirect.ERROR, ScriptNetwork.redirect("error"));
-        assertThrows(IllegalArgumentException.class, () -> ScriptNetwork.redirect("bogus"));
-
+    @Test public void redirectsFollowOnceAndRecheckScopeBeforeConnecting() throws Exception {
         try (Server destination = new Server(line -> response(200, "", "dest"));
                 Server origin = new Server(line -> response(302, "Location: " + destination.url("/target") + "\r\n", "moved"))) {
-            ScriptNetwork.Response manual = ScriptNetwork.fetch(origin.url("/start"), "GET", Map.of(), null,
-                    1000, url -> true, new ScriptNetwork.Cancellation(), ScriptNetwork.MAX_BYTES,
-                    null, null, null, ScriptNetwork.Redirect.MANUAL);
-            assertEquals(302, manual.status);
-            assertEquals(origin.url("/start"), manual.url);
-            assertEquals("moved", manual.text());
-            assertTrue(manual.headers.contains("Location: " + destination.url("/target")));
+            String start = origin.url("/start");
+            assertThrows(IOException.class, () -> ScriptNetwork.fetch(start, "GET", Map.of(), null,
+                    1000, start::equals, new ScriptNetwork.Cancellation()));
             assertEquals(0, destination.requests.size());
-
-            assertThrows(IOException.class, () -> ScriptNetwork.fetch(origin.url("/start"), "GET", Map.of(), null,
-                    1000, url -> true, new ScriptNetwork.Cancellation(), ScriptNetwork.MAX_BYTES,
-                    null, null, null, ScriptNetwork.Redirect.ERROR));
-            assertEquals(0, destination.requests.size());
+            ScriptNetwork.Response result = ScriptNetwork.fetch(start, "GET", Map.of(), null,
+                    1000, url -> true, new ScriptNetwork.Cancellation());
+            assertEquals(200, result.status);
+            assertEquals(destination.url("/target"), result.url);
+            assertEquals("dest", result.text());
+            assertEquals(1, destination.requests.size());
         }
     }
-
 }

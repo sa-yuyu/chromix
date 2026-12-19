@@ -10,10 +10,10 @@ __CHECK__
   const root = new URL('./', location.href).href;
   const downloadPrefix = 'cx-' + new URL(root).pathname.split('/').at(-2);
   const downloadWithProgress =
-// Bound both transfer progress and the final Blob verification.
+// The runner independently verifies published file sizes and digests.
 (options, verify) => new Promise((resolve, reject) => {
   const started = performance.now();
-  let progressed = started, loaded = 0, total = 0, phase = '下载及响应回传';
+  let progressed = started, loaded = 0, total = 0, phase = '下载文件';
   let task, timer, settled = false;
   const finish = (ok, value) => {
     if (settled) return;
@@ -40,25 +40,28 @@ __CHECK__
         loaded = event.loaded; progressed = performance.now();
       }
       if (Number.isFinite(event.total) && event.total > 0) total = event.total;
-      phase = total > 0 && loaded >= total ? '等待文件发布及完成回调' : '下载及响应回传';
+      phase = total > 0 && loaded >= total ? '等待文件发布及完成回调' : '下载文件';
     } });
     Promise.resolve(task).then(value => {
       if (settled) return;
-      phase = '验证返回的 Blob'; progressed = performance.now();
+      phase = '验证完成回调'; progressed = performance.now();
       return verify(value);
     }).then(value => finish(true, value), error => finish(false, error));
   } catch (error) { finish(false, error); }
 })
 ;
+  const checkHttpResult = (result, route) => {
+    assert(result.status === 200 && result.readyState === 4 && result.finalUrl === root + route, '网络下载完成信息错误');
+    assert(result.response === null && result.responseText === null && !('name' in result) && !('url' in result),
+      '网络下载回传了正文或本地文件信息');
+  };
   await check('download_capacity', () => {
     let loaded = 0, ended = 0;
     return downloadWithProgress({ url: root + 'large-download', name: downloadPrefix + '-capacity.bin', anonymous: true,
       onload() { loaded++; }, onloadend() { ended++; } }, async result => {
       assert(loaded === 1 && ended === 1, '大文件完成回调未恰好执行一次');
-      assert(result.loaded === 33 * 1024 * 1024 + 1 && result.url.startsWith('content://'), '大文件未完整保存');
-      assert(result.response instanceof Blob && result.response.size === result.loaded, '大下载未返回完整 Blob');
-      const tail = new Uint8Array(await result.response.slice(-3).arrayBuffer());
-      for (let i = 0; i < tail.length; i++) assert(tail[i] === (((result.loaded - 3 + i) * 31 + 7) & 255), '下载 Blob 尾部不完整');
+      assert(result.loaded === 33 * 1024 * 1024 + 1, '大文件字节数错误');
+      checkHttpResult(result, 'large-download');
     });
   }, 125000);
   await check('download_blob', async () => {
@@ -100,19 +103,9 @@ __CHECK__
     assert(await result.response.text() === 'data 下载 中文 😀', 'data 下载响应内容错误');
   }, 30000);
   await check('download_http', async () => {
-    for (const cookiePartition of [{}, { topLevelSite: 'https://example.test' }]) {
-      const options = { url: root + 'rejected-option', name: downloadPrefix + '-http.json', anonymous: true, cookiePartition };
-      let callbacks = 0;
-      const handle = GM_download({ ...options, onerror(e) { if (e.message.includes('cookiePartition')) callbacks++; } });
-      assert(handle === undefined && callbacks === 1, '传统下载没有在初始化时拒绝分区选项');
-      let reason;
-      try { GM.download(options); } catch (e) { reason = e; }
-      assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代下载没有拒绝分区选项');
-    }
-    const result = await GM.download({ url: root + 'json', cookiePartition: null, name: downloadPrefix + '-http.json', anonymous: true });
-    assert(result.status === 200 && result.url.startsWith('content://'), 'HTTP 下载没有发布文件');
-    assert(result.readyState === 4 && result.response instanceof Blob && JSON.parse(await result.response.text()).ok,
-      'HTTP 下载未返回响应 Blob');
+    const result = await GM.download({ url: root + 'redirect', redirect: 'manual', cookiePartition: {},
+      name: downloadPrefix + '-http.json', anonymous: true });
+    checkHttpResult(result, 'json');
   }, 30000);
   await check('download_abort', async () => {
     let aborted = 0, ended = 0;

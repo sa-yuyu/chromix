@@ -100,8 +100,8 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 - `GM.setValue('key', undefined)` 清除值，之后 `GM.getValue('key', fallback)` 返回默认值。`null` 会作为值保存。批量写入和传统 `GM_*` 接口遵循相同规则。
 - 批量写入按顺序更新当前页并通知监听器。若后续值无法序列化，本批不会写入数据库，当前页仍能读到之前已更新的值。
 - `GM.xmlHttpRequest` 和 `GM.download` 的 Promise 在加载成功时兑现，出错时拒绝。取消或超时会让 Promise 保持待定，请使用 `onabort`、`ontimeout` 或 `onloadend`。小写 h 的 `GM.xmlhttpRequest` 和 `GM_xmlhttpRequest` 返回带 `abort()` 的普通对象。
-- XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。`cookiePartition` 暂不支持，传入除 `null`、`undefined` 外的值会在发送前报错。仅在脚本不依赖分区选择时省略该选项。
-- `GM_download` 和 `GM.download` 的单文件上限为 **256 MiB**，包括本地 Blob 和 File。默认的 `uniquify` 保留原文件并另存一份。`saveAs` 打开系统选择器。暂不支持 `prompt` 和 `overwrite`。
+- XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。与暴力猴一样，`cookiePartition`、`cookie`、`fetch`、`synchronous`、`redirect`、`nocache` 和 `revalidate` 会被忽略，不能用它们切换 Cookie 分区或禁止重定向。
+- `GM_download` 和 `GM.download` 的单文件上限为 **256 MiB**，包括本地 Blob 和 File。默认的 `uniquify` 保留原文件并另存一份。`saveAs` 打开系统选择器。暂不支持 `prompt` 和 `overwrite`。HTTP(S) 下载成功后返回传输信息，`response` 为 `null`。
 
 </details>
 

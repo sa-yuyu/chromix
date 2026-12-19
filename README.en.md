@@ -100,8 +100,8 @@ On Chrome `158.0.8127.107` for Android arm64, device tests confirmed query param
 - `GM.setValue('key', undefined)` clears the value, so `GM.getValue('key', fallback)` returns the fallback. Passing `null` stores that value. Batch writes and legacy `GM_*` calls follow the same rule.
 - Batch writes update the current page and notify listeners in order. If a later value fails to serialize, the batch is never saved, but earlier changes remain visible on that page.
 - The Promises returned by `GM.xmlHttpRequest` and `GM.download` resolve on load and reject on error. Cancellation and timeouts leave the Promise pending. Use `onabort`, `ontimeout` or `onloadend` to handle them. The lowercase-h variants `GM.xmlhttpRequest` and `GM_xmlhttpRequest` return a plain object with an `abort()` method.
-- XHR and HTTP(S) downloads accept request bodies up to **16 MiB**, including multipart encoding. A positive `timeout` includes time spent reading the upload stream. These APIs do not support `cookiePartition`. Any value other than `null` or `undefined` causes an error before sending. Omit the option only if your script does not require partition selection.
-- `GM_download` and `GM.download` allow up to **256 MiB** per file, including local Blob and File inputs. The default `uniquify` behavior keeps the original and saves a separate copy. `saveAs` opens the system picker. `prompt` and `overwrite` are unsupported.
+- XHR and HTTP(S) downloads accept request bodies up to **16 MiB**, including multipart encoding. A positive `timeout` includes time spent reading the upload stream. Like Violentmonkey, these APIs ignore `cookiePartition`, `cookie`, `fetch`, `synchronous`, `redirect`, `nocache`, and `revalidate`. These options cannot select a cookie partition or prevent redirects.
+- `GM_download` and `GM.download` allow up to **256 MiB** per file, including local Blob and File inputs. The default `uniquify` behavior keeps the original and saves a separate copy. `saveAs` opens the system picker. `prompt` and `overwrite` are unsupported. Successful HTTP(S) downloads return transfer details with `response` set to `null`.
 
 </details>
 

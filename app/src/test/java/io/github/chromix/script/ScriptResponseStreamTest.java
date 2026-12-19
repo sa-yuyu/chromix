@@ -8,32 +8,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ScriptResponseStreamTest {
-    @Test public void bufferedBytesContinueButUnpublishedDownloadsDoNotSpin() throws Exception {
+    @Test public void onlyBufferedBytesAndCompletionWakeConsumer() throws Exception {
         ScriptResponseStream stream = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 0);
-        assertFalse(stream.ready(true));
+        assertFalse(stream.ready());
         byte[] expected = new byte[]{1, 2, 3};
         stream.write(expected);
-        assertFalse(stream.ready(true)); // The producer has not flushed a deliverable chunk.
+        assertFalse(stream.ready()); // The producer has not flushed a deliverable chunk.
         stream.flush();
-        assertTrue(stream.ready(false)); // Pending publication must not delay body delivery.
+        assertTrue(stream.ready());
         assertArrayEquals(expected, stream.poll());
-        assertFalse(stream.ready(true)); // Waiting for more network bytes is not useful work.
+        assertFalse(stream.ready()); // Waiting for more network bytes is not useful work.
         stream.complete(new ScriptNetwork.Response());
-        assertFalse(stream.ready(false)); // No body left; wait for the save picker/publication.
-        assertTrue(stream.ready(true)); // Publication releases the terminal callback.
+        assertTrue(stream.ready());
     }
 
-    @Test public void finalPartialChunkIsDeliverableBeforeTheCompletionGateOpens() throws Exception {
+    @Test public void finalPartialChunkAndFailureAreDeliverable() throws Exception {
         ScriptResponseStream stream = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 0);
         stream.write(new byte[]{7});
         stream.complete(new ScriptNetwork.Response());
-        assertTrue(stream.ready(false));
+        assertTrue(stream.ready());
         assertArrayEquals(new byte[]{7}, stream.poll());
-        assertFalse(stream.ready(false));
-        assertTrue(stream.ready(true));
+        assertTrue(stream.ready());
         ScriptResponseStream failed = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 0);
         failed.fail(new IOException("network failed"));
-        assertTrue(failed.ready(true)); // XHR failure can be delivered without a body chunk.
+        assertTrue(failed.ready()); // XHR failure can be delivered without a body chunk.
     }
 
     @Test public void largeResponseRetainsOrderWithSlowConsumer() throws Exception {
@@ -41,11 +39,10 @@ public final class ScriptResponseStreamTest {
         for (int i = 0; i < expected.length; i++) expected[i] = (byte) (i * 31 + 7);
         ScriptNetwork.Response response = new ScriptNetwork.Response(); response.loaded = expected.length;
         ScriptResponseStream stream = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 5000);
-        ByteArrayOutputStream file = new ByteArrayOutputStream();
         ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
             Future<?> producer = worker.submit(() -> {
-                try { stream.tee(file).write(expected); stream.complete(response); }
+                try { stream.write(expected); stream.complete(response); }
                 catch (Exception failure) { stream.fail(failure); }
             });
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -60,7 +57,6 @@ public final class ScriptResponseStreamTest {
             producer.get(1, TimeUnit.SECONDS);
             assertTrue(stream.done); assertNull(stream.failure);
             assertSame(response, stream.result); assertArrayEquals(expected, output.toByteArray());
-            assertArrayEquals(file.toByteArray(), output.toByteArray());
         } finally { worker.shutdownNow(); worker.awaitTermination(2, TimeUnit.SECONDS); }
     }
 
@@ -86,18 +82,5 @@ public final class ScriptResponseStreamTest {
         ScriptResponseStream empty = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 0);
         empty.complete(new ScriptNetwork.Response());
         assertTrue(empty.done); assertNull(empty.poll()); assertNotNull(empty.result);
-    }
-
-    @Test public void immediateModeFlushesSmallChunksRightAwayForStreamResponses() throws Exception {
-        ScriptResponseStream stream = new ScriptResponseStream(new ScriptNetwork.Cancellation(), 0, true);
-        byte[] first = "data: one\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] second = "data: two\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        stream.write(first);
-        assertTrue(stream.ready(false));
-        assertArrayEquals(first, stream.poll());
-        stream.write(second);
-        assertArrayEquals(second, stream.poll());
-        stream.complete(new ScriptNetwork.Response());
-        assertTrue(stream.done);
     }
 }

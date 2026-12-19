@@ -16,27 +16,12 @@
     return 'Request failed';
   };
   function networkOptions(details) {
-    if (details.synchronous) throw new Error('Only asynchronous requests are supported');
-    for (const field of S.iterate(S.array(['cookie', 'cookiePartition', 'fetch']))) {
-      if (details[field] != null) throw new Error('Unsupported request option: ' + field);
-    }
-    const redirect = details.redirect == null ? 'follow' : String(details.redirect);
-    if (!S.includes(S.array(['follow', 'error', 'manual']), redirect)) {
-      throw new Error('Unsupported redirect option: ' + redirect);
-    }
-    // Empty/default and explicit text differ for VM's responseXML getter.
-    let type = details.responseType || '';
-    if (!S.includes(S.array(['', 'text', 'json', 'arraybuffer', 'blob', 'document', 'stream']), type)) {
-      S.console.warn('Unknown responseType "' + String(type) + '"; using the default text response');
-      type = '';
-    }
-    if (type === 'stream' && !S.createStream) throw new Error('ReadableStream is not supported');
     let method = String(details.method || 'GET');
     const upperMethod = S.toUpperCase(method);
     if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(method)
-        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) throw new Error('Invalid request method');
+        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) return { __proto__: null, error: 'Invalid request method' };
     if (S.includes(S.array(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']), upperMethod)) method = upperMethod;
-    const anonymous = details.anonymous == null ? details.withCredentials === false : Boolean(details.anonymous);
+    const anonymous = Boolean(details.anonymous);
     const mime = details.overrideMimeType == null ? '' : String(details.overrideMimeType);
     if (mime.length > 256 || S.regex(/[\r\n]/).test(mime)) throw new Error('Invalid overrideMimeType');
     if (details.user != null || details.password != null) {
@@ -46,14 +31,22 @@
           || S.encode(new TextEncoder(), details.user + details.password).length > 4096)
         throw new Error('Invalid HTTP credentials or exceeds 4 KiB');
     }
-    return { __proto__: null, method, anonymous, redirect, responseType: type, overrideMimeType: mime };
+    return { __proto__: null, method, anonymous, overrideMimeType: mime };
   }
 
   const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
     const started = S.now();
-    const { method, anonymous, redirect, responseType: type, overrideMimeType: mime } = networkOptions(details);
+    const options = networkOptions(details);
+    if (options.error) return options;
+    const { method, anonymous, overrideMimeType: mime } = options;
+    const { responseType: type, events } = details;
     const headers = Object.create(null);
-    for (const [key, value] of S.iterate(Object.entries(details.headers || { __proto__: null }))) headers[key] = String(value);
+    for (const [key, value] of S.iterate(Object.entries(details.headers || { __proto__: null }))) {
+      const text = String(value);
+      if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(key) || S.regex(/[\0\r\n]/).test(text))
+        return { __proto__: null, error: 'Invalid request header' };
+      headers[key] = text;
+    }
     const addDefaultHeader = (name, value) => {
       if (value != null && !Object.keys(headers).some(key => S.toLowerCase(key) === S.toLowerCase(name))) headers[name] = value;
     };
@@ -67,16 +60,9 @@
       if (identity.platform != null) addDefaultHeader('Sec-CH-UA-Platform', quoteHint(identity.platform));
     }
     if (anonymous) for (const key of S.iterate(Object.keys(headers))) if (S.regex(/^cookie2?$/i).test(key)) delete headers[key];
-    if (details.nocache) {
-      addDefaultHeader('Cache-Control', 'no-cache');
-      addDefaultHeader('Pragma', 'no-cache');
-    } else if (details.revalidate) {
-      addDefaultHeader('Cache-Control', 'max-age=0');
-    }
-    const data = { __proto__: null, url: url.href, method, redirect,
-      headers, timeout: details.timeout, responseType: type || 'text', overrideMimeType: mime,
-      anonymous, progress: typeof details.onprogress === 'function' || typeof details.onreadystatechange === 'function',
-      upload: Boolean(details.upload && typeof details.upload === 'object') };
+    const data = { __proto__: null, url: url.href, method, headers, timeout: details.timeout, overrideMimeType: mime,
+      anonymous, progress: !!(events[0].progress || events[0].readystatechange),
+      upload: Object.keys(events[1]).length > 0 };
     if (details.user != null) { data.user = details.user; data.password = details.password; }
     const deadline = data.timeout && started + data.timeout;
     const checkSize = size => {
@@ -139,30 +125,16 @@
       reader = null;
       encodeBytes(bytes.subarray(0, size));
     };
-    const body = details.data;
+    // requests.js emits [], [text], [encoded, 'usp'], [entries, 'fd'] or [object, 'bin'].
+    const body = details.data[0], format = details.data[1];
     if (body != null && !S.includes(S.array(['GET', 'HEAD']), data.method)) {
-      if (typeof body === 'string' || typeof body !== 'object') {
-        const value = String(body);
-        if (details.binary) {
-          checkSize(value.length);
-          const bytes = new Uint8Array(value.length);
-          for (let i = 0; i < value.length; i++) bytes[i] = S.charCodeAt(value, i) & 255;
-          encodeBytes(bytes);
-        } else { encodeText(value); setContentType('text/plain;charset=UTF-8'); }
-      } else if (S.isParams(body)) {
-        encodeText(S.paramsString(body));
+      if (format === 'usp') {
+        encodeText(body);
         setContentType('application/x-www-form-urlencoded;charset=UTF-8');
-      } else if (S.isBuffer(body) || S.isView(body)) {
-        encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
-      } else if (S.isBlob(body)) {
-        checkSize(S.blobSize(body)); setContentType(S.blobType(body));
-        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
-      } else if (S.isStream(body)) {
-        preparation = () => S.then(readBody(body), () => {});
-      } else if (S.isForm(body)) {
+      } else if (format === 'fd') {
         let size = 0;
         const copy = new FormData();
-        for (const [name, value] of S.iterate(S.formEntries(body))) {
+        for (const [name, value] of S.iterate(body)) {
           // Preflight a lower bound, then count the actual multipart framing in readBody.
           size += S.byteLength(textBytes(name)) + (typeof value === 'string'
             ? S.byteLength(textBytes(value)) : S.blobSize(value) + S.byteLength(textBytes(S.fileName(value))));
@@ -173,7 +145,17 @@
           const response = new Response(copy); setContentType(S.responseType(response));
           return S.then(readBody(S.responseBody(response)), () => {});
         };
-      } else throw new TypeError('Unsupported request body');
+      } else if (S.isBuffer(body) || S.isView(body)) {
+        encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
+      } else if (S.isBlob(body)) {
+        checkSize(S.blobSize(body)); setContentType(S.blobType(body));
+        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
+      } else if (S.isStream(body)) {
+        preparation = () => S.then(readBody(body), () => {});
+      } else {
+        encodeText(String(body));
+        setContentType('text/plain;charset=UTF-8');
+      }
     }
     // XHR and HTTP downloads share one timeout budget across preparation and transport.
     const submit = (send, fail) => {
@@ -205,11 +187,12 @@
 
   function create(op, prepare, bind) {
     return (backend, details, modern) => {
-      const timeout = Number(details.timeout) || 0;
-      if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) throw new Error('Invalid request timeout');
-      details.timeout = timeout;
+      if (!details.url) return { __proto__: null, error: 'Invalid request URL' };
+      const timeout = Number(details.timeout);
+      details.timeout = timeout >= 2147483647 ? 2147483647 : timeout > 0 ? timeout | 0 : 0;
       const prepared = prepare(details);
-      return receive => run(backend, op, details, modern, prepared, bind, receive);
+      if (prepared.error) return prepared;
+      return { __proto__: null, start: receive => run(backend, op, details, modern, prepared, bind, receive) };
     };
   }
 
@@ -217,7 +200,7 @@
     const { data } = prepared;
     let id, terminal, started = false, sequence = 0, received = 0;
     const initial = { __proto__: null, readyState: 1, status: 0, statusText: '', responseHeaders: '',
-      response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false, context: details.context };
+      response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false };
     const flow = { __proto__: null, send, fail, abort, cancelRequest, get id() { return id; },
       get finished() { return !!terminal; }, get received() { return received; } };
     const adapter = bind(backend, details, modern, prepared, flow, initial, dispatch);
@@ -248,7 +231,7 @@
         if (cancel) cancelRequest(id);
         else backend.forget(id);
       }
-      const response = { __proto__: null, ...adapter.latest(), ...result, readyState: 4, context: details.context };
+      const response = { __proto__: null, ...adapter.latest(), ...result, readyState: 4 };
       if (terminal !== 'load') {
         Object.assign(response, { __proto__: null, status: 0, statusText: '', responseHeaders: '',
           error: describeError(reply.error ?? (terminal === 'timeout' ? 'Request timed out' : 'Request failed')) });
@@ -270,7 +253,7 @@
       if (S.own(reply, 'error')) return finish('error', reply);
       if (!reply.event) return finish('load', reply);
       try {
-        if (reply.event === op + 'Data') {
+        if (op === 'xhr' && reply.event === 'xhrData') {
           if (reply.offset < received) return;
           if (reply.offset !== received) throw new Error('Response chunk out of order');
           const bytes = S.fromBase64(reply.base64);
@@ -437,7 +420,7 @@
       reportLog: context.reportLog,
       wrap: gm => gm,
       addHandlers: map => Object.assign(handlers, map),
-      begin: (options, modern, file) => (file ? download : xhr)(backend, options, modern),
+      begin: (request, modern) => (request.fileName ? download : xhr)(backend, request, modern),
       post(command, data) {
         switch (command) {
           case 'UpdateValue': return storage.post(host.setting, data[id], false);
@@ -531,7 +514,7 @@ let counter = 0;
 const safeGetUniqId = (prefix = 'VM') => prefix + '-' + host.id + '-' + ++counter;
 const log = (_, context, error) => host.backend.callbackError(error);
 const throwIfProtoPresent = obj => { if (getPrototypeOf(obj)) throw new SafeError('Invalid prototype'); };
-(()=>{var{info:H,mode:se,displayNames:ie,commands:$,storages:M,post:_,call:O,promise:R,addHandlers:C}=host;function q(e){for(let t in e)if(hasOwnProperty(e,t))return!1;return!0}var Oe={__proto__:null,string:"s",number:"n",boolean:"b"};function U(e,t=JSON.stringify){if(e!==void 0){let n=Oe[typeof e];return`${n||"o"}${n?e:t(e)}`}}var K="upload";var le=(e,t)=>host.reportLog(t);var ae=0,B=createNullObj();C({TabClosed(e){let t=B[e];t&&(delete B[e],t.closed=!0,t.onclose?.())}});function ce(e){ae+=1;let t=ae,n={__proto__:null,onclose:null,closed:!1,close(){_("TabClose",t)}};return B[t]=n,_("TabOpen",{key:t,data:e}),n}var Y=createNullObj(),J="text/html",D="responseXML",z="document",G="raw",ye="on"+ERROR,v="load",Re=["abort",ERROR,v,"loadend","loadstart","progress","readystatechange","timeout"],Ce=["context",kResponseType],Pe=["conflictAction","headers","method","overrideMimeType","password","saveAs","timeout","user"],ke=["application/xhtml+xml","application/xml","image/svg+xml","text/xml",J],fe={__proto__:null,arraybuffer:1,blob:1,json:0,[z]:0,text:0,"":0};C({HttpRequested(e){let t=Y[e.id];if(!t)return;let{type:n}=e,r=getOwnProp(e,K),o=t.cb[r?1:0][n];if(!r&&n==="loadend"&&delete Y[t.id],hasOwnProperty(e,ERROR)){e=e[ERROR],e=new SafeError(e[0],e[1]),o?o(e):log(ERROR,[ie[t.scriptId]],e);return}if(!o)return;let{data:s}=e,{[kResponse]:i,[kResponseHeaders]:f}=s,l=t[G];if(i!=null)if(t[kXhrType])t[G]=i;else if(l||(l=t[G]=[]),isString(i))safePush(l,i);else for(let a of safeIterate(i))safePush(l,a);t[kXhrType]?setOwnProp(s,kResponseText,null):!l||l.length<=1?setOwnProp(s,kResponseText,l&&l[0]||""):l.length&&setOwnProp(s,kResponseText,safeBind(W,s,t,e,kResponseText),!0,"get"),f!=null&&(t[kResponseHeaders]=f),setOwnProp(s,"context",t.context),setOwnProp(s,kResponseHeaders,t[kResponseHeaders]),setOwnProp(s,D,safeBind(W,s,t,e,D),!0,"get"),setOwnProp(s,kResponse,safeBind(W,s,t,e,kResponse),!0,"get"),o(s)}});function W(e,t,n){let{[kResponseType]:r}=e,o,s,i;if(G in e){if(o=e[G],e[kXhrType]||(i=o,o="",safeCall(forEach,i,f=>o+=f),e[G]=[o],e[kResponseText]=o),r===z&&(s=J)||!r&&n===D&&safeCall(indexOf,ke,s=je(t)||J)>=0||r==="json")try{s?O("ParseHTML",[o,s],null,function(){o=this}):o=jsonParse(o)}catch{o=null}if(r===z){let f=n===kResponse?D:kResponse;setOwnProp(this,f,o),e[f]=o}r&&delete e[G],e[n]=o}else o=e[n];return o===void 0&&(o=null),setOwnProp(this,n,o),o}function Q(e,t,n){__.DEBUG&&throwIfProtoPresent(e);let{data:r,url:o,[kResponseType]:s=""}=e,i,f;if(!o&&!("url"in e))i=new SafeError('Required parameter "url" is missing.');else if(!isString(o)){if(o===location)o=o.href;else try{o=safeCall(URLToString,o)}catch{try{o=`${o}`}catch(m){i=m}}e.url=o}if(i){N(e,i);return}s in fe||(logging.warn(`Unknown ${kResponseType} "${s}"`),s="");let l=t.id,a=safeGetUniqId("VMxhr"),c=[createNullObj(),createNullObj()],g=[createNullObj(),createNullObj()],p=safePickInto({cb:c,id:a,scriptId:l},e,Ce),{withCredentials:u=!0,anonymous:d=!u,[K]:h}=e;for(let b=0,m,y,T,j=h&&isObject(h)?2:1;b<j;b++){m=b?nullObjFrom(h):e;for(y of safeIterate(Re))(T=m[`on${y}`])&&isFunction(T)&&(c[b][y]=T,g[b][y]=!0)}if(t.async){let{resolve:b,reject:m}=f=SafePromiseWithResolvers(),{[v]:y,[ERROR]:T}=c[0];c[0][v]=y?j=>{b(j),y(j)}:(g[0][v]=!0,b),c[0][ERROR]=T?j=>{m(j),T(j)}:(g[0][ERROR]=!0,m),f=f.promise}else f={};return Y[a]=p,r=r==null&&[]||(e.binary||!isObject(r))&&[`${r}`]||Me(r)||IS_FIREFOX&&[r]||[r,"bin"],O("HttpRequest",safePickInto({anonymous:d,data:r,id:a,scriptId:l,url:o,[kFileName]:n,[kResponseType]:s,[kXhrType]:p[kXhrType]=fe[s]?s:"",events:g},e,Pe),null,null,!0),setOwnProp(f,"abort",()=>_("AbortRequest",a)),f}function N({[ye]:e},t){if(isFunction(e))e(t);else throw t}function je(e){let t=e.contentType||"",n=t.length,r=0,o;for(;r<n&&(o=t[r])!==","&&o!==";"&&o>" ";)r+=1;return safeCall(slice,t,0,r)}function Me(e){try{return[[...safeCall(formDataEntries,e)],"fd"]}catch{}try{return[safeCall(urlSearchParamsToString,e),"usp"]}catch{}}var Z=new S.Map;host.abortRequest=e=>Z.get(e)?.();function Ge(e,t,n){let r=host.begin(e,t,n);e.upload&&typeof e.upload=="object"&&(e.upload=Object.assign(S.nullObject(),e.upload)),e.responseType==="stream"&&(e.responseType="blob"),e.data=void 0;for(let s of S.iterate([e,e.upload]))if(!(!s||typeof s!="object"))for(let i of S.iterate(Object.keys(s))){let f=s[i];S.startsWith(i,"on")&&typeof f=="function"&&(s[i]=l=>host.backend.invoke(f,l))}return r}function we({id:e,events:t},n,r){let o=!1,s=n((i,f,l,a)=>{if(!a&&i==="loadend")o=!0,Z.delete(e);else if(!t[a?1:0][i])return!1;try{r({__proto__:null,id:e,type:i,data:f,contentType:l,upload:a})}catch(c){host.backend.callbackError(c)}return!0});o||Z.set(e,s)}function ee(e,t,n){if(!("url"in e))return Q(e,t,n);let r;try{r=Ge(e,t.async,n)}catch(s){return N(e,s)}let o=host.pending;host.pending=(s,i)=>we(s,r,i);try{return Q(e,t,n)}finally{host.pending=o}}var F=createNullObj();C({NotificationClicked(e){F[e]?.onclick?.()},NotificationClosed(e){let t=F[e];t&&(delete F[e],t.ondone?.())}});function ue(e,t,n,r){let o,s;if(isObject(e)?(o=nullObjFrom(e),e=o.text,s=o.tag):(o=createNullObj(),o.text=e,o.title=t,o.image=n,o.onclick=r),!e)throw new SafeError("Notification `text` is required!");let i=`${this.id}:${o.tag=s??safeGetUniqId()}`,f=createNullObj();for(let l in o)f[l]=isFunction(o[l])?!0:o[l];return f.id=i,F[i]=o,_("Notification",f),{remove:()=>R("RemoveNotification",i)}}var Be=SafeSymbol.isConcatSpreadable;var I=(e,t)=>{let n;if(e===null)n="null";else if(typeof e=="object"){if(!t)t=[e];else{if(safeCall(indexOf,t,e)>=0)throw new SafeError("Converting circular structure to JSON");setOwnProp(t,t.length,e)}if(arrayIsArray(e)){n="[";for(let r=0,o=e.length;r<o;r+=1)n+=`${r?",":""}${I(e[r],t)??"null"}`;n+="]"}else n="{",safeCall(forEach,objectKeys(e),r=>{let o=I(e[r],t);o!==void 0&&(n+=`${n.length>1?",":""}${jsonStringify(r)}:${o}`)}),n+="}";t.length-=1}else e!==void 0&&(n=jsonStringify(e));return n};var de=()=>{let e="createObjectIn",t="exportFunction",n=IS_FIREFOX&&!PAGE_MODE_HANDSHAKE&&global,r=!n&&((o,s,i)=>(s&&(s=getOwnProp(s,"defineAs"))&&setOwnProp(o,s,i),i));return{cloneInto:cloneInto||(o=>o),[e]:n&&n[e]||((o,s)=>r(o,s,{})),[t]:n&&n[t]||((o,s,i)=>r(s,i,o))}},te=getPrototypeOf({}),pe=e=>setPrototypeOf(assign(createNullObj(),e),te);var w=createNullObj();C({UpdatedValues(e){safeCall(forEach,objectKeys(e),t=>{let n=M[t];if(n){let r=e[t],o=w[t];o?Te(o,n,r):Se(n,r)}})}});function ge(e,t,n){let r,{id:o,async:s}=e,i=M[o],f=w[o];for(let l of safeIterate(t?objectKeys(n):n)){let a,c,g,p;t?(a=n[l],c=U(a,I)||null):c=null,g=i[l],t?i[l]=c:delete i[l],c!==g&&((r??=createNullObj())[l]=c,(p=f?.[l])&&be(p,l,a,c,g))}if(r&&(r=(s?R:_)("UpdateValue",{[o]:r})),s)return r||promiseResolve()}function x(e){let t=e[0],n=safeCall(slice,e,1);if(t==="n")n=+n;else if(t==="b")n=n==="true";else if(t==="o")try{n=jsonParse(n)}catch(r){__.DEBUG&&log("warn",["GM_getValue"],r)}return n}function Se(e,t){safeCall(forEach,objectKeys(t),n=>{let r=t[n];r?e[n]=r:delete e[n]})}function Te(e,t,n){safeCall(forEach,objectKeys(n),r=>{let o=n[r]||void 0,s=t[r];if(s!==o){o?t[r]=o:delete t[r];let i=e[r];i&&be(i,r,void 0,o,s,!0)}})}function be(e,t,n,r,o,s=!1){let i=(o||void 0)&&x(o),f=n===void 0&&r?x(r):n;safeCall(forEach,objectValues(e),l=>{try{l(t,i,f,s)}catch(a){log(ERROR,["GM_addValueChangeListener","callback"],a)}})}function V(e,t,n){let r=host.setting;host.setting=t;try{return ge(e,t,n)}finally{host.setting=r}}var L=(e,t)=>e.async?promiseResolve(t):t,X=createNullObj(),A={__proto__:null,GM_cookie:ne,GM_deleteValue(e){return V(this,!1,[e])},GM_deleteValues(e){return V(this,!1,e)},GM_getValue(e,t){let n=M[this.id][e];return L(this,n?x(n):t)},GM_getValues(e){let t={},n=arrayIsArray(e),r=M[this.id];for(let o of safeIterate(n?e:objectKeys(e))){let s=r[o];s?setOwnProp(t,o,x(s)):n||setOwnProp(t,o,e[o])}return L(this,t)},GM_listValues(){return L(this,objectKeys(M[this.id]))},GM_setValue(e,t){return V(this,!0,{[e]:t})},GM_setValues(e){return V(this,!0,e)},GM_download(e,t){if(isString(e)?e={url:e,name:t,__proto__:null}:e&&(e=nullObjFrom(e),t=e.name),t?!isString(t)&&(t="not a string"):t="missing"){N(e,new SafeError(`Required parameter "name" is ${t}.`));return}return assign(e,{[kResponseType]:"blob",overrideMimeType:"application/octet-stream"}),ee(e,this,t)}},P={__proto__:null,GM_addValueChangeListener(e,t){if(isString(e)||(e=`${e}`),!isFunction(t))return;let n=(w[this.id]||=createNullObj())[e]||=createNullObj(),r=safeCall(indexOf,objectValues(n),t),o=r>=0&&objectKeys(n)[r];return o||(o=safeGetUniqId("VMvc"),n[o]=t),o},GM_removeValueChangeListener(e){let t=w[this.id];if(t){__.DEBUG&&throwIfProtoPresent(t);for(let n in t){let r=t[n];if(e in r){delete r[e],q(r)&&delete t[n];break}}q(t)&&delete w[this.id]}},GM_getResourceText(e){return _e(this,e)},GM_getResourceURL:X.getResourceUrl=function(e,t){return _e(this,e,!!t,t===void 0)},GM_registerMenuCommand(e,t,n){if(n=nullObjFrom(n),n.text=e=`${e}`,!e)throw new SafeError("Menu caption text is required!");let{id:r}=this,o=n.id||e,s=($[r]||=createNullObj())[o]||=createNullObj();return s.cb=t,s.text=e,_("RegisterMenu",{id:r,key:o,val:n}),o},GM_unregisterMenuCommand(e){let{id:t}=this,n=$[t];n&&(n[e]||(e=Ee(e,n)))&&(delete n[e],_("UnregisterMenu",{id:t,key:e}))},GM_notification:ue,GM_xmlhttpRequest:X.xmlHttpRequest=function(e){return ee(nullObjFrom(e),this)}},k={__proto__:null,GM_addElement(e,t,n){return e?isString(e)?oe(null,e,t):oe(e,t,n):null},GM_addStyle(e){return oe(null,"style",{textContent:e,id:safeGetUniqId("VMst")})},GM_openInTab(e,t){return t=nullObjFrom(isObject(t)?t:{active:!t}),t.url=e,ce(t)},GM_setClipboard(e,t){_("SetClipboard",{data:e,type:t})},GM_log(...e){safeApply(logging.log,logging,e),le(this,e)}};function ne(e,t,n,r){if(n=nullObjFrom(n),n.scriptId=this.id,this.async)return R(e,n);if(r)return O(e,n,null,t?r:(o,s)=>r(s));_(e,n)}function oe(e,t,n){let r,o;if(O("AddElement",{tag:t,attrs:n},e,function(i,f){r=this,o=f}),o)throw o;return setOwnProp(r,"then",async s=>delete r.then&&(isFunction(s)?s(r):r))}function _e(e,t,n,r){let o,{id:s,resCache:i,resources:f}=e,l=f[t];if(l){let a=safeCall(slice,l,0,5)==="data:",c=n==null?0:1+(n=r?!a:n),g=i[c]||=createNullObj();o=a&&n===!1||(g[l]||=O("GetResource",{id:s,isBlob:n,key:l,raw:a&&l}))}return L(e,o===!0?l:o)}function Ee(e,t){for(let n in t)if(t[n].text===e)return n}var me=host.wrap;var Ie=["displayName","id"],xe=de(),re="resources",Ae=()=>O("UA"),Ne=e=>R("UAH",e),Ve=()=>H.uad&&setOwnProp(O("UAD"),"getHighEntropyValues",Ne),He=()=>_("TabClose"),Ue=()=>_("TabFocus");function he(e){let{meta:t}=e,{grant:n}=t,r=setPrototypeOf(t[re],null),o=e.gmi,s=createNullObj(),i={__proto__:null,GM:s},f,l,a;if(c(g,"get"),safeCall(indexOf,n,"none")<0){let p=safePickInto({[re]:r,resCache:createNullObj(),async:!1},e,Ie);assign(i,xe),i.unsafeWindow=global;for(let u of safeIterate(n)){let d,h,b;if(safeCall(slice,u,0,3)==="GM."&&(b=safeCall(slice,u,3))&&(u="GM_"+b,d=h=X[b]),d||(d=P[u])||(d=h=A[u])){let m=h&&b?f??=assign(createNullObj(),p,{async:!0}):p;d===ne?d={__proto__:null,delete:safeBind(d,m,"CookieDelete",!1),list:safeBind(d,m,"CookieList",!0),set:safeBind(d,m,"CookieSet",!1)}:d=safeBind(d,m)}else!(d=k[u])&&(d=u==="window.close"&&He||u==="window.focus"&&Ue)&&(u=safeCall(slice,u,7));d&&(b?s[b]=d:i[u]=d)}a=me(i,l=!n.length&&createNullObj()),i.c=i}return{gm:i,wrapper:a,grantless:l};function c(p,u){setOwnProp(i,"GM_info",p,!0,u),setOwnProp(s,"info",p,!0,u)}function g(){setPrototypeOf(o,null);let p=t[re]=objectKeys(r);for(let u=0,d;u<p.length;u++)d=p[u],p[u]={name:d,url:r[d]};return assign(o,H.gmi),o[INJECT_INTO]=se,o.platform=pe(H.ua),o.script=t,o.scriptHandler=VIOLENTMONKEY,o.version=__.VM_VER,setOwnProp(o,"userAgent",Ae,!0,"get"),setOwnProp(o,"userAgentData",Ve,!0,"get"),c(o),setPrototypeOf(o,te)}}host.init=()=>{let e=host.script,t=k.GM_setClipboard;k.GM_setClipboard=(a,c,g)=>{let p=host.clipboardDone;host.clipboardDone=g;try{return t(a,c)}finally{host.clipboardDone=p}};let n=P.GM_notification,r=0;P.GM_notification=function(a,c,g,p){let u=a&&typeof a=="object"?S.Object.assign(S.nullObject(),a):{__proto__:null,text:a,title:c,image:g,onclick:p},d=u.onclick,h=u.ondone??c,b={__proto__:null,tag:u.tag,silent:!1,prevented:!1};typeof d=="function"&&(u.onclick=()=>{let y={__proto__:null,preventDefault(){b.prevented=!0},get defaultPrevented(){return b.prevented}};host.backend.invoke(d,y)||(b.prevented=!0)}),typeof h=="function"&&(u.ondone=()=>{b.silent||host.backend.invoke(h)});let m=host.notice;host.notice=b;try{return S.call(n,{__proto__:null,id:this.id+":"+ ++r},u)}finally{host.notice=m}};let o=k.GM_openInTab;k.GM_openInTab=(a,c)=>{let g=o(a,c),p=null;return{__proto__:null,get closed(){return g.closed},close:g.close,get onclose(){return p},set onclose(u){p=u,g.onclose=typeof u=="function"?()=>host.backend.invoke(u):null}}};let s=A.GM_download;A.GM_download=function(a,c){return S.isBlob(a)&&(a={__proto__:null,url:a,name:c}),S.call(s,this,a,c)};let i=P.GM_addValueChangeListener,f=new S.WeakMap;P.GM_addValueChangeListener=function(a,c){if(typeof c=="function"){let g=c;f.has(c)||f.set(c,(...p)=>host.backend.invoke(g,...S.iterate(p))),c=f.get(c)}return S.call(i,this,a,c)},host.storage.init(a=>U(a,I));let{gm:l}=he(e);for(let a of S.iterate([k,P,A]))for(let c of S.iterate(S.Object.keys(a)))c in l||(l[c]=void 0);return"unsafeWindow"in l||(l.unsafeWindow=void 0),l};})();
+(()=>{var{info:H,mode:se,displayNames:ie,commands:$,storages:M,post:b,call:O,promise:R,addHandlers:C}=host;function q(e){for(let t in e)if(hasOwnProperty(e,t))return!1;return!0}var Re={__proto__:null,string:"s",number:"n",boolean:"b"};function U(e,t=JSON.stringify){if(e!==void 0){let n=Re[typeof e];return`${n||"o"}${n?e:t(e)}`}}var K="upload";var le=(e,t)=>host.reportLog(t);var ce=0,B=createNullObj();C({TabClosed(e){let t=B[e];t&&(delete B[e],t.closed=!0,t.onclose?.())}});function ae(e){ce+=1;let t=ce,n={__proto__:null,onclose:null,closed:!1,close(){b("TabClose",t)}};return B[t]=n,b("TabOpen",{key:t,data:e}),n}var Y=createNullObj(),J="text/html",F="responseXML",z="document",G="raw",Ce="on"+ERROR,D="load",Pe=["abort",ERROR,D,"loadend","loadstart","progress","readystatechange","timeout"],ke=["context",kResponseType],je=["conflictAction","headers","method","overrideMimeType","password","saveAs","timeout","user"],Me=["application/xhtml+xml","application/xml","image/svg+xml","text/xml",J],ue={__proto__:null,arraybuffer:1,blob:1,json:0,[z]:0,text:0,"":0};C({HttpRequested(e){let t=Y[e.id];if(!t)return;let{type:n}=e,r=getOwnProp(e,K),o=t.cb[r?1:0][n];if(!r&&n==="loadend"&&delete Y[t.id],hasOwnProperty(e,ERROR)){e=e[ERROR],e=new SafeError(e[0],e[1]),o?o(e):log(ERROR,[ie[t.scriptId]],e);return}if(!o)return;let{data:s}=e,{[kResponse]:l,[kResponseHeaders]:u}=s,i=t[G];if(l!=null)if(t[kXhrType])t[G]=l;else if(i||(i=t[G]=[]),isString(l))safePush(i,l);else for(let c of safeIterate(l))safePush(i,c);t[kXhrType]?setOwnProp(s,kResponseText,null):!i||i.length<=1?setOwnProp(s,kResponseText,i&&i[0]||""):i.length&&setOwnProp(s,kResponseText,safeBind(W,s,t,e,kResponseText),!0,"get"),u!=null&&(t[kResponseHeaders]=u),setOwnProp(s,"context",t.context),setOwnProp(s,kResponseHeaders,t[kResponseHeaders]),setOwnProp(s,F,safeBind(W,s,t,e,F),!0,"get"),setOwnProp(s,kResponse,safeBind(W,s,t,e,kResponse),!0,"get"),o(s)}});function W(e,t,n){let{[kResponseType]:r}=e,o,s,l;if(G in e){if(o=e[G],e[kXhrType]||(l=o,o="",safeCall(forEach,l,u=>o+=u),e[G]=[o],e[kResponseText]=o),r===z&&(s=J)||!r&&n===F&&safeCall(indexOf,Me,s=Se(t)||J)>=0||r==="json")try{s?O("ParseHTML",[o,s],null,function(){o=this}):o=jsonParse(o)}catch{o=null}if(r===z){let u=n===kResponse?F:kResponse;setOwnProp(this,u,o),e[u]=o}r&&delete e[G],e[n]=o}else o=e[n];return o===void 0&&(o=null),setOwnProp(this,n,o),o}function Q(e,t,n){__.DEBUG&&throwIfProtoPresent(e);let{data:r,url:o,[kResponseType]:s=""}=e,l,u;if(!o&&!("url"in e))l=new SafeError('Required parameter "url" is missing.');else if(!isString(o)){if(o===location)o=o.href;else try{o=safeCall(URLToString,o)}catch{try{o=`${o}`}catch(m){l=m}}e.url=o}if(l){N(e,l);return}s in ue||(logging.warn(`Unknown ${kResponseType} "${s}"`),s="");let i=t.id,c=safeGetUniqId("VMxhr"),a=[createNullObj(),createNullObj()],d=[createNullObj(),createNullObj()],_=safePickInto({cb:a,id:c,scriptId:i},e,ke),{withCredentials:f=!0,anonymous:p=!f,[K]:h}=e;for(let g=0,m,y,T,j=h&&isObject(h)?2:1;g<j;g++){m=g?nullObjFrom(h):e;for(y of safeIterate(Pe))(T=m[`on${y}`])&&isFunction(T)&&(a[g][y]=T,d[g][y]=!0)}if(t.async){let{resolve:g,reject:m}=u=SafePromiseWithResolvers(),{[D]:y,[ERROR]:T}=a[0];a[0][D]=y?j=>{g(j),y(j)}:(d[0][D]=!0,g),a[0][ERROR]=T?j=>{m(j),T(j)}:(d[0][ERROR]=!0,m),u=u.promise}else u={};return Y[c]=_,r=r==null&&[]||(e.binary||!isObject(r))&&[`${r}`]||Ge(r)||IS_FIREFOX&&[r]||[r,"bin"],O("HttpRequest",safePickInto({anonymous:p,data:r,id:c,scriptId:i,url:o,[kFileName]:n,[kResponseType]:s,[kXhrType]:_[kXhrType]=ue[s]?s:"",events:d},e,je),null,null,!0),setOwnProp(u,"abort",()=>b("AbortRequest",c)),u}function N({[Ce]:e},t){if(isFunction(e))e(t);else throw t}function Se(e){let t=e.contentType||"",n=t.length,r=0,o;for(;r<n&&(o=t[r])!==","&&o!==";"&&o>" ";)r+=1;return safeCall(slice,t,0,r)}function Ge(e){try{return[[...safeCall(formDataEntries,e)],"fd"]}catch{}try{return[safeCall(urlSearchParamsToString,e),"usp"]}catch{}}var Z=new S.Map;host.abortRequest=e=>Z.get(e)?.();var fe=SafeSymbol();function de(e,t){t({__proto__:null,id:e,type:"loadend",data:{__proto__:null,[fe]:!0}})}function we({id:e,events:t},n,r){if(n.error){Promise.resolve().then(()=>{try{r({__proto__:null,id:e,type:"error",error:[n.error]})}finally{de(e,r)}});return}let o=!1,s=n.start((l,u,i,c)=>{if(!c&&l==="loadend")o=!0,Z.delete(e);else if(!t[c?1:0][l])return!1;try{r({__proto__:null,id:e,type:l,data:u,contentType:i,upload:c})}catch(a){host.backend.callbackError(a)}return!0});o||Z.set(e,s)}function ee(e,t,n){if(!("url"in e))return Q(e,t,n);let r=n&&S.isBlob(e.url)?e.url:null;r&&(e.url="");let{onerror:o}=e;e.upload&&typeof e.upload=="object"&&(e.upload=Object.assign(S.nullObject(),e.upload));for(let i of S.iterate([e,e.upload]))if(!(!i||typeof i!="object"))for(let c of S.iterate(Object.keys(i))){let a=i[c];S.startsWith(c,"on")&&typeof a=="function"&&(i[c]=d=>{d[fe]||host.backend.invoke(a,d)})}let s=host.pending,l;host.pending=(i,c)=>{r&&(i.url=r);try{we(i,host.begin(i,t.async),c)}catch(a){de(i.id,c),l={__proto__:null,error:a}}};let u;try{u=Q(e,t,n)}finally{host.pending=s}return l?N({__proto__:null,onerror:o},l.error):u}var L=createNullObj();C({NotificationClicked(e){L[e]?.onclick?.()},NotificationClosed(e){let t=L[e];t&&(delete L[e],t.ondone?.())}});function pe(e,t,n,r){let o,s;if(isObject(e)?(o=nullObjFrom(e),e=o.text,s=o.tag):(o=createNullObj(),o.text=e,o.title=t,o.image=n,o.onclick=r),!e)throw new SafeError("Notification `text` is required!");let l=`${this.id}:${o.tag=s??safeGetUniqId()}`,u=createNullObj();for(let i in o)u[i]=isFunction(o[i])?!0:o[i];return u.id=l,L[l]=o,b("Notification",u),{remove:()=>R("RemoveNotification",l)}}var We=SafeSymbol.isConcatSpreadable;var I=(e,t)=>{let n;if(e===null)n="null";else if(typeof e=="object"){if(!t)t=[e];else{if(safeCall(indexOf,t,e)>=0)throw new SafeError("Converting circular structure to JSON");setOwnProp(t,t.length,e)}if(arrayIsArray(e)){n="[";for(let r=0,o=e.length;r<o;r+=1)n+=`${r?",":""}${I(e[r],t)??"null"}`;n+="]"}else n="{",safeCall(forEach,objectKeys(e),r=>{let o=I(e[r],t);o!==void 0&&(n+=`${n.length>1?",":""}${jsonStringify(r)}:${o}`)}),n+="}";t.length-=1}else e!==void 0&&(n=jsonStringify(e));return n};var _e=()=>{let e="createObjectIn",t="exportFunction",n=IS_FIREFOX&&!PAGE_MODE_HANDSHAKE&&global,r=!n&&((o,s,l)=>(s&&(s=getOwnProp(s,"defineAs"))&&setOwnProp(o,s,l),l));return{cloneInto:cloneInto||(o=>o),[e]:n&&n[e]||((o,s)=>r(o,s,{})),[t]:n&&n[t]||((o,s,l)=>r(s,l,o))}},te=getPrototypeOf({}),ge=e=>setPrototypeOf(assign(createNullObj(),e),te);var w=createNullObj();C({UpdatedValues(e){safeCall(forEach,objectKeys(e),t=>{let n=M[t];if(n){let r=e[t],o=w[t];o?Ee(o,n,r):Te(n,r)}})}});function be(e,t,n){let r,{id:o,async:s}=e,l=M[o],u=w[o];for(let i of safeIterate(t?objectKeys(n):n)){let c,a,d,_;t?(c=n[i],a=U(c,I)||null):a=null,d=l[i],t?l[i]=a:delete l[i],a!==d&&((r??=createNullObj())[i]=a,(_=u?.[i])&&me(_,i,c,a,d))}if(r&&(r=(s?R:b)("UpdateValue",{[o]:r})),s)return r||promiseResolve()}function x(e){let t=e[0],n=safeCall(slice,e,1);if(t==="n")n=+n;else if(t==="b")n=n==="true";else if(t==="o")try{n=jsonParse(n)}catch(r){__.DEBUG&&log("warn",["GM_getValue"],r)}return n}function Te(e,t){safeCall(forEach,objectKeys(t),n=>{let r=t[n];r?e[n]=r:delete e[n]})}function Ee(e,t,n){safeCall(forEach,objectKeys(n),r=>{let o=n[r]||void 0,s=t[r];if(s!==o){o?t[r]=o:delete t[r];let l=e[r];l&&me(l,r,void 0,o,s,!0)}})}function me(e,t,n,r,o,s=!1){let l=(o||void 0)&&x(o),u=n===void 0&&r?x(r):n;safeCall(forEach,objectValues(e),i=>{try{i(t,l,u,s)}catch(c){log(ERROR,["GM_addValueChangeListener","callback"],c)}})}function V(e,t,n){let r=host.setting;host.setting=t;try{return be(e,t,n)}finally{host.setting=r}}var v=(e,t)=>e.async?promiseResolve(t):t,X=createNullObj(),A={__proto__:null,GM_cookie:ne,GM_deleteValue(e){return V(this,!1,[e])},GM_deleteValues(e){return V(this,!1,e)},GM_getValue(e,t){let n=M[this.id][e];return v(this,n?x(n):t)},GM_getValues(e){let t={},n=arrayIsArray(e),r=M[this.id];for(let o of safeIterate(n?e:objectKeys(e))){let s=r[o];s?setOwnProp(t,o,x(s)):n||setOwnProp(t,o,e[o])}return v(this,t)},GM_listValues(){return v(this,objectKeys(M[this.id]))},GM_setValue(e,t){return V(this,!0,{[e]:t})},GM_setValues(e){return V(this,!0,e)},GM_download(e,t){if(isString(e)?e={url:e,name:t,__proto__:null}:e&&(e=nullObjFrom(e),t=e.name),t?!isString(t)&&(t="not a string"):t="missing"){N(e,new SafeError(`Required parameter "name" is ${t}.`));return}return assign(e,{[kResponseType]:"blob",overrideMimeType:"application/octet-stream"}),ee(e,this,t)}},P={__proto__:null,GM_addValueChangeListener(e,t){if(isString(e)||(e=`${e}`),!isFunction(t))return;let n=(w[this.id]||=createNullObj())[e]||=createNullObj(),r=safeCall(indexOf,objectValues(n),t),o=r>=0&&objectKeys(n)[r];return o||(o=safeGetUniqId("VMvc"),n[o]=t),o},GM_removeValueChangeListener(e){let t=w[this.id];if(t){__.DEBUG&&throwIfProtoPresent(t);for(let n in t){let r=t[n];if(e in r){delete r[e],q(r)&&delete t[n];break}}q(t)&&delete w[this.id]}},GM_getResourceText(e){return he(this,e)},GM_getResourceURL:X.getResourceUrl=function(e,t){return he(this,e,!!t,t===void 0)},GM_registerMenuCommand(e,t,n){if(n=nullObjFrom(n),n.text=e=`${e}`,!e)throw new SafeError("Menu caption text is required!");let{id:r}=this,o=n.id||e,s=($[r]||=createNullObj())[o]||=createNullObj();return s.cb=t,s.text=e,b("RegisterMenu",{id:r,key:o,val:n}),o},GM_unregisterMenuCommand(e){let{id:t}=this,n=$[t];n&&(n[e]||(e=Ie(e,n)))&&(delete n[e],b("UnregisterMenu",{id:t,key:e}))},GM_notification:pe,GM_xmlhttpRequest:X.xmlHttpRequest=function(e){return ee(nullObjFrom(e),this)}},k={__proto__:null,GM_addElement(e,t,n){return e?isString(e)?oe(null,e,t):oe(e,t,n):null},GM_addStyle(e){return oe(null,"style",{textContent:e,id:safeGetUniqId("VMst")})},GM_openInTab(e,t){return t=nullObjFrom(isObject(t)?t:{active:!t}),t.url=e,ae(t)},GM_setClipboard(e,t){b("SetClipboard",{data:e,type:t})},GM_log(...e){safeApply(logging.log,logging,e),le(this,e)}};function ne(e,t,n,r){if(n=nullObjFrom(n),n.scriptId=this.id,this.async)return R(e,n);if(r)return O(e,n,null,t?r:(o,s)=>r(s));b(e,n)}function oe(e,t,n){let r,o;if(O("AddElement",{tag:t,attrs:n},e,function(l,u){r=this,o=u}),o)throw o;return setOwnProp(r,"then",async s=>delete r.then&&(isFunction(s)?s(r):r))}function he(e,t,n,r){let o,{id:s,resCache:l,resources:u}=e,i=u[t];if(i){let c=safeCall(slice,i,0,5)==="data:",a=n==null?0:1+(n=r?!c:n),d=l[a]||=createNullObj();o=c&&n===!1||(d[i]||=O("GetResource",{id:s,isBlob:n,key:i,raw:c&&i}))}return v(e,o===!0?i:o)}function Ie(e,t){for(let n in t)if(t[n].text===e)return n}var Oe=host.wrap;var xe=["displayName","id"],Ae=_e(),re="resources",Ne=()=>O("UA"),Ve=e=>R("UAH",e),He=()=>H.uad&&setOwnProp(O("UAD"),"getHighEntropyValues",Ve),Ue=()=>b("TabClose"),De=()=>b("TabFocus");function ye(e){let{meta:t}=e,{grant:n}=t,r=setPrototypeOf(t[re],null),o=e.gmi,s=createNullObj(),l={__proto__:null,GM:s},u,i,c;if(a(d,"get"),safeCall(indexOf,n,"none")<0){let _=safePickInto({[re]:r,resCache:createNullObj(),async:!1},e,xe);assign(l,Ae),l.unsafeWindow=global;for(let f of safeIterate(n)){let p,h,g;if(safeCall(slice,f,0,3)==="GM."&&(g=safeCall(slice,f,3))&&(f="GM_"+g,p=h=X[g]),p||(p=P[f])||(p=h=A[f])){let m=h&&g?u??=assign(createNullObj(),_,{async:!0}):_;p===ne?p={__proto__:null,delete:safeBind(p,m,"CookieDelete",!1),list:safeBind(p,m,"CookieList",!0),set:safeBind(p,m,"CookieSet",!1)}:p=safeBind(p,m)}else!(p=k[f])&&(p=f==="window.close"&&Ue||f==="window.focus"&&De)&&(f=safeCall(slice,f,7));p&&(g?s[g]=p:l[f]=p)}c=Oe(l,i=!n.length&&createNullObj()),l.c=l}return{gm:l,wrapper:c,grantless:i};function a(_,f){setOwnProp(l,"GM_info",_,!0,f),setOwnProp(s,"info",_,!0,f)}function d(){setPrototypeOf(o,null);let _=t[re]=objectKeys(r);for(let f=0,p;f<_.length;f++)p=_[f],_[f]={name:p,url:r[p]};return assign(o,H.gmi),o[INJECT_INTO]=se,o.platform=ge(H.ua),o.script=t,o.scriptHandler=VIOLENTMONKEY,o.version=__.VM_VER,setOwnProp(o,"userAgent",Ne,!0,"get"),setOwnProp(o,"userAgentData",He,!0,"get"),a(o),setPrototypeOf(o,te)}}host.init=()=>{let e=host.script,t=k.GM_setClipboard;k.GM_setClipboard=(c,a,d)=>{let _=host.clipboardDone;host.clipboardDone=d;try{return t(c,a)}finally{host.clipboardDone=_}};let n=P.GM_notification,r=0;P.GM_notification=function(c,a,d,_){let f=c&&typeof c=="object"?S.Object.assign(S.nullObject(),c):{__proto__:null,text:c,title:a,image:d,onclick:_},p=f.onclick,h=f.ondone??a,g={__proto__:null,tag:f.tag,silent:!1,prevented:!1};typeof p=="function"&&(f.onclick=()=>{let y={__proto__:null,preventDefault(){g.prevented=!0},get defaultPrevented(){return g.prevented}};host.backend.invoke(p,y)||(g.prevented=!0)}),typeof h=="function"&&(f.ondone=()=>{g.silent||host.backend.invoke(h)});let m=host.notice;host.notice=g;try{return S.call(n,{__proto__:null,id:this.id+":"+ ++r},f)}finally{host.notice=m}};let o=k.GM_openInTab;k.GM_openInTab=(c,a)=>{let d=o(c,a),_=null;return{__proto__:null,get closed(){return d.closed},close:d.close,get onclose(){return _},set onclose(f){_=f,d.onclose=typeof f=="function"?()=>host.backend.invoke(f):null}}};let s=A.GM_download;A.GM_download=function(c,a){return S.isBlob(c)&&(c={__proto__:null,url:c,name:a}),S.call(s,this,c,a)};let l=P.GM_addValueChangeListener,u=new S.WeakMap;P.GM_addValueChangeListener=function(c,a){if(typeof a=="function"){let d=a;u.has(a)||u.set(a,(..._)=>host.backend.invoke(d,...S.iterate(_))),a=u.get(a)}return S.call(l,this,c,a)},host.storage.init(c=>U(c,I));let{gm:i}=ye(e);for(let c of S.iterate([k,P,A]))for(let a of S.iterate(S.Object.keys(c)))a in i||(i[a]=void 0);return"unsafeWindow"in i||(i.unsafeWindow=void 0),i};})();
 return host.init();
 }
 ),
@@ -771,7 +754,7 @@ return host.init();
 })(S), (// Convert Android response snapshots and streamed bytes to VM request events.
 (S, transfer) => {
   'use strict';
-  const { String, Error, Uint8Array, Blob, TextEncoder } = S;
+  const { Uint8Array, Blob } = S;
   const xhr = transfer.create('xhr', transfer.prepareRequest, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data, type } = prepared;
     function decodeBinary(raw, kind, mime) {
@@ -785,25 +768,9 @@ return host.init();
       const bytes = S.fromBase64(raw);
       return kind === 'blob' ? new Blob(S.array([bytes]), { __proto__: null, type: mime }) : bytes.buffer;
     }
-    let loadStartEmitted = false;
-    const streamResponse = type === 'stream';
     const binaryResponse = type === 'blob' || type === 'arraybuffer';
     let streaming = false, decoder;
     let binaryParts = S.array([]), text = '';
-    let streamController = null, streamClosed = false, streamCancelled = false;
-    let responseStream = null;
-    const closeStream = () => {
-      if (!streamClosed && streamController) {
-        streamClosed = true;
-        try { S.streamClose(streamController); } catch (_) { }
-      }
-    };
-    const errorStream = reason => {
-      if (!streamClosed && streamController) {
-        streamClosed = true;
-        try { S.streamError(streamController, new Error(reason)); } catch (_) { }
-      }
-    };
     let uploadStarted = false, uploadDone = false, uploadLoaded = 0, uploadTotal = 0;
     let latest = { __proto__: null, ...initial, responseText: '', finalUrl: data.url };
     // VM caches a typed response after the first getter. Even an empty delta
@@ -813,11 +780,11 @@ return host.init();
     const dispatch = (event, response, available = false, upload = false) => {
       const result = { __proto__: null, ...response };
       const mime = response.mime || '';
-      const raw = streamResponse ? responseStream : binaryResponse ? result.base64 : result.responseText;
+      const raw = binaryResponse ? result.base64 : result.responseText;
       delete result.base64; delete result.response; delete result.bodyStream;
       if (!available || raw == null) return deliver(event, result, mime, upload);
-      if (streamResponse || binaryResponse) {
-        if (deliveredLength < 0) result.response = streamResponse ? raw : decodeBinary(raw, type, mime);
+      if (binaryResponse) {
+        if (deliveredLength < 0) result.response = decodeBinary(raw, type, mime);
         if (deliver(event, result, mime, upload)) deliveredLength = 0;
         return;
       }
@@ -826,53 +793,29 @@ return host.init();
     };
     const emit = (name, value, available = false) => dispatch(S.slice(name, 2), value, available);
     const uploadEvent = name => dispatch(S.slice(name, 2), { __proto__: null,
-      loaded: uploadLoaded, total: uploadTotal, lengthComputable: true, context: details.context }, false, true);
+      loaded: uploadLoaded, total: uploadTotal, lengthComputable: true }, false, true);
     const start = () => {
       emit('onreadystatechange', { __proto__: null, ...latest });
-      if (!flow.finished && !streamResponse) {
-        loadStartEmitted = true;
-        emit('onloadstart', { __proto__: null, ...latest });
-      }
+      if (!flow.finished) emit('onloadstart', { __proto__: null, ...latest });
     };
     const body = (result, streamed) => {
-      if (streamed && !streamResponse) {
+      if (streamed) {
         if (decoder) text += S.decodeText(decoder);
         return { __proto__: null, ...result,
           ...(binaryResponse ? { __proto__: null, base64: binaryParts } : { __proto__: null, responseText: text }) };
       }
-      if (!streamed && streamResponse && !streamClosed && streamController && result) {
-        const bytes = result.base64 ? S.fromBase64(result.base64)
-          : result.responseText ? S.encode(new TextEncoder(), String(result.responseText)) : null;
-        if (bytes) S.streamEnqueue(streamController, S.publicBytes(bytes));
-      }
       return result;
     };
     const complete = (event, response, success) => {
-      if (streamResponse) {
-        if (!success) { if (!streamCancelled) errorStream(response.error); }
-        else {
-          if (!loadStartEmitted) { loadStartEmitted = true; emit('onloadstart', response, true); }
-          closeStream();
-        }
-      }
       if (!success) response.responseText = '';
       if (uploadStarted && !uploadDone) { uploadDone = true; uploadEvent(event); uploadEvent('onloadend'); }
       emit('onreadystatechange', response, success);
       emit(event, response, success); emit('onloadend', response, success);
       binaryParts = S.array([]); text = ''; decoder = null;
     };
-    if (streamResponse) {
-      responseStream = S.createStream({
-        __proto__: null,
-        start(controller) { streamController = controller; },
-        cancel() { streamCancelled = true; streamClosed = true; flow.abort(); },
-      });
-    }
     const chunk = bytes => {
       streaming = true;
-      if (streamResponse) {
-        if (!streamClosed && streamController) S.streamEnqueue(streamController, S.publicBytes(bytes));
-      } else if (binaryResponse) binaryParts.push(bytes);
+      if (binaryResponse) binaryParts.push(bytes);
       else {
         if (!decoder) {
           const match = S.regex(/charset\s*=\s*["']?([^;"'\s]+)/i).exec(latest.mime || '');
@@ -884,8 +827,8 @@ return host.init();
       latest = { __proto__: null, ...latest, readyState: 3, loaded: flow.received };
       if (data.progress) {
         const response = { __proto__: null, ...latest, responseText: text };
-        emit('onreadystatechange', response, streamResponse || !binaryResponse);
-        if (!flow.finished) emit('onprogress', response, streamResponse || !binaryResponse);
+        emit('onreadystatechange', response, !binaryResponse);
+        if (!flow.finished) emit('onprogress', response, !binaryResponse);
       }
     };
     const event = reply => {
@@ -903,15 +846,7 @@ return host.init();
       latest = { __proto__: null, ...latest, ...reply.result, readyState: reply.phase === 'headers' ? 2 : 3 };
       if (streaming && reply.phase === 'progress') return; // Body chunks drive renderer-visible progress.
       const response = { __proto__: null, ...latest };
-      if (streamResponse && reply.phase === 'headers') {
-        emit('onreadystatechange', response, true);
-        if (!flow.finished && !loadStartEmitted) {
-          loadStartEmitted = true;
-          emit('onloadstart', response, true);
-        }
-        return;
-      }
-      emit('onreadystatechange', response, streamResponse || reply.phase === 'progress');
+      emit('onreadystatechange', response, reply.phase === 'progress');
       if (!flow.finished && reply.phase === 'progress') emit('onprogress', response, true);
       return;
     };
@@ -922,13 +857,13 @@ return host.init();
 // File publication, queue cancellation and cumulative progress remain host-specific.
 (S, transfer) => {
   'use strict';
-  const { String, Number, Promise, Error, URL, Uint8Array, Blob, TextEncoder, Math, location, btoa } = S;
+  const { String, Number, Promise, Error, URL, Uint8Array, TextEncoder, Math, location, btoa } = S;
   const CHUNK_BYTES = 192 * 1024;
   const prepareDownload = details => {
     if (details.conflictAction && details.conflictAction !== 'uniquify') {
       throw new Error('overwrite/prompt conflict policies are not supported');
     }
-    const name = details.name;
+    const name = details.fileName;
     if (!name || S.regex(/^\s+$/).test(name) || name === '.' || name === '..' || S.regex(/[\\/\x00-\x1f\x7f:*?"<>|]/).test(name)
         || S.encode(new TextEncoder(), name).length > 180) throw new Error('Invalid download filename');
     const blob = S.isBlob(details.url) ? details.url : null;
@@ -949,6 +884,7 @@ return host.init();
         }, needsFetch: !blob };
     }
     const prepared = transfer.prepareRequest(details, url);
+    if (prepared.error) return prepared;
     prepared.data.name = name;
     prepared.data.saveAs = !!details.saveAs;
     return prepared;
@@ -956,16 +892,13 @@ return host.init();
 
   return transfer.create('download', prepareDownload, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data } = prepared;
-    data.returnBody = !prepared.local && (modern || typeof details.onload === 'function' || typeof details.onloadend === 'function');
     let chunkId, localBlob, controller, timer, ready = false, offset = 0;
-    let parts = S.array([]);
     let latest = { __proto__: null, ...initial, responseText: null };
     const callback = (name, value) => deliver(S.slice(name, 2), { __proto__: null, ...value }, 'application/octet-stream', false);
     const start = () => callback('onloadstart', { __proto__: null, ...latest });
-    const body = (result, streamed) => {
-      const type = 'application/octet-stream';
-      const response = prepared.local ? S.blobSlice(localBlob, 0, S.blobSize(localBlob), type)
-        : streamed ? new Blob(parts, { __proto__: null, type }) : null;
+    const body = result => {
+      if (!prepared.local) return result;
+      const response = S.blobSlice(localBlob, 0, S.blobSize(localBlob), 'application/octet-stream');
       return { __proto__: null, ...result, response };
     };
     const complete = (event, result, success) => {
@@ -975,7 +908,7 @@ return host.init();
       }
       callback(event, result);
       callback('onloadend', result);
-      if (!success && !modern && typeof details[event] !== 'function') backend.fail(result.details);
+      if (!success && !modern && !details.events[0][S.slice(event, 2)]) backend.fail(result.details);
     };
     const clearTimer = () => {
       if (timer != null) { S.unschedule(timer); timer = null; }
@@ -987,7 +920,7 @@ return host.init();
         if (cancel) flow.cancelRequest(chunkId);
         else backend.forget(chunkId);
       }
-      parts = S.array([]); localBlob = null;
+      localBlob = null;
     };
     const event = reply => {
       if (reply.event === 'downloadSaving') {
@@ -1041,7 +974,7 @@ return host.init();
       }).catch(flow.fail);
     };
     return { __proto__: null, start, body, event, complete, release, load,
-      chunk: bytes => parts.push(bytes), latest: () => latest };
+      latest: () => latest };
   });
 })(S, transfer));
   return { __proto__: null, installApi, browser };

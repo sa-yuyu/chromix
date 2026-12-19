@@ -13,27 +13,12 @@
     return 'Request failed';
   };
   function networkOptions(details) {
-    if (details.synchronous) throw new Error('Only asynchronous requests are supported');
-    for (const field of S.iterate(S.array(['cookie', 'cookiePartition', 'fetch']))) {
-      if (details[field] != null) throw new Error('Unsupported request option: ' + field);
-    }
-    const redirect = details.redirect == null ? 'follow' : String(details.redirect);
-    if (!S.includes(S.array(['follow', 'error', 'manual']), redirect)) {
-      throw new Error('Unsupported redirect option: ' + redirect);
-    }
-    // Empty/default and explicit text differ for VM's responseXML getter.
-    let type = details.responseType || '';
-    if (!S.includes(S.array(['', 'text', 'json', 'arraybuffer', 'blob', 'document', 'stream']), type)) {
-      S.console.warn('Unknown responseType "' + String(type) + '"; using the default text response');
-      type = '';
-    }
-    if (type === 'stream' && !S.createStream) throw new Error('ReadableStream is not supported');
     let method = String(details.method || 'GET');
     const upperMethod = S.toUpperCase(method);
     if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(method)
-        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) throw new Error('Invalid request method');
+        || S.includes(S.array(['CONNECT', 'TRACE', 'TRACK']), upperMethod)) return { __proto__: null, error: 'Invalid request method' };
     if (S.includes(S.array(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']), upperMethod)) method = upperMethod;
-    const anonymous = details.anonymous == null ? details.withCredentials === false : Boolean(details.anonymous);
+    const anonymous = Boolean(details.anonymous);
     const mime = details.overrideMimeType == null ? '' : String(details.overrideMimeType);
     if (mime.length > 256 || S.regex(/[\r\n]/).test(mime)) throw new Error('Invalid overrideMimeType');
     if (details.user != null || details.password != null) {
@@ -43,14 +28,22 @@
           || S.encode(new TextEncoder(), details.user + details.password).length > 4096)
         throw new Error('Invalid HTTP credentials or exceeds 4 KiB');
     }
-    return { __proto__: null, method, anonymous, redirect, responseType: type, overrideMimeType: mime };
+    return { __proto__: null, method, anonymous, overrideMimeType: mime };
   }
 
   const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
     const started = S.now();
-    const { method, anonymous, redirect, responseType: type, overrideMimeType: mime } = networkOptions(details);
+    const options = networkOptions(details);
+    if (options.error) return options;
+    const { method, anonymous, overrideMimeType: mime } = options;
+    const { responseType: type, events } = details;
     const headers = Object.create(null);
-    for (const [key, value] of S.iterate(Object.entries(details.headers || { __proto__: null }))) headers[key] = String(value);
+    for (const [key, value] of S.iterate(Object.entries(details.headers || { __proto__: null }))) {
+      const text = String(value);
+      if (!S.regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/).test(key) || S.regex(/[\0\r\n]/).test(text))
+        return { __proto__: null, error: 'Invalid request header' };
+      headers[key] = text;
+    }
     const addDefaultHeader = (name, value) => {
       if (value != null && !Object.keys(headers).some(key => S.toLowerCase(key) === S.toLowerCase(name))) headers[name] = value;
     };
@@ -64,16 +57,9 @@
       if (identity.platform != null) addDefaultHeader('Sec-CH-UA-Platform', quoteHint(identity.platform));
     }
     if (anonymous) for (const key of S.iterate(Object.keys(headers))) if (S.regex(/^cookie2?$/i).test(key)) delete headers[key];
-    if (details.nocache) {
-      addDefaultHeader('Cache-Control', 'no-cache');
-      addDefaultHeader('Pragma', 'no-cache');
-    } else if (details.revalidate) {
-      addDefaultHeader('Cache-Control', 'max-age=0');
-    }
-    const data = { __proto__: null, url: url.href, method, redirect,
-      headers, timeout: details.timeout, responseType: type || 'text', overrideMimeType: mime,
-      anonymous, progress: typeof details.onprogress === 'function' || typeof details.onreadystatechange === 'function',
-      upload: Boolean(details.upload && typeof details.upload === 'object') };
+    const data = { __proto__: null, url: url.href, method, headers, timeout: details.timeout, overrideMimeType: mime,
+      anonymous, progress: !!(events[0].progress || events[0].readystatechange),
+      upload: Object.keys(events[1]).length > 0 };
     if (details.user != null) { data.user = details.user; data.password = details.password; }
     const deadline = data.timeout && started + data.timeout;
     const checkSize = size => {
@@ -136,30 +122,16 @@
       reader = null;
       encodeBytes(bytes.subarray(0, size));
     };
-    const body = details.data;
+    // requests.js emits [], [text], [encoded, 'usp'], [entries, 'fd'] or [object, 'bin'].
+    const body = details.data[0], format = details.data[1];
     if (body != null && !S.includes(S.array(['GET', 'HEAD']), data.method)) {
-      if (typeof body === 'string' || typeof body !== 'object') {
-        const value = String(body);
-        if (details.binary) {
-          checkSize(value.length);
-          const bytes = new Uint8Array(value.length);
-          for (let i = 0; i < value.length; i++) bytes[i] = S.charCodeAt(value, i) & 255;
-          encodeBytes(bytes);
-        } else { encodeText(value); setContentType('text/plain;charset=UTF-8'); }
-      } else if (S.isParams(body)) {
-        encodeText(S.paramsString(body));
+      if (format === 'usp') {
+        encodeText(body);
         setContentType('application/x-www-form-urlencoded;charset=UTF-8');
-      } else if (S.isBuffer(body) || S.isView(body)) {
-        encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
-      } else if (S.isBlob(body)) {
-        checkSize(S.blobSize(body)); setContentType(S.blobType(body));
-        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
-      } else if (S.isStream(body)) {
-        preparation = () => S.then(readBody(body), () => {});
-      } else if (S.isForm(body)) {
+      } else if (format === 'fd') {
         let size = 0;
         const copy = new FormData();
-        for (const [name, value] of S.iterate(S.formEntries(body))) {
+        for (const [name, value] of S.iterate(body)) {
           // Preflight a lower bound, then count the actual multipart framing in readBody.
           size += S.byteLength(textBytes(name)) + (typeof value === 'string'
             ? S.byteLength(textBytes(value)) : S.blobSize(value) + S.byteLength(textBytes(S.fileName(value))));
@@ -170,7 +142,17 @@
           const response = new Response(copy); setContentType(S.responseType(response));
           return S.then(readBody(S.responseBody(response)), () => {});
         };
-      } else throw new TypeError('Unsupported request body');
+      } else if (S.isBuffer(body) || S.isView(body)) {
+        encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
+      } else if (S.isBlob(body)) {
+        checkSize(S.blobSize(body)); setContentType(S.blobType(body));
+        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
+      } else if (S.isStream(body)) {
+        preparation = () => S.then(readBody(body), () => {});
+      } else {
+        encodeText(String(body));
+        setContentType('text/plain;charset=UTF-8');
+      }
     }
     // XHR and HTTP downloads share one timeout budget across preparation and transport.
     const submit = (send, fail) => {
@@ -202,11 +184,12 @@
 
   function create(op, prepare, bind) {
     return (backend, details, modern) => {
-      const timeout = Number(details.timeout) || 0;
-      if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) throw new Error('Invalid request timeout');
-      details.timeout = timeout;
+      if (!details.url) return { __proto__: null, error: 'Invalid request URL' };
+      const timeout = Number(details.timeout);
+      details.timeout = timeout >= 2147483647 ? 2147483647 : timeout > 0 ? timeout | 0 : 0;
       const prepared = prepare(details);
-      return receive => run(backend, op, details, modern, prepared, bind, receive);
+      if (prepared.error) return prepared;
+      return { __proto__: null, start: receive => run(backend, op, details, modern, prepared, bind, receive) };
     };
   }
 
@@ -214,7 +197,7 @@
     const { data } = prepared;
     let id, terminal, started = false, sequence = 0, received = 0;
     const initial = { __proto__: null, readyState: 1, status: 0, statusText: '', responseHeaders: '',
-      response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false, context: details.context };
+      response: null, responseXML: null, loaded: 0, total: 0, lengthComputable: false };
     const flow = { __proto__: null, send, fail, abort, cancelRequest, get id() { return id; },
       get finished() { return !!terminal; }, get received() { return received; } };
     const adapter = bind(backend, details, modern, prepared, flow, initial, dispatch);
@@ -245,7 +228,7 @@
         if (cancel) cancelRequest(id);
         else backend.forget(id);
       }
-      const response = { __proto__: null, ...adapter.latest(), ...result, readyState: 4, context: details.context };
+      const response = { __proto__: null, ...adapter.latest(), ...result, readyState: 4 };
       if (terminal !== 'load') {
         Object.assign(response, { __proto__: null, status: 0, statusText: '', responseHeaders: '',
           error: describeError(reply.error ?? (terminal === 'timeout' ? 'Request timed out' : 'Request failed')) });
@@ -267,7 +250,7 @@
       if (S.own(reply, 'error')) return finish('error', reply);
       if (!reply.event) return finish('load', reply);
       try {
-        if (reply.event === op + 'Data') {
+        if (op === 'xhr' && reply.event === 'xhrData') {
           if (reply.offset < received) return;
           if (reply.offset !== received) throw new Error('Response chunk out of order');
           const bytes = S.fromBase64(reply.base64);

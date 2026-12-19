@@ -170,10 +170,6 @@
   const streamRead = method(global.ReadableStreamDefaultReader?.prototype, 'read');
   const streamCancel = method(global.ReadableStreamDefaultReader?.prototype, 'cancel');
   const streamRelease = method(global.ReadableStreamDefaultReader?.prototype, 'releaseLock');
-  const streamCtrlProto = global.ReadableStreamDefaultController?.prototype;
-  const streamCtrlEnqueue = method(streamCtrlProto, 'enqueue');
-  const streamCtrlClose = method(streamCtrlProto, 'close');
-  const streamCtrlError = method(streamCtrlProto, 'error');
   const readUserAgent = reader(global.navigator, 'userAgent');
   const userAgentData = reader(global.navigator, 'userAgentData')();
   const readBrands = reader(userAgentData, 'brands'), readMobile = reader(userAgentData, 'mobile');
@@ -340,11 +336,6 @@
     isStream: value => !!streamLocked && brand(value => call(streamLocked, value), value),
     isBytes: value => call(typedTag, value) === 'Uint8Array',
     streamReader, streamRead, streamCancel, streamRelease,
-    createStream: NativeReadableStream ? source => new NativeReadableStream(source) : null,
-    streamEnqueue: (controller, chunk) => streamCtrlEnqueue ? streamCtrlEnqueue(controller, chunk) : controller.enqueue(chunk),
-    streamClose: controller => streamCtrlClose ? streamCtrlClose(controller) : controller.close(),
-    streamError: (controller, error) => streamCtrlError ? streamCtrlError(controller, error) : controller.error(error),
-    publicBytes: value => new NativeBytes(value),
     Math: freeze({ __proto__: null, max: global.Math.max, ceil: global.Math.ceil }),
     now: global.performance?.now ? bind(global.performance.now, global.performance) : global.Date.now,
     byteLength: bytes => call(typedLength, bytes), toBase64: method(NativeBytes.prototype, 'toBase64'),
@@ -373,12 +364,11 @@
       const controller = new NativeAbort();
       return { __proto__: null, signal: call(abortSignal, controller), abort: () => abortFetch(controller) };
     },
-    paramsString, isParams: value => brand(paramsString, value),
     isBuffer: value => brand(value => call(bufferLength, value), value), isView,
     viewBytes: value => brand(item => call(typedBuffer, item), value)
       ? new SafeBytes(call(typedBuffer, value), call(typedOffset, value), call(typedLength, value))
       : new SafeBytes(call(viewBuffer, value), call(viewOffset, value), call(viewLength, value)),
-    isForm: value => brand(formEntries, value), formEntries: value => wrapIterator(formEntries(value), formNext, true), formAppend,
+    formAppend,
     responseBody: value => call(responseBody, value), responseType: value => headerGet(call(responseHeaders, value), 'Content-Type'),
     encode: (encoder, value) => setPrototype(encode(encoder, value), byteProto), parseDocument
   });

@@ -28,7 +28,7 @@
       reportLog: context.reportLog,
       wrap: gm => gm,
       addHandlers: map => Object.assign(handlers, map),
-      begin: (options, modern, file) => (file ? download : xhr)(backend, options, modern),
+      begin: (request, modern) => (request.fileName ? download : xhr)(backend, request, modern),
       post(command, data) {
         switch (command) {
           case 'UpdateValue': return storage.post(host.setting, data[id], false);

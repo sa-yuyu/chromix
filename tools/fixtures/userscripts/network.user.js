@@ -62,18 +62,25 @@ __CHECK__
     let error, loaded = false;
     const invalid = GM_xmlhttpRequest({ onerror(value) { error = value; } });
     assert(invalid === undefined && error instanceof Error, '初始化错误未交给 onerror');
-    for (const cookiePartition of [{}, { topLevelSite: 'https://example.test' }]) {
-      const invalidOptions = { url: root + 'rejected-option', anonymous: true, cookiePartition };
-      let callbacks = 0;
-      const handle = GM_xmlhttpRequest({ ...invalidOptions, onerror(e) {
-        if (e.message.includes('cookiePartition')) callbacks++;
-      } });
-      assert(handle === undefined && callbacks === 1, '传统请求没有在初始化时拒绝分区选项');
-      for (const request of [GM.xmlHttpRequest, GM.xmlhttpRequest]) {
-        let reason;
-        try { request(invalidOptions); } catch (error) { reason = error; }
-        assert(reason instanceof Error && reason.message.includes('cookiePartition'), '现代请求没有拒绝分区选项');
-      }
+    for (const options of [{url:''}, {method:'bad method'}, {headers:{'bad name':'x'}}]) {
+      const order = [];
+      const task = GM.xmlHttpRequest({url:root+'rejected-option', anonymous:true, ...options,
+        onerror(e) { error = e; order.push(e.name); }, onloadend() { order.push('end'); }});
+      order.push(typeof task.then);
+      await task.catch(e => order.push(e === error ? 'same' : 'different'));
+      assert(order.join() === 'function,Error,same', '打开请求失败时的错误类型或回调顺序错误');
+    }
+    for (const [redirect, timeout, fetch] of [['manual',-1,false], ['error',3200.5,true], ['unknown',2147483648,false]]) {
+      const reply = await GM.xmlHttpRequest({url:root+'redirect', anonymous:true, cookiePartition:{},
+        cookie:'', synchronous:true, responseType:'stream', redirect, fetch, timeout, nocache:true, revalidate:true});
+      assert(reply.status === 200 && reply.finalUrl === root+'request-info' && typeof reply.response === 'string',
+        '扩展选项影响了重定向或默认响应类型');
+      const headers = JSON.parse(reply.response).headers;
+      assert(!('cache-control' in headers) && !('pragma' in headers), '额外发送了缓存控制头');
+    }
+    for (const [data, binary, expected] of [[{},false,'[object Object]'],['é',true,'é'],[new Uint8Array([65,66]),true,'65,66']]) {
+      const reply = await GM.xmlHttpRequest({url:root+'echo', method:'POST', anonymous:true, data, binary, responseType:'arraybuffer'});
+      assert(new Uint8Array(reply.response).join() === new TextEncoder().encode(expected).join(), '正文转换或编码错误');
     }
     const options = { url: root + 'json', cookiePartition: null, responseType: 'json', anonymous: true, onload() { loaded = true; } };
     const pending = GM.xmlHttpRequest(options);

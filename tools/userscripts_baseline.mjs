@@ -840,59 +840,72 @@ async function checkCallbackIsolation(createHarness) {
 }
 
 async function checkRequestValidation(createHarness) {
-  const sent = [];
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlHttpRequest', 'GM.xmlhttpRequest', 'GM_download', 'GM.download']) {
     const download = name.endsWith('download');
-    const invalid = [
-      ['partition', { cookiePartition: {} }, /cookiePartition/],
-      ['site', { cookiePartition: { topLevelSite: 'https://example.test' } }, /cookiePartition/],
-    ];
-    if (!download) invalid.push(['missing', {}, /url/i], ['fetch', { fetch: false }, /fetch/],
-      ['cookie', { cookie: '' }, /cookie/], ['sync', { synchronous: true }, /asynchronous/],
-      ['timeout', { timeout: -1 }, /timeout/], ['redirect', { redirect: 'unknown' }, /redirect/]);
-    for (const [label, options, message] of invalid) {
-      const input = label === 'missing' ? {} : { url: '/fixture', name: 'fixture.txt', ...options };
-      for (const handler of [true, false]) {
-        const rt = execute(createHarness, [name], `
-          const errors = [];
-          const options = ${JSON.stringify(input)};
-          if (${handler}) options.onerror = error => errors.push(error.message);
-          let task, thrown;
-          try { task = ${name}(options); } catch (e) { thrown = e.message; }
-          const outcome = task?.then?.(() => 'unexpected success', e => e.message);
-          __onScriptRun({ errors, thrown, outcome, shape: typeof task?.abort });
-        `);
-        if (rt.exchange().length) { sent.push(name + ':' + label); continue; }
-        const { errors, thrown, outcome, shape } = rt.value;
-        assert.equal(errors.length, Number(handler));
-        if (handler) {
-          assert.match(errors[0], message);
-          assert.equal(thrown, undefined);
-        } else assert.match(thrown, message);
-        assert.equal(shape, 'undefined');
-        assert.equal(outcome, undefined);
-      }
-    }
-    const callbacks = execute(createHarness, [name], `
-      __onScriptRun(onerror => ${name}({ onerror }));
+    const modern = name === 'GM.xmlHttpRequest' || name === 'GM.download';
+    const rt = execute(createHarness, [name], `
+      __onScriptRun((options, onerror, events = []) => {
+        const task = ${name}({name:'fixture.txt', ...options, onerror,
+          onloadend() { events.push('end'); }});
+        task?.catch?.(error => events.push(error));
+        return task;
+      });
     `);
     const failure = new RangeError('callback');
-    assert.throws(() => callbacks.value(() => { throw failure; }), error => error === failure);
-    expectOps(callbacks.exchange(), []);
-    assert.deepEqual(callbacks.errors(), []);
-    for (const partition of ['', 'cookiePartition: null,']) {
-      const rt = execute(createHarness, [name], `
-        const task = ${name}({ url: '/fixture', name: 'fixture.txt', ${partition} });
-        task.catch?.(() => {});
-        __onScriptRun(task.abort);
-      `);
+    assert.throws(() => rt.value({}, () => { throw failure; }), error => error === failure);
+    assert.throws(() => rt.value({}), /url/i);
+    let missing;
+    assert.equal(rt.value({}, e => { missing = e; }), undefined);
+    assert.match(missing.message, /url/i);
+    expectOps(rt.exchange(), []);
+
+    for (const bad of [{ url: '' }, { method: 'bad method' }, { headers: { 'bad name': 'x' } }]) {
+      const events = [];
+      const task = rt.value({ url: '/fixture', ...bad }, e => events.push(e), events);
+      assert.equal(typeof task.abort, 'function');
+      assert.equal(typeof task.then, modern ? 'function' : 'undefined');
+      assert.deepEqual(events, []);
+      await tick();
+      assert.equal(events[0]?.name, 'Error');
+      assert.deepEqual(events, modern ? [events[0], events[0]] : [events[0]]);
+      task.abort();
+      expectOps(rt.exchange(), []);
+    }
+    for (const [timeout, expected, redirect, fetch] of [
+      [-1, 0, 'manual', false], [3200.5, 3200, 'error', true], [2147483648, 2147483647, 'unknown', false],
+    ]) {
+      const task = rt.value({ url: '/fixture', timeout, redirect, fetch, synchronous: true,
+        cookie: '', cookiePartition: {}, nocache: true, revalidate: true, withCredentials: false });
       expectOps(rt.exchange(), [download ? 'download' : 'xhr']);
-      rt.value();
+      const [data] = rt.requestData();
+      assert.equal(data.anonymous, true);
+      for (const opt of ['redirect', 'cookiePartition', 'cookie', 'fetch', 'returnBody']) assert(!(opt in data));
+      assert(!Object.keys(data.headers).some(k => /^(cache-control|pragma)$/i.test(k)));
+      assert(data.timeout <= expected && data.timeout >= expected - 100 && (expected || data.timeout === 0));
+      task.abort();
       const [id] = expectOps(rt.exchange(), ['abort']);
       expectOps(rt.exchange([{ id }]), []);
     }
   }
-  assert.deepEqual(sent, [], 'invalid requests reached the host');
+}
+
+async function checkRequestBodies(createHarness) {
+  const rt = execute(createHarness, ['GM.xmlHttpRequest'], `
+    __onScriptRun((data, binary) => GM.xmlHttpRequest({url:'/fixture', method:'POST',
+      responseType:'stream', data, binary}));
+  `);
+  for (const [input, binary, expected] of [
+    [{a: 1}, false, '[object Object]'], ['é', true, 'é'], [Uint8Array.of(65, 66), true, '65,66'],
+    [new URLSearchParams({a:'b c'}), false, 'a=b+c'], [Uint8Array.of(1, 65, 66).subarray(1), false, 'AB'],
+  ]) {
+    const task = rt.value(input, binary);
+    const [id] = expectOps(rt.exchange(), ['xhr']);
+    const [data] = rt.requestData();
+    const bytes = data.body ? Buffer.from(data.body, 'base64') : Buffer.from(data.data);
+    assert.deepEqual(bytes, Buffer.from(expected));
+    rt.exchange([{id, result:{status:200, responseText:'ok'}}]);
+    assert.equal((await task).response, 'ok');
+  }
 }
 
 async function checkUploadPreparation(createHarness) {
@@ -1052,26 +1065,6 @@ async function checkImmediateResponse(createHarness, name) {
     assert.equal(reads.at(-1), reads[0], name + ' ' + type + ' ' + phase);
     if (name === 'GM.xmlHttpRequest') assert.equal((await task).response, reads[0]);
   }
-}
-
-async function checkResponseCancel(createHarness, name) {
-  const rt = execute(createHarness, [name], `
-    const events = [];
-    let reader;
-    const task = ${name}({ url: '/fixture', responseType: 'stream',
-      onloadstart(e) { reader = e.response.getReader(); }, onabort() { events.push('abort'); },
-      onload() { events.push('load'); }, onloadend() { events.push('end'); } });
-    task.then?.(() => events.push('resolve'), () => events.push('reject'));
-    __onScriptRun({ events, async cancel() { await reader.cancel(); reader.releaseLock(); } });
-  `);
-  const [id] = expectOps(rt.exchange(), ['xhr']);
-  expectOps(rt.exchange([{ id, more: true, event: 'xhrEvent', sequence: 1, phase: 'headers',
-    result: { status: 200, bodyStream: true } }]), []);
-  await rt.value.cancel();
-  const [cancel] = expectOps(rt.exchange(), ['abort']);
-  expectOps(rt.exchange([{ id: cancel }, { id, streamed: true, result: { loaded: 0 } }]), []);
-  await tick();
-  assert.equal(rt.value.events.join(), 'abort,end');
 }
 
 // Native policy is tested separately. Here only the shape and lifetime of replies are under test.
@@ -1336,6 +1329,7 @@ export async function runGmBaseline(createHarness) {
   }
   for (const row of rows) checkExposure(createHarness, row);
   await checkRequestValidation(createHarness);
+  await checkRequestBodies(createHarness);
   await checkTransferContract(createHarness);
   await checkCallbackRejections(createHarness);
   await checkCallbackIsolation(createHarness);
@@ -1376,7 +1370,6 @@ export async function runGmBaseline(createHarness) {
     await checkTerminals(createHarness, name);
     await checkTextProgress(createHarness, name);
     await checkImmediateResponse(createHarness, name);
-    await checkResponseCancel(createHarness, name);
   }
   await checkCookieReplies(createHarness);
   console.log('PASS GM request validation, terminal order, response cancellation and Cookie replies');
