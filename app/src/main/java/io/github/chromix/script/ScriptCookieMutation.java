@@ -27,14 +27,12 @@ final class ScriptCookieMutation {
         this.method = method;
         this.allowHttpOnly = allowHttpOnly;
         Set<String> accepted = "set".equals(method) ? SET_FIELDS : DELETE_FIELDS;
-        for (String field : fields.keySet()) if (!accepted.contains(field)) {
-            throw new IllegalArgumentException("不支持的 Cookie " + method + " 选项：" + field);
-        }
+        ScriptCookieQuery.validateOptions(fields, accepted);
         Map<String, Object> target = new LinkedHashMap<>();
         if (fields.containsKey("url")) target.put("url", fields.get("url"));
         url = new ScriptCookieQuery(script, currentUrl, target, customScope).url;
         String inputName = ScriptCookieQuery.string(fields, "name");
-        if (inputName == null && "delete".equals(method)) throw new IllegalArgumentException("删除 Cookie 必须指定 name");
+        if (inputName == null && "delete".equals(method)) throw new ScriptCookieQuery.OptionError("删除 Cookie 必须指定 name");
         name = inputName == null ? "" : inputName;
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("name", name);

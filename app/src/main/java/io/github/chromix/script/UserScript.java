@@ -238,32 +238,34 @@ public final class UserScript {
         return result;
     }
 
+    /** Public metadata follows VM's parser and preinject names. Defaults used for
+     * scheduling belong to the outer configuration, not the declaration. */
     public Map<String, Object> info() {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (String key : Arrays.asList("name", "namespace", "version", "description", "author", "copyright", "icon",
-                "homepageURL", "supportURL", "updateURL", "downloadURL", "license", "inject-into")) {
-            result.put(key, one(key, ""));
-        }
-        result.put("homepage", one("homepageURL", one("homepage", one("website", ""))));
-        result.put("runAt", runAt); result.put("run-at", runAt);
-        result.put("injectInto", one("inject-into", ""));
-        result.put("noframes", !runsInSubframes());
-        result.put("topLevelAwait", topLevelAwait());
-        result.put("matches", values("match")); result.put("includes", values("include"));
-        result.put("excludes", values("exclude")); result.put("excludeMatches", values("exclude-match"));
-        result.put("excludeMatch", values("exclude-match"));
+        for (String key : List.of("description", "name", "namespace", "version")) result.put(key, one(key, ""));
+        result.put("runAt", one("run-at", ""));
+        result.put("matches", values("match"));
+        result.put("includes", values("include"));
+        result.put("excludes", values("exclude"));
+        result.put("excludeMatches", values("exclude-match"));
+        result.put("require", values("require"));
         result.put("grant", values("grant"));
-        for (String key : Arrays.asList("match", "include", "exclude", "exclude-match", "require", "connect", "tag", "antifeature", "compatible")) {
-            result.put(key, values(key));
-        }
         List<Map<String, String>> resources = new ArrayList<>();
         resources(false).forEach((name, url) -> resources.add(Map.of("name", name, "url", url)));
         result.put("resources", resources);
-        metadata.forEach((key, values) -> {
-            if (key.startsWith("name:") || key.startsWith("description:")) {
-                for (String value : values) if (!value.isEmpty()) { result.put(key, value); break; }
+        metadata.forEach((key, entries) -> {
+            switch (key) {
+                case "match", "include", "exclude", "exclude-match", "resource", "run-at" -> { }
+                case "inject-into" -> result.put("injectInto", entries.get(0));
+                case "noframes", "unwrap" -> result.put(key, true);
+                case "top-level-await" -> result.put("topLevelAwait", true);
+                case "tag" -> result.put("tags", entries);
+                case "connect", "antifeature", "compatible" -> result.put(key, entries);
+                default -> result.putIfAbsent(key, entries.get(0));
             }
         });
+        if (!result.containsKey("homepageURL") && result.containsKey("homepage"))
+            result.put("homepageURL", result.get("homepage"));
         return result;
     }
 

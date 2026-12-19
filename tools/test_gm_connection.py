@@ -64,7 +64,7 @@ SCRIPT = r'''// ==UserScript==
     document.documentElement.dataset.wait = '1';
   });
   const queued = [];
-  const probe = async (mode, i) => {
+  const probe = async (stage, mode, i) => {
     const callbacks = [];
     const start = performance.now();
     let end;
@@ -79,11 +79,16 @@ SCRIPT = r'''// ==UserScript==
     task.then(() => { result = 'success'; }, () => { result = 'rejected'; });
     await ended;
     await Promise.resolve();
-    queued.push({mode,callbacks,result,ms:Math.round(performance.now()-start)});
+    queued.push({stage,mode,callbacks,result,ms:Math.round(performance.now()-start)});
   };
-  await Promise.all(['xhr','download','abort'].map(probe));
+  const checkQueue = stage => Promise.all(['xhr','download','abort'].map((mode,i) => probe(stage,mode,i)));
+  await checkQueue('workers');
+  // Occupy all eight admitted slots. Cancellations and timeouts in the overflow
+  // queue must settle before release and never reach the HTTP fixture.
+  const backlog = Array.from({length:6}, (_, i) => get('/backlog/'+i+'/test').then(r=>r.status,()=>0));
+  await checkQueue('document');
   document.documentElement.dataset.release = '1';
-  const statuses = await Promise.all(holders);
+  const statuses = await Promise.all([...holders,...backlog]);
   const after = await get('/after/0/test');
   document.documentElement.dataset.report = JSON.stringify({rows,queued,statuses,after:after.status});
 })();'''
@@ -211,9 +216,11 @@ def main():
                                       held=sorted(workers), statuses=result['statuses'], after=result['after']), indent=2) + '\n')
     print('queued', result['queued'], 'holders', result['statuses'], 'after', result['after'])
     assert workers == {'0', '1', '2'} and release.is_set()
-    assert result['statuses'] == [200]*3 and result['after'] == 200
+    assert result['statuses'] == [200]*9 and result['after'] == 200
+    assert sorted(s[1] for s in seen if s[0] == 'backlog') == list(range(6)), seen
     assert not any(s[0] == 'queued' for s in seen), seen
-    assert sorted(q['mode'] for q in result['queued']) == ['abort','download','xhr']
+    for stage in ('workers', 'document'):
+        assert sorted(q['mode'] for q in result['queued'] if q['stage'] == stage) == ['abort','download','xhr']
     for q in result['queued']:
         assert q['result'] == 'pending' and q['callbacks'] == ['abort' if q['mode']=='abort' else 'timeout'], q
     assert len(rows) == len(CASES) * 5

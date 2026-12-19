@@ -94,8 +94,8 @@
     ? regex(checkOwn(config.regexPrograms, rule) ? config.regexPrograms[rule] : null, uHref)
     : glob(foldAscii(rule), foldAscii(uHref));
   try {
-    if (!(arrSome(meta.match, match) || arrSome(meta.include, include))
-        || arrSome(meta.excludeMatch, match) || arrSome(meta.exclude, include)
+    if (!(arrSome(meta.matches, match) || arrSome(meta.includes, include))
+        || arrSome(meta.excludeMatches, match) || arrSome(meta.excludes, include)
         || arrSome(config.excludeMatch, rule => isRegex(rule) ? include(rule) : match(rule))
         || arrIncludes(config.disabledSites, uHost)) return;
   } catch (_) { return; } // Invalid exclusion rules must never widen execution scope.

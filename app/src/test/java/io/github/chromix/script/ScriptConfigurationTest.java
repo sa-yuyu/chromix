@@ -44,7 +44,13 @@ public final class ScriptConfigurationTest {
             List<String> requests = new ArrayList<>();
             new ScriptRemote(url -> { requests.add(url); return HEADER + END; }).check(entry.script, entry.sourceUrl);
             assertEquals(row[2].isEmpty() ? List.of() : List.of(row[2]), requests);
-            assertEquals(row[2], config(entry).optString("updateUrl"));
+            JSONObject configuration = config(entry);
+            assertFalse(configuration.has("updateUrl"));
+            assertEquals(!row[2].isEmpty(), configuration.getBoolean("willUpdate"));
+            JSONObject options = configuration.getJSONObject("info").getJSONObject("options");
+            assertEquals(!row[2].isEmpty(), options.getBoolean("check_for_updates"));
+            assertEquals(JSONObject.NULL, options.get("run_at"));
+            assertTrue(options.getJSONObject("override").getBoolean("merge_matches"));
         }
     }
 
@@ -52,7 +58,7 @@ public final class ScriptConfigurationTest {
         for (String extra : List.of("// @downloadURL file:///tmp/sample\n",
                 "// @updateURL https://example.test/one\n// @updateURL https://example.test/two\n")) {
             var entry = new ScriptStore.Entry("id", HEADER + extra + END, true, "https://example.test/original");
-            assertEquals("", config(entry).optString("updateUrl"));
+            assertFalse(config(entry).getBoolean("willUpdate"));
             assertThrows(IllegalArgumentException.class, () ->
                     new ScriptRemote(url -> { throw new AssertionError(); }).check(entry.script, entry.sourceUrl));
         }

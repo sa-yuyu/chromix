@@ -418,6 +418,22 @@ public final class ScriptNetworkTest {
         }
     }
 
+    @Test public void inlineXhrHonorsSizeAndCancellationWithoutUsingNetwork() throws Exception {
+        var bytes = new java.io.ByteArrayOutputStream();
+        var cancel = new ScriptNetwork.Cancellation();
+        var response = ScriptNetwork.xhr("data:text/plain,%C3%A9+#fragment", "GET", Map.of(), null, 0,
+                url -> { throw new AssertionError("network access"); }, cancel, bytes, 3, null, null, null);
+        assertEquals(200, response.status);
+        assertEquals(3, response.loaded);
+        assertEquals("é+", bytes.toString("UTF-8"));
+        assertThrows(IOException.class, () -> ScriptNetwork.xhr("data:,abcd", "GET", Map.of(), null, 0,
+                url -> false, cancel, bytes, 3, null, null, null));
+        cancel.abort();
+        assertThrows(IOException.class, () -> ScriptNetwork.xhr("data:,x", "GET", Map.of(), null, 0,
+                url -> false, cancel, bytes, 3, null, null, null));
+        assertEquals(3, bytes.size());
+    }
+
     @Test public void redirectsFollowOnceAndRecheckScopeBeforeConnecting() throws Exception {
         try (Server destination = new Server(line -> response(200, "", "dest"));
                 Server origin = new Server(line -> response(302, "Location: " + destination.url("/target") + "\r\n", "moved"))) {

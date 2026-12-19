@@ -20,17 +20,17 @@ __CHECK__
     await GM.cookie.delete({ name });
   };
   await check('cookie_modern', async () => {
-    const options = cookieOptions('modern');
+    const options = { ...cookieOptions('modern'), storeId: '0' };
     try {
       const pending = GM.cookie.set({ ...options, value: 'modern' });
       assert(pending && typeof pending.then === 'function', '现代 Cookie 接口没有返回 Promise');
-      assert(await pending === undefined, '写入成功应返回 undefined');
-      const found = await GM.cookie.list({ name: options.name, path: cookiePath });
-      assert(Array.isArray(found) && found.length === 1 && found[0].value === 'modern', 'Cookie 写入或读取失败');
+      assert(await pending === null, '写入成功应返回 null');
+      const found = await GM.cookie.list({ name: options.name, path: cookiePath, storeId:'0' });
+      assert(Array.isArray(found) && found.length === 1 && found[0].storeId === '0' && found[0].value === 'modern', 'Cookie 写入或读取失败');
       assert(found[0].httpOnly === false && found[0].hostOnly === true, 'Cookie 属性错误');
-      assert(await GM.cookie.delete({ name: options.name }) === undefined, '删除成功应返回 undefined');
+      assert(await GM.cookie.delete({ name: options.name, storeId: '0' }) === null, '删除成功应返回 null');
       assert((await GM.cookie.list({ name: options.name })).length === 0, '删除后仍能读取 Cookie');
-      assert(await GM.cookie.delete({ name: options.name }) === undefined, '重复删除不存在的目标失败');
+      assert(await GM.cookie.delete({ name: options.name, storeId: '0' }) === null, '重复删除不存在的目标失败');
     } finally { await cleanCookie(options.name); }
   }, 30000);
   await check('cookie_legacy', async () => {
@@ -81,10 +81,10 @@ __CHECK__
     }
     const invalid = cookieOptions('invalid');
     try {
-      for (const [method, details] of [['list', { name: invalid.name, unknown: true }], ['delete', {}],
+      for (const [method, details] of [['list', { name:4 }], ['list', { name: invalid.name, unknown: true }], ['delete', {}],
         ['set', { ...invalid, value: 'fixture', unknown: true }], ['delete', { name: invalid.name, unknown: true }]]) {
         const reason = await GM.cookie[method](details).then(() => null, e => e);
-        assert(reason instanceof Error, '现代接口未拒绝非法参数');
+        assert(reason instanceof TypeError, '现代接口应以 TypeError 拒绝非法参数');
         const args = await new Promise(resolve => GM_cookie[method](details, (...args) => resolve(args)));
         assert(args.length === (method === 'list' ? 2 : 1) && typeof args.at(-1) === 'string' && args.at(-1),
           '传统接口未报告非法参数');

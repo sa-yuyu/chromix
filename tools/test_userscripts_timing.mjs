@@ -34,7 +34,7 @@ function checkEarlyMatching() {
     vm.runInContext('window = top = globalThis', ctx);
     if (page) vm.runInContext(template('page-prim.js'), ctx);
     const install = (id, value, rule = '<all_urls>', excludeMatch = [], custom = []) => {
-      const config = { id, value, info: { match: [rule], include: [], exclude: [], excludeMatch },
+      const config = { id, value, info: { matches: [rule], includes: [], excludes: [], excludeMatches: excludeMatch },
         disabledSites: [], excludeMatch: custom, publicSuffixes: ' co.uk github.io *.ck !www.ck ' };
       const source = template('early-bootstrap.js', page ? 'testPrim' : id)
         .replaceAll('__PAGE_WORLD__', String(page))

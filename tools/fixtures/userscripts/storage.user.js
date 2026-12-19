@@ -36,8 +36,14 @@ __CHECK__
     await check('info', () => {
       assert(typeof GM_futureSelfTestApi === 'undefined' && typeof GM.futureSelfTestApi === 'undefined', '未知授权不应阻止运行或暴露接口');
       assert(GM.info === GM_info && GM_info.scriptHandler === 'chromix' && GM_info.downloadMode === 'native', '管理器信息错误');
-      assert(GM_info.scriptUpdateURL === 'https://example.test/storage.user.js', '更新地址未采用下载地址');
-      assert(GM_info.scriptMetaStr.includes('// @downloadURL ' + GM_info.scriptUpdateURL)
+      assert(!['scriptSource','sandboxMode','scriptLastModified','scriptUpdateURL'].some(k => k in GM_info), '额外的宿主字段');
+      const meta = GM_info.script, options = meta.options;
+      assert(meta.downloadURL === 'https://example.test/storage.user.js' && !('match' in meta)
+        && Array.isArray(meta.matches) && !('run-at' in meta), '元数据或匹配规则错误');
+      assert(options.check_for_updates === GM_info.scriptWillUpdate && options.run_at === null
+        && options.inject_into === null && options.noframes === null && options.override.merge_matches
+        && Array.isArray(options.override.use_matches) && Array.isArray(options.tags), '脚本选项错误');
+      assert(GM_info.scriptMetaStr.includes('// @downloadURL ' + meta.downloadURL)
         && GM_info.scriptMetaStr.endsWith('\n// ==/UserScript=='), '元数据被说明中的结束标记截断');
       assert(GM_info.isIncognito === false && GM_info.script.injectInto === 'content', '普通标签或注入声明错误');
       assert(typeof GM.getResourceURL === 'undefined' && typeof GM_getResourceUrl === 'undefined'

@@ -16,7 +16,7 @@ const check = () => {
   const ok = helpersOk && hasBody && phase === 'loading' && startedOnce && target[countKey] === 1
     && GM.info === GM_info && Object.isExtensible(GM_info) && Object.isExtensible(GM_info.script)
     && GM_info.injectInto === __REALM__ && GM_info.script.injectInto === __REALM__
-    && GM_info.sandboxMode === (__REALM__ === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD')
+    && !('sandboxMode' in GM_info) && GM_info.script.options.run_at === null
     && GM_info.script.runAt === 'document-body' && GM_info.isIncognito === false
     && typeof GM.getValue === 'function' && typeof GM_getValue === 'undefined';
   record({ ok, message: ok

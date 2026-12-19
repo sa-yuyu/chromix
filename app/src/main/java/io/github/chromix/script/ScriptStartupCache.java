@@ -74,7 +74,7 @@ final class ScriptStartupCache {
 
     static byte[] key(ScriptStore.Entry entry, String payload) throws Exception {
         MessageDigest hash = MessageDigest.getInstance("SHA-256");
-        for (String part : List.of("script-config-v2", BuildConfig.VERSION_NAME, String.valueOf(ScriptDependencies.CACHE_FORMAT),
+        for (String part : List.of("script-config-v3", BuildConfig.VERSION_NAME, String.valueOf(ScriptDependencies.CACHE_FORMAT),
                 entry.id, entry.sourceUrl, String.valueOf(entry.updatedAt), entry.script.runAt, entry.script.source, payload)) {
             byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
             for (int shift = 24; shift >= 0; shift -= 8) hash.update((byte)(bytes.length >>> shift));

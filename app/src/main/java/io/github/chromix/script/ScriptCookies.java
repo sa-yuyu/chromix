@@ -381,7 +381,7 @@ final class ScriptCookies {
                     partitioned, allowHttpOnly, now)) continue;
             JSONObject item = new JSONObject().put("name", name).put("value", cookie.getString("value"))
                     .put("domain", domain).put("path", path).put("secure", secure).put("httpOnly", httpOnly)
-                    .put("hostOnly", !domain.startsWith(".")).put("session", session).put("storeId", "0")
+                    .put("hostOnly", !domain.startsWith(".")).put("session", session).put("storeId", ScriptCookieQuery.CURRENT_STORE)
                     .put("sameSite", switch (cookie.optString("sameSite")) {
                         case "None" -> "no_restriction"; case "Lax" -> "lax"; case "Strict" -> "strict"; default -> "unspecified";
                     });

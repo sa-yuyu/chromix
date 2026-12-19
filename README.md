@@ -100,7 +100,9 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 - `GM.setValue('key', undefined)` 清除值，之后 `GM.getValue('key', fallback)` 返回默认值。`null` 会作为值保存。批量写入和传统 `GM_*` 接口遵循相同规则。
 - 批量写入按顺序更新当前页并通知监听器。若后续值无法序列化，本批不会写入数据库，当前页仍能读到之前已更新的值。
 - `GM.xmlHttpRequest` 和 `GM.download` 的 Promise 在加载成功时兑现，出错时拒绝。取消或超时会让 Promise 保持待定，请使用 `onabort`、`ontimeout` 或 `onloadend`。小写 h 的 `GM.xmlhttpRequest` 和 `GM_xmlhttpRequest` 返回带 `abort()` 的普通对象。
-- XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。正数 `timeout` 包含读取上传流的时间。与暴力猴一样，`cookiePartition`、`cookie`、`fetch`、`synchronous`、`redirect`、`nocache` 和 `revalidate` 会被忽略，不能用它们切换 Cookie 分区或禁止重定向。
+- `GM.cookie.set` 和 `GM.cookie.delete` 成功时返回的 Promise 兑现为 `null`。`storeId` 可省略或填字符串 `"0"`，仅访问当前普通配置中脚本获准访问的 Cookie。
+- 同一页面的 XHR 和下载共用 8 个活动名额，最多再排队 56 个请求。排队数据也有总量限制。正数 `timeout` 包含读取上传流和排队的时间。
+- XHR 支持本地读取 `data:` 地址，解码后的响应上限为 **16 MiB**。XHR 和 HTTP(S) 下载的请求正文上限为 **16 MiB**，表单按编码后的大小计算。与暴力猴一样，`cookiePartition`、`cookie`、`fetch`、`synchronous`、`redirect`、`nocache` 和 `revalidate` 会被忽略，不能用它们切换 Cookie 分区或禁止重定向。
 - `GM_download` 和 `GM.download` 的单文件上限为 **256 MiB**，包括本地 Blob 和 File。默认的 `uniquify` 保留原文件并另存一份。`saveAs` 打开系统选择器。暂不支持 `prompt` 和 `overwrite`。HTTP(S) 下载成功后返回传输信息，`response` 为 `null`。
 
 </details>

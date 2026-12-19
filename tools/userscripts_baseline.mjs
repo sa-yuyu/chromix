@@ -152,13 +152,13 @@ function checkInfo(createHarness) {
         const h = createHarness({ readyState: 'complete', userAgentData: withUA ? undefined : null });
         const rt = h.runScript(realm === 'page', { realm, injectInto, grants: [], runAt: 'document-end',
           source: `__onScriptRun([GM_info === GM.info, GM_info.scriptHandler, GM_info.injectInto,
-            GM_info.script.injectInto, GM_info.sandboxMode, GM_info.isIncognito, GM_info.downloadMode,
+            GM_info.script.injectInto, 'sandboxMode' in GM_info, GM_info.isIncognito, GM_info.downloadMode,
             GM_info.userAgent, GM_info.userAgentData?.platform, Object.isFrozen(GM.info),
             Object.isFrozen(GM.info.script), Object.isFrozen(GM.info.script.resources),
             unsafeWindow.document === document, unsafeWindow !== globalThis].join(':'));` });
         assert.equal(rt.snapshot().error, '');
         assert.equal(h.counts().lastSeenTag, [true, 'chromix', realm, injectInto,
-          realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD', false, 'native', 'ChromeTest',
+          false, false, 'native', 'ChromeTest',
           withUA ? 'Android' : '', false, false, false, true, true].join(':'));
         assert.deepEqual(rt.exchange(), []);
       }
@@ -992,6 +992,28 @@ async function checkTerminals(createHarness, name) {
   }
 }
 
+async function checkSmallResponseEvents(createHarness, name) {
+  const rt = execute(createHarness, [name], `
+    const trace = [];
+    const task = ${name}({url:'/fixture', method:'POST', data:'hello',
+      upload:{onprogress(e){ trace.push('up'+e.loaded); }},
+      onloadstart(e){ trace.push('start'+e.readyState); },
+      onreadystatechange(e){ trace.push(e.readyState); },
+      onprogress(e){ trace.push('progress'+e.readyState, e.responseText); },
+      onload(e){ trace.push('mime' in e, e.response); },
+      onloadend(){ trace.push('end'); }});
+    __onScriptRun({task,trace});
+  `);
+  const [id] = expectOps(rt.exchange(), ['xhr']);
+  const data = {status:200, bodyStream:true, mime:'text/plain', lengthComputable:true, total:5};
+  const event = {id, more:true, event:'xhrEvent'};
+  rt.exchange([{...event, phase:'upload', loaded:0, total:5}, {...event, phase:'upload', loaded:5, total:5},
+    {...event, phase:'headers', result:data}, {id, more:true, event:'xhrData', offset:0, base64:'aGVsbG8='},
+    {id, streamed:true, result:{...data,loaded:5}}]);
+  assert.deepEqual(Array.from(rt.value.trace), ['start1','up5',2,4,'progress4','hello',false,'hello','end']);
+  if (name === 'GM.xmlHttpRequest') assert.equal((await rt.value.task).response, 'hello');
+}
+
 async function checkTextProgress(createHarness, name) {
   // Count how often decoded chunks are consumed, independent of machine speed.
   let consumed = 0;
@@ -1095,7 +1117,7 @@ async function checkCookieReplies(createHarness) {
       assert.equal(args.length, list ? 2 : 1);
       assert.equal(args.at(-1), error);
       if (list) assert.equal(JSON.stringify(args[0]), error ? undefined : '[]');
-      assert.equal(JSON.stringify(await result), error ? JSON.stringify([true, error]) : list ? '[]' : undefined);
+      assert.equal(JSON.stringify(await result), error ? JSON.stringify([true, error]) : list ? '[]' : 'null');
     }
   }
 }
@@ -1368,6 +1390,7 @@ export async function runGmBaseline(createHarness) {
   for (const name of ['GM_xmlhttpRequest', 'GM.xmlhttpRequest', 'GM.xmlHttpRequest']) {
     await checkAbort(createHarness, name);
     await checkTerminals(createHarness, name);
+    await checkSmallResponseEvents(createHarness, name);
     await checkTextProgress(createHarness, name);
     await checkImmediateResponse(createHarness, name);
   }

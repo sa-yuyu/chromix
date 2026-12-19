@@ -28,7 +28,7 @@
       const result = { __proto__: null, ...response };
       const mime = response.mime || '';
       const raw = binaryResponse ? result.base64 : result.responseText;
-      delete result.base64; delete result.response; delete result.bodyStream;
+      delete result.base64; delete result.response; delete result.bodyStream; delete result.mime;
       if (!available || raw == null) return deliver(event, result, mime, upload);
       if (binaryResponse) {
         if (deliveredLength < 0) result.response = decodeBinary(raw, type, mime);
@@ -41,10 +41,8 @@
     const emit = (name, value, available = false) => dispatch(S.slice(name, 2), value, available);
     const uploadEvent = name => dispatch(S.slice(name, 2), { __proto__: null,
       loaded: uploadLoaded, total: uploadTotal, lengthComputable: true }, false, true);
-    const start = () => {
-      emit('onreadystatechange', { __proto__: null, ...latest });
-      if (!flow.finished) emit('onloadstart', { __proto__: null, ...latest });
-    };
+    const start = () => emit('onloadstart', { __proto__: null, ...latest });
+    let finalProgress = false;
     const body = (result, streamed) => {
       if (streamed) {
         if (decoder) text += S.decodeText(decoder);
@@ -57,6 +55,7 @@
       if (!success) response.responseText = '';
       if (uploadStarted && !uploadDone) { uploadDone = true; uploadEvent(event); uploadEvent('onloadend'); }
       emit('onreadystatechange', response, success);
+      if (success && finalProgress) emit('onprogress', response, true);
       emit(event, response, success); emit('onloadend', response, success);
       binaryParts = S.array([]); text = ''; decoder = null;
     };
@@ -72,7 +71,10 @@
         text += S.decodeText(decoder, bytes, { __proto__: null, stream: true });
       }
       latest = { __proto__: null, ...latest, readyState: 3, loaded: flow.received };
-      if (data.progress) {
+      // For a known final chunk, VM reports progress on the completed response.
+      // Intermediate chunks still expose immutable prefixes while loading.
+      finalProgress = data.progress && latest.lengthComputable && latest.loaded === latest.total;
+      if (data.progress && !finalProgress) {
         const response = { __proto__: null, ...latest, responseText: text };
         emit('onreadystatechange', response, !binaryResponse);
         if (!flow.finished) emit('onprogress', response, !binaryResponse);
@@ -83,7 +85,7 @@
       if (reply.phase === 'upload') {
         uploadLoaded = reply.loaded; uploadTotal = reply.total;
         if (!uploadStarted) { uploadStarted = true; uploadEvent('onloadstart'); }
-        if (flow.finished) return;
+        if (flow.finished || !uploadLoaded && uploadTotal > 0) return;
         uploadEvent('onprogress');
         if (flow.finished) return;
         if (reply.loaded === reply.total) { uploadDone = true; uploadEvent('onload'); uploadEvent('onloadend'); }

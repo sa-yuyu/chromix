@@ -11,6 +11,12 @@
 __CHECK__
   const root = new URL('./', location.href).href;
   await check('xhr_json', async () => {
+    const local = await GM.xmlHttpRequest({url:'data:application/json,%7B%22n%22%3A42%7D', responseType:'json'});
+    assert(local.status === 200 && local.response.n === 42, '本地 JSON 响应解码失败');
+    const bytes = await GM.xmlHttpRequest({url:'data:application/octet-stream;base64,AP8=', responseType:'arraybuffer'});
+    assert(new Uint8Array(bytes.response).join() === '0,255', '本地二进制响应错误');
+    const invalid = await GM.xmlHttpRequest({url:'data:;base64,!'}).then(() => null, e => e);
+    assert(invalid?.status === 0, '非法 data URL 未拒绝');
     const response = await GM.xmlHttpRequest({ url: root.replace('127.0.0.1', 'localhost') + 'json', responseType: 'json', anonymous: true });
     assert(response.status === 200 && response.response.ok === true, '跨主机 JSON 请求失败');
   });

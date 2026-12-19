@@ -293,10 +293,8 @@
       },
       fail: error => record.fail(error),
     };
-    const info = { __proto__: null, downloadMode: 'native', scriptMetaStr: script.meta, scriptSource: script.source,
-      scriptWillUpdate: Boolean(script.willUpdate), scriptUpdateURL: script.updateUrl || '',
-      uuid: script.uuid || script.id, isIncognito: false, sandboxMode: realm === 'page' ? 'MAIN_WORLD' : 'ISOLATED_WORLD',
-      ...(script.updatedAt ? { __proto__: null, scriptLastModified: script.updatedAt } : { __proto__: null }) };
+    const info = { __proto__: null, downloadMode: 'native', scriptMetaStr: script.meta,
+      scriptWillUpdate: Boolean(script.willUpdate), uuid: script.uuid || script.id, isIncognito: false };
     const local = installApi(script, record, backend, { __proto__: null, info, version: managerVersion, realm,
       imageAddress, uaData, readUserAgent,
       platform: { __proto__: null, ...hostPlatform, mobile: uaData ? Boolean(readMobile()) : S.regex(/Android|Mobile/).test(readUserAgent() || '') },

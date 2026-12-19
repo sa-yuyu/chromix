@@ -8,6 +8,20 @@ import java.util.Set;
 
 /** Cookie selection and script scope checks, independent of Chrome's obfuscated classes. */
 final class ScriptCookieQuery {
+    // The Cookie client always uses the requesting tab and rejects incognito tabs.
+    static final String CURRENT_STORE = "0";
+    static final class OptionError extends IllegalArgumentException {
+        OptionError(String message) { super(message); }
+    }
+
+    static void validateOptions(Map<String, Object> options, Set<String> accepted) {
+        for (String key : options.keySet()) {
+            if ("storeId".equals(key)) {
+                if (!CURRENT_STORE.equals(string(options, key))) throw new IllegalArgumentException("不支持的 Cookie 存储区");
+            } else if (!accepted.contains(key)) throw new OptionError("不支持的 Cookie 选项：" + key);
+        }
+    }
+
     private static final Set<String> FIELDS = Set.of("url", "domain", "name", "path", "secure", "session");
     final URI url;
     final String domain, name, path;
@@ -22,9 +36,7 @@ final class ScriptCookieQuery {
     ScriptCookieQuery(UserScript script, String currentUrl, Map<String, Object> options,
             java.util.function.Predicate<String> customScope) {
         scope = address -> script.matches(address) && customScope.test(address);
-        for (String key : options.keySet()) if (!FIELDS.contains(key)) {
-            throw new IllegalArgumentException("不支持的 Cookie 查询选项：" + key);
-        }
+        validateOptions(options, FIELDS);
         String address = string(options, "url");
         String inputDomain = string(options, "domain");
         domain = inputDomain == null ? null : normalizeDomain(inputDomain);
@@ -47,7 +59,7 @@ final class ScriptCookieQuery {
         if (!input.containsKey(key)) return null;
         Object value = input.get(key);
         if (!(value instanceof String) || ((String) value).length() > 8192) {
-            throw new IllegalArgumentException("Cookie " + key + " 必须是字符串");
+            throw new OptionError("Cookie " + key + " 必须是字符串");
         }
         return (String) value;
     }
@@ -55,7 +67,7 @@ final class ScriptCookieQuery {
     static Boolean bool(Map<String, Object> input, String key) {
         if (!input.containsKey(key)) return null;
         Object value = input.get(key);
-        if (!(value instanceof Boolean)) throw new IllegalArgumentException("Cookie " + key + " 必须是布尔值");
+        if (!(value instanceof Boolean)) throw new OptionError("Cookie " + key + " 必须是布尔值");
         return (Boolean) value;
     }
 

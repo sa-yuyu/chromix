@@ -14,6 +14,23 @@ public class ScriptCookieQueryTest {
     private boolean includes(ScriptCookieQuery q, String domain, String path, boolean secure, boolean httpOnly, boolean allowed) {
         return q.includes(script, "test", domain, path, secure, httpOnly, -1, true, false, allowed, System.currentTimeMillis());
     }
+    @Test public void currentStoreIsAnAliasAndOtherStoresCannotBeSelected() {
+        for (String method : java.util.List.of("list", "set", "delete")) {
+            java.util.function.Consumer<Object> validate = store -> {
+                Map<String, Object> fields = Map.of("storeId", store, "name", "fixture");
+                if (method.equals("list")) query(fields);
+                else {
+                    var mutation = new ScriptCookieMutation(method, script, "https://www.example.test/area/page",
+                            fields, ignored -> true, false);
+                    assertFalse(mutation.parameters.containsKey("storeId"));
+                }
+            };
+            validate.accept("0");
+            for (Object bad : java.util.List.of("1", "", 0, false)) {
+                assertThrows(IllegalArgumentException.class, () -> validate.accept(bad));
+            }
+        }
+    }
     @Test public void hostOnlyDomainAndPathBoundaries() {
         ScriptCookieQuery q = query(Map.of());
         assertTrue(includes(q, ".example.test", "/", false, false, false));

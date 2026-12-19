@@ -1,7 +1,7 @@
 // Android Cookie transport. Scope, HttpOnly permission and CDP remain native-owned.
 (S) => {
   'use strict';
-  const { Object, JSON, Promise, Error } = S;
+  const { Object, JSON, Promise, Error, TypeError } = S;
   const methods = { __proto__: null, CookieList: 'list', CookieSet: 'set', CookieDelete: 'delete' };
   return function cookieBridge(backend) {
     function send(command, options, done) {
@@ -25,8 +25,8 @@
       },
       promise(command, options) {
         return new Promise((resolve, reject) => send(command, options, reply => {
-          if (reply.error) reject(new Error(reply.error));
-          else resolve(command === 'CookieList' ? S.publicData(reply.result) : undefined);
+          if (reply.error) reject(reply.errorType === 'TypeError' ? new TypeError(reply.error) : new Error(reply.error));
+          else resolve(command === 'CookieList' ? S.publicData(reply.result) : null);
         }));
       },
     };

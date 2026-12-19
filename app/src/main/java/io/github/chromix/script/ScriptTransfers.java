@@ -12,18 +12,26 @@ import android.util.Log;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** One network queue per engine. Only the main thread mutates per-instance transfer state. */
 final class ScriptTransfers {
+    private static final int ACTIVE_LIMIT = 8;
+    private static final int WAITING_LIMIT = 64 - ACTIVE_LIMIT;
+    private record Waiting(String script, String id, JSONObject data, boolean download, long deadline, int chars) {}
+
     static final class State {
+        private final Map<String, Waiting> waiting = new LinkedHashMap<>();
         private final Map<String, ScriptNetwork.Cancellation> requests = new HashMap<>();
         private final Map<String, ScriptDownloadStream> downloads = new HashMap<>();
         private final Map<String, NetworkResponse> responses = new HashMap<>();
 
-        boolean busy() { return !requests.isEmpty(); }
+        boolean busy() { return !requests.isEmpty() || !waiting.isEmpty(); }
         boolean ready() { return responses.values().stream().anyMatch(NetworkResponse::ready); }
+        int waitingChars() { return waiting.values().stream().mapToInt(Waiting::chars).sum(); }
     }
 
     private final ScriptEngine engine;
@@ -32,7 +40,7 @@ final class ScriptTransfers {
     private final ModuleLog log;
     private final ScriptCookies cookies;
     private final java.util.concurrent.ThreadPoolExecutor network = new java.util.concurrent.ThreadPoolExecutor(
-            3, 3, 0, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), ReloadWorkers.named("Script-network"));
+            3, 3, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), ReloadWorkers.named("Script-network"));
 
     ScriptTransfers(ScriptEngine engine, Handler main, Context context, ModuleLog log, ScriptCookies cookies) {
         this.engine = engine;
@@ -60,9 +68,9 @@ final class ScriptTransfers {
     }
 
     void awaitClosed() throws InterruptedException {
-        if (!network.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+        if (!network.awaitTermination(5, TimeUnit.SECONDS)) {
             android.util.Log.w("Chromix", "Network cleanup delayed");
-            network.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS);
+            network.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
         }
     }
 
@@ -109,9 +117,87 @@ final class ScriptTransfers {
         return body;
     }
 
-    void xhr(Instance session, ScriptStore.Entry entry, String id, JSONObject data) throws Exception {
+    private static int available(Instance instance) {
+        return ACTIVE_LIMIT - ScriptEngine.documentCount(instance, child -> child.transfers.requests.size());
+    }
+
+    // Reserve an active slot before allocating the decoded body, response stream or file.
+    // The owning instance's normal bridge pump drains its FIFO and checks deadlines.
+    void submit(Instance instance, ScriptStore.Entry entry, String id, JSONObject data, boolean download) throws Exception {
+        if (instance.transfers.waiting.isEmpty() && available(instance) > 0) {
+            start(instance, entry, id, data, download);
+            return;
+        }
+        if (ScriptEngine.documentCount(instance, child -> child.transfers.waiting.size()) >= WAITING_LIMIT)
+            throw new IllegalArgumentException("等待中的请求过多");
+        int chars = requestChars(data);
+        if (chars > ScriptBridgeWire.MAX_TRANSFER_CHARS - ScriptEngine.documentCount(instance, child -> child.transfers.waitingChars()))
+            throw new IllegalArgumentException("等待中的请求数据过大");
+        int timeout = requestTimeout(data);
+        long deadline = timeout > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout) : 0;
+        instance.transfers.waiting.put(entry.id + ":" + id, new Waiting(entry.id, id, data, download, deadline, chars));
+    }
+
+    // The wire contains scalar fields and a flat header map. Avoid stringifying large bodies on the UI thread.
+    private static int requestChars(JSONObject data) throws Exception {
+        int chars = 0;
+        for (java.util.Iterator<String> keys = data.keys(); keys.hasNext();) {
+            String key = keys.next();
+            Object value = data.get(key);
+            chars += key.length();
+            if (value instanceof String text) chars += text.length();
+            else if (value instanceof JSONObject headers && key.equals("headers")) {
+                for (var names = headers.keys(); names.hasNext();) {
+                    String name = names.next();
+                    if (!(headers.get(name) instanceof String field)) throw new IllegalArgumentException("无效的请求头");
+                    chars += name.length() + field.length();
+                }
+            } else if (!(value instanceof Number || value instanceof Boolean)) throw new IllegalArgumentException("无效的请求参数");
+        }
+        return chars;
+    }
+
+    private void start(Instance instance, ScriptStore.Entry entry, String id, JSONObject data, boolean download) throws Exception {
+        if (download) download(instance, entry, id, data, new JSONObject().put("id", id));
+        else xhr(instance, entry, id, data);
+    }
+
+    private void drainWaiting(Instance instance) throws Exception {
+        int slots = available(instance);
+        // A burst typically belongs to one script. Recheck its scope once per pump,
+        // never retaining an authorization decision across callbacks.
+        String lastScript = null;
+        ScriptStore.Entry entry = null;
+        var iterator = instance.transfers.waiting.values().iterator();
+        while (iterator.hasNext()) {
+            Waiting item = iterator.next();
+            if (!item.script.equals(lastScript)) {
+                lastScript = item.script;
+                entry = engine.authorized(instance, item.script);
+            }
+            long remaining = item.deadline - System.nanoTime();
+            boolean expired = item.deadline != 0 && remaining <= 0;
+            if (entry != null && !expired && slots <= 0) continue;
+            iterator.remove();
+            if (entry == null || expired) {
+                instance.replies.add(new JSONObject().put("id", item.id).put("timeout", expired)
+                        .put("error", expired ? "请求超时" : "脚本已停用、修改或删除"));
+                continue;
+            }
+            try {
+                if (item.deadline != 0) item.data.put("timeout", TimeUnit.NANOSECONDS.toMillis(remaining - 1) + 1);
+                start(instance, entry, item.id, item.data, item.download);
+                slots--;
+            } catch (Exception failure) {
+                failed(instance, item.script, item.id);
+                instance.replies.add(new JSONObject().put("id", item.id).put("error",
+                        failure.getMessage() == null ? "请求失败" : failure.getMessage()));
+            }
+        }
+    }
+
+    private void xhr(Instance session, ScriptStore.Entry entry, String id, JSONObject data) throws Exception {
         String scriptId = entry.id;
-        if (ScriptEngine.documentCount(session, s -> s.transfers.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
         Map<String, String> headers = new HashMap<>();
         JSONObject input = data.getJSONObject("headers");
         for (java.util.Iterator<String> keys = input.keys(); keys.hasNext();) {
@@ -129,7 +215,8 @@ final class ScriptTransfers {
         ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation(); session.transfers.requests.put(scriptId + ":" + id, cancel);
         NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamWaker(session));
         session.transfers.responses.put(scriptId + ":" + id, transfer);
-        ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, data.optBoolean("anonymous"));
+        boolean local = ScriptDataUrl.isData(address);
+        ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, local || data.optBoolean("anonymous"));
         long started = android.os.SystemClock.elapsedRealtime();
         submitNetwork(session, scriptId, id, cancel, timeout, () -> {
             ScriptNetwork.Observer observer = new ScriptNetwork.Observer() {
@@ -164,14 +251,14 @@ final class ScriptTransfers {
                         url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
                         64L * 1024 * 1024, observer, authentication, cookieAccess);
                 transfer.stream.complete(result);
-                if (log.recording() || result.status >= 400) log.networkResult(
+                if (!local && (log.recording() || result.status >= 400)) log.networkResult(
                         "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,
                         "请求地址　" + ModuleLog.safeUrl(address) + "\n最终地址　" + ModuleLog.safeUrl(result.url)
                                 + "\n方法　" + method + "\n接收　" + result.loaded + " bytes\n耗时　"
                                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
             } catch (Exception failure) {
                 if (!cancel.cancelled) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":xhr", "GM 请求失败",
-                        ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + ModuleLog.safeUrl(address), failure);
+                        ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (local ? "本地数据" : ModuleLog.safeUrl(address)), failure);
                 transfer.stream.fail(failure instanceof java.io.UncheckedIOException io ? io.getCause() : failure);
             }
         });
@@ -186,9 +273,8 @@ final class ScriptTransfers {
         stream.append(offset, data.getString("base64"), data.getBoolean("last"));
     }
 
-    void download(Instance session, ScriptStore.Entry entry, String id, JSONObject data, JSONObject reply) throws Exception {
+    private void download(Instance session, ScriptStore.Entry entry, String id, JSONObject data, JSONObject reply) throws Exception {
         String scriptId = entry.id;
-        if (ScriptEngine.documentCount(session, s -> s.transfers.requests.size()) >= 8) throw new IllegalArgumentException("最多 8 个并发请求");
         String name = ScriptDownload.filename(data.getString("name"));
         boolean saveAs = data.optBoolean("saveAs");
         Map<String, String> headers = new HashMap<>();
@@ -332,12 +418,18 @@ final class ScriptTransfers {
 
     void abort(Instance session, String scriptId, JSONObject data) throws Exception {
         String target = scriptId + ":" + data.getString("id");
+        if (session.transfers.waiting.remove(target) != null) return;
         session.transfers.downloads.remove(target);
         ScriptNetwork.Cancellation cancel = session.transfers.requests.remove(target);
         if (cancel != null) cancel.abort();
     }
 
     void suspend(Instance instance) {
+        for (Waiting item : instance.transfers.waiting.values()) {
+            try { instance.replies.add(new JSONObject().put("id", item.id).put("error", "页面已离开，请求已取消")); }
+            catch (org.json.JSONException ignored) { }
+        }
+        instance.transfers.waiting.clear();
         for (Map.Entry<String, ScriptNetwork.Cancellation> request : instance.transfers.requests.entrySet()) {
             request.getValue().abort();
             try { instance.replies.add(new JSONObject().put("id", request.getKey().split(":", 2)[1])
@@ -347,6 +439,7 @@ final class ScriptTransfers {
     }
 
     void stop(Instance instance) {
+        instance.transfers.waiting.clear();
         for (ScriptNetwork.Cancellation request : instance.transfers.requests.values()) request.abort();
         instance.transfers.requests.clear(); instance.transfers.downloads.clear(); instance.transfers.responses.clear();
     }
@@ -361,6 +454,7 @@ final class ScriptTransfers {
         });
         instance.transfers.downloads.keySet().removeIf(key -> !instance.transfers.requests.containsKey(key));
         drainResponses(instance);
+        if (!instance.transfers.waiting.isEmpty()) drainWaiting(instance);
     }
     private ScriptNetwork.CookieAccess networkCookies(Instance session, String scriptId,
             ScriptNetwork.Cancellation cancel, boolean anonymous) {
@@ -387,7 +481,7 @@ final class ScriptTransfers {
     private void submitNetwork(Instance session, String script, String id, ScriptNetwork.Cancellation cancel,
                                int timeout, Runnable transfer) {
         String key = script + ":" + id;
-        if (timeout > 0) cancel.deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout);
+        if (timeout > 0) cancel.deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
         Runnable expired = () -> {
             if (!session.transfers.requests.remove(key, cancel)) return;
             session.transfers.downloads.remove(key); session.transfers.responses.remove(key);

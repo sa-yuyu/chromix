@@ -211,6 +211,24 @@ public final class ScriptNetwork {
     static Response xhr(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
+        if (ScriptDataUrl.isData(address)) {
+            // Local XHR uses the same bounded stream without a connection or a cookie provider.
+            remaining(cancel.deadline);
+            ScriptDataUrl data = ScriptDataUrl.decode(address, (int) Math.min(maxBytes, ScriptBridgeWire.MAX_BODY_BYTES), cancel);
+            remaining(cancel.deadline);
+            Response response = new Response();
+            response.status = 200;
+            response.statusText = "OK";
+            response.mime = data.mime;
+            response.total = data.bytes.length;
+            response.headers = "content-type: " + response.mime + "\r\n";
+            // The renderer has the original URL. Do not echo a potentially large payload in every event.
+            if (observer != null) observer.headers(response);
+            cancel.check();
+            output.write(data.bytes);
+            response.loaded = response.total;
+            return response;
+        }
         return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
                 maxBytes, null, observer, authentication, cookies, true);
     }

@@ -35,8 +35,8 @@ public class UserScriptTest {
 
     @Test public void scriptInfoKeepsDeclaredRealmAndMetadataDefaults() {
         var defaults = parseApi("").info();
-        assertEquals("", defaults.get("injectInto"));
-        assertEquals("document-end", defaults.get("runAt"));
+        assertFalse(defaults.containsKey("injectInto"));
+        assertEquals("", defaults.get("runAt"));
         assertEquals("", defaults.get("version"));
         assertEquals(java.util.List.of(), defaults.get("resources"));
         for (String mode : new String[]{"auto", "page", "content"}) {
@@ -185,7 +185,7 @@ public class UserScriptTest {
             assertTrue(script.autoWorld());
             assertTrue(script.earlyRuntime());
             assertEquals("document-end", script.runAt);
-            assertEquals("", script.info().get("injectInto"));
+            assertFalse(script.info().containsKey("injectInto"));
         }
         UserScript dom = parse(match + "// @sandbox DOM\n// @grant none");
         assertFalse(dom.earlyRuntime());
@@ -200,7 +200,7 @@ public class UserScriptTest {
         UserScript body = parse("// @match *://*/*\n// @run-at document-body");
         assertTrue(body.limitations.isEmpty()); assertTrue(body.earlyRuntime());
         assertFalse(body.pageWorld()); assertEquals("document-body", body.info().get("runAt"));
-        assertFalse(body.topLevelAwait()); assertEquals(false, body.info().get("topLevelAwait"));
+        assertFalse(body.topLevelAwait()); assertFalse(body.info().containsKey("topLevelAwait"));
         for (String declaration : new String[]{"// @top-level-await", "// @top-level-await true", "// @top-level-await false"}) {
             // VM boolean metadata is enabled by presence, regardless of a trailing value.
             UserScript script = parse("// @match *://*/*\n" + declaration);
@@ -252,8 +252,9 @@ public class UserScriptTest {
     }
     @Test public void defaultAutoRegistersEarlyButRunsAtDocumentEnd() {
         UserScript script = parse("// @match https://example.test/*");
-        assertEquals("document-end", script.info().get("runAt"));
-        assertEquals("document-end", script.info().get("run-at"));
+        assertEquals("document-end", script.runAt);
+        assertEquals("", script.info().get("runAt"));
+        assertFalse(script.info().containsKey("run-at"));
         assertTrue(script.values("grant").isEmpty());
         assertTrue(script.earlyRuntime());
         assertFalse(script.pageWorld());
@@ -293,7 +294,7 @@ public class UserScriptTest {
             assertFalse(url, RemoteUrls.sameOrigin("https://example.com/a", url));
         }
     }
-    @Test public void exposesMetadataAliasesAndResourceDeclarations() {
+    @Test public void exposesDeclaredMetadataAndResources() {
         UserScript script = parse("// @match *://*/*\n// @grant window.onurlchange\n// @author Author\n// @resource css https://example.com/a.css\n// @exclude-match https://example.com/private*\n// @noframes\n// @inject-into content\n// @require data:,void%200;\n// @connect api.test\n// @tag example\n// @tag tools\n// @homepageURL https://example.com/home\n// @supportURL https://example.com/support");
         assertTrue(script.limitations.isEmpty());
         java.util.Map<String, Object> info = script.info();
@@ -302,15 +303,13 @@ public class UserScriptTest {
         assertEquals("Author", info.get("author"));
         assertEquals(true, info.get("noframes"));
         assertEquals(java.util.List.of("https://example.com/private*"), info.get("excludeMatches"));
-        assertEquals(info.get("matches"), info.get("match"));
-        assertEquals(info.get("includes"), info.get("include"));
-        assertEquals(info.get("excludes"), info.get("exclude"));
-        assertEquals(info.get("excludeMatches"), info.get("excludeMatch"));
-        assertEquals(info.get("excludeMatches"), info.get("exclude-match"));
+        for (String alias : java.util.List.of("match", "include", "exclude", "excludeMatch", "exclude-match", "tag")) {
+            assertFalse(info.containsKey(alias));
+        }
         assertEquals("content", info.get("injectInto"));
         assertEquals(java.util.List.of("data:,void%200;"), info.get("require"));
         assertEquals(java.util.List.of("api.test"), info.get("connect"));
-        assertEquals(java.util.List.of("example", "tools"), info.get("tag"));
+        assertEquals(java.util.List.of("example", "tools"), info.get("tags"));
         assertEquals("https://example.com/home", info.get("homepageURL"));
         assertEquals("https://example.com/support", info.get("supportURL"));
         assertEquals(java.util.List.of(java.util.Map.of("name", "css", "url", "https://example.com/a.css")), info.get("resources"));

@@ -9,13 +9,12 @@ final class PlainPopup {
 
     static String expression(JSONObject config, double origin, String url, String version, JSONObject platform) throws Exception {
         JSONObject info = new JSONObject().put("scriptHandler", "chromix").put("version", version)
-                .put("injectInto", "page").put("sandboxMode", "MAIN_WORLD").put("isIncognito", false)
+                .put("injectInto", "page").put("isIncognito", false)
                 .put("script", config.getJSONObject("info")).put("scriptMetaStr", config.optString("meta"))
-                .put("scriptSource", config.getString("source")).put("platform", platform)
+                .put("platform", platform)
                 .put("uuid", config.optString("uuid", config.optString("id")))
                 .put("scriptWillUpdate", config.optBoolean("willUpdate"))
-                .put("scriptUpdateURL", config.optString("updateUrl")).put("downloadMode", "native");
-        if (config.has("updatedAt")) info.put("scriptLastModified", config.get("updatedAt"));
+                .put("downloadMode", "native");
         StringBuilder body = new StringBuilder();
         JSONArray requires = config.optJSONArray("requires");
         if (requires != null) for (int i = 0; i < requires.length(); i++) {

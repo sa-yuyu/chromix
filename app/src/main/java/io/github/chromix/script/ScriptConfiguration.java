@@ -16,11 +16,23 @@ final class ScriptConfiguration {
         else {
             config.put("requires", assets.getJSONArray("requires")).put("resources", assets.getJSONObject("resources"));
         }
-        config.put("uuid", entry.id).put("updatedAt", entry.updatedAt);
+        config.put("uuid", entry.id);
+        boolean willUpdate = false;
         try {
-            String update = ScriptRemote.updateSources(script, entry.sourceUrl).checkUrl();
-            if (!update.isEmpty()) config.put("updateUrl", update);
+            willUpdate = !ScriptRemote.updateSources(script, entry.sourceUrl).checkUrl().isEmpty();
         } catch (IllegalArgumentException ignored) { /* Invalid update metadata only affects update checks. */ }
-        return config.put("info", new JSONObject(script.info())).put("meta", script.metadataBlock());
+        JSONObject meta = new JSONObject(script.info()).put("options", options(willUpdate, entry.updatedAt));
+        return config.put("willUpdate", willUpdate).put("info", meta).put("meta", script.metadataBlock());
+    }
+
+    private static JSONObject options(boolean willUpdate, long modified) throws Exception {
+        JSONObject overrides = new JSONObject().put("merge_tags", true);
+        for (String kind : java.util.List.of("matches", "includes", "excludes", "exclude_matches")) {
+            overrides.put("merge_" + kind, true).put("use_" + kind, new JSONArray());
+        }
+        return new JSONObject().put("check_for_updates", willUpdate)
+                .put("inject_into", JSONObject.NULL).put("noframes", JSONObject.NULL)
+                .put("run_at", JSONObject.NULL).put("override", overrides)
+                .put("tags", new JSONArray()).put("user_modified", modified);
     }
 }

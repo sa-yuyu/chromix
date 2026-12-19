@@ -80,9 +80,8 @@ final class ScriptRequests {
                         return;
                     }
                 }
-                case XHR -> { transfers.xhr(session, entry, id, data); return; }
+                case XHR, DOWNLOAD -> { transfers.submit(session, entry, id, data, operation == ScriptOperation.DOWNLOAD); return; }
                 case DOWNLOAD_CHUNK -> transfers.chunk(session, entry, data);
-                case DOWNLOAD -> { transfers.download(session, entry, id, data, reply); return; }
                 case ABORT -> transfers.abort(session, scriptId, data);
                 case NOTIFICATION -> { showNotification(session, entry, id, data); return; }
                 case NOTIFICATION_REMOVE -> {
@@ -107,6 +106,7 @@ final class ScriptRequests {
             if ("xhr".equals(op) || "download".equals(op)) {
                 transfers.failed(session, scriptId, id);
             }
+            if (failure instanceof ScriptCookieQuery.OptionError) reply.put("errorType", "TypeError");
             reply.put("error", failure.getMessage() == null ? "脚本操作失败" : failure.getMessage());
             if ("values".equals(op) && session.sources.containsKey(scriptId)) reply.put("values", store.values(scriptId));
         }

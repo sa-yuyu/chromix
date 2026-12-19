@@ -721,7 +721,7 @@ return host.init();
 })(S), browser, (// Android Cookie transport. Scope, HttpOnly permission and CDP remain native-owned.
 (S) => {
   'use strict';
-  const { Object, JSON, Promise, Error } = S;
+  const { Object, JSON, Promise, Error, TypeError } = S;
   const methods = { __proto__: null, CookieList: 'list', CookieSet: 'set', CookieDelete: 'delete' };
   return function cookieBridge(backend) {
     function send(command, options, done) {
@@ -745,8 +745,8 @@ return host.init();
       },
       promise(command, options) {
         return new Promise((resolve, reject) => send(command, options, reply => {
-          if (reply.error) reject(new Error(reply.error));
-          else resolve(command === 'CookieList' ? S.publicData(reply.result) : undefined);
+          if (reply.error) reject(reply.errorType === 'TypeError' ? new TypeError(reply.error) : new Error(reply.error));
+          else resolve(command === 'CookieList' ? S.publicData(reply.result) : null);
         }));
       },
     };
@@ -781,7 +781,7 @@ return host.init();
       const result = { __proto__: null, ...response };
       const mime = response.mime || '';
       const raw = binaryResponse ? result.base64 : result.responseText;
-      delete result.base64; delete result.response; delete result.bodyStream;
+      delete result.base64; delete result.response; delete result.bodyStream; delete result.mime;
       if (!available || raw == null) return deliver(event, result, mime, upload);
       if (binaryResponse) {
         if (deliveredLength < 0) result.response = decodeBinary(raw, type, mime);
@@ -794,10 +794,8 @@ return host.init();
     const emit = (name, value, available = false) => dispatch(S.slice(name, 2), value, available);
     const uploadEvent = name => dispatch(S.slice(name, 2), { __proto__: null,
       loaded: uploadLoaded, total: uploadTotal, lengthComputable: true }, false, true);
-    const start = () => {
-      emit('onreadystatechange', { __proto__: null, ...latest });
-      if (!flow.finished) emit('onloadstart', { __proto__: null, ...latest });
-    };
+    const start = () => emit('onloadstart', { __proto__: null, ...latest });
+    let finalProgress = false;
     const body = (result, streamed) => {
       if (streamed) {
         if (decoder) text += S.decodeText(decoder);
@@ -810,6 +808,7 @@ return host.init();
       if (!success) response.responseText = '';
       if (uploadStarted && !uploadDone) { uploadDone = true; uploadEvent(event); uploadEvent('onloadend'); }
       emit('onreadystatechange', response, success);
+      if (success && finalProgress) emit('onprogress', response, true);
       emit(event, response, success); emit('onloadend', response, success);
       binaryParts = S.array([]); text = ''; decoder = null;
     };
@@ -825,7 +824,10 @@ return host.init();
         text += S.decodeText(decoder, bytes, { __proto__: null, stream: true });
       }
       latest = { __proto__: null, ...latest, readyState: 3, loaded: flow.received };
-      if (data.progress) {
+      // For a known final chunk, VM reports progress on the completed response.
+      // Intermediate chunks still expose immutable prefixes while loading.
+      finalProgress = data.progress && latest.lengthComputable && latest.loaded === latest.total;
+      if (data.progress && !finalProgress) {
         const response = { __proto__: null, ...latest, responseText: text };
         emit('onreadystatechange', response, !binaryResponse);
         if (!flow.finished) emit('onprogress', response, !binaryResponse);
@@ -836,7 +838,7 @@ return host.init();
       if (reply.phase === 'upload') {
         uploadLoaded = reply.loaded; uploadTotal = reply.total;
         if (!uploadStarted) { uploadStarted = true; uploadEvent('onloadstart'); }
-        if (flow.finished) return;
+        if (flow.finished || !uploadLoaded && uploadTotal > 0) return;
         uploadEvent('onprogress');
         if (flow.finished) return;
         if (reply.loaded === reply.total) { uploadDone = true; uploadEvent('onload'); uploadEvent('onloadend'); }
