@@ -185,7 +185,7 @@ public final class ScriptNetwork {
                     response.bytes = output.toByteArray(); observer.progress(response, loaded, total);
                 }
             };
-            Response result = transferWithClient(client, address, method, headers, body, timeout, allowed, cancel,
+            Response result = transferWithClient(client, address, method, headers, ScriptUpload.of(body), timeout, allowed, cancel,
                     output, maxBytes, null, snapshot, authentication, cookies, TransferKind.STANDARD);
             result.bytes = output.toByteArray(); return result;
         }
@@ -206,11 +206,18 @@ public final class ScriptNetwork {
     static Response transfer(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
+        return download(address, method, headers, ScriptUpload.of(body), timeout, allowed, cancel,
+                output, maxBytes, progress, observer, authentication, cookies);
+    }
+
+    static Response download(String address, String method, Map<String, String> headers, ScriptUpload body,
+            int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
+            long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
         return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
                 maxBytes, progress, observer, authentication, cookies, TransferKind.STANDARD);
     }
 
-    static Response xhr(String address, String method, Map<String, String> headers, byte[] body,
+    static Response xhr(String address, String method, Map<String, String> headers, ScriptUpload body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
         if (ScriptDataUrl.isData(address)) {
@@ -266,7 +273,7 @@ public final class ScriptNetwork {
         }
     }
 
-    private static Response transferWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, byte[] body,
+    private static Response transferWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, ScriptUpload body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
             TransferKind kind) throws IOException {
@@ -305,25 +312,13 @@ public final class ScriptNetwork {
             if (!method.equals("GET") && !method.equals("HEAD")) {
                 boolean required = List.of("POST", "PUT", "PATCH", "PROPPATCH", "REPORT").contains(method);
                 if (body != null || required) {
-                    byte[] bytes = body == null ? new byte[0] : body;
-                    boolean report = attempts == 0 && body != null;
+                    ScriptUpload source = body == null ? ScriptUpload.EMPTY : body;
+                    Observer progressObserver = attempts == 0 && body != null ? observer : null;
                     payload = new RequestBody() {
                         @Override public MediaType contentType() { return null; }
-                        @Override public long contentLength() { return bytes.length; }
+                        @Override public long contentLength() { return source.length(); }
                         @Override public void writeTo(BufferedSink sink) throws IOException {
-                            if (report && observer != null) observer.upload(0, bytes.length);
-                            long lastProgress = System.nanoTime();
-                            for (int offset = 0; offset < bytes.length;) {
-                                cancel.check(); remaining(deadline);
-                                int count = Math.min(8192, bytes.length - offset);
-                                sink.write(bytes, offset, count); offset += count;
-                                if (report && observer != null && offset < bytes.length
-                                        && System.nanoTime() - lastProgress >= TimeUnit.MILLISECONDS.toNanos(250)) {
-                                    observer.upload(offset, bytes.length); lastProgress = System.nanoTime();
-                                }
-                            }
-                            sink.flush();
-                            if (report && observer != null && bytes.length > 0) observer.upload(bytes.length, bytes.length);
+                            source.writeTo(sink, cancel, deadline, progressObserver);
                         }
                     };
                 }
@@ -442,7 +437,7 @@ public final class ScriptNetwork {
         }
     }
 
-    private static long remaining(long deadline) throws SocketTimeoutException {
+    static long remaining(long deadline) throws SocketTimeoutException {
         if (deadline == Long.MAX_VALUE) return 0; // OkHttp: no timeout; GM timeout omitted/0.
         long millis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         if (millis <= 0) throw new SocketTimeoutException("请求超时");

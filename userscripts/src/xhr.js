@@ -5,6 +5,7 @@
   const xhr = transfer.create('xhr', transfer.prepareRequest, (backend, details, modern, prepared, flow, initial, deliver) => {
     const { data, type } = prepared;
     function decodeBinary(raw, kind, mime) {
+      if (S.isBuffer(raw)) return raw;
       if (typeof raw !== 'string') {
         if (kind === 'blob') return new Blob(raw, { __proto__: null, type: mime });
         let size = 0; for (const part of S.iterate(raw)) size += part.length;
@@ -17,7 +18,7 @@
     }
     const binaryResponse = type === 'blob' || type === 'arraybuffer';
     let streaming = false, decoder;
-    let binaryParts = S.array([]), text = '';
+    let target, binaryParts = S.array([]), text = '';
     let uploadStarted = false, uploadDone = false, uploadLoaded = 0, uploadTotal = 0;
     let latest = { __proto__: null, ...initial, responseText: '', finalUrl: data.url };
     // VM caches a typed response after the first getter. Even an empty delta
@@ -46,8 +47,9 @@
     const body = (result, streamed) => {
       if (streamed) {
         if (decoder) text += S.decodeText(decoder);
+        if (target && target.length !== flow.received) throw new S.Error('Incomplete ArrayBuffer');
         return { __proto__: null, ...result,
-          ...(binaryResponse ? { __proto__: null, base64: binaryParts } : { __proto__: null, responseText: text }) };
+          ...(binaryResponse ? { __proto__: null, base64: target ? target.buffer : binaryParts } : { __proto__: null, responseText: text }) };
       }
       return result;
     };
@@ -57,12 +59,17 @@
       emit('onreadystatechange', response, success);
       if (success && finalProgress) emit('onprogress', response, true);
       emit(event, response, success); emit('onloadend', response, success);
-      binaryParts = S.array([]); text = ''; decoder = null;
+      target = null; binaryParts = S.array([]); text = ''; decoder = null;
     };
     const chunk = bytes => {
       streaming = true;
-      if (binaryResponse) binaryParts.push(bytes);
-      else {
+      if (binaryResponse) {
+        // Only allocate after the first byte. Unknown lengths still use parts.
+        if (type === 'arraybuffer' && latest.lengthComputable) {
+          if (!target) target = new Uint8Array(latest.total);
+          target.set(bytes, flow.received - bytes.length);
+        } else binaryParts.push(bytes);
+      } else {
         if (!decoder) {
           const match = S.regex(/charset\s*=\s*["']?([^;"'\s]+)/i).exec(latest.mime || '');
           try { decoder = S.textDecoder(match ? match[1] : 'utf-8'); } catch (_) { decoder = S.textDecoder('utf-8'); }

@@ -228,6 +228,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
         return Array.from(batch.requests, ({ id, op }) => ({ id, op }));
       },
       command: (key, script = 'ds-test') => rt.command(script, key),
+      readUpload: (id, offset, length, owner = 'ds-test') => rt.readUpload(token, owner, id, offset, length),
       requestData: () => lastBatch.requests.map(item => item.data),
       errors: () => Array.from(lastBatch.errors, ({ category, count }) => [category, count]),
       logCount: () => lastBatch.logs.length,

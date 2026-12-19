@@ -103,6 +103,18 @@ def run(ctx, page):
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
+            if route in ('upload-redirect', 'upload-replay'):
+                if n != 700003 or self.rfile.read(n) != b'A' * n:
+                    return self.send_error(400)
+                redirect = route == 'upload-redirect'
+                self.send_response(307 if redirect else 200)
+                if redirect:
+                    self.send_header('Location', prefix + 'upload-replay')
+                self.send_header('Content-Length', '0' if redirect else '8')
+                self.end_headers()
+                if not redirect:
+                    self.wfile.write(b'replayed')
+                return
             if route == 'upload-limit':
                 block = b'\xa5' * (1024 * 1024)
                 if n != 16 * len(block) or not all(self.rfile.read(len(block)) == block for _ in range(16)):
@@ -305,11 +317,13 @@ def run(ctx, page):
                 raise Failure('invalid request reached HTTP server')
             ctx.event('requests', counts={k+' '+v: n for (k,v),n in endpoints.items()
                       if v in ('redirect','large-download','json','echo','echo-large','request-info','xml','invalid-json','large-binary','slow','missing',
-                               'upload-limit','unchanged','rejected-upload')})
+                               'upload-limit','upload-redirect','upload-replay','unchanged','rejected-upload')})
         validate(document, evidence, CASES[document])
     if page == 'network':
         if endpoints['GET','redirect'] != 3 or endpoints['GET','request-info'] != 4:
             raise Failure('unexpected XHR redirect count')
+        if any(endpoints['POST', route] != 1 for route in ('upload-redirect', 'upload-replay')):
+            raise Failure('unexpected streamed POST replay count')
         if endpoints['POST','upload-limit'] != 1 or endpoints['GET','unchanged'] != 1 or endpoints['POST','rejected-upload']:
             raise Failure('unexpected upload or revalidation request count')
         for method, route in [('GET','json'),('POST','echo-large'),('GET','large-binary'),('POST','echo'),

@@ -370,6 +370,47 @@ public final class ScriptNetworkTest {
         }
     }
 
+    @Test public void uploadReplaysIdenticalRangesAcrossRedirectsThenDropsBodyForGet() throws Exception {
+        byte[] body = new byte[ScriptUpload.CHUNK_BYTES + 31];
+        new Random(42).nextBytes(body);
+        List<Integer> offsets = new ArrayList<>();
+        ScriptUpload upload = ScriptUpload.streamed(body.length, (offset, length, reply) -> {
+            offsets.add(offset);
+            reply.accept(Base64.getEncoder().encodeToString(Arrays.copyOfRange(body, offset, offset + length)));
+        });
+        try (Server server = new Server(line -> line.startsWith("POST /start") ? response(307, "Location: /again\r\n", "")
+                : line.startsWith("POST /again") ? response(308, "Location: /final\r\n", "")
+                : line.startsWith("POST /final") ? response(303, "Location: /done\r\n", "")
+                : response(200, "", "ok"))) {
+            var result = ScriptNetwork.xhr(server.url("/start"), "POST", Map.of(), upload, 5000, url -> true,
+                    new ScriptNetwork.Cancellation(), new ByteArrayOutputStream(), 1024, null, null, null);
+            assertEquals(200, result.status);
+            assertEquals(4, server.bodies.size());
+            for (int i = 0; i < 3; i++) assertArrayEquals(body, server.bodies.get(i));
+            assertTrue(server.requests.get(3).startsWith("GET /done"));
+            assertEquals(0, server.bodies.get(3).length);
+            assertEquals(Collections.nCopies(3, List.of(0, ScriptUpload.CHUNK_BYTES)).stream()
+                    .flatMap(List::stream).toList(), offsets);
+        }
+    }
+
+    @Test public void uploadRejectsMalformedChunksAndStopsOnCancelOrDeadline() throws Exception {
+        var cancel = new ScriptNetwork.Cancellation();
+        assertThrows(IllegalArgumentException.class, () -> ScriptUpload.streamed(ScriptBridgeWire.MAX_BODY_BYTES + 1,
+                (offset, length, reply) -> fail()));
+        for (String value : new String[] {null, "", "!!!!", "AQ=="}) {
+            var upload = ScriptUpload.streamed(3, (offset, length, reply) -> reply.accept(value));
+            var sink = new okio.Buffer();
+            assertThrows(IOException.class, () -> upload.writeTo(sink, cancel, Long.MAX_VALUE, null));
+            assertEquals(0, sink.size());
+        }
+        var stalled = ScriptUpload.streamed(1, (offset, length, reply) -> {});
+        assertThrows(SocketTimeoutException.class, () -> stalled.writeTo(new okio.Buffer(), cancel,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(40), null));
+        var stopped = ScriptUpload.streamed(1, (offset, length, reply) -> cancel.abort());
+        assertThrows(IOException.class, () -> stopped.writeTo(new okio.Buffer(), cancel, Long.MAX_VALUE, null));
+    }
+
     @Test public void streamedPostDownloadUsesAuthenticationAndNewCookiesAfterChallenge() throws Exception {
         java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
         Map<String, String> jar = new java.util.HashMap<>(); jar.put("value", "session=old");

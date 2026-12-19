@@ -9,6 +9,7 @@ import io.github.chromix.core.ReloadWorkers;
 import android.os.Handler;
 import android.content.Context;
 import android.util.Log;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -102,7 +103,30 @@ final class ScriptTransfers {
         };
     }
 
-    private static byte[] boundedRequestBody(JSONObject data) throws Exception {
+    private ScriptUpload requestBody(Instance session, String scriptId, String id, JSONObject data,
+                                     ScriptNetwork.Cancellation cancel) throws Exception {
+        if (data.has("uploadSize")) {
+            long size = data.getLong("uploadSize");
+            if (size != data.getDouble("uploadSize") || data.has("body") || data.has("data")
+                    || data.has("streamSize") || data.has("base64")) throw new IllegalArgumentException("无效的分块请求");
+            String key = scriptId + ":" + id;
+            int epoch = session.epoch;
+            return ScriptUpload.streamed(size, (offset, count, reply) -> {
+                if (!main.post(() -> {
+                    if (cancel.cancelled || session.epoch != epoch || session.transfers.requests.get(key) != cancel
+                            || engine.authorized(session, scriptId) == null) {
+                        reply.accept(null);
+                        return;
+                    }
+                    JSONArray args = new JSONArray().put(session.token).put(scriptId).put(id).put(offset).put(count);
+                    engine.evaluateBridge(session, "readUpload", args, false, result -> {
+                        boolean current = session.epoch == epoch && session.transfers.requests.get(key) == cancel
+                                && !cancel.cancelled && engine.authorized(session, scriptId) != null;
+                        reply.accept(current && result instanceof String value ? value : null);
+                    });
+                })) reply.accept(null);
+            });
+        }
         byte[] body = null;
         if (data.has("body")) {
             String rawBody = data.getString("body");
@@ -114,7 +138,7 @@ final class ScriptTransfers {
             body = rawText.getBytes(StandardCharsets.UTF_8);
         }
         if (body != null && body.length > ScriptBridgeWire.MAX_BODY_BYTES) throw new IllegalArgumentException("请求体超过 16 MiB 上限");
-        return body;
+        return ScriptUpload.of(body);
     }
 
     private static int available(Instance instance) {
@@ -140,7 +164,9 @@ final class ScriptTransfers {
 
     // The wire contains scalar fields and a flat header map. Avoid stringifying large bodies on the UI thread.
     private static int requestChars(JSONObject data) throws Exception {
-        int chars = 0;
+        long size = data.optLong("uploadSize", 0);
+        if (size < 0 || size > ScriptBridgeWire.MAX_BODY_BYTES) throw new IllegalArgumentException("无效的请求体大小");
+        int chars = (int) ((size + 2) / 3 * 4);
         for (java.util.Iterator<String> keys = data.keys(); keys.hasNext();) {
             String key = keys.next();
             Object value = data.get(key);
@@ -204,7 +230,6 @@ final class ScriptTransfers {
             String name = keys.next(); headers.put(name, input.getString(name));
         }
         if (data.optBoolean("anonymous")) headers.keySet().removeIf(name -> name.equalsIgnoreCase("Cookie") || name.equalsIgnoreCase("Cookie2"));
-        byte[] body = boundedRequestBody(data);
         String address = data.getString("url"), method = data.getString("method");
         String overrideMime = data.optString("overrideMimeType");
         if (overrideMime.length() > 256 || overrideMime.contains("\r") || overrideMime.contains("\n")) throw new IllegalArgumentException("无效的 MIME 类型");
@@ -212,7 +237,9 @@ final class ScriptTransfers {
                 ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
         boolean upload = data.optBoolean("upload");
         int timeout = requestTimeout(data);
-        ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation(); session.transfers.requests.put(scriptId + ":" + id, cancel);
+        ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation();
+        ScriptUpload body = requestBody(session, scriptId, id, data, cancel);
+        session.transfers.requests.put(scriptId + ":" + id, cancel);
         NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamWaker(session));
         session.transfers.responses.put(scriptId + ":" + id, transfer);
         boolean local = ScriptDataUrl.isData(address);
@@ -284,13 +311,13 @@ final class ScriptTransfers {
         }
         boolean streamed = data.has("streamSize"), blob = data.has("base64") || streamed, anonymous = data.optBoolean("anonymous");
         if (anonymous) headers.keySet().removeIf(key -> key.equalsIgnoreCase("Cookie") || key.equalsIgnoreCase("Cookie2"));
-        byte[] body = boundedRequestBody(data);
         ScriptNetwork.Authentication authentication = data.has("user") || data.has("password")
                 ? new ScriptNetwork.Authentication(data.optString("user"), data.optString("password")) : null;
         String address = data.optString("url"), encoded = data.optString("base64"), method = data.optString("method", "GET");
         if (encoded.length() > 22 * 1024 * 1024) throw new IllegalArgumentException("下载数据超过 16 MiB 上限");
         int timeout = requestTimeout(data);
         ScriptNetwork.Cancellation cancel = new ScriptNetwork.Cancellation();
+        ScriptUpload body = requestBody(session, scriptId, id, data, cancel);
         long streamSize = streamed ? data.getLong("streamSize") : 0;
         if (streamed && data.getDouble("streamSize") != streamSize) throw new IllegalArgumentException("无效的下载大小");
         if (streamed) ScriptDownload.checkSize(streamSize);
@@ -336,7 +363,7 @@ final class ScriptTransfers {
                         progress.update(bytes.length, bytes.length);
                         outcome.put("loaded", bytes.length).put("total", bytes.length).put("lengthComputable", true);
                     } else {
-                        ScriptNetwork.Response result = ScriptNetwork.transfer(address, method, headers, body,
+                        ScriptNetwork.Response result = ScriptNetwork.download(address, method, headers, body,
                                 timeout, url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel,
                                 output,
                                 ScriptDownload.MAX_BYTES, progress, null, authentication, cookieAccess);

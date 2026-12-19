@@ -408,7 +408,7 @@ public final class ScriptEarlyRuntime {
                     ? "runtime.snapshot(" + signature + ")"
                     : "runtime." + method + "(" + signature + ")";
             if (stringify) code = "runtime.stringify(" + code + ")";
-            // exchangeWire, readWire, and snapshot verify handle.token internally; only command needs the token guard.
+            // Wire, upload and snapshot methods verify handle.token internally.
             String body = "command".equals(method)
                     ? "return runtime.snapshot(" + JSONObject.quote(handle.token) + ") !== null ? (" + code + ") : null;"
                     : "return " + code + ";";
@@ -416,6 +416,7 @@ public final class ScriptEarlyRuntime {
                     .put("functionDeclaration", "function(runtime" + (signature.isEmpty() ? "" : "," + signature)
                             + "){" + body + "}")
                     .put("arguments", params).put("returnByValue", true).put("silent", true);
+            if ("readUpload".equals(method)) invocation.put("awaitPromise", true);
             // Unique context identity prevents a renderer swap from reusing numeric context/object IDs.
             if (!handle.context.uniqueId.isEmpty()) invocation.put("uniqueContextId", handle.context.uniqueId);
             else invocation.put("objectId", handle.objectId);

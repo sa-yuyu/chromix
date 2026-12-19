@@ -113,6 +113,7 @@
   // Leave room for escaped logs, errors, drop counters and the batch envelope.
   const requestLimit = 16 * 1024 * 1024 - 256 * 1024;
   const uploadLimit = __GM_WIRE_LIMIT__ - 256 * 1024;
+  const uploads = new Map();
   const maxPending = 64;
   // Preserve individual writes, grants and confirmations while the native mailbox drains.
   // Bound the extra backlog by the storage key quota and one bridge message worth of text.
@@ -123,6 +124,7 @@
     queue.push(item);
   }
   function finishRequest(id) {
+    uploads.delete(id);
     if (!pending.delete(id)) return;
     // Give the freed slot to the oldest write before invoking reentrant callbacks.
     if (waitingValues.length) {
@@ -131,12 +133,13 @@
       enqueue(item);
     }
   }
-  function request(script, op, data, done) {
+  function request(script, op, data, done, read) {
     if (op !== 'values' && pending.size >= maxPending) throw new Error('Too many pending GM operations');
     const id = String(++sequence);
     const message = JSON.stringify({ __proto__: null, id, script: script.id, op, data });
     const upload = (op === 'xhr' || op === 'download') && data.body != null;
-    if (message.length > (upload ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
+    const size = message.length + (read ? 4 * S.Math.ceil(data.uploadSize / 3) : 0);
+    if (size > (upload || read ? uploadLimit : requestLimit)) throw new Error('GM request exceeds bridge size limit');
     const item = { __proto__: null, id, message, done };
     if (pending.size >= maxPending) {
       if (waitingValues.length >= 1024 || waitingChars + message.length > requestLimit)
@@ -144,6 +147,7 @@
       waitingValues.push(item);
       waitingChars += message.length;
     } else enqueue(item);
+    if (read) uploads.set(id, { __proto__: null, owner: script.id, size: data.uploadSize, read });
     wakeNative();
     return id;
   }
@@ -176,6 +180,13 @@
       const args = safeJsonParse(wire.parts.join('')); wire.parts = null;
       wire.output = JSON.stringify(runtime.exchange(...S.iterate(args)));
       return { __proto__: null, next: wire.size, ...runtime.readWire(token, id, 0) };
+    },
+    readUpload(replyToken, owner, id, offset, length) {
+      const source = uploads.get(id);
+      if (replyToken !== token || !source || source.owner !== owner
+          || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length)
+          || length <= 0 || length > 384 * 1024 || offset + length > source.size) return null;
+      return source.read(offset, length);
     },
     readWire(replyToken, id, offset) {
       if (replyToken !== token || !wire || wire.id !== id || wire.output === null
@@ -278,7 +289,7 @@
     }
     record.invoke = invoke;
     const backend = { __proto__: null, invoke, callbackError,
-      request: (op, data, done) => request(script, op, data, done),
+      request: (op, data, done, read) => request(script, op, data, done, read),
       forget: finishRequest,
       cancel(id) {
         const unsent = queue.findIndex(item => item.id === id);
@@ -287,6 +298,7 @@
           finishRequest(id);
         } else {
           // Reuse the in-flight slot for its cancellation until the host replies.
+          uploads.delete(id);
           pending.delete(id);
           request(script, 'abort', { __proto__: null, id }, () => {});
         }

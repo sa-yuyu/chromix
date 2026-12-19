@@ -31,6 +31,15 @@
     return { __proto__: null, method, anonymous, overrideMimeType: mime };
   }
 
+  const INLINE_BYTES = 192 * 1024;
+  const encodeChunk = bytes => {
+    if (S.toBase64) return S.toBase64(bytes);
+    let raw = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192)
+      raw += String.fromCharCode(...S.iterate(bytes.subarray(offset, offset + 8192)));
+    return btoa(raw);
+  };
+
   const prepareRequest = (details, url = new URL(String(details.url), location.href)) => {
     const started = S.now();
     const options = networkOptions(details);
@@ -74,17 +83,26 @@
     const setContentType = value => {
       if (value && !Object.keys(headers).some(key => S.toLowerCase(key) === 'content-type')) headers['Content-Type'] = value;
     };
+    // Keep a replayable snapshot in the renderer. The network writer pulls only
+    // the range it can consume, including on a 307/308 redirect or auth retry.
+    let upload;
+    const setUpload = blob => {
+      data.uploadSize = S.blobSize(blob);
+      upload = (offset, length) => S.then(S.blobBuffer(S.blobSlice(blob, offset, offset + length)),
+        buffer => encodeChunk(new Uint8Array(buffer)));
+    };
     const encodeBytes = bytes => {
       checkSize(S.byteLength(bytes));
-      if (S.toBase64) { data.body = S.toBase64(bytes); return; }
-      let raw = '';
-      for (let offset = 0; offset < bytes.length; offset += 8192) raw += String.fromCharCode(...S.iterate(bytes.subarray(offset, offset + 8192)));
-      data.body = btoa(raw);
+      if (bytes.length > INLINE_BYTES) setUpload(new S.Blob(S.array([bytes])));
+      else data.body = encodeChunk(bytes);
     };
     const encodeText = value => {
-      const bytes = textBytes(value);
-      // JSON control-character escaping can expand text sixfold.
-      if (value.length > 2 * 1024 * 1024) encodeBytes(S.viewBytes(bytes));
+      checkSize(value.length);
+      if (value.length > INLINE_BYTES) {
+        const blob = new S.Blob(S.array([value]));
+        checkSize(S.blobSize(blob));
+        setUpload(blob);
+      } else if (S.byteLength(textBytes(value)) > INLINE_BYTES) setUpload(new S.Blob(S.array([value])));
       else data.data = value;
     };
     let preparation, timer, reader, settled = false;
@@ -100,27 +118,37 @@
     };
     const readBody = async stream => {
       reader = S.streamReader(stream);
-      let bytes = new Uint8Array(0), size = 0;
+      // Verify unknown lengths before opening HTTP. Coalesce tiny chunks and
+      // snapshot mutable input before requesting the next piece of the stream.
+      const parts = S.array([]);
+      let buffer, used = 0, size = 0;
       for (;;) {
         const item = await S.streamRead(reader);
         if (settled || deadline && S.now() >= deadline) return;
         if (item.done) break;
         if (!S.isBytes(item.value)) throw new TypeError('ReadableStream chunks must be Uint8Array');
-        const next = size + S.byteLength(item.value);
-        checkSize(next);
-        // Bound allocations even for streams producing many tiny chunks.
-        if (next > bytes.length) {
-          const capacity = S.Math.max(4096, next, bytes.length * 2);
-          const grown = new Uint8Array(capacity > bodyLimit ? bodyLimit : capacity);
-          grown.set(bytes);
-          bytes = grown;
+        const bytes = S.viewBytes(item.value);
+        size += bytes.length;
+        checkSize(size);
+        for (let offset = 0; offset < bytes.length;) {
+          if (!buffer) buffer = new Uint8Array(INLINE_BYTES);
+          const part = bytes.subarray(offset, offset + INLINE_BYTES - used);
+          buffer.set(part, used);
+          offset += part.length;
+          used += part.length;
+          if (used === INLINE_BYTES) {
+            parts.push(new S.Blob(S.array([buffer])));
+            used = 0;
+          }
         }
-        bytes.set(item.value, size);
-        size = next;
       }
       S.streamRelease(reader);
       reader = null;
-      encodeBytes(bytes.subarray(0, size));
+      if (!parts.length) data.body = used ? encodeChunk(buffer.subarray(0, used)) : '';
+      else {
+        if (used) parts.push(buffer.subarray(0, used));
+        setUpload(new S.Blob(parts));
+      }
     };
     // requests.js emits [], [text], [encoded, 'usp'], [entries, 'fd'] or [object, 'bin'].
     const body = details.data[0], format = details.data[1];
@@ -149,7 +177,8 @@
         encodeBytes(S.isBuffer(body) ? new Uint8Array(body) : S.viewBytes(body));
       } else if (S.isBlob(body)) {
         checkSize(S.blobSize(body)); setContentType(S.blobType(body));
-        preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
+        if (S.blobSize(body) > INLINE_BYTES) setUpload(body);
+        else preparation = () => S.then(S.blobBuffer(body), value => { if (!settled) encodeBytes(new Uint8Array(value)); });
       } else if (S.isStream(body)) {
         preparation = () => S.then(readBody(body), () => {});
       } else {
@@ -182,7 +211,7 @@
         fail(error);
       });
     };
-    return { __proto__: null, data, submit, cancelPreparation, type };
+    return { __proto__: null, data, submit, cancelPreparation, type, get upload() { return upload; }, releaseUpload() { upload = null; } };
   };
 
   function create(op, prepare, bind) {
@@ -226,6 +255,7 @@
         }
       }
       if (cancel) prepared.cancelPreparation?.();
+      prepared.releaseUpload?.();
       adapter.release?.(cancel);
       if (id) {
         if (cancel) cancelRequest(id);
@@ -270,7 +300,7 @@
     }
     function send() {
       if (terminal) return;
-      try { id = backend.request(op, data, receive); }
+      try { id = backend.request(op, data, receive, prepared.upload); }
       catch (error) { fail(error); }
     }
     if (prepared.local) adapter.load();

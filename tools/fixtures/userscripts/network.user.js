@@ -29,6 +29,11 @@ __CHECK__
     const accepted = await GM.xmlHttpRequest({ method: 'POST', url: root + 'upload-limit',
       data: upload, anonymous: true, timeout: 30000 });
     assert(accepted.status === 200 && accepted.responseText === 'ok', '16 MiB 二进制上传不完整');
+    const source = new Uint8Array(700003).fill(65);
+    const replay = GM.xmlHttpRequest({url:root+'upload-redirect', method:'POST',
+      data:source, anonymous:true, timeout:10000});
+    source.fill(66);
+    assert((await replay).responseText === 'replayed', '307 重发的分块正文不一致');
     const binary = await GM.xmlHttpRequest({ url: root + 'large-binary', responseType: 'arraybuffer', anonymous: true });
     const bytes = new Uint8Array(binary.response);
     assert(bytes.length === 1024 * 1024 + 3, '大二进制响应长度错误');

@@ -965,6 +965,57 @@ async function checkRequestBodies(createHarness) {
   }
 }
 
+async function checkChunkedBodies(createHarness) {
+  for (const name of ['GM.xmlHttpRequest', 'GM.download']) {
+    const rt = execute(createHarness, [name], `
+      __onScriptRun(data => ${name}({url:'/upload', method:'POST', name:'file.bin', data}));
+    `);
+    const input = new Uint8Array(700003).fill(65);
+    const original = Buffer.from(input);
+    for (const body of [input, new Blob([original]), new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(original)); c.close(); }
+    }), 'A'.repeat(input.length)]) {
+      const task = rt.value(body);
+      input.fill(66);
+      await tick();
+      const [id] = expectOps(rt.exchange(), [name === 'GM.download' ? 'download' : 'xhr']);
+      const [data] = rt.requestData();
+      assert.equal(data.uploadSize, original.length);
+      assert(!('body' in data || 'data' in data));
+      assert.equal(rt.readUpload(id, 0, 1, 'another-script'), null);
+      assert.equal(rt.readUpload(id, original.length, 1), null);
+      assert.equal(rt.readUpload(id, 0, original.length), null);
+      const read = async (offset, size) => Buffer.from(await rt.readUpload(id, offset, size), 'base64');
+      for (let offset = 0; offset < original.length; offset += 192 * 1024) {
+        const part = original.subarray(offset, offset + 192 * 1024);
+        assert.deepEqual(await read(offset, part.length), part);
+      }
+      assert.deepEqual(await read(0, 3), original.subarray(0, 3));
+      task.abort();
+      assert.equal(rt.readUpload(id, 0, 1), null);
+      const [abort] = expectOps(rt.exchange(), ['abort']);
+      rt.exchange([{id:abort}]);
+    }
+  }
+}
+
+async function checkArrayBufferChunks(createHarness) {
+  const rt = execute(createHarness, ['GM.xmlHttpRequest'], `
+    __onScriptRun(() => GM.xmlHttpRequest({url:'/binary',responseType:'arraybuffer'}));
+  `);
+  for (const total of [5, 0, 4, 6]) {
+    const task = rt.value();
+    const [id] = expectOps(rt.exchange(), ['xhr']);
+    const result = {status:200, bodyStream:true, total, lengthComputable:!!total};
+    rt.exchange([{id, more:true, event:'xhrEvent', phase:'headers', result}]);
+    const chunk = {id, more:true, event:'xhrData', offset:0, base64:'AQID'};
+    rt.exchange([chunk, chunk, {...chunk, offset:3, base64:'BAU='}]);
+    rt.exchange([{id, streamed:true, result:{...result, loaded:5}}]);
+    if (total === 4 || total === 6) await assert.rejects(task, e => e.status === 0);
+    else assert.deepEqual(Array.from(new Uint8Array((await task).response)), [1,2,3,4,5]);
+  }
+}
+
 async function checkUploadPreparation(createHarness) {
   for (const name of ['GM.xmlHttpRequest', 'GM.download']) {
     const rt = execute(createHarness, [name], `
@@ -1413,6 +1464,8 @@ export async function runGmBaseline(createHarness) {
   await checkCallbackRejections(createHarness);
   await checkCallbackIsolation(createHarness);
   console.log('PASS shared GM transfer lifecycle and callback isolation');
+  await checkChunkedBodies(createHarness);
+  await checkArrayBufferChunks(createHarness);
   await checkUploadPreparation(createHarness);
   await checkDownloadResults(createHarness);
   console.log('PASS GM download validation, publication, failure and cancellation');
