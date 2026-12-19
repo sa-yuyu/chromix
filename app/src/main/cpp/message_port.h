@@ -62,7 +62,7 @@ void* nativeFrame(JNIEnv* env,jobject jframe,jmethodID getPtr) {
 }
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_chromix_host_ChromeMessagePort_sendToFrame(JNIEnv* env,jclass,jobject wc,jobject root,jobject chosen,
-    jobject payload,jstring source,jstring origin,jobjectArray array) {
+    jobject payload,jstring source,jstring origin,jobjectArray array,jobject post_method) {
     using namespace chromix::ports;
     if(in_flight || syscall(SYS_gettid)!=getpid() || !root || !chosen || !wc || !origin ||
        !array || env->GetArrayLength(array)!=1 || env->IsSameObject(root,chosen))return 1;
@@ -72,10 +72,9 @@ Java_io_github_chromix_host_ChromeMessagePort_sendToFrame(JNIEnv* env,jclass,job
     if(!frameClass)return 3;
     auto get=env->GetMethodID(frameClass,"getNativePointer","()J");
     if(!get || !env->IsInstanceOf(chosen,frameClass))return 3;
-    auto wcClass=env->GetObjectClass(wc);
-    if(!wcClass)return 4;
-    auto post=env->GetMethodID(wcClass,"W2","(Lorg/chromium/content_public/browser/MessagePayload;Ljava/lang/String;Ljava/lang/String;[Lorg/chromium/content_public/browser/MessagePort;)V");
-    if(!post)return 4;
+    if(!post_method)return 4;
+    auto post=env->FromReflectedMethod(post_method);
+    if(!post || env->ExceptionCheck())return 4;
     auto* main=nativeFrame(env,root,get);
     if(!main)return 5;
     auto* child=nativeFrame(env,chosen,get);
@@ -94,6 +93,6 @@ Java_io_github_chromix_host_ChromeMessagePort_sendToFrame(JNIEnv* env,jclass,job
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_chromix_host_ChromeMessagePort_supported(JNIEnv*, jclass) {
+Java_io_github_chromix_host_ChromeMessagePort_childSupported(JNIEnv*, jclass) {
     return chromix::ports::checked_entry.load(std::memory_order_acquire) != 0;
 }

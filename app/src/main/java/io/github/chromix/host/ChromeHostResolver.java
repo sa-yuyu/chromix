@@ -1,6 +1,7 @@
 package io.github.chromix.host;
 
 
+import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ReloadWorkers;
 import android.content.Context;
 import android.os.Handler;
@@ -29,6 +30,7 @@ public final class ChromeHostResolver {
     private ChromeHostResolver() { }
 
     public static boolean ready() { return ready; }
+    static boolean stableChrome() { return ChromixPolicy.PACKAGE.equals(hostPackage); }
     public static boolean has(String key) { return bindings.containsKey(key); }
     public static int themeAttr(Context host, String name) {
         if (host == null || name == null || hostPackage.isEmpty() || !hostPackage.equals(host.getPackageName())) {

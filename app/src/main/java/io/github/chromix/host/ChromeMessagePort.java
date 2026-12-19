@@ -10,8 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
-/** UI-thread adapter for the R8 contracts verified with the arm64 Chrome 159.0.8154.107 image. */
+/** UI-thread adapter. Only delivery to a child frame requires a verified native route. */
 public final class ChromeMessagePort implements AutoCloseable {
     public interface Listener {
         void ready();
@@ -19,40 +21,28 @@ public final class ChromeMessagePort implements AutoCloseable {
         void disconnected();
     }
 
-    private static native boolean supported();
+    private static native boolean childSupported();
     private static native int sendToFrame(Object contents, Object root, Object frame, Object payload,
-                                           String source, String origin, Object[] ports);
+                                           String source, String origin, Object[] ports, Method post);
     private static final IdentityHashMap<Object, ChromeMessagePort> owned = new IdentityHashMap<>();
     private static Api api;
 
-    private static Method method(Class<?> type, String name, Class<?>... arguments) throws Exception {
-        Method method = type.getDeclaredMethod(name, arguments);
-        method.setAccessible(true);
-        return method;
-    }
-
     private static final class Api {
-        final Class<?> channel;
-        final Method pair, post, begin, send, release, pack, text, unpack;
+        final Method pair = ChromeHostResolver.require("port_pair");
+        final Method post = ChromeHostResolver.require("port_post");
+        final Method begin = ChromeHostResolver.require("port_begin");
+        final Method send = ChromeHostResolver.require("port_send");
+        final Method release = ChromeHostResolver.require("port_close");
+        final Method pack = ChromeHostResolver.require("port_pack");
+        final Method text = ChromeHostResolver.require("port_text");
+        final Method unpack = ChromeHostResolver.require("port_unpack");
+        final Class<?> channel = pair.getReturnType().getComponentType();
         final Object callback;
 
-        Api(Object contents) throws Exception {
-            Class<?> impl = ChromeHost.type(contents, "org.chromium.content.browser.AppWebMessagePort");
-            Class<?> payload = ChromeHost.type(contents, "org.chromium.content_public.browser.MessagePayload");
-            Class<?> codec = ChromeHost.type(contents, "org.chromium.content.browser.MessagePayloadJni");
-            Class<?> marker = ChromeHost.type(contents, "mfl");
-            channel = ChromeHost.type(contents, "org.chromium.content_public.browser.MessagePort");
-            Class<?> array = Array.newInstance(channel, 0).getClass();
-            pair = method(contents.getClass(), "C1");
-            post = method(contents.getClass(), "W2", payload, String.class, String.class, array);
-            begin = method(impl, "a", marker);
-            send = method(impl, "c", payload);
-            release = method(impl, "close");
-            pack = method(codec, "createFromArrayBuffer", byte[].class);
-            text = method(codec, "createFromString", String.class);
-            unpack = method(codec, "getAsArrayBuffer", payload);
-            callback = HookInstaller.messageCallbackMarker(marker);
-            HookInstaller.method(method(impl, "onMessage", payload, array), new HookInstaller.Callback("script_port") {
+        Api() throws ReflectiveOperationException {
+            Method receive = ChromeHostResolver.require("port_receive");
+            callback = HookInstaller.messageCallbackMarker(begin.getParameterTypes()[0]);
+            HookInstaller.method(receive, new HookInstaller.Callback("script_port") {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     ChromeMessagePort owner = owned.get(call.thisObject);
                     if (owner == null) return;
@@ -73,30 +63,41 @@ public final class ChromeMessagePort implements AutoCloseable {
 
     public ChromeMessagePort(Listener listener) { this.listener = listener; }
 
-    public static boolean available() {
-        try { return supported(); }
-        catch (LinkageError unavailable) { return false; }
+    public static boolean available(boolean mainFrame) {
+        return ChromeHostResolver.ready() && ChromeHostResolver.stableChrome()
+                && supports(mainFrame, ChromeHostResolver::has, ChromeMessagePort::childSupported);
     }
 
-    public static List<?> frames(Object root) throws Exception {
-        return (List<?>) method(root.getClass(), "c").invoke(root);
+    static boolean supports(boolean mainFrame, Predicate<String> has, BooleanSupplier nativeChild) {
+        if (!has.test("port_pair") || !has.test("port_post") || !has.test("port_begin")
+                || !has.test("port_send") || !has.test("port_receive") || !has.test("port_close")
+                || !has.test("port_pack") || !has.test("port_text") || !has.test("port_unpack")) return false;
+        if (mainFrame) return true;
+        try {
+            return has.test("port_frames") && has.test("port_root") && has.test("frame_evaluate")
+                    && nativeChild.getAsBoolean();
+        } catch (LinkageError unavailable) { return false; }
+    }
+
+    public static List<?> frames(Object root) {
+        return (List<?>) ChromeHostResolver.call("port_frames", root);
     }
 
     public static boolean eligible(Object root, Object frame, String url) throws Exception {
         return frame != null && ChromeHost.nativePointer(frame) != 0 && ChromeHost.active(frame)
-                && (root == frame || method(frame.getClass(), "getMainFrame").invoke(frame) == root)
+                && (root == frame || ChromeHostResolver.call("port_root", frame) == root)
                 && url.equals(ChromeHost.frameUrl(frame));
     }
 
     public void open(Object contents, Object root, Object frame, String page, String offerId,
                      String reply, String ack) throws Exception {
-        if (closed || !available() || ChromeHost.incognito(contents) || ChromeHost.mainFrame(contents) != root
+        if (closed || !available(frame == root) || ChromeHost.incognito(contents) || ChromeHost.mainFrame(contents) != root
                 || !ChromeHost.active(root) || !eligible(root, frame, page)) throw new IllegalStateException();
         URI uri = URI.create(page);
         if (uri.getHost() == null || !"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme()))
             throw new IllegalArgumentException();
         String origin = new URI(uri.getScheme(), null, uri.getHost(), uri.getPort(), null, null, null).toASCIIString();
-        if (api == null) api = new Api(contents);
+        if (api == null) api = new Api();
         proof = reply.getBytes(StandardCharsets.US_ASCII);
         confirmation = ack.getBytes(StandardCharsets.US_ASCII);
         Object[] endpoints = (Object[]) api.pair.invoke(contents);
@@ -108,7 +109,7 @@ public final class ChromeMessagePort implements AutoCloseable {
             array[0] = peer;
             Object payload = api.text.invoke(null, offerId);
             if (frame == root) api.post.invoke(contents, payload, "", origin, array);
-            else if (sendToFrame(contents, root, frame, payload, "", origin, array) != 0)
+            else if (sendToFrame(contents, root, frame, payload, "", origin, array, api.post) != 0)
                 throw new IllegalStateException();
             peer = null;
         } finally { release(peer); }

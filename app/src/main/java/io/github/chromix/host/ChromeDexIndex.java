@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 35;
+    public static final int SCHEMA = 36;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -47,6 +47,8 @@ public final class ChromeDexIndex {
             "settings_open", "settings_close", "fragment_activity", "nav_url", "nav_renderer", "url_spec",
             "url_valid", "download_tab", "observer_list", "observer_contents", "observer_proxy", "main_frame",
             "frame_lifecycle", "frame_evaluate", "install_intercept", "install_result", "fragment_context",
+            "port_pair", "port_post", "port_begin", "port_send", "port_close", "port_receive",
+            "port_pack", "port_text", "port_unpack", "port_frames", "port_root",
             "settings_screen", "lifecycle_fragment", "settings_back_activity",
             "settings_back_host", "preference_find", "preference_add", "preference_key", "preference_summary",
             "preference_title", "preference_order_value", "preference_order", "preference_children",
@@ -145,6 +147,7 @@ public final class ChromeDexIndex {
         navigation.discoverWarmup();
         navigation.discoverTabs();
         navigation.discoverFrameIdentity();
+        new ChromeDexPorts(this).discover();
         settings.discoverSettingsHost();
         navigation.discoverNavigation();
         navigation.discoverFrameObservers();

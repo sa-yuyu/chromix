@@ -100,7 +100,10 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
         try {
             Object wc = owner.contents();
             if (!live() || wc == null || ChromeHost.incognito(wc) || loader.isEmpty()
-                    || handle.context.uniqueId.isEmpty() || !ChromeMessagePort.available()) { close(); return; }
+                    || handle.context.uniqueId.isEmpty() || !ChromeMessagePort.available(handle.mainFrame())) {
+                close();
+                return;
+            }
             Object root = ChromeHost.mainFrame(wc);
             if (root == null || !ChromeHost.active(root)) { close(); return; }
             if (handle.mainFrame()) {

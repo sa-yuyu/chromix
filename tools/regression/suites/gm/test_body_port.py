@@ -1,4 +1,4 @@
-"""Authenticated binary body reuse on the verified Chrome build, including CDP fallback."""
+"""Check top-level Java ports independently of verified native iframe delivery."""
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,10 +14,17 @@ from regression.pages import prepare_browser
 from regression.runner import Failure
 
 
+# Independent of the observed handshakes. Losing native delivery on a verified build must fail.
+NATIVE_FRAME_BUILDS = {'1291ae5a10324018e84b8c302bb0bef26c29a813'}  # 159.0.8154.107 arm64
+
+
 @case(id='gm.network.body_port', name='Document MessagePort reuse, concurrent bodies and fallback',
       tags=['network','body_port'], requires=['device','chrome','debug'], timeout=140,
       paths=['tools/fixtures/userscripts/body-port.user.js','app/src/main/cpp/message_port.h',
-             'app/src/main/resources/io/github/chromix/script-port.js','app/src/main/java/io/github/chromix/host/ChromeMessagePort.java'])
+             'app/src/main/resources/io/github/chromix/script-port.js',
+             'app/src/main/java/io/github/chromix/host/ChromeDexPorts.java',
+             'app/src/main/java/io/github/chromix/host/ChromeMessagePort.java',
+             'app/src/main/java/io/github/chromix/script/ScriptBodyPort.java'])
 def test_body_port(ctx):
     from test_cold_start import adb, CHROME
     path = '/' + uuid.uuid4().hex + '/'
@@ -85,6 +92,12 @@ def test_body_port(ctx):
     scripts = [('top and fallback', '// @include '+root+'*\n// @inject-into content\n'+source),
                ('child', '// @include '+child+'\n// @inject-into page\n'+source)]
     pid, _, _, query = prepare_browser(ctx,scripts,filtering=False,isolated=True)
+    native = adb('logcat','-d','--pid='+pid,'-s','ChromixDevTools:I','*:S')
+    builds = set(re.findall(r'inline prepared .* build=([a-f0-9]{40})\b', native))
+    if len(builds) != 1:
+        raise Failure('cannot determine native iframe expectation from Chrome build ID')
+    build = builds.pop()
+    child_port = int(build in NATIVE_FRAME_BUILDS)
     def close():
         for tab in json.loads(query('list')):
             if tab.get('url') in (root+'top',root+'fallback') and re.fullmatch('[a-zA-Z0-9_-]+', tab['id']):
@@ -105,13 +118,15 @@ def test_body_port(ctx):
         if log.count('closed ready=') >= 3:
             break
         time.sleep(.1)
-    ctx.event('body-port', results=results, pulls=log.count('acknowledged pull'),
+    ctx.event('body-port', results=results, build=build, expected_child_port=bool(child_port),
+              pulls=log.count('acknowledged pull'),
               closed=log.count('closed ready=true'), fallback=log.count('closed ready=false'))
-    if sorted(results) != [['child',4,1,0],['fallback',1,1,0],['top',4,1,0]]:
+    if sorted(results) != [['child',4,child_port,0],['fallback',1,1,0],['top',4,1,0]]:
         raise Failure('incorrect bytes, handshake count or public port received data')
     if seen != Counter({11:3,12:2,13:2,14:2}) or not reports.empty():
         raise Failure('missing or repeated HTTP request')
     closed = re.findall(r'closed ready=true pulls=(\d+) pushes=(\d+)',log)
-    if (len(closed)!=2 or any(int(up)!=8 or int(down)<8 for up,down in closed)
-            or log.count('acknowledged pull')!=8 or log.count('closed ready=false')!=1):
+    if (len(closed) != 1 + child_port or any(int(up)!=8 or int(down)<8 for up,down in closed)
+            or log.count('acknowledged pull') != 4 * (1 + child_port)
+            or log.count('closed ready=false') != 2 - child_port):
         raise Failure('private port transfer or release missing')
