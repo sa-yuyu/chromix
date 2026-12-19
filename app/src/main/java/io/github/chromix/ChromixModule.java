@@ -17,6 +17,7 @@ import io.github.chromix.host.SplitStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.chromix.host.StartupNewTab;
+import io.github.chromix.host.NtpGrid;
 import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.core.ChromixPolicy;
@@ -80,6 +81,13 @@ public final class ChromixModule extends XposedModule {
                 || !packageReady.compareAndSet(false, true)) return;
         attachHook = HookInstaller.find(Application.class, "attach", Context.class,
                 new HookInstaller.Callback("attach") {
+                    @Override protected void beforeCall(HookInstaller.Call hook) {
+                        Context context = (Context) hook.args[0];
+                        if (!ChromixPolicy.isBrowser(context.getPackageName())) return;
+                        store = new ScriptStore(context);
+                        NtpGrid.prepare(context, store);
+                    }
+
                     @Override protected void afterCall(HookInstaller.Call hook) {
                         if (hook.hasThrowable()) return;
                         try {
@@ -105,7 +113,7 @@ public final class ChromixModule extends XposedModule {
         moduleLog.attach(new ModuleLogStore(app), failure -> error("MODULE_LOG_STORE", failure));
         NativeDevToolsBridge.attachLog(moduleLog);
         logVersion(app);
-        store = new ScriptStore(app);
+        if (store == null) store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         userscripts.prepareStartupScripts();
         var moduleInfo = getModuleApplicationInfo();
@@ -240,6 +248,7 @@ public final class ChromixModule extends XposedModule {
         ChromeHostResolver.prepare(application, loader, () -> {
             resolvedStep("STARTUP_READY", startupReload::onHostReady);
             resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
+            resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));
             resolvedStep("NTP_SHORTCUTS", () -> NtpShortcutsPolicy.sync(store));
             resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();

@@ -43,6 +43,43 @@ final class ChromeDexSuggestions {
             unique(index.methods(SUGGESTION), method -> customLinkPredicate(method, source));
             return uniqueField(index.fields(SUGGESTION), field -> !staticField(field) && source.equals(field));
         });
+        index.resolve("ntp_under_limit", () -> {
+            index.indexMethods();
+            var source = index.require("ntp_suggestion_source");
+            FieldReference field = uniqueField(index.fields(SUGGESTION), f -> f.getName().equals(source.name()));
+            Method predicate = unique(index.methods(SUGGESTION), m -> customLinkPredicate(m, field));
+            return unique(index.tileLimitCandidates, m -> underLimit(m, predicate));
+        });
+        index.resolve("ntp_reorder", () -> {
+            Method drag = index.anchor("Suggestions.Drag.ReorderItem");
+            if (!drag.equals(index.anchor("Suggestions.Keyboard.ReorderItem")) || !instance(drag)
+                    || !signature(drag, "V", "I", SUGGESTION, SUGGESTION))
+                throw new IllegalStateException("Unknown tile reordering");
+            return drag;
+        });
+        index.resolve("ntp_touch", () -> index.named(index.require("ntp_reorder").owner(),
+                "onTouch", "Z", "Landroid/view/View;", "Landroid/view/MotionEvent;"));
+        index.resolve("ntp_draggable", () -> index.referenced(index.implementation(index.require("ntp_touch")),
+                ref -> ref.getDefiningClass().equals("Lorg/chromium/chrome/browser/suggestions/tile/SuggestionsTileView;")
+                        && signature(ref, "Z")));
+        index.resolveField("ntp_view_suggestion", () -> uniqueField(index.fields(index.require("ntp_draggable").owner()),
+                field -> !staticField(field) && field.getType().equals(SUGGESTION)));
+    }
+
+    private static boolean underLimit(Method method, Method predicate) {
+        if (!references(method).contains(predicate)) return false;
+        var code = new ArrayList<Instruction>();
+        method.getImplementation().getInstructions().forEach(code::add);
+        return code.size() == 20 && code.get(10).getOpcode() == Opcode.IGET_OBJECT
+                && code.get(11) instanceof ReferenceInstruction call && predicate.equals(call.getReference())
+                && code.get(13).getOpcode() == Opcode.IF_EQZ
+                && code.get(14) instanceof org.jf.dexlib2.iface.instruction.formats.Instruction22b add
+                && add.getOpcode() == Opcode.ADD_INT_LIT8 && add.getNarrowLiteral() == 1
+                && add.getRegisterA() == add.getRegisterB() && code.get(15).getOpcode() == Opcode.GOTO
+                && code.get(16) instanceof org.jf.dexlib2.iface.instruction.formats.Instruction21s limit
+                && limit.getNarrowLiteral() == 8 && code.get(17) instanceof Instruction22t test
+                && test.getOpcode() == Opcode.IF_GE && test.getRegisterA() == add.getRegisterA()
+                && test.getRegisterB() == limit.getRegisterA() && code.get(19).getOpcode() == Opcode.RETURN;
     }
 
     // Accept only the verified R8 shape: return this.source == CUSTOM_LINKS.

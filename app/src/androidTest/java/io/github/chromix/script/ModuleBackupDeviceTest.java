@@ -286,6 +286,22 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         assertFalse(store.webRtcBlocked()); assertFalse(store.adBlockConfig().toJson().getBoolean("enabled"));
     }
 
+    public void testNtpGridSurvivesRestartAndRestore() throws Exception {
+        assertFalse(store.chrome(ChromeFlag.NTP_GRID));
+        byte[] off = store.backup(EnumSet.of(CHROME));
+        store.setChrome(ChromeFlag.NTP_GRID, true);
+        store.close();
+        store = new ScriptStore(getContext());
+        assertTrue(store.chrome(ChromeFlag.NTP_GRID));
+        byte[] on = store.backup(EnumSet.of(CHROME));
+        for (ScriptStore.RestoreMode mode : ScriptStore.RestoreMode.values()) {
+            store.restore(preview(off, CHROME), EnumSet.of(CHROME), mode);
+            assertFalse(store.chrome(ChromeFlag.NTP_GRID));
+            store.restore(preview(on, CHROME), EnumSet.of(CHROME), mode);
+            assertTrue(store.chrome(ChromeFlag.NTP_GRID));
+        }
+    }
+
     public void testManualNtpShortcutsPersistAndRestoreBothWays() throws Exception {
         String key = ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY.policyKey;
         assertFalse(store.optedIn(key));

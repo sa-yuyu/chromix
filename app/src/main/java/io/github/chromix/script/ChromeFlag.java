@@ -13,6 +13,7 @@ public enum ChromeFlag {
     KEEP_STARTUP_TABS("keepStartupTabs", "ui:keep_startup_tabs", false),
     PLUS_HOMEPAGE("plusHomepage", "ui:plus_homepage", false),
     MANUAL_NTP_SHORTCUTS_ONLY("manualNtpShortcutsOnly", "ui:manual_ntp_shortcuts_only", false),
+    NTP_GRID("ntpGrid", null, false),
     APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true);
 
     final String field;

@@ -33,7 +33,7 @@ import org.json.JSONObject;
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
             "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
-            "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
+            "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
@@ -298,6 +298,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                     PlusHomepage.sync(store);
                 }
                 yield store.chrome(ChromeFlag.PLUS_HOMEPAGE);
+            }
+            case "chrome.ntpGrid" -> {
+                if (value != null) store.setChrome(ChromeFlag.NTP_GRID, value);
+                yield store.chrome(ChromeFlag.NTP_GRID);
             }
             case "chrome.manualNtpShortcutsOnly" -> {
                 if (value != null) store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value);

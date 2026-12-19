@@ -90,6 +90,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                 case "webrtc_profile" -> on.test(ChromeFlag.DISABLE_WEB_RTC) || on.test(ChromeFlag.DISABLE_QUIC);
                 case "startup_new_tab" -> on.test(ChromeFlag.STARTUP_NEW_TAB);
                 case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
+                case "ntp_grid", "ntp_limit" -> on.test(ChromeFlag.NTP_GRID);
                 case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
                 case "script_port", "created_window", "created_window_resume" -> scripts;
                 default -> group != HookStatus.Group.PAGE || scripts || filter;

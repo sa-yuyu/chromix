@@ -40,6 +40,9 @@ final class ChromeSettingsPage {
                     store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value);
                     NtpShortcutsPolicy.sync(store);
                 });
+        Object grid = prefs.toggle(startup, strings.getString(R.string.ntp_grid),
+                strings.getString(R.string.ntp_grid_summary), () -> store.chrome(ChromeFlag.NTP_GRID),
+                value -> store.setChrome(ChromeFlag.NTP_GRID, value));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                 ChromePageInfoHooks.isActive()
@@ -89,6 +92,7 @@ final class ChromeSettingsPage {
             prefs.checked(startupNewTab, startupEnabled);
             prefs.checked(keepStartupTabs, store.chrome(ChromeFlag.KEEP_STARTUP_TABS));
             prefs.checked(plusHomepage, store.chrome(ChromeFlag.PLUS_HOMEPAGE));
+            prefs.checked(grid, store.chrome(ChromeFlag.NTP_GRID));
             prefs.checked(manualShortcuts, store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.chrome(ChromeFlag.PAGE_INFO_ENTRY));

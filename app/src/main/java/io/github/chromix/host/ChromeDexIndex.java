@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 38;
+    public static final int SCHEMA = 41;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -39,7 +39,8 @@ public final class ChromeDexIndex {
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
-            "ntp_urls_available", "ntp_suggestion_source",
+            "ntp_urls_available", "ntp_suggestion_source", "ntp_under_limit",
+            "ntp_reorder", "ntp_touch", "ntp_draggable", "ntp_view_suggestion",
             "plus_toolbar", "plus_address_bar", "plus_group_dialog", "plus_group_strip", "plus_ntp_url",
             "startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge",
             "tab_creator", "create_tab", "frame_id", "frame_url", "settings_title", "settings_title_factory", "settings_title_inline",
@@ -166,6 +167,7 @@ public final class ChromeDexIndex {
     private static final Set<String> ANCHORS = Set.of(
             "MobileTopToolbarNewTabButton", "MobileTopToolbarOptionalButtonNewTab",
             "MobileNewTabOpened.", "TabCreator.launchNtp",
+            "Suggestions.Drag.ReorderItem", "Suggestions.Keyboard.ReorderItem",
             "Chrome.Homepage.UseNTP",
             "AutocompleteMediator.loadTypedOmniboxText",
             "PageContentProviderImpl.queryGetVisibleUrl",
@@ -174,6 +176,7 @@ public final class ChromeDexIndex {
             " did not call through to super.onDestroyView()",
             "MobileMenuDefaultBrowserPromoShown");
     private List<Method> cachedActivityMethods;
+    final List<Method> tileLimitCandidates = new ArrayList<>();
     final List<Method> downloadDelegates = new ArrayList<>();
 
     List<Method> anchored(String text) {
@@ -187,6 +190,8 @@ public final class ChromeDexIndex {
                 if (method.getImplementation() == null) continue;
                 if (method.getName().equals("downloadUrl") && instance(method) && signature(method, "V", STRING))
                     downloadDelegates.add(method);
+                if (!instance(method) && signature(method, "Z", "Ljava/util/List;"))
+                    tileLimitCandidates.add(method);
                 Set<String> matched = null;
                 for (Instruction instruction : method.getImplementation().getInstructions()) {
                     if (instruction instanceof ReferenceInstruction ref && ref.getReference() instanceof StringReference sr) {
