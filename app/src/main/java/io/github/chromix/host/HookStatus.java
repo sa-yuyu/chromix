@@ -6,7 +6,7 @@ import java.util.*;
 public final class HookStatus {
     public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
     public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, SETTINGS, INSTALL, DOWNLOAD, DOWNLOAD_HOME }
-    private enum Phase { WAITING, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
+    private enum Phase { WAITING, RESTART, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
     public interface Check { void run() throws Throwable; }
     public static final class Target {
         public final String id, method;
@@ -189,6 +189,7 @@ public final class HookStatus {
     }
     public static synchronized void removed(String id) { get(id).phase = Phase.REMOVED; }
     static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
+    static synchronized void restartRequired(String id) { get(id).phase = Phase.RESTART; }
     public static synchronized void unavailable(HookStatus.Group group, Throwable failure, boolean rollback) {
         for (Mutable value : entries.values()) if (value.group == group) {
             if (rollback && value.phase == Phase.ACTIVE) { value.phase = Phase.ROLLED_BACK; record(value, failure); }
@@ -209,6 +210,7 @@ public final class HookStatus {
     private static String state(Mutable value) {
         return switch (value.phase) {
             case WAITING -> "等待初始化";
+            case RESTART -> "重启 Chrome 后生效";
             case OFF -> "已关闭";
             case INSTALLING -> "正在初始化";
             case FAILED -> "入口不可用";
@@ -230,7 +232,7 @@ public final class HookStatus {
             case FAILED, ROLLED_BACK, BLOCKED -> Health.ERROR;
             case REMOVED -> hasCallbackError(value) ? Health.ERROR : Health.DONE;
             case OFF -> Health.OFF;
-            case WAITING, INSTALLING -> Health.PENDING;
+            case WAITING, RESTART, INSTALLING -> Health.PENDING;
             case ACTIVE -> {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()) || hasCallbackError(value))
                     yield Health.ERROR;
@@ -249,6 +251,7 @@ public final class HookStatus {
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.FAILED || value.phase == Phase.ROLLED_BACK
                 || value.phase == Phase.BLOCKED || (value.phase == Phase.ACTIVE && (hasCallbackError(value)
                 || value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()))))) return "存在异常 · 查看各入口状态";
+        if (entries.values().stream().anyMatch(value -> value.phase == Phase.RESTART)) return "重启 Chrome 后生效";
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.WAITING || value.phase == Phase.INSTALLING))
             return "部分入口等待初始化";
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.ACTIVE && (value.targets.isEmpty()

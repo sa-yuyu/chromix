@@ -103,7 +103,7 @@
     <string name="omnibox">Address bar</string>
     <string name="startup_group">Startup and new tabs</string>
     <string name="ntp_grid">Multi-row shortcuts</string>
-    <string name="ntp_grid_summary">Wrap shortcuts to fit the New Tab page and keep adding them beyond Chrome’s default limit. Restart Chrome after changing this setting.</string>
+    <string name="ntp_grid_summary">Wrap shortcuts on the New Tab page and add more than eight on supported builds. Restart Chrome after changing this setting.</string>
     <string name="ntp_limit">Add more shortcuts</string>
     <string name="manual_ntp_shortcuts_only">Show only shortcuts you add</string>
     <string name="manual_ntp_shortcuts_only_summary">Hide suggested sites on the New Tab page. You can still add shortcuts. Browsing history and address bar suggestions stay unchanged.</string>

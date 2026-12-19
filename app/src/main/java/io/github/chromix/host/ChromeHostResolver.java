@@ -21,15 +21,21 @@ import java.util.concurrent.ConcurrentHashMap;
 /** One generation's immutable bindings. Expensive APK analysis never runs on Chrome's UI thread. */
 public final class ChromeHostResolver {
     private static volatile boolean ready;
+    private static volatile boolean capacityDetected;
     private static volatile Map<String, AccessibleObject> bindings = Map.of();
     private static volatile Map<String, String> failures = Map.of();
     private static volatile Map<String, Integer> themeAttrs = Map.of();
     private static volatile String hostPackage = "";
     private static final Set<String> reported = ConcurrentHashMap.newKeySet();
-    record CachedState(ChromeDexIndex.Result dex, Map<String, Integer> themeAttrs) { }
+    record CachedState(ChromeDexIndex.Result dex, Map<String, Integer> themeAttrs, String capacityBuild) {
+        CachedState(ChromeDexIndex.Result dex, Map<String, Integer> themeAttrs) {
+            this(dex, themeAttrs, null);
+        }
+    }
     private ChromeHostResolver() { }
 
     public static boolean ready() { return ready; }
+    static boolean capacityDetected() { return capacityDetected; }
     static boolean stableChrome() { return ChromixPolicy.PACKAGE.equals(hostPackage); }
     public static boolean has(String key) { return bindings.containsKey(key); }
     public static int themeAttr(Context host, String name) {
@@ -48,6 +54,13 @@ public final class ChromeHostResolver {
     }
     private static AtomicFile hostCache(Context context) {
         return new AtomicFile(new File(context.getCodeCacheDir(), "chromix-host-bindings.properties"));
+    }
+
+    // CommandLine is initialized before split startup. Only consult the current APK's bindings.
+    static boolean shortcutCapacity(Context context) throws Exception {
+        CachedState state = read(hostCache(context), "fastFingerprint", fastFingerprint(hostApks(context)));
+        return state != null && state.dex().members().containsKey("ntp_under_limit")
+                && NtpCapacity.current(new File(context.getApplicationInfo().sourceDir), state.capacityBuild());
     }
 
     static String homepage(Context context) {
@@ -116,9 +129,11 @@ public final class ChromeHostResolver {
                 AtomicFile cache = hostCache(context);
                 CachedState cachedState = read(cache, "fastFingerprint", fastKey);
                 boolean cached = cachedState != null && valid(cachedState.dex(), loader);
-                if (!cached) cachedState = null;
+                File base = new File(context.getApplicationInfo().sourceDir);
+                boolean refresh = !cached || cachedState.capacityBuild() == null
+                        || (!cachedState.capacityBuild().isEmpty() && !NtpCapacity.current(base, cachedState.capacityBuild()));
                 String fingerprint = fastKey;
-                if (cachedState == null) {
+                if (refresh) {
                     fingerprint = fingerprint(apks);
                     cachedState = read(cache, "fingerprint", fingerprint);
                     cached = cachedState != null && valid(cachedState.dex(), loader);
@@ -133,7 +148,12 @@ public final class ChromeHostResolver {
                     catch (ReflectiveOperationException | LinkageError error) { errors.put(entry.getKey(), error.getClass().getSimpleName()); }
                 }
                 errors.putAll(result.failures());
-                if (!cached) write(cache, fastKey, fingerprint, cachedState);
+                String build = cachedState.capacityBuild();
+                if (refresh) {
+                    build = stableChrome() && methods.containsKey("ntp_under_limit") ? NtpCapacity.scan(base) : "";
+                    write(cache, fastKey, fingerprint, new CachedState(result, resolvedTheme, build));
+                }
+                capacityDetected = !build.isEmpty() && methods.containsKey("ntp_under_limit");
                 HookInstaller.log("HOST_RESOLVE source=" + (cached ? "cache" : "dex") + " available=" + methods.size()
                         + " unavailable=" + errors.keySet() + " themeAttrs=" + resolvedTheme.size()
                         + " apk=" + fingerprint.substring(0, 12));
@@ -249,7 +269,8 @@ public final class ChromeHostResolver {
                     theme.put(role, Integer.parseUnsignedInt(encoded, 16));
                 }
             }
-            return new CachedState(new ChromeDexIndex.Result(Map.copyOf(members), Map.copyOf(errors)), Map.copyOf(theme));
+            return new CachedState(new ChromeDexIndex.Result(Map.copyOf(members), Map.copyOf(errors)),
+                    Map.copyOf(theme), values.getProperty("ntpCapacityBuildId"));
         } catch (IOException | RuntimeException error) { return null; }
     }
     static void write(AtomicFile cache, String fastKey, String fingerprint, CachedState state) {
@@ -258,6 +279,7 @@ public final class ChromeHostResolver {
             Properties values = new Properties();
             values.setProperty("fastFingerprint", fastKey);
             values.setProperty("fingerprint", fingerprint);
+            if (state.capacityBuild() != null) values.setProperty("ntpCapacityBuildId", state.capacityBuild());
             state.dex().members().forEach((key, member) -> values.setProperty("member." + key, member.encode()));
             state.dex().failures().forEach((key, error) -> values.setProperty("error." + key, error));
             state.themeAttrs().forEach((role, id) -> values.setProperty("theme." + role, Integer.toHexString(id)));

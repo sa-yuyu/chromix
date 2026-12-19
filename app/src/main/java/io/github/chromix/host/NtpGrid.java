@@ -5,6 +5,7 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
+import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
 import java.lang.reflect.Method;
@@ -15,11 +16,11 @@ import java.util.WeakHashMap;
 
 /** The native manager snapshots capacity once. Keep UI and native settings fixed for this process. */
 public final class NtpGrid {
-    private static final String FEATURE = "NtpShortcutsRedesign";
     private static final String GRID = "ntp_grid";
     private static final String LIMIT = "ntp_limit";
     static final String TILE = "org.chromium.chrome.browser.suggestions.tile.SuggestionsTileView";
     private static boolean enabled;
+    private static boolean awaitingScan;
     private static volatile boolean expanded;
     private final WeakHashMap<ViewGroup, Cells> layouts = new WeakHashMap<>();
 
@@ -31,10 +32,13 @@ public final class NtpGrid {
         }
         enabled = true;
         try {
-            var info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            if (info.getLongVersionCode() != 815411204L || !android.os.Process.is64Bit()
+            if (!ChromixPolicy.PACKAGE.equals(context.getPackageName()) || !android.os.Process.is64Bit()
                     || !"arm64-v8a".equals(android.os.Build.SUPPORTED_ABIS[0]))
                 throw new IllegalStateException("Unknown native capacity");
+            if (!ChromeHostResolver.shortcutCapacity(context)) {
+                awaitingScan = true;
+                return;
+            }
             Class<?> commandLine = Class.forName("org.chromium.base.CommandLine", false, context.getClassLoader());
             Method init = null;
             for (Method method : commandLine.getDeclaredMethods()) {
@@ -70,10 +74,10 @@ public final class NtpGrid {
                 enabled = i;
             }
             if ((arg.startsWith(prefix) || arg.startsWith("--disable-features="))
-                    && arg.contains(FEATURE)) return input;
+                    && arg.contains(NtpCapacity.FEATURE)) return input;
         }
         // Chromium takes a signed int and iterates only over saved links. There is no unlimited sentinel.
-        String feature = FEATURE + ":max_shortcuts_in_expanded_state/" + Integer.MAX_VALUE;
+        String feature = NtpCapacity.FEATURE + ":" + NtpCapacity.PARAM + "/" + Integer.MAX_VALUE;
         String[] result = Arrays.copyOf(args, args.length + (enabled < 0 ? 1 : 0));
         if (enabled < 0) result[args.length] = prefix + feature;
         else result[enabled] += (args[enabled].equals(prefix) ? "" : ",") + feature;
@@ -82,6 +86,16 @@ public final class NtpGrid {
 
     public static void install(ClassLoader loader) {
         if (!enabled) return;
+        if (awaitingScan && ChromeHostResolver.capacityDetected()) HookStatus.restartRequired(LIMIT);
+        else installLimit();
+        try {
+            new NtpGrid().bind(loader);
+        } catch (Exception | LinkageError failure) {
+            HookStatus.failed(GRID, failure);
+        }
+    }
+
+    private static void installLimit() {
         try {
             if (!expanded) throw new IllegalStateException("Native capacity not configured");
             HookInstaller.method(ChromeHostResolver.require("ntp_under_limit"), new HookInstaller.Callback(LIMIT) {
@@ -91,11 +105,6 @@ public final class NtpGrid {
             });
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(LIMIT, failure);
-        }
-        try {
-            new NtpGrid().bind(loader);
-        } catch (Exception | LinkageError failure) {
-            HookStatus.failed(GRID, failure);
         }
     }
 

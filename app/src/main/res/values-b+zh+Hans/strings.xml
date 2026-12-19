@@ -102,7 +102,7 @@
     <string name="omnibox">地址栏</string>
     <string name="startup_group">启动和新标签页</string>
     <string name="ntp_grid">多行快捷方式</string>
-    <string name="ntp_grid_summary">新标签页快捷方式按屏幕宽度自动换行，超过 8 个也能继续添加。更改后需重启 Chrome。</string>
+    <string name="ntp_grid_summary">新标签页快捷方式自动换行。支持扩容的版本可添加超过 8 个。更改后需重启 Chrome。</string>
     <string name="ntp_limit">添加更多快捷方式</string>
     <string name="manual_ntp_shortcuts_only">仅显示手动快捷方式</string>
     <string name="manual_ntp_shortcuts_only_summary">隐藏新标签页自动推荐的网站，仍可手动添加快捷方式。不影响浏览记录和地址栏建议。</string>

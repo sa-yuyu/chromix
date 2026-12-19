@@ -26,6 +26,10 @@ public final class HostFallbackDeviceTest extends AndroidTestCase {
             assertEquals(state, ChromeHostResolver.read(cache, "fastFingerprint", "fast"));
             assertEquals(state, ChromeHostResolver.read(cache, "fingerprint", "full"));
             assertNull(ChromeHostResolver.read(cache, "fastFingerprint", "other"));
+            var matched = new ChromeHostResolver.CachedState(dex, Map.of(), "0123456789abcdef0123456789abcdef01234567");
+            ChromeHostResolver.write(cache, "fast", "full", matched);
+            assertEquals(matched, ChromeHostResolver.read(cache, "fastFingerprint", "fast"));
+            assertNull(ChromeHostResolver.read(cache, "fastFingerprint", "changed"));
             var incomplete = new HashMap<>(dex.failures());
             incomplete.remove("startup_store");
             ChromeHostResolver.write(cache, "fast", "full", new ChromeHostResolver.CachedState(
