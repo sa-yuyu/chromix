@@ -441,8 +441,29 @@ public final class ModuleLog implements AutoCloseable {
     private void changed() {
         revision++;
         schedule(250);
-        // Listeners only enqueue a main-thread refresh and are removed on view detach.
-        for (Runnable listener : listeners) listener.run();
+        if (listeners.isEmpty() || refreshQueued) return;
+        refreshQueued = true;
+        java.util.concurrent.ForkJoinPool.commonPool().execute(this::notifyChanges);
+    }
+
+    private boolean refreshQueued;
+    private void notifyChanges() {
+        while (true) {
+            List<Runnable> snapshot;
+            long notifying;
+            synchronized (this) {
+                snapshot = new ArrayList<>(listeners);
+                notifying = revision;
+            }
+            for (Runnable listener : snapshot) {
+                try { listener.run(); } catch (RuntimeException ignored) { /* detached view */ }
+            }
+            synchronized (this) {
+                if (notifying != revision && !listeners.isEmpty()) continue;
+                refreshQueued = false;
+                return;
+            }
+        }
     }
 
     public synchronized void clear() {
@@ -585,6 +606,7 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     private static URI webAddress(String address) {
+        if (address == null) return null;
         try {
             URI uri = new URI(address);
             if (("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())
@@ -595,7 +617,7 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     private static String safeUrl(String address, URI uri) {
-        if (uri == null) return address.isEmpty() ? "" : "（地址已隐藏）";
+        if (uri == null) return address == null || address.isEmpty() ? "" : "（地址已隐藏）";
         String path = uri.getRawPath();
         if (path == null) path = "";
         if (path.length() > 1024) path = "/…";

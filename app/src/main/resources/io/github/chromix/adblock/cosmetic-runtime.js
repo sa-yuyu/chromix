@@ -30,6 +30,7 @@ class CosmeticRuntime {
     #shadowObservers = new WeakMap();
     #shadowStyles = new WeakMap();
     #shadowSheets = new WeakMap();
+    #shadowFailures = 0;
     #lastPlanCss = [];
     #lastShadowSheets = null;
 
@@ -41,6 +42,7 @@ class CosmeticRuntime {
         this.#document = document; this.#documentId = documentId; this.#query = query;
         this.#queryTimeout = queryTimeoutMs; this.#styleSink = styleSink;
         this.#observer = new document.defaultView.MutationObserver(records => {
+            if (records.some(record => record.removedNodes?.length)) this.#pruneShadows();
             let changed = false;
             for (const record of records) {
                 if (this.#styles.some(style => style === record.target || style.contains(record.target))) continue;
@@ -56,14 +58,21 @@ class CosmeticRuntime {
             if (!event.persisted) { this.dispose(); return; }
             this.#epoch++; this.#paused = true; this.#request?.abort();
             clearTimeout(this.#timer); this.#timer = undefined; this.#observer.disconnect();
+            for (const shadow of this.#shadowRoots) this.#shadowObservers.get(shadow)?.disconnect();
             this.#status = { state: 'paused' };
         };
         this.#pageshow = event => {
-            if (event.persisted && !this.#closed) { this.#paused = false; this.#observe(); void this.refresh(); }
+            if (event.persisted && this.#paused && !this.#closed) {
+                this.#paused = false;
+                this.#pruneShadows();
+                for (const shadow of this.#shadowRoots) this.#observeShadow(shadow);
+                this.#observe();
+                void this.refresh();
+            }
         };
     }
 
-    get status() { return { ...this.#status, truncatedSurvey: this.#truncated }; }
+    get status() { return { ...this.#status, truncatedSurvey: this.#truncated, shadowFailures: this.#shadowFailures }; }
 
     #observe() {
         this.#observer.observe(this.#document, { subtree: true, childList: true, attributes: true, attributeFilter: ['id', 'class'] });
@@ -102,9 +111,11 @@ class CosmeticRuntime {
     }
 
     #attachShadow(shadow) {
-        if (!shadow || this.#shadowRoots.has(shadow) || this.#shadowRoots.size >= 128) return;
+        if (!shadow || this.#shadowRoots.has(shadow)) return false;
+        if (this.#shadowRoots.size >= 128) return false;
         this.#shadowRoots.add(shadow);
         const obs = new this.#document.defaultView.MutationObserver(records => {
+            if (records.some(record => record.removedNodes?.length)) this.#pruneShadows();
             let changed = false;
             for (const record of records) {
                 if (record.type === 'attributes') changed = this.#survey(record.target, false) || changed;
@@ -114,10 +125,25 @@ class CosmeticRuntime {
             }
             if (changed) this.#schedule();
         });
-        obs.observe(shadow, { subtree: true, childList: true, attributes: true, attributeFilter: ['id', 'class'] });
         this.#shadowObservers.set(shadow, obs);
+        this.#observeShadow(shadow);
         this.#applyShadowStyles(shadow, this.#lastPlanCss, this.#lastShadowSheets);
         return this.#survey(shadow, true);
+    }
+
+    #observeShadow(shadow) {
+        this.#shadowObservers.get(shadow).observe(shadow,
+            { subtree: true, childList: true, attributes: true, attributeFilter: ['id', 'class'] });
+    }
+
+    #pruneShadows() {
+        for (const shadow of this.#shadowRoots) {
+            if (shadow.host?.isConnected && shadow.host.ownerDocument === this.#document) continue;
+            this.#shadowObservers.get(shadow)?.disconnect();
+            this.#shadowObservers.delete(shadow);
+            this.#applyShadowStyles(shadow, [], null);
+            this.#shadowRoots.delete(shadow);
+        }
     }
 
     #buildShadowSheets(cssList) {
@@ -126,56 +152,53 @@ class CosmeticRuntime {
         const sheets = [];
         for (const css of cssList) {
             if (!css) continue;
-            const sheet = new Ctor();
-            sheet.replaceSync(css);
-            sheets.push(sheet);
+            try {
+                const sheet = new Ctor();
+                sheet.replaceSync(css);
+                sheets.push(sheet);
+            } catch { return null; }
         }
         return sheets;
     }
 
     #applyShadowStyles(shadow, cssList, sharedSheets = this.#lastShadowSheets) {
-        const prevSheets = this.#shadowSheets.get(shadow);
-        if (prevSheets && Array.isArray(shadow.adoptedStyleSheets)) {
-            shadow.adoptedStyleSheets = shadow.adoptedStyleSheets.filter(s => !prevSheets.has(s));
-        }
-        this.#shadowSheets.delete(shadow);
-        const old = this.#shadowStyles.get(shadow) || [];
-        for (const el of old) el.remove();
-        this.#shadowStyles.delete(shadow);
-        if (!cssList || !cssList.length) return;
-        const sheets = sharedSheets ?? this.#buildShadowSheets(cssList);
-        if (sheets !== null && Array.isArray(shadow.adoptedStyleSheets)) {
-            if (sheets.length) {
-                shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, ...sheets];
-                this.#shadowSheets.set(shadow, new Set(sheets));
+        try {
+            for (const style of this.#shadowStyles.get(shadow) || []) style.remove();
+            this.#shadowStyles.delete(shadow);
+            const previous = this.#shadowSheets.get(shadow);
+            if (previous || sharedSheets?.length) {
+                try {
+                    const adopted = shadow.adoptedStyleSheets;
+                    if (Array.isArray(adopted)) {
+                        const keep = previous ? adopted.filter(sheet => !previous.has(sheet)) : adopted;
+                        shadow.adoptedStyleSheets = [...keep, ...(sharedSheets || [])];
+                        this.#shadowSheets.delete(shadow);
+                        if (sharedSheets?.length) {
+                            this.#shadowSheets.set(shadow, new Set(sharedSheets));
+                            return;
+                        }
+                    }
+                } catch { this.#shadowFailures++; }
             }
-            return;
-        }
-        const created = [];
-        for (const css of cssList) {
-            if (!css) continue;
-            const style = this.#document.createElement('style');
-            style.textContent = css;
-            shadow.append(style);
-            created.push(style);
-        }
-        if (created.length) this.#shadowStyles.set(shadow, created);
+            if (!cssList?.length) return;
+            const created = [];
+            this.#shadowStyles.set(shadow, created);
+            for (const css of cssList) {
+                if (!css) continue;
+                const style = this.#document.createElement('style');
+                style.textContent = css;
+                shadow.append(style);
+                created.push(style);
+                if (!style.sheet) this.#shadowFailures++;
+            }
+        } catch { this.#shadowFailures++; }
     }
 
     #syncAllShadows(cssList) {
+        this.#pruneShadows();
         this.#lastPlanCss = cssList;
         this.#lastShadowSheets = this.#buildShadowSheets(cssList);
-        for (const shadow of Array.from(this.#shadowRoots)) {
-            if (!shadow.host?.isConnected) {
-                this.#shadowObservers.get(shadow)?.disconnect();
-                this.#shadowObservers.delete(shadow);
-                this.#shadowStyles.delete(shadow);
-                this.#shadowSheets.delete(shadow);
-                this.#shadowRoots.delete(shadow);
-                continue;
-            }
-            this.#applyShadowStyles(shadow, cssList, this.#lastShadowSheets);
-        }
+        for (const shadow of this.#shadowRoots) this.#applyShadowStyles(shadow, cssList);
     }
 
     #schedule() {
@@ -201,6 +224,7 @@ class CosmeticRuntime {
         this.#request?.abort();
         const controller = new AbortController(); this.#request = controller;
         const url = normalizedURL(this.#document.location.href);
+        this.#pruneShadows();
         this.#survey(this.#document);
         this.#status = { state: 'loading' };
         let deadline;

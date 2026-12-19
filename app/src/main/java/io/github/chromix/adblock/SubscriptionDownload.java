@@ -34,7 +34,8 @@ final class SubscriptionDownload {
         if (bytes > LIST_BYTES) throw new java.io.IOException("单个订阅超过 " + (LIST_BYTES / (1024 * 1024)) + " MiB");
     }
 
-    Document download(String address, Document previous, BooleanSupplier current, IncludePlanner include) throws Exception {
+    Document download(String address, Document previous, BooleanSupplier current, IncludePlanner include,
+                      SubscriptionBudget.Reservation budget) throws Exception {
         HttpUrl url = HttpUrl.get(address);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         for (int redirects = 0; redirects <= 5; redirects++) {
@@ -74,12 +75,14 @@ final class SubscriptionDownload {
                 String type = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
                 if (type.contains("text/html") || type.contains("application/xhtml")) throw new java.io.IOException("订阅不是规则文本");
                 checkDownloadSize(body.contentLength());
+                if (body.contentLength() > 0) budget.resize((int) body.contentLength());
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 try (InputStream input = body.byteStream()) {
                     byte[] buffer = new byte[16384]; int count;
                     while ((count = input.read(buffer)) != -1) {
                         if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) { call.cancel(); throw new CancellationException(); }
                         checkDownloadSize(out.size() + count);
+                        if (out.size() + count > body.contentLength()) budget.resize(out.size() + count);
                         out.write(buffer, 0, count);
                     }
                 }

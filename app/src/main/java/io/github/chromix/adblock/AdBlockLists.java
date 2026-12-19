@@ -154,10 +154,12 @@ public final class AdBlockLists extends SQLiteOpenHelper {
 
     public static Set<String> enabledSources(JSONObject config) {
         Set<String> urls = new LinkedHashSet<>();
-        JSONArray sources = config.optJSONArray("subscriptions");
+        JSONArray sources = config == null ? null : config.optJSONArray("subscriptions");
+        if (sources == null) return urls;
         for (int i = 0; i < sources.length(); i++) {
             JSONObject source = sources.optJSONObject(i);
-            if (source.optBoolean("enabled")) urls.add(source.optString("url"));
+            if (source != null && source.optBoolean("enabled") && !source.optString("url").isEmpty())
+                urls.add(source.optString("url"));
         }
         return urls;
     }

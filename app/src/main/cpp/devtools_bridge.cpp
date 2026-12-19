@@ -50,7 +50,6 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     search->base = static_cast<uintptr_t>(info->dlpi_addr);
     search->phdr = info->dlpi_phdr;
     search->phnum = info->dlpi_phnum;
-    search->build_id = extractBuildId(search->base, search->phdr, search->phnum);
     search->found = true;
     return 1;
 }
@@ -71,6 +70,7 @@ std::string prepare(bool stable) {
         if (!inline_resolved) restore_status = download_status = "invalid_elf_image";
         return inheritance_resolved ? inheritance_result : inheritance::unavailable(search.build_id, "invalid_elf_image");
     }
+    search.build_id = extractBuildId(search.base, search.phdr, search.phnum);
     if (!inline_resolved) {
         inline_resolved = true;
         const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);

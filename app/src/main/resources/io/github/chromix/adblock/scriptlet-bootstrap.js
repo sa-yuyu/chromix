@@ -26,13 +26,15 @@
     if (!/^https?:$/.test(top.protocol)) return;
     // Site pause belongs to the top page, including all cross-origin descendants.
     if (config.disabledSites.some(host => host.toLowerCase() === top.hostname.toLowerCase())) return;
-    if (globalThis[config.key]) return;
+    if (Object.getOwnPropertyDescriptor(globalThis, config.key)) return;
     const report = { state: 'running', invoked: 0, errors: 0 };
-    Object.defineProperty(globalThis, config.key, { value: report, configurable: true });
+    // Keep program state private. Only the immutable completion summary is observable.
+    let summary = null;
+    Object.defineProperty(globalThis, config.key, { get: () => summary });
     const scriptletGlobals = { report, topOrigin, effectiveOrigin: url.origin };
     try {
       __PROGRAM__
     } catch (_) { report.errors++; }
-    report.state = 'done';
+    summary = Object.freeze({ state: 'done', errors: report.errors });
   } catch (_) { /* Unsupported or departing documents do not stop navigation. */ }
 })();

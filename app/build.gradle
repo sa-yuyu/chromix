@@ -122,6 +122,16 @@ tasks.register('buildNativeDevToolsLib', Exec) {
     }
 }
 
+def releaseSigningConfigured = android.buildTypes.release.signingConfig != null
+tasks.register('requireReleaseSigning') {
+    doLast {
+        if (!releaseSigningConfigured) throw new GradleException('Release signing configuration is incomplete')
+    }
+}
+tasks.matching { it.name in ['packageRelease', 'packageReleaseBundle', 'signReleaseBundle'] }.configureEach {
+    dependsOn 'requireReleaseSigning'
+}
+
 tasks.register('buildRustFilter', Exec) {
     def crate = rootProject.file('adblock-rust')
     def targetDir = layout.buildDirectory.dir('cargo').get().asFile
@@ -136,7 +146,9 @@ tasks.register('buildRustFilter', Exec) {
     doFirst {
         environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', linker.get().asFile.absolutePath
     }
-    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', "-C link-arg=--target=${nativeTarget} -C link-arg=-Wl,-z,max-page-size=16384"
+    def rustFlags = "-C link-arg=--target=${nativeTarget} -C link-arg=-Wl,-z,max-page-size=16384"
+    inputs.property('rustFlags', rustFlags)
+    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', rustFlags
     commandLine 'cargo', 'build', '--locked', '--lib', '--release', '--target', triple, '--target-dir', targetDir
     doLast {
         project.copy { from new File(targetDir, "${triple}/release/libchromix_filter.so"); into abiDir }

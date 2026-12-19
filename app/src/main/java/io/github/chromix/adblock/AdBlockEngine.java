@@ -119,7 +119,8 @@ final class AdBlockEngine implements AutoCloseable {
                 details.optString("type"), details.optString("method", "GET")).thenApply(value -> {
             timeouts.set(0);
             if ((explain || "block".equals(value.optString("action"))) && value.has("sourceIndex")) {
-                int index = value.optInt("sourceIndex");
+                int index = value.optInt("sourceIndex", -1);
+                if (index < 0 || index >= sourceMaps.size() || index >= sourceIds.length()) return value;
                 String source = sourceIds.optString(index);
                 var location = sourceMaps.get(index).locate(value.optInt("sourceLine"));
                 JSONObject origin = AdBlockCosmetics.object("source", source, "title", titles.get(source),

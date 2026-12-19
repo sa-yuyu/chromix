@@ -60,11 +60,14 @@ public final class ScriptEditorActivity extends Activity {
     private String token = "";
     private EditorState state;
     private EditorValidation validation;
+    private EditorToolbar toolbar;
     private TextView errorBanner;
     private boolean dark;
     private CodeEditor editor;
     private OnBackInvokedCallback backCallback;
-    private boolean closeAfterLoad;
+    private boolean closeAfterLoad, saving;
+    private long editVersion;
+    private Dialog discardDialog;
     // A recreated Activity must read after the previous Activity's queued save.
     private static final java.util.concurrent.ExecutorService FILES =
             java.util.concurrent.Executors.newSingleThreadExecutor(ReloadWorkers.named("Script-editor-files"));
@@ -175,7 +178,7 @@ public final class ScriptEditorActivity extends Activity {
         editor = new CodeEditor(this);
         EditorControls controls = new EditorControls(this);
         EditorSearch search = new EditorSearch(this, strings, editor, controls);
-        EditorToolbar toolbar = new EditorToolbar(this, strings, editor, controls);
+        toolbar = new EditorToolbar(this, strings, editor, controls);
         toolbar.addTo(root, title, state, this::confirmClose, this::saveAndFinish,
                 search::toggleSearch, barBg, fg, fgSub, accent);
         search.addTo(root, barBg, fg, fgSub, accent, inputBg, dividerColor);
@@ -225,6 +228,7 @@ public final class ScriptEditorActivity extends Activity {
         validation = new EditorValidation(this, strings, editor, errorBanner);
         editor.subscribeEvent(ContentChangeEvent.class, (event, unsubscribe) -> {
             toolbar.updateToolbarState();
+            editVersion++;
             validation.changed();
         });
         toolbar.updateToolbarState();
@@ -251,40 +255,48 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     private void saveAndFinish() {
+        if (saving || isFinishing() || isDestroyed()) return;
         String content = editor.getText().toString();
-        try {
-            UserScript.parse(content);
-        } catch (Exception failure) {
-            errorBanner.setText(failure.getMessage());
-            errorBanner.setVisibility(View.VISIBLE);
-            return;
-        }
-        Intent result = new Intent();
-        result.putExtra(EXTRA_TOKEN, token);
-        if (bridge != null) {
+        long version = editVersion;
+        String request = token;
+        IBinder target = bridge;
+        saving = true;
+        toolbar.saving(true);
+        FILES.execute(() -> {
+            Intent result = new Intent().putExtra(EXTRA_TOKEN, request);
+            String error = null;
             try {
-                ScriptEditorBridge.write(bridge, content);
-            } catch (IOException | RuntimeException failure) {
-                if (content.length() <= 200_000) {
-                    result.putExtra(RESULT_SAVED_INLINE, content);
-                } else {
-                    errorBanner.setText(strings.getString(R.string.write_failed, failure.getMessage()));
+                UserScript.parse(content);
+                try {
+                    if (target != null) ScriptEditorBridge.write(target, content);
+                    else if (content.length() <= 200_000) result.putExtra(RESULT_SAVED_INLINE, content);
+                    else error = strings.getString(R.string.disconnected);
+                } catch (IOException | RuntimeException failure) {
+                    if (content.length() <= 200_000) result.putExtra(RESULT_SAVED_INLINE, content);
+                    else error = strings.getString(R.string.write_failed, failure.getMessage());
+                }
+            } catch (Exception failure) {
+                error = String.valueOf(failure.getMessage());
+            }
+            String message = error;
+            runOnUiThread(() -> {
+                saving = false;
+                if (isFinishing() || isDestroyed() || !request.equals(token)) return;
+                toolbar.saving(false);
+                if (version != editVersion) return;
+                if (message != null) {
+                    errorBanner.setText(message);
                     errorBanner.setVisibility(View.VISIBLE);
                     return;
                 }
-            }
-        } else if (content.length() <= 200_000) {
-            result.putExtra(RESULT_SAVED_INLINE, content);
-        } else {
-            errorBanner.setText(strings.getString(R.string.disconnected));
-            errorBanner.setVisibility(View.VISIBLE);
-            return;
-        }
-        setResult(RESULT_OK, result);
-        finish();
+                setResult(RESULT_OK, result);
+                finish();
+            });
+        });
     }
 
     private void confirmClose() {
+        if (discardDialog != null || isFinishing() || isDestroyed()) return;
         // Restored drafts and failed saves may already contain unsaved edits.
         if (editor == null && (session != null || getIntent().getBooleanExtra(EXTRA_RETRY, false))) {
             closeAfterLoad = true;
@@ -331,7 +343,8 @@ public final class ScriptEditorActivity extends Activity {
         disLp.setMarginStart(dp(8));
         actions.addView(discard, disLp);
 
-        NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT);
+        dialog.setOnDismissListener(ignored -> { if (discardDialog == dialog) discardDialog = null; });
+        if (NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT)) discardDialog = dialog;
     }
 
     @SuppressWarnings("deprecation")
@@ -359,6 +372,7 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (discardDialog != null) { discardDialog.dismiss(); discardDialog = null; }
         if (validation != null) validation.cancel();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);

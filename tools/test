@@ -516,7 +516,7 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
         "omnibox_show", "settings_main",
     )
     baseline_webrtc: bool | None = None
-    restored_webrtc = False
+    errors = []
     try:
         ensure_chrome_debug_receiver(adb)
         hooks_status = wait_hooks_ready(adb)
@@ -603,11 +603,12 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
 
         baseline_webrtc = bool(debug_settings.broadcast("get", key="chrome.disableWebRtc")["enabled"])
         with ExitStack() as stack:
-            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            stack.callback(collect_cleanup, errors, server.server_close)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            stack.callback(server.shutdown)
+            stack.callback(collect_cleanup, errors, server.shutdown)
             port = adb_cmd(adb, "reverse", "tcp:0", f"tcp:{server.server_port}")
-            stack.callback(adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
+            stack.callback(collect_cleanup, errors, adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
 
             def probe(tag: str, disable_webrtc: bool) -> dict[str, str]:
                 debug_settings.broadcast("set", value="true" if disable_webrtc else "false", key="chrome.disableWebRtc")
@@ -631,10 +632,6 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
             blocked_res = probe("blocked", True)
             unblocked_res = probe("unblocked", False)
 
-        debug_settings.broadcast("set", value="true" if baseline_webrtc else "false", key="chrome.disableWebRtc")
-        wait_network_policy_active(debug_settings, "chrome.disableWebRtc", baseline_webrtc)
-        restored_webrtc = True
-
         blocked_udp = int(blocked_res.get("udp", "-1"))
         unblocked_udp = int(unblocked_res.get("udp", "0"))
         if blocked_udp != 0:
@@ -656,16 +653,30 @@ def run_hooks_and_webrtc_check(adb: str, *, dry_run: bool, verbose: bool) -> Ste
         ])
         if verbose:
             log(f"  {summary}")
-        return StepResult("func:hooks+webrtc", True, time.monotonic() - t0, summary, detail)
+        result = StepResult("func:hooks+webrtc", True, time.monotonic() - t0, summary, detail)
     except Exception as err:
-        return StepResult("func:hooks+webrtc", False, time.monotonic() - t0, str(err), str(err))
+        result = StepResult("func:hooks+webrtc", False, time.monotonic() - t0, str(err), str(err))
     finally:
-        if baseline_webrtc is not None and not restored_webrtc:
+        if baseline_webrtc is not None:
             try:
                 debug_settings.broadcast("set", value="true" if baseline_webrtc else "false", key="chrome.disableWebRtc")
                 wait_network_policy_active(debug_settings, "chrome.disableWebRtc", baseline_webrtc)
             except Exception as error:
-                raise RuntimeError('Could not restore chrome.disableWebRtc') from error
+                errors.append(f'chrome.disableWebRtc: {error}')
+    return cleanup_result(result, errors, t0)
+
+
+def collect_cleanup(errors: list[str], operation, *args) -> None:
+    try:
+        operation(*args)
+    except Exception as error:
+        errors.append(f"{getattr(operation, '__name__', 'cleanup')}: {error}")
+
+
+def cleanup_result(result: StepResult, errors: list[str], started: float) -> StepResult:
+    suffix = ' | Restore failed: ' + '; '.join(errors) if errors else ''
+    return StepResult(result.name, result.ok and not errors, time.monotonic() - started,
+                      result.detail + suffix, result.output + suffix)
 
 
 def parse_bridge_counters(status_text: str) -> dict[str, int]:
@@ -752,7 +763,7 @@ def run_off_state_check(adb: str, *, dry_run: bool, verbose: bool) -> StepResult
     baseline_adblock: bool | None = None
     baseline_scripts: bool | None = None
     adblock_restored = False
-    scripts_restored = False
+    cleanup_errors = []
     try:
         ensure_chrome_debug_receiver(adb)
         baseline_adblock = bool(debug_settings.broadcast("get", key="adblock.enabled")["enabled"])
@@ -827,11 +838,12 @@ window.addEventListener('load', () => setTimeout(() => {{
                 self.wfile.write(body)
 
         with ExitStack() as stack:
-            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            stack.callback(collect_cleanup, cleanup_errors, server.server_close)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            stack.callback(server.shutdown)
+            stack.callback(collect_cleanup, cleanup_errors, server.shutdown)
             port = adb_cmd(adb, "reverse", "tcp:0", f"tcp:{server.server_port}")
-            stack.callback(adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
+            stack.callback(collect_cleanup, cleanup_errors, adb_cmd, adb, "reverse", "--remove", f"tcp:{port}")
 
             # Part A: AdBlock OFF-state verification
             r_off = debug_settings.broadcast("set", value="false", key="adblock.enabled")
@@ -874,9 +886,9 @@ window.addEventListener('load', () => setTimeout(() => {{
                 f"unsafeWindow.__offIdle = (unsafeWindow.__offIdle || 0) + 1;\n"
             )
             with ExitStack() as fixtures:
-                fixtures.callback(helper, 'remove', key_start)
-                fixtures.callback(helper, 'remove', key_idle)
-                fixtures.callback(adb_cmd, adb, 'shell', 'am', 'force-stop', CHROME_PKG)
+                fixtures.callback(collect_cleanup, cleanup_errors, helper, 'remove', key_start)
+                fixtures.callback(collect_cleanup, cleanup_errors, helper, 'remove', key_idle)
+                fixtures.callback(collect_cleanup, cleanup_errors, adb_cmd, adb, 'shell', 'am', 'force-stop', CHROME_PKG)
                 helper("install", key_start, src_start)
                 helper("install", key_idle, src_idle)
                 ensure_chrome_debug_receiver(adb)
@@ -897,24 +909,24 @@ window.addEventListener('load', () => setTimeout(() => {{
                     if rep_off.get("mode") != "off" or rep_off.get("start") != "0" or rep_off.get("idle") != "0":
                         raise AssertionError(f"Userscripts OFF still injected scripts: {rep_off}")
                 finally:
-                    restore_setting('userscripts.enabled', baseline_scripts)
-                    scripts_restored = True
+                    cleanup_errors.extend(restore_settings({'userscripts.enabled': baseline_scripts}))
+                    if not cleanup_errors:
+                        baseline_scripts = None
 
         summary = f"adblock(OFF: pages=0, script=1, fetch=1), scripts(on=1/1, off=0/0)"
         if verbose:
             log(f"  {summary}")
-        return StepResult("func:off-state", True, time.monotonic() - t0, summary, summary)
+        result = StepResult("func:off-state", True, time.monotonic() - t0, summary, summary)
     except Exception as err:
-        return StepResult("func:off-state", False, time.monotonic() - t0, str(err), str(err))
+        result = StepResult("func:off-state", False, time.monotonic() - t0, str(err), str(err))
     finally:
         remaining = {}
         if baseline_adblock is not None and not adblock_restored:
             remaining['adblock.enabled'] = baseline_adblock
-        if baseline_scripts is not None and not scripts_restored:
+        if baseline_scripts is not None:
             remaining['userscripts.enabled'] = baseline_scripts
-        errors = restore_settings(remaining, reconnect_adb=adb)
-        if errors:
-            raise RuntimeError('Restore failed: ' + '; '.join(errors))
+        cleanup_errors.extend(restore_settings(remaining, reconnect_adb=adb))
+    return cleanup_result(result, cleanup_errors, t0)
 
 
 def resolve_android_test_filter(flt: str | None) -> list[str]:

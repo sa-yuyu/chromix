@@ -76,4 +76,19 @@ public class ScriptCookieQueryTest {
         assertFalse(includes(q, ".example.test", "/", true, false, false));
         assertTrue(includes(q, ".example.test", "/", false, false, false));
     }
+
+    @org.junit.Test public void protectedWriteRespectsScopeAndTransport() throws Exception {
+        var row = new org.json.JSONObject().put("name", "example").put("domain", "example.org")
+                .put("path", "/path").put("secure", true).put("httpOnly", true).put("session", true);
+        var rows = new org.json.JSONArray().put(row);
+        java.util.Map<String,Object> update = new java.util.HashMap<>();
+        update.put("name", "example"); update.put("domain", "example.org"); update.put("path", "/path");
+        org.junit.Assert.assertTrue(ScriptCookies.protectedWrite(rows, update, false, true));
+        org.junit.Assert.assertFalse(ScriptCookies.protectedWrite(rows, update, false, false));
+        update.put("path", "/path/child");
+        org.junit.Assert.assertFalse(ScriptCookies.protectedWrite(rows, update, false, true));
+        org.junit.Assert.assertTrue(ScriptCookies.protectedWrite(rows, update, true, false));
+        row.put("partitionKeyOpaque", true);
+        org.junit.Assert.assertFalse(ScriptCookies.protectedWrite(rows, update, true, true));
+    }
 }

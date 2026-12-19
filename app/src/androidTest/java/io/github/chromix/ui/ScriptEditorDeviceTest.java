@@ -417,4 +417,49 @@ public final class ScriptEditorDeviceTest extends InstrumentationTestCase {
             runTestOnUiThread(host::finish);
         }
     }
+
+    public void testSaveDoesNotCloseNewerEditorContent() throws Throwable {
+        var instrumentation = getInstrumentation();
+        Activity host = openHost();
+        var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+        try {
+            var intent = new Intent(host, ScriptEditorActivity.class)
+                    .putExtra(ScriptEditorActivity.EXTRA_FALLBACK_SOURCE, SOURCE);
+            runTestOnUiThread(() -> host.startActivityForResult(intent, 791));
+            Activity activity = awaitEditor(monitor, null);
+            try {
+                var save = new java.util.concurrent.atomic.AtomicReference<View>();
+                String latest = SOURCE + "// newer edit";
+                runTestOnUiThread(() -> {
+                    var buttons = new java.util.ArrayList<View>();
+                    activity.getWindow().getDecorView().findViewsWithText(buttons, activity.getString(R.string.save),
+                            View.FIND_VIEWS_WITH_TEXT);
+                    for (View button : buttons) if (button instanceof android.widget.Button && button.isShown()) {
+                        save.set(button); break;
+                    }
+                    assertNotNull(save.get());
+                    assertTrue(save.get().performClick());
+                    assertFalse(save.get().isEnabled());
+                    editor(activity.getWindow().getDecorView()).setText(latest);
+                });
+                long end = SystemClock.uptimeMillis() + 5000;
+                boolean[] pending = {true};
+                while (pending[0] && SystemClock.uptimeMillis() < end) {
+                    runTestOnUiThread(() -> pending[0] = !save.get().isEnabled());
+                    if (pending[0]) Thread.sleep(25);
+                }
+                assertFalse(pending[0]);
+                runTestOnUiThread(() -> {
+                    assertFalse(activity.isFinishing());
+                    assertEquals(latest, editor(activity.getWindow().getDecorView()).getText().toString());
+                    assertTrue(save.get().performClick());
+                });
+                while (!activity.isFinishing() && SystemClock.uptimeMillis() < end) Thread.sleep(25);
+                assertTrue(activity.isFinishing());
+            } finally { runTestOnUiThread(activity::finish); }
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            runTestOnUiThread(host::finish);
+        }
+    }
 }

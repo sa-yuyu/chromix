@@ -154,7 +154,7 @@ final class AdBlockFiltering {
             long logId = owner.log.begin(owner.tabId, details.optString("url"), details.optString("originURL"),
                     details.optString("topURL"), details.optString("type"));
             Pending item = new Pending(key, context, key.id(), networkId, frameId, document, logId,
-                    details, origin, owner.rootFrames.documentId());
+                    details, origin, owner.rootFrames.requestDocument(), owner.rootFrames.documentId());
             if (!requests.begin(item)) return;
             AdBlockEngine selected = owner.engine.get();
             requests.arm(item, owner.loop.schedule(() -> {
@@ -182,7 +182,7 @@ final class AdBlockFiltering {
     private void decide(Pending item, AdBlockDecision decision) {
         if (owner.closed || !requests.decide(item)) return;
         boolean mainFrame = "main_frame".equals(item.request.optString("type"));
-        if (!item.document.equals(owner.rootFrames.documentId()) || (!mainFrame && item.context.topUrl().isEmpty())) decision = AdBlockDecision.allow("document-changed");
+        if (!item.document.equals(owner.rootFrames.requestDocument()) || (!mainFrame && item.context.topUrl().isEmpty())) decision = AdBlockDecision.allow("document-changed");
         item.decision = decision;
         if (Set.of("match-timeout", "match-failed", "not-ready").contains(decision.reason())) owner.failOpenRequests++;
         try {
@@ -208,7 +208,7 @@ final class AdBlockFiltering {
                     owner.counts.completed(outcome);
                     AdBlockLogDetails.complete(owner.log, item.logId, action.decision, outcome);
                     if ("blocked".equals(outcome)) {
-                        owner.pageLog.blocked(item.document, item.request.optString("url"), item.request.optString("type"),
+                        owner.pageLog.blocked(item.logDocument, item.request.optString("url"), item.request.optString("type"),
                                 AdBlockLogDetails.primaryRule(action.decision),
                                 AdBlockLogDetails.primarySource(action.decision),
                                 AdBlockLogDetails.blockedDetails(action.decision));

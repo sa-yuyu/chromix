@@ -225,13 +225,18 @@ public final class CdpClient implements AutoCloseable {
             while (!closed) {
                 JSONObject message = new JSONObject(wire.receive());
                 if (message.has("id")) {
-                    int id = message.getInt("id");
-                    JSONObject error = message.optJSONObject("error");
-                    JSONObject value = error == null ? message.getJSONObject("result") : null;
+                    Object id = message.opt("id");
+                    if (!(id instanceof Integer)) throw new IOException("Invalid CDP response ID");
                     Pending request = pending.remove(id);
                     if (request == null) continue;
                     CompletableFuture<JSONObject> result = request.result();
-                    if (error != null) {
+                    JSONObject error = message.optJSONObject("error");
+                    JSONObject value = message.optJSONObject("result");
+                    if (!request.session().equals(message.optString("sessionId", ""))
+                            || message.has("error") == message.has("result")
+                            || (error == null && value == null)) {
+                        result.completeExceptionally(new IOException("Invalid CDP response"));
+                    } else if (error != null) {
                         result.completeExceptionally(new CdpErrors.ProtocolException(
                                 error.optInt("code"), error.optString("message")));
                     } else result.complete(value);
@@ -275,12 +280,19 @@ public final class CdpClient implements AutoCloseable {
 
     private void closeWithReason(String reason) { closeWithReason(reason, false); }
 
-    private synchronized void closeWithReason(String reason, boolean recheckTarget) {
-        if (closed) return;
-        closeReason = reason;
-        needsTargetRecheck = recheckTarget;
-        closed = true; closeSocket(); writes.shutdownNow();
-        for (Pending request : pending.values()) request.result().completeExceptionally(new IOException(reason));
-        pending.clear();
+    private void closeWithReason(String reason, boolean recheckTarget) {
+        java.util.List<Pending> outstanding = new java.util.ArrayList<>();
+        synchronized (this) {
+            if (closed) return;
+            closeReason = reason;
+            needsTargetRecheck = recheckTarget;
+            closed = true;
+            pending.forEach((id, request) -> {
+                if (pending.remove(id, request)) outstanding.add(request);
+            });
+        }
+        closeSocket();
+        writes.shutdownNow();
+        for (Pending request : outstanding) request.result().completeExceptionally(new IOException(reason));
     }
 }

@@ -9,8 +9,8 @@
 
 namespace chromix::download {
 using CanDownload = void (*)(void*, const void*, const void*, State*);
-static CanDownload original;
-static Release release;
+static std::atomic<CanDownload> original;
+static std::atomic<Release> release;
 static std::mutex activation_mutex;
 static uintptr_t prepared_entry, prepared_release;
 static thread_local Decisions decisions;
@@ -37,16 +37,23 @@ static void decide(State* state, bool allowed) {
 }
 
 static void intercept(void* self, const void* url, const void* method, State* callback) {
+    auto invoke = original.load(std::memory_order_acquire);
+    if (!invoke) {
+        // A concurrent entry waits for the installer to publish the trampoline.
+        std::lock_guard<std::mutex> lock(activation_mutex);
+        invoke = original.load(std::memory_order_acquire);
+        if (!invoke) return;
+    }
     ++depth;
     if (!callback || depth != 1) {
         // A nested Java delegate must not claim its caller's callback.
-        original(self, url, method, callback);
+        invoke(self, url, method, callback);
         --depth;
         return;
     }
     const uint64_t token = decisions.begin(callback);
     auto* proxy = new ProxyState{{2, decide, destroyProxy}, token, std::this_thread::get_id(), false};
-    original(self, url, method, proxy);
+    invoke(self, url, method, proxy);
     // An early return without Run must release Chrome's callback without forcing false unless held.
     if (!proxy->invoked.load(std::memory_order_acquire)) decisions.cancelFor(token, release);
     if (proxy->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
@@ -71,14 +78,17 @@ const char* activateOnUiThread(NativeHook hook) {
     if (!prepared_entry || !prepared_release) return "not_prepared";
     if (!hook) return "hook_unavailable";
     const auto drop = reinterpret_cast<Release>(prepared_release);
+    void* trampoline = nullptr;
+    release.store(drop, std::memory_order_release);
     int result = hook(reinterpret_cast<void*>(prepared_entry), reinterpret_cast<void*>(intercept),
-                      reinterpret_cast<void**>(&original));
+                      &trampoline);
     prepared_entry = prepared_release = 0;
-    if (result != 0 || !original) {
+    if (result != 0 || !trampoline) {
+        release.store(nullptr, std::memory_order_release);
         __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools", "Download confirmation hook unavailable: %d", result);
         return "install_failed";
     }
-    release = drop;
+    original.store(reinterpret_cast<CanDownload>(trampoline), std::memory_order_release);
     return "installed";
 }
 

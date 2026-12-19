@@ -36,13 +36,13 @@ class ElementPicker {
         this.#document = document; this.#save = save; this.#notify = onChange;
         this.#documentId = documentId; this.#styleSink = styleSink;
         this.#requireTrusted = requireTrusted !== false;
-        this.#pointer = event => { if (this.#requireTrusted && !event.isTrusted) return; if (this.#state === 'selecting') this.#highlight(this.#resolvePoint(event)); };
+        this.#pointer = event => { if (this.#requireTrusted && !event.isTrusted) return; if (this.#state === 'selecting') this.#highlight(event.target); };
         this.#click = event => {
             if (this.#requireTrusted && !event.isTrusted) return;
             if (!['selecting', 'selected', 'preview', 'saving'].includes(this.#state)) return;
             event.preventDefault(); event.stopImmediatePropagation();
             if (this.#state === 'preview' || this.#state === 'saving') return;
-            try { this.select(this.#resolvePoint(event)); } catch (error) { this.#emit({ error: error.message }); }
+            try { this.select(event.target); } catch (error) { this.#emit({ error: error.message }); }
         };
         this.#key = event => { if (this.#requireTrusted && !event.isTrusted) return; if (event.key === 'Escape') { event.preventDefault(); this.cancel(); } };
         this.#leave = () => this.cancel();
@@ -83,41 +83,12 @@ class ElementPicker {
         this.#emit();
     }
 
-    #resolvePoint(event) {
-        let el = event.target;
-        let x = event.clientX, y = event.clientY;
-        // Descend into accessible same-origin iframes (up to 4 levels) so users can pick inner ad elements.
-        for (let depth = 0; depth < 4 && el && el.localName === 'iframe'; depth++) {
-            let doc;
-            try { doc = el.contentDocument; } catch { break; }
-            if (!doc || !doc.documentElement) break;
-            const rect = el.getBoundingClientRect();
-            const inner = doc.elementFromPoint(x - rect.left, y - rect.top);
-            if (!inner || inner === doc.documentElement || inner === doc.body) break;
-            x -= rect.left; y -= rect.top;
-            el = inner;
-        }
-        return el;
-    }
-
-    #frameOffset(element) {
-        let left = 0, top = 0, win = element.ownerDocument?.defaultView;
-        while (win && win !== this.#document.defaultView) {
-            const frame = win.frameElement;
-            if (!frame) break;
-            const r = frame.getBoundingClientRect();
-            left += r.left; top += r.top;
-            win = frame.ownerDocument?.defaultView;
-        }
-        return { left, top };
-    }
-
     #validateElement(element) {
         if (!element || element.nodeType !== 1 || !element.isConnected) {
             throw new Error('Select an element inside the current document');
         }
         const doc = element.ownerDocument;
-        if (!doc || (doc !== this.#document && doc.defaultView?.top !== this.#document.defaultView)) {
+        if (doc !== this.#document) {
             throw new Error('Select an element inside the current document');
         }
         if (element.getRootNode() !== doc || [this.#host, doc.documentElement, doc.body].includes(element)) {
@@ -128,9 +99,8 @@ class ElementPicker {
     #highlight(element) {
         try { this.#validateElement(element); } catch { if (this.#box) this.#box.style.display = 'none'; return; }
         const bounds = element.getBoundingClientRect();
-        const offset = this.#frameOffset(element);
-        const left = bounds.left + offset.left;
-        const top = bounds.top + offset.top;
+        const left = bounds.left;
+        const top = bounds.top;
         const locked = this.#state === 'selected';
         Object.assign(this.#box.style, locked ? {
             display: 'block',
@@ -190,16 +160,15 @@ class ElementPicker {
             node = node.parentElement;
         }
         this.#candidates = Array.from(new Set(candidates)).filter(selector => {
-            try { this.#checkedSelector(selector, targetDoc); return true; } catch { return false; }
+            try { this.#checkedSelector(selector); return true; } catch { return false; }
         });
         if (!this.#candidates.length) throw new Error('Could not build a bounded selector');
         this.#target = element; this.#selector = this.#candidates[0]; this.#state = 'selected';
         // Snapshot before preview hides the target; native controls use it only as a docking hint.
         const bounds = element.getBoundingClientRect();
-        const offset = this.#frameOffset(element);
         const viewport = this.#document.defaultView.visualViewport;
         const height = viewport?.height || this.#document.defaultView.innerHeight;
-        const center = (bounds.top + offset.top + bounds.height / 2 - (viewport?.offsetTop || 0)) / height;
+        const center = (bounds.top + bounds.height / 2 - (viewport?.offsetTop || 0)) / height;
         this.#anchorY = Number.isFinite(center) ? Math.max(0, Math.min(1, center)) : null;
         this.#selectionId++;
         this.#highlight(element); this.#emit(); return this.state;
@@ -207,16 +176,12 @@ class ElementPicker {
 
     selectParent() {
         if (!this.#target) throw new Error('Select an element first');
-        const parent = this.#target.parentElement;
-        const targetDoc = this.#target.ownerDocument;
-        if (!parent || parent === targetDoc.body || parent === targetDoc.documentElement) {
-            const frameEl = targetDoc !== this.#document ? targetDoc.defaultView?.frameElement : null;
-            if (frameEl) return this.select(frameEl);
-        }
-        return this.select(parent);
+        this.#validateElement(this.#target);
+        return this.select(this.#target.parentElement);
     }
 
-    #checkedSelector(selector, targetDoc = this.#target?.ownerDocument || this.#document) {
+    #checkedSelector(selector) {
+        const targetDoc = this.#document;
         if (typeof selector !== 'string' || !selector.trim()) throw new TypeError('Empty selector');
         if (selector.length > 4096) throw new TypeError('Selector is too long');
         if (/[{}\r\n\0]/.test(selector)) {
@@ -235,6 +200,7 @@ class ElementPicker {
     preview(selector = this.#selector) {
         if (!['selected', 'preview'].includes(this.#state)) throw new Error('Select an element first');
         this.#assertURL();
+        this.#validateElement(this.#target);
         const checked = this.#checkedSelector(selector);
         this.#clearPreview();
         if (this.#styleSink) {
@@ -275,6 +241,7 @@ class ElementPicker {
     async commit() {
         if (!['selected', 'preview'].includes(this.#state)) throw new Error('Select an element first');
         this.#assertURL();
+        this.#validateElement(this.#target);
         const { selector } = this.#checkedSelector(this.#selector);
         const epoch = ++this.#epoch;
         this.#saveController = new AbortController();

@@ -36,8 +36,8 @@ public final class OpenSourceLicenses {
                     "LSPosed",
                     "Apache-2.0",
                     io.github.chromix.R.string.license_libxposed_api_service,
-                    "https://github.com/libxposed/api",
-                    null
+                    "https://github.com/libxposed/service",
+                    "libxposed-service.txt"
             ),
             new Entry(
                     "sora-editor",
@@ -45,7 +45,7 @@ public final class OpenSourceLicenses {
                     "LGPL-2.1",
                     io.github.chromix.R.string.license_sora_editor,
                     "https://github.com/Rosemoe/sora-editor",
-                    null
+                    "sora-editor.txt"
             ),
             new Entry(
                     "OkHttp",
@@ -93,7 +93,7 @@ public final class OpenSourceLicenses {
                     "BSD-3-Clause",
                     io.github.chromix.R.string.license_re2_j,
                     "https://github.com/google/re2j",
-                    null
+                    "re2j.txt"
             ),
             new Entry("adblock-rust", "Brave Software", "MPL-2.0", io.github.chromix.R.string.license_adblock_rust,
                     "https://github.com/brave/adblock-rust", "adblock-mpl.txt"),

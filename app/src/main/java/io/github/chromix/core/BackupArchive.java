@@ -6,7 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PushbackInputStream;
-import java.nio.ByteBuffer;
+import java.io.InputStreamReader;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
@@ -75,20 +75,7 @@ public final class BackupArchive {
     // The limit applies to all uncompressed entries combined, including unselected sections and manifest.
     public static Contents read(InputStream stream, int limit) throws IOException {
         if (stream == null) throw new IOException("无法读取文件");
-        InputStream bounded = new FilterInputStream(stream) {
-            long consumed;
-            private void count(int size) throws IOException {
-                if (size > 0 && (consumed += size) > (long) limit + 1024 * 1024) {
-                    throw new IOException("备份文件超过大小限制");
-                }
-            }
-            @Override public int read() throws IOException {
-                int value = in.read(); count(value < 0 ? 0 : 1); return value;
-            }
-            @Override public int read(byte[] b, int off, int len) throws IOException {
-                int size = in.read(b, off, len); count(size); return size;
-            }
-        };
+        InputStream bounded = new LimitedInput(stream, (long) limit + 1024 * 1024, "备份文件超过大小限制");
         try (PushbackInputStream input = new PushbackInputStream(bounded, 2)) {
             byte[] header = new byte[2];
             int length = 0, next;
@@ -99,8 +86,9 @@ public final class BackupArchive {
             }
             Map<Part, String> sections = new EnumMap<>(Part.class);
             String manifest = null;
-            int remaining = limit;
+            char[] buffer = new char[8192];
             try (ZipInputStream zip = new ZipInputStream(input, StandardCharsets.UTF_8)) {
+                LimitedInput contents = new LimitedInput(zip, limit, "备份解压内容超过大小限制");
                 ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
                     if (entry.isDirectory()) throw new IOException("ZIP 包含不支持的备份文件");
@@ -113,14 +101,7 @@ public final class BackupArchive {
                     } else if (manifest != null) {
                         throw new IOException("ZIP 中存在重复的备份清单");
                     }
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = zip.read(buffer)) != -1) {
-                        if (read > remaining) throw new IOException("备份解压内容超过大小限制");
-                        remaining -= read; bytes.write(buffer, 0, read);
-                    }
-                    String text = readUtf8(new java.io.ByteArrayInputStream(bytes.toByteArray()), limit);
+                    String text = decode(contents, buffer);
                     if (isManifest) manifest = text;
                     else sections.put(part, text);
                     zip.closeEntry();
@@ -139,16 +120,39 @@ public final class BackupArchive {
     /** Bounded UTF-8 input; never silently replace damaged source characters. */
     public static String readUtf8(InputStream stream, int limit) throws IOException {
         if (stream == null) throw new IOException("无法读取文件");
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = stream.read(buffer)) != -1) {
-            if (bytes.size() + read > limit) throw new IOException("内容超过大小限制（" + limit / 1024 + " KiB）");
-            bytes.write(buffer, 0, read);
+        return decode(new LimitedInput(stream, limit, "内容超过大小限制（" + limit / 1024 + " KiB）"), new char[8192]);
+    }
+
+    private static final class LimitedInput extends FilterInputStream {
+        private long remaining;
+        private final String message;
+        LimitedInput(InputStream stream, long limit, String message) {
+            super(stream);
+            remaining = limit;
+            this.message = message;
         }
-        String source;
-        try { source = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString(); }
+        @Override public int read(byte[] bytes, int off, int len) throws IOException {
+            int count = in.read(bytes, off, (int) Math.min(len, remaining + 1));
+            if (count > 0 && (remaining -= count) < 0) throw new IOException(message);
+            return count;
+        }
+        @Override public int read() throws IOException {
+            int value = in.read();
+            if (value >= 0 && --remaining < 0) throw new IOException(message);
+            return value;
+        }
+    }
+
+    private static String decode(InputStream input, char[] buffer) throws IOException {
+        // A fresh decoder must see EOF at the entry boundary. The caller owns the ZIP stream.
+        InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder());
+        StringBuilder text = new StringBuilder();
+        try {
+            int count;
+            while ((count = reader.read(buffer)) != -1) text.append(buffer, 0, count);
+        }
         catch (CharacterCodingException failure) { throw new IOException("文件不是有效的 UTF-8 文本，请转换编码后重试", failure); }
+        String source = text.toString();
         if (source.startsWith("\uFEFF")) source = source.substring(1);
         if (source.trim().isEmpty()) throw new IOException("文件为空，请选择 .user.js 脚本或 JSON 备份");
         return source;

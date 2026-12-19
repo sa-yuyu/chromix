@@ -109,21 +109,24 @@ public final class AdBlockRequestAction {
             String h = name.toLowerCase(Locale.ROOT);
             if (!h.isEmpty() && REMOVABLE_RESPONSE_HEADERS.contains(h)) remove.add(h);
         }
+        boolean removed = false;
         JSONArray out = new JSONArray();
         if (originalHeaders != null) for (int i = 0; i < originalHeaders.length(); i++) {
             JSONObject item = originalHeaders.optJSONObject(i);
             if (item == null) continue;
             String name = item.optString("name");
             if (name.isEmpty() || name.startsWith(":")) continue;
-            if (remove.contains(name.toLowerCase(Locale.ROOT))) continue;
+            if (remove.contains(name.toLowerCase(Locale.ROOT))) { removed = true; continue; }
             out.put(new JSONObject().put("name", name).put("value", item.optString("value")));
         }
+        int kept = out.length();
         for (String v : mods.csp()) {
             if (!v.isEmpty() && !containsControlChars(v)) header(out, "Content-Security-Policy", v);
         }
         for (String v : mods.permissions()) {
             if (!v.isEmpty() && !containsControlChars(v)) header(out, "Permissions-Policy", v);
         }
+        if (!removed && out.length() == kept) return null;
         // CDP Fetch.continueResponse rejects overriding responseHeaders unless responseCode is also provided.
         JSONObject params = new JSONObject().put("requestId", id)
                 .put("responseCode", responseCode > 0 ? responseCode : 200)

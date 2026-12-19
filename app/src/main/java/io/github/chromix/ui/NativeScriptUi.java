@@ -333,7 +333,7 @@ public final class NativeScriptUi {
                 case "module", "script_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
-                    yield new BackupPage(page, material, store,
+                    yield new BackupPage(page, material, store, this::runFile,
                             selected -> transfers.startBackupExport(page.activity, selected),
                             () -> transfers.selectFile(page.activity, BackupTransferController.IMPORT_BACKUP)).root;
                 }

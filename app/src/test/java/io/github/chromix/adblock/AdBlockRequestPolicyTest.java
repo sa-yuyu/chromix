@@ -32,4 +32,17 @@ public final class AdBlockRequestPolicyTest {
         assertNull(policy.exception(new JSONObject().put("enabled", true), request));
         assertEquals("disabled", policy.exception(null, request).reason());
     }
+
+    @Test public void temporaryExceptionExpiresOnMonotonicDeadline() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(100);
+        var policy = new AdBlockRequestPolicy(now::get);
+        var settings = new JSONObject().put("enabled", true);
+        String url = "https://example.test/";
+        assertEquals(AdBlockDecision.Action.REWRITE, policy.exception(settings,
+                document(policy.appendBypassParam(url, "example.test"))).action());
+        now.addAndGet(599999);
+        assertEquals(AdBlockDecision.Action.ALLOW, policy.exception(settings, document(url)).action());
+        now.incrementAndGet();
+        assertNull(policy.exception(settings, document(url)));
+    }
 }

@@ -25,4 +25,14 @@ public final class RemoteUrlsTest {
         assertFalse(RemoteUrls.sameOrigin("https://example.test/", "https://sub.example.test/"));
         assertFalse(RemoteUrls.sameOrigin(null, null));
     }
+
+    @Test public void rejectsInvalidPortsOnBothPaths() {
+        for (String port : new String[]{"", "65536", "0"}) {
+            String value = "https://[::1]:" + port + "/";
+            org.junit.Assert.assertNull(RemoteUrls.webUri(value));
+            org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> RemoteUrls.httpUrl(value));
+        }
+        org.junit.Assert.assertNotNull(RemoteUrls.webUri("https://[::1]:65535/#page"));
+        org.junit.Assert.assertEquals("", ModuleLog.safeUrl(null));
+    }
 }

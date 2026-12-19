@@ -9,7 +9,7 @@ import static io.github.chromix.adblock.AdBlockRequests.*;
 public class AdBlockRequestsTest {
     private static Pending request(String session, boolean browser) {
         var key = new RequestKey(session, "id", browser);
-        return new Pending(key, null, key.id(), "network", "", false, 0, null, "", "doc");
+        return new Pending(key, null, key.id(), "network", "", false, 0, null, "", "doc", "log");
     }
 
     @Test public void detachDuringRegistrationReleasesOnceAndCancelsBothTimers() {

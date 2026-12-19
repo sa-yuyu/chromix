@@ -11,6 +11,9 @@ final class AdBlockRequestPolicy {
     private final String strictBypassParam = "__cpab_allow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     private final Map<String, Long> strictBypass = new HashMap<>();
     private final Map<String, BypassNonce> pendingBypassTokens = new LinkedHashMap<>();
+    private final java.util.function.LongSupplier clock;
+    AdBlockRequestPolicy() { this(() -> System.nanoTime() / 1_000_000L); }
+    AdBlockRequestPolicy(java.util.function.LongSupplier clock) { this.clock = clock; }
     private record BypassNonce(String host, long expiresAt) {}
 
     AdBlockDecision exception(JSONObject config, JSONObject details) throws Exception {
@@ -18,14 +21,16 @@ final class AdBlockRequestPolicy {
         String host = RemoteUrls.site(details.optString("topURL"));
         if (isSiteDisabled(config, host)) return AdBlockDecision.allow("site-exception");
         if (!"main_frame".equals(details.optString("type"))) return null;
+        long now = clock.getAsLong();
+        strictBypass.values().removeIf(expiry -> expiry <= now);
         String cleaned = consumeBypassParam(details.optString("url"), host, details.optString("method", "GET"));
         if (cleaned != null) {
-            strictBypass.put(host.toLowerCase(Locale.ROOT), System.currentTimeMillis() + 600_000L);
+            strictBypass.put(host.toLowerCase(Locale.ROOT), now + 600_000L);
             return AdBlockDecision.from(new JSONObject().put("action", "rewrite")
                     .put("reason", "strict-bypass").put("rewriteURL", cleaned));
         }
         Long expiry = strictBypass.get(host.toLowerCase(Locale.ROOT));
-        return expiry != null && expiry > System.currentTimeMillis() ? AdBlockDecision.allow("strict-bypass") : null;
+        return expiry != null ? AdBlockDecision.allow("strict-bypass") : null;
     }
 
     private String consumeBypassParam(String url, String host, String method) {
@@ -48,7 +53,7 @@ final class AdBlockRequestPolicy {
             kept.append(pair);
         }
         if (matchedToken == null || matchedToken.isEmpty()) return null;
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         BypassNonce nonce = pendingBypassTokens.get(matchedToken);
         if (nonce == null || nonce.expiresAt < now || !nonce.host.equalsIgnoreCase(host)) {
             if (nonce != null && nonce.expiresAt < now) pendingBypassTokens.remove(matchedToken);
@@ -61,7 +66,7 @@ final class AdBlockRequestPolicy {
     }
 
     String appendBypassParam(String url, String host) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         pendingBypassTokens.values().removeIf(n -> n.expiresAt < now);
         while (pendingBypassTokens.size() >= 32) {
             pendingBypassTokens.remove(pendingBypassTokens.keySet().iterator().next());

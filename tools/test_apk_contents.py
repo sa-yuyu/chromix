@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from check_adblock_apk import check
+from check_adblock_apk import LICENSES, check
 
 
 class ApkContentsTest(unittest.TestCase):
@@ -18,8 +18,8 @@ class ApkContentsTest(unittest.TestCase):
         resources = main / 'resources'
         self.files = {str(p.relative_to(resources)): p.read_bytes()
                       for p in (resources / 'io/github/chromix').rglob('*.js')}
-        for name in ('adblock-mpl', 'brave-scriptlets-gpl', 'violentmonkey'):
-            path = f'assets/licenses/{name}.txt'
+        for name in LICENSES:
+            path = f'assets/licenses/{name}'
             self.files[path] = (main / path).read_bytes()
         for name in ('filter', 'devtools'):
             self.files[f'lib/arm64-v8a/libchromix_{name}.so'] = struct.pack(
@@ -43,7 +43,7 @@ class ApkContentsTest(unittest.TestCase):
 
     def test_missing_or_changed_runtime_resources(self):
         for name in ('io/github/chromix/userscripts/gm.js', 'io/github/chromix/sandbox-safe.js',
-                     'io/github/chromix/early-bootstrap.js', 'assets/licenses/violentmonkey.txt'):
+                     'io/github/chromix/early-bootstrap.js', *(f'assets/licenses/{file}' for file in LICENSES)):
             original = self.files.pop(name)
             with self.subTest(missing=name), self.assertRaisesRegex(SystemExit, name):
                 self.verify()

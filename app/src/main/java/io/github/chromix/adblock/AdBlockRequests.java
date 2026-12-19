@@ -23,18 +23,19 @@ final class AdBlockRequests {
         final boolean isDocumentResource;
         final long logId;
         final JSONObject request;
-        final String origin, document;
+        final String origin, document, logDocument;
         private Future<?> timeout;
         private Phase phase = Phase.MATCHING;
         boolean needsRelease() { return key.browser() && phase != Phase.SENT; }
         AdBlockDecision decision = AdBlockDecision.allow("disconnected");
         Pending(RequestKey key, AdBlockFrames context, String id, String networkId, String frameId,
-                boolean isDocumentResource, long logId, JSONObject request, String origin, String document) {
+                boolean isDocumentResource, long logId, JSONObject request, String origin, String document, String logDocument) {
             this.key = key; this.context = context;
             this.id = id; this.networkId = networkId == null ? "" : networkId;
             this.frameId = frameId == null ? "" : frameId;
             this.isDocumentResource = isDocumentResource;
             this.logId = logId; this.request = request; this.origin = origin; this.document = document;
+            this.logDocument = logDocument;
         }
     }
 

@@ -20,7 +20,59 @@ final class SubscriptionRefresh {
     private final IncludePlanner planner;
     private final BooleanSupplier current;
     private final boolean allowPartial;
-    private final Map<String, FutureTask<Document>> downloads = new ConcurrentHashMap<>();
+    private final SubscriptionBudget budget = new SubscriptionBudget(TOTAL_BYTES);
+    private final Map<String, SharedDownload> downloads = new HashMap<>();
+
+    private final class SharedDownload {
+        final SubscriptionBudget.Reservation bytes = budget.new Reservation();
+        final FutureTask<Document> task;
+        int users;
+        SharedDownload(String url, boolean refresh, int depth) {
+            task = new FutureTask<>(() -> {
+                try {
+                    Document doc = network.download(url, refresh ? cache.cached(url) : null, current,
+                            depth == 0 ? null : planner, bytes);
+                    bytes.resize(doc.bodyBytes());
+                    return doc;
+                } catch (Exception failure) {
+                    bytes.release();
+                    throw failure;
+                }
+            });
+        }
+    }
+
+    // A branch relinquishes only its own reference. Another root may still be waiting.
+    private final class Read implements AutoCloseable {
+        final String url;
+        final Document saved;
+        final SharedDownload shared;
+        Read(String url, boolean refresh, int depth) throws Exception {
+            this.url = url;
+            saved = refresh ? null : cached(url);
+            synchronized (downloads) {
+                shared = saved != null ? null : downloads.computeIfAbsent(url, key -> new SharedDownload(key, refresh, depth));
+                if (shared != null) shared.users++;
+            }
+        }
+        void prefetch(ExecutorService pool) {
+            if (shared != null && !shared.task.isDone()) pool.execute(shared.task);
+        }
+        Document get() throws Exception {
+            if (shared == null) return saved;
+            shared.task.run();
+            return await(shared.task);
+        }
+        @Override public void close() {
+            if (shared == null) return;
+            synchronized (downloads) {
+                if (--shared.users == 0 && !shared.task.isDone() && shared.task.cancel(true)) {
+                    downloads.remove(url, shared);
+                    shared.bytes.release();
+                }
+            }
+        }
+    }
     private final Map<String, Document> committed = new HashMap<>();
 
     SubscriptionRefresh(AdBlockLists cache, SubscriptionDownload network, IncludePlanner planner,
@@ -91,6 +143,9 @@ final class SubscriptionRefresh {
             for (var job : jobs) results.add(await(job));
             return results;
         } finally {
+            synchronized (downloads) {
+                for (SharedDownload download : downloads.values()) download.task.cancel(true);
+            }
             if (workers != null) workers.shutdownNow();
             if (children != null) children.shutdownNow();
         }
@@ -111,22 +166,10 @@ final class SubscriptionRefresh {
         return committed.get(url);
     }
 
-    private Document fetch(String url, boolean refresh, int depth) throws Exception {
-        // A cache reader must not see a speculative download from a different root.
-        if (!refresh) {
-            Document saved = cached(url);
-            if (saved != null) return saved;
-        }
-        FutureTask<Document> task = downloads.computeIfAbsent(url, key -> new FutureTask<>(
-                () -> network.download(key, refresh ? cache.cached(key) : null, current, depth == 0 ? null : planner)));
-        task.run();
-        return await(task);
-    }
-
     private Result load(Root root, ExecutorService children) throws Exception {
         if (!root.enabled && !root.refresh) return committed(root, null);
         try {
-            var docs = walk(root, (url, depth) -> fetch(url, root.refresh, depth), children);
+            var docs = walk(root, null, children);
             return new Result(root, docs, null);
         } catch (CancellationException | InterruptedException cancelled) {
             throw cancelled;
@@ -138,7 +181,7 @@ final class SubscriptionRefresh {
 
     private Result committed(Root root, Exception failure) throws Exception {
         try {
-            return new Result(root, walk(root, (url, depth) -> cached(url), null), failure);
+            return new Result(root, walk(root, this::cached, null), failure);
         } catch (CancellationException | InterruptedException cancelled) {
             throw cancelled;
         } catch (Exception invalid) {
@@ -147,24 +190,25 @@ final class SubscriptionRefresh {
         }
     }
 
-    private interface Reader {
-        Document read(String url, int depth) throws Exception;
-    }
+    private interface Reader { Document get(String url) throws Exception; }
 
-    private Map<String, Document> walk(Root root, Reader reader, ExecutorService prefetch) throws Exception {
+    private Map<String, Document> walk(Root root, Reader offline, ExecutorService prefetch) throws Exception {
         Map<String, Document> docs = new LinkedHashMap<>();
-        visit(root.url, reader, prefetch, docs, new HashSet<>(), 0, null);
+        visit(root.url, root, offline, prefetch, docs, new HashSet<>(), 0, null);
         return docs;
     }
 
-    private void visit(String url, Reader reader, ExecutorService prefetch, Map<String, Document> docs,
-                       Set<String> stack, int depth, Future<Document> prefetched) throws Exception {
+    private void visit(String url, Root root, Reader offline, ExecutorService prefetch, Map<String, Document> docs,
+                       Set<String> stack, int depth, Read prefetched) throws Exception {
         if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
         if (depth > 8) throw new IOException("订阅子列表层级超过 8 层");
         if (stack.contains(url)) throw new IOException("订阅子列表循环引用");
         if (docs.containsKey(url)) return;
         if (docs.size() >= 64) throw new IOException("单个订阅的文件数超过 64");
-        Document doc = prefetched == null ? reader.read(url, depth) : await(prefetched);
+        Document doc;
+        if (offline != null) doc = offline.get(url);
+        else if (prefetched != null) doc = prefetched.get();
+        else try (Read read = new Read(url, root.refresh, depth)) { doc = read.get(); }
         if (doc == null) {
             if (depth == 0) return;
             throw new IOException("订阅子列表缓存不完整");
@@ -180,19 +224,30 @@ final class SubscriptionRefresh {
         }
         stack.add(url);
         stack.add(target);
-        Map<String, Future<Document>> pending = new HashMap<>();
-        if (prefetch != null && includes.length() > 1 && depth < 8) {
-            for (int i = 0; i < includes.length(); i++) {
-                String child = includes.getString(i);
-                if (!docs.containsKey(child)) pending.put(child, prefetch.submit(() -> reader.read(child, depth + 1)));
+        Map<String, Read> pending = new LinkedHashMap<>();
+        try {
+            Set<String> unique = new LinkedHashSet<>();
+            for (int i = 0; i < includes.length(); i++) unique.add(includes.getString(i));
+            Iterator<String> next = unique.iterator();
+            for (String child : unique) {
+                if (prefetch != null && unique.size() > 1 && depth < 8) {
+                    while (pending.size() < 4 && next.hasNext()) {
+                        String candidate = next.next();
+                        if (docs.containsKey(candidate) || stack.contains(candidate)) continue;
+                        Read read = new Read(candidate, root.refresh, depth + 1);
+                        pending.put(candidate, read);
+                        read.prefetch(prefetch);
+                    }
+                }
+                try (Read read = pending.remove(child)) {
+                    visit(child, root, offline, prefetch, docs, stack, depth + 1, read);
+                }
             }
+        } finally {
+            for (Read unused : pending.values()) unused.close();
+            stack.remove(url);
+            stack.remove(target);
         }
-        for (int i = 0; i < includes.length(); i++) {
-            String child = includes.getString(i);
-            visit(child, reader, prefetch, docs, stack, depth + 1, pending.get(child));
-        }
-        stack.remove(url);
-        stack.remove(target);
     }
 
     // SQLite has one row per URL. Resolve shared references before deriving writes or compile inputs.
@@ -213,7 +268,7 @@ final class SubscriptionRefresh {
                     continue;
                 }
                 try {
-                    var docs = walk(res.root, (url, depth) -> accepted.get(url), null);
+                    var docs = walk(res.root, accepted::get, null);
                     resolved.add(new Result(res.root, docs, res.failure));
                 } catch (CancellationException | InterruptedException cancelled) {
                     throw cancelled;

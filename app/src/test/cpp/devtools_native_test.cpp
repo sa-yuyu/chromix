@@ -857,7 +857,26 @@ static void testRootSpecReads() {
     assert(cleared && cleared->scripts.empty() && cleared->flags == 3);
 }
 
+static void testNoteBounds() {
+    uint32_t data[] = {4, 4, NT_GNU_BUILD_ID, 0x00554e47, 0x12345678};
+    Elf64_Phdr headers[2]{};
+    headers[0].p_type = PT_LOAD;
+    headers[0].p_flags = PF_R;
+    headers[1].p_type = PT_NOTE;
+    headers[0].p_memsz = headers[1].p_memsz = sizeof(data);
+    const auto base = reinterpret_cast<uintptr_t>(data);
+    assert(extractBuildId(base, headers, 2) == "78563412");
+    data[0] = UINT32_MAX;
+    assert(extractBuildId(base, headers, 2).empty());
+    data[0] = 4;
+    headers[0].p_memsz--;
+    assert(extractBuildId(base, headers, 2).empty());
+    headers[1].p_vaddr = UINTPTR_MAX;
+    assert(extractBuildId(base, headers, 2).empty());
+}
+
 int main() {
+    testNoteBounds();
     using chromix::verified::detail::writesArgReg1to7;
     assert(writesArgReg1to7(0xf8200001u));  // ldadd x0, x1, [x0]
     assert(writesArgReg1to7(0xf8208002u));  // swp x0, x2, [x0]

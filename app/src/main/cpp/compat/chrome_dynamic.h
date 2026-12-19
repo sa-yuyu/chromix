@@ -79,7 +79,7 @@ inline bool selectsMainFrame(const devtools::Image& image, uintptr_t post, uintp
         } else if (image.word(store) != 0x3c8b82c0) return false; // stur q0, [x22, #184]
         const auto guard = image.word(store + 4);
         if ((guard & 0xff00001f) != 0xb4000013) return false; // cbz x19
-        const auto skip = store + 4 + ((guard >> 5) & 0x7ffffu) * 4;
+        const auto skip = devtools::addSigned(store + 4, devtools::signExtend((guard >> 5) & 0x7ffffu, 19) * 4);
         if (skip <= call || skip >= post + 0x3a8) return false;
         found = true;
     }

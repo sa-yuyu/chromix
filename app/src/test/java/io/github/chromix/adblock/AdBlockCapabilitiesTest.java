@@ -100,4 +100,43 @@ public final class AdBlockCapabilitiesTest {
         assertEquals(io.github.chromix.R.string.resource_script, AdBlockPageLogPage.typeLabel("script"));
         assertEquals(io.github.chromix.R.string.network_request, AdBlockPageLogPage.typeLabel("unknown"));
     }
+
+    @Test public void absentHeaderDoesNotRewriteResponse() throws Exception {
+        JSONObject mods = new JSONObject().put("removeHeaders", new JSONArray().put("x-pingback"));
+        var decision = AdBlockDecision.from(new JSONObject().put("action", "allow").put("responseModifiers", mods));
+        assertNull(AdBlockRequestAction.responseModify("req", new JSONArray(), decision));
+        assertTrue(AdBlockLists.enabledSources(new JSONObject()).isEmpty());
+    }
+
+    @Test public void configurationWaitsForAckAndBacksOffAfterFailure() {
+        ResponseFetch state = new ResponseFetch();
+        assertFalse(state.start(true, 0));
+        state.initialized(false);
+        assertTrue(state.start(true, 0));
+        assertFalse(state.start(false, 1));
+        assertFalse(state.finish(false, 2));
+        assertTrue(state.start(false, 3));
+        state.finish(true, 4);
+        assertFalse(state.start(false, 5));
+        for (int n = 0; n < 4; n++) {
+            long now = 3_000_000_000L * n;
+            assertTrue(state.start(true, now));
+            assertEquals(n == 3, state.finish(false, now));
+            assertFalse(state.start(true, now + 1));
+        }
+        assertFalse(state.start(true, 90_000_000_000L));
+        assertTrue(state.start(false, 90_000_000_000L));
+    }
+
+    @Test public void concurrentDownloadsCannotOverbookTheBatch() throws Exception {
+        var budget = new SubscriptionBudget(32);
+        var first = budget.new Reservation();
+        var second = budget.new Reservation();
+        first.resize(16); first.resize(20);
+        second.resize(12);
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> second.resize(13));
+        first.release();
+        second.resize(32);
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> first.resize(1));
+    }
 }

@@ -21,6 +21,7 @@ final class EditorToolbar {
     private final Activity activity;
     private final Context strings;
     private final CodeEditor editor;
+    private Button saveButton;
     private final EditorControls controls;
     private Button undoBtn, redoBtn, wrapBtn;
     private TextView subtitleView;
@@ -70,7 +71,7 @@ final class EditorToolbar {
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
         titleBox.addView(subtitleView);
 
-        Button saveBtn = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        Button saveBtn = saveButton = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         saveBtn.setText(strings.getString(R.string.save));
         saveBtn.setAllCaps(false);
         saveBtn.setTextSize(14);
@@ -109,6 +110,8 @@ final class EditorToolbar {
         actionStrip.addView(jumpBtn, new LinearLayout.LayoutParams(controls.dp(48), controls.dp(48)));
 
     }
+
+    void saving(boolean value) { saveButton.setEnabled(!value); }
 
     void updateToolbarState() {
         undoBtn.setEnabled(editor.canUndo());

@@ -67,4 +67,30 @@ public final class CdpClientTest {
             } finally { resume.countDown(); }
         }
     }
+
+    @Test public void malformedResultOnlyFailsItsOwner() throws Exception {
+        ByteArrayOutputStream frames = new ByteArrayOutputStream();
+        for (String message : new String[]{"{\"id\":999}", "{\"id\":1,\"result\":false}", "{\"id\":2,\"result\":{}}"}) {
+            frames.write(0x81);
+            frames.write(message.length());
+            frames.write(message.getBytes(StandardCharsets.UTF_8));
+        }
+        try (CdpClient client = new CdpClient(new DevToolsWire(
+                new ByteArrayInputStream(frames.toByteArray()), new ByteArrayOutputStream()))) {
+            var bad = client.commandAsync("", "Page.enable", new JSONObject(), 5000, false, null);
+            var good = client.commandAsync("", "Network.enable", new JSONObject(), 5000, false, null);
+            client.read();
+            assertTrue(bad.isCompletedExceptionally());
+            assertEquals(0, good.get().length());
+        }
+    }
+
+    @Test public void closeCompletesCallbacksOutsideClientLock() throws Exception {
+        try (CdpClient client = new CdpClient(new DevToolsWire(null, new ByteArrayOutputStream()))) {
+            var locked = client.commandAsync("", "Page.enable", new JSONObject(), 5000, false, null)
+                    .handle((value, error) -> Thread.holdsLock(client));
+            client.close();
+            assertFalse(locked.get(1, TimeUnit.SECONDS));
+        }
+    }
 }

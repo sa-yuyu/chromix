@@ -612,4 +612,12 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
         store = new ScriptStore(getContext());
         for (ChromeFlag flag : ChromeFlag.values()) assertEquals(!flag.defaultValue, store.chrome(flag));
     }
+
+    public void testLargeArchiveReadsAllSections() throws Exception {
+        var part = io.github.chromix.core.BackupArchive.Part.values()[0];
+        int length = 8 * 1024 * 1024;
+        byte[] archive = io.github.chromix.core.BackupArchive.write(java.util.Map.of(part, "a".repeat(length)));
+        var contents = io.github.chromix.core.BackupArchive.read(new java.io.ByteArrayInputStream(archive));
+        assertEquals(length, contents.sections().get(part).length());
+    }
 }

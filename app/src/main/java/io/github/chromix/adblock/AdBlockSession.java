@@ -88,7 +88,8 @@ public final class AdBlockSession implements AutoCloseable {
         if (closed) return;
         JSONObject settings = configuration.get();
         if (settings == null || !settings.optBoolean("enabled") || engine.get() == null) {
-            NativeDevToolsBridge.removeRoot(inheritSecret);
+            try { NativeDevToolsBridge.removeRoot(inheritSecret); }
+        catch (RuntimeException | LinkageError error) { failure = "页面清理未全部确认，请刷新网页"; }
             return;
         }
         List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
@@ -115,7 +116,8 @@ public final class AdBlockSession implements AutoCloseable {
         final AdBlockCosmetics styles;
         final boolean nativelyInherited, nativeFetchEnabled, adoptedScripts;
         volatile String anchorRegistration;
-        boolean stopping, gone, responseFetchArmed, treeReady;
+        boolean stopping, gone, treeReady;
+        final ResponseFetch responseFetch = new ResponseFetch();
         final java.util.function.Consumer<JSONObject> route = this::browserRequest;
 
         // Browser Fetch may beat this session's initial frame tree. Queue only matching
@@ -230,10 +232,11 @@ public final class AdBlockSession implements AutoCloseable {
             if (browser != null && browser.fallback) browser.register(frames.attachedRoot(), route);
             // Child requests can start before Page.enable or the frame tree replies.
             AdBlockEngine eng = engine.get();
-            responseFetchArmed = eng != null && eng.hasResponseModifiers();
-            CompletableFuture<?> fetch = nativeFetchEnabled && !responseFetchArmed
+            boolean initial = eng != null && eng.hasResponseModifiers();
+            CompletableFuture<?> fetch = nativeFetchEnabled && !initial
                     ? CompletableFuture.completedFuture(null)
                     : step("Fetch.enable", fetchEnableParams(eng));
+            CompletableFuture<?> confirmed = fetch.thenRunAsync(() -> responseFetch.initialized(initial), loop);
             CompletableFuture<?> page = step("Page.enable", new JSONObject());
             FrameTarget root = rootTarget;
             CompletableFuture<?> syncInherited = adoptedScripts && root != null
@@ -261,7 +264,7 @@ public final class AdBlockSession implements AutoCloseable {
                             if (childUrl.isEmpty()) childUrl = frames.topUrl();
                             regScripts = scripts.refreshForUrl(childUrl);
                         }
-                        return CompletableFuture.allOf(fetch, regScripts, installStylesAsync(), syncInherited);
+                        return CompletableFuture.allOf(confirmed, regScripts, installStylesAsync(), syncInherited);
                     }, AdBlockSession.this::dispatch);
             return preparing;
         }
@@ -278,10 +281,16 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         void syncResponseFetch(CdpClient client, AdBlockEngine currentEngine, boolean needResp) {
-            if (!stopping && !gone && responseFetchArmed != needResp) {
-                responseFetchArmed = needResp;
-                client.commandAsync(session, "Fetch.enable", fetchEnableParams(currentEngine), 1500, false);
-            }
+            if (closed || stopping || gone || !responseFetch.start(needResp, System.nanoTime())) return;
+            client.commandAsync(session, "Fetch.enable", fetchEnableParams(currentEngine), 1500, false)
+                    .whenComplete((ignored, error) -> dispatch(() -> {
+                        if (closed || stopping || gone || client != cdp
+                                || (isRoot() ? rootTarget : children.get(session)) != this) return;
+                        if (responseFetch.finish(error == null, System.nanoTime()))
+                            log.warn(ModuleLog.Source.ADBLOCK, "响应过滤配置同步失败", "已暂停重试", "");
+                        AdBlockEngine latest = engine.get();
+                        syncResponseFetch(client, latest, latest != null && latest.hasResponseModifiers());
+                    }));
         }
 
         void tickTarget() {
@@ -499,10 +508,10 @@ public final class AdBlockSession implements AutoCloseable {
             catch (Exception error) { root.styles.unavailable(error); }
             if (closed || engine.get() == null) { close(); return; }
             AdBlockEngine initialEngine = engine.get();
-            root.responseFetchArmed = initialEngine != null && initialEngine.hasResponseModifiers();
             if (earlyFetch != null) earlyFetch.get(3, TimeUnit.SECONDS);
             if (earlyFetch == null || initialEngine != openingEngine)
                 client.command("Fetch.enable", fetchEnableParams(initialEngine));
+            root.responseFetch.initialized(initialEngine != null && initialEngine.hasResponseModifiers());
             fetchEnabledAt = android.os.SystemClock.elapsedRealtime();
             if (!fallback && !closed) connectBrowser(target, false);
             synchronized (this) {
@@ -680,7 +689,8 @@ public final class AdBlockSession implements AutoCloseable {
     }
     public void cancelPicker() {
         FrameTarget root = rootTarget;
-        if (root != null) root.styles.revokePicker();
+        try { if (root != null) root.styles.revokePicker(); }
+        catch (RuntimeException error) { failure = "页面清理未全部确认，请刷新网页"; }
         dispatch(() -> { FrameTarget current = rootTarget; if (current != null) current.styles.cancelPicker(); });
     }
     boolean terminated() { return loop.isTerminated(); }
@@ -699,23 +709,36 @@ public final class AdBlockSession implements AutoCloseable {
         if (closed) return;
         closed = true; ready = false; popup = null;
         disconnectListener = null;
-        NativeDevToolsBridge.removeRoot(inheritSecret);
+        try { NativeDevToolsBridge.removeRoot(inheritSecret); }
+        catch (RuntimeException | LinkageError error) { failure = "页面清理未全部确认，请刷新网页"; }
         FrameTarget root = rootTarget;
-        if (root != null) root.styles.revokePicker();
+        try { if (root != null) root.styles.revokePicker(); }
+        catch (RuntimeException error) { failure = "页面清理未全部确认，请刷新网页"; }
         CdpClient client = cdp;
         dispatch(() -> {
-            CompletableFuture<?> frameCleanup = frameTargets == null ? CompletableFuture.completedFuture(null) : frameTargets.close();
-            filtering.forgetRequests(null);
-            filtering.close();
-            CompletableFuture<?> rootCleanup = root == null ? CompletableFuture.completedFuture(null) : root.closeTarget(client);
-            CompletableFuture.allOf(rootCleanup, frameCleanup).whenComplete((value, error) -> {
-                if (browser != null) browser.release(this);
-                if (client != null && !client.isClosed()) {
-                    if (error != null && failure == null) failure = "页面清理未全部确认，请刷新网页";
-                    client.close();
+            CompletableFuture<?> frames = cleanup(() -> frameTargets == null ? null : frameTargets.close());
+            CompletableFuture<?> requests = cleanup(() -> { filtering.forgetRequests(null); return null; });
+            CompletableFuture<?> filters = cleanup(() -> { filtering.close(); return null; });
+            CompletableFuture<?> page = cleanup(() -> root == null ? null : root.closeTarget(client));
+            CompletableFuture.allOf(frames, requests, filters, page).whenComplete((value, error) -> {
+                if (error != null && failure == null) failure = "页面清理未全部确认，请刷新网页";
+                try { if (browser != null) browser.release(this); }
+                finally {
+                    try { if (client != null) client.close(); }
+                    finally { loop.shutdown(); }
                 }
-                loop.shutdown();
             });
         });
+    }
+
+    private static CompletableFuture<?> cleanup(Supplier<CompletableFuture<?>> action) {
+        try {
+            CompletableFuture<?> done = action.get();
+            return done == null ? CompletableFuture.completedFuture(null) : done;
+        } catch (RuntimeException | LinkageError error) {
+            CompletableFuture<Void> failed = new CompletableFuture<>();
+            failed.completeExceptionally(error);
+            return failed;
+        }
     }
 }

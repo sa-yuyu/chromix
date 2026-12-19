@@ -30,4 +30,14 @@ public final class OpenSourceLicensesTest {
             assertEquals(files.filter(Files::isRegularFile).collect(java.util.stream.Collectors.toSet()), bundled);
         }
     }
+
+    @Test public void packagedLibraryNoticesContainTheUpstreamTerms() throws Exception {
+        var expected = java.util.Map.of("re2j.txt", "The Go Authors", "libxposed-service.txt", "Apache License",
+                "sora-editor.txt", "GNU LESSER GENERAL PUBLIC LICENSE");
+        for (var item : expected.entrySet()) {
+            assertEquals(1, OpenSourceLicenses.ENTRIES.stream()
+                    .filter(entry -> item.getKey().equals(entry.assetFile())).count());
+            assertTrue(Files.readString(Path.of("src/main/assets/licenses", item.getKey())).contains(item.getValue()));
+        }
+    }
 }

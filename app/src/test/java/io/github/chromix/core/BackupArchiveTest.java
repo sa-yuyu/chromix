@@ -210,4 +210,12 @@ public final class BackupArchiveTest {
     @Test public void rejectsOldAdBlockBackup() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> AdBlockConfig.parseForBackup(AdBlockConfig.defaults().toJson().put("version", 1)));
     }
+
+    @Test public void decoderPreservesSplitCharactersAndRejectsTruncatedTail() throws Exception {
+        String source = "x".repeat(8191) + "🥑中文";
+        byte[] bytes = source.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.Assert.assertEquals(source, BackupArchive.readUtf8(new java.io.ByteArrayInputStream(bytes), bytes.length));
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> BackupArchive.readUtf8(
+                new java.io.ByteArrayInputStream(bytes, 0, bytes.length - 1), bytes.length));
+    }
 }

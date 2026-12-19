@@ -102,17 +102,28 @@ inline const char* statusName(LocateStatus status) {
 inline std::string extractBuildId(uintptr_t base, const Elf64_Phdr* phdr, size_t phnum) {
     for (size_t i = 0; i < phnum; ++i) {
         if (phdr[i].p_type != PT_NOTE) continue;
-        const auto* p = reinterpret_cast<const uint8_t*>(base + phdr[i].p_vaddr);
-        const auto* end = p + phdr[i].p_memsz;
-        while (p + 12 <= end) {
+        const auto& note = phdr[i];
+        if (note.p_vaddr > UINTPTR_MAX - base || note.p_memsz > UINTPTR_MAX - base - note.p_vaddr) continue;
+        bool readable = false;
+        for (size_t j = 0; j < phnum; ++j) {
+            const auto& load = phdr[j];
+            if (load.p_type != PT_LOAD || !(load.p_flags & PF_R) || note.p_vaddr < load.p_vaddr) continue;
+            const auto offset = note.p_vaddr - load.p_vaddr;
+            if (offset <= load.p_memsz && note.p_memsz <= load.p_memsz - offset) { readable = true; break; }
+        }
+        if (!readable) continue;
+        const auto* p = reinterpret_cast<const uint8_t*>(base + note.p_vaddr);
+        size_t remaining = note.p_memsz;
+        while (remaining >= 12) {
             uint32_t namesz = 0, descsz = 0, type = 0;
             std::memcpy(&namesz, p, 4);
             std::memcpy(&descsz, p + 4, 4);
             std::memcpy(&type, p + 8, 4);
             const size_t name_off = 12;
-            const size_t desc_off = name_off + ((namesz + 3u) & ~3u);
-            const size_t next_off = desc_off + ((descsz + 3u) & ~3u);
-            if (p + next_off > end) break;
+            const size_t desc_off = name_off + ((size_t(namesz) + 3) & ~size_t(3));
+            const size_t next_off = desc_off + ((size_t(descsz) + 3) & ~size_t(3));
+            if (next_off > remaining) break;
+            remaining -= next_off;
             if (type == NT_GNU_BUILD_ID && namesz == 4 && std::memcmp(p + name_off, "GNU\0", 4) == 0 && descsz <= 64) {
                 static constexpr char hex[] = "0123456789abcdef";
                 std::string out;

@@ -208,7 +208,7 @@ public final class ChromixModule extends XposedModule {
             }));
             added.add(HookInstaller.method(type.getDeclaredMethod("primaryPageChanged", page), new HookInstaller.Callback("document_page") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable()) return;
+                    if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     try {
                         pendingDocuments.remove(hook.thisObject);
                         Object contents = owner(hook.thisObject);
@@ -224,7 +224,7 @@ public final class ChromixModule extends XposedModule {
             Class<?> navigation = Class.forName("org.chromium.content_public.browser.NavigationHandle", false, loader);
             added.add(HookInstaller.method(type.getDeclaredMethod("didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable()) return;
+                    if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     try {
                         Object contents = owner(hook.thisObject);
                         if (contents != null) {
@@ -236,7 +236,10 @@ public final class ChromixModule extends XposedModule {
             }));
             log("HOOKS_READY loader=" + loader);
         } catch (Throwable failure) {
-            for (HookHandle hook : added) hook.unhook();
+            for (HookHandle hook : added) {
+                try { hook.unhook(); }
+                catch (Throwable rollback) { error("HOOK_ROLLBACK", rollback); }
+            }
             HookStatus.unavailable(HookStatus.Group.PAGE, failure, true);
             error("HOOK_INSTALL", failure);
         }

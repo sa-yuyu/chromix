@@ -31,31 +31,39 @@ public final class AdBlockPageLog {
     public synchronized Snapshot snapshot() { return new Snapshot(page, total, new ArrayList<>(entries)); }
     public synchronized Snapshot snapshot(String address) { return matches(address) ? snapshot() : new Snapshot("", 0, List.of()); }
 
-    public synchronized void navigate(String nextDocument, String address) {
-        if (document.equals(nextDocument)) return;
-        document = nextDocument;
-        pageAddress = address; page = ModuleLog.safeUrl(address);
-        entries.clear(); characters = 0; total = 0;
-        changed();
+    public void navigate(String nextDocument, String address) {
+        List<Runnable> snapshot;
+        synchronized (this) {
+            if (document.equals(nextDocument)) return;
+            document = nextDocument;
+            pageAddress = address; page = ModuleLog.safeUrl(address);
+            entries.clear(); characters = 0; total = 0;
+            snapshot = new ArrayList<>(listeners);
+        }
+        for (Runnable listener : snapshot) listener.run();
     }
 
-    public synchronized void blocked(String requestDocument, String address, String type, String details) {
+    public void blocked(String requestDocument, String address, String type, String details) {
         blocked(requestDocument, address, type, "", "", details);
     }
 
-    public synchronized void blocked(String requestDocument, String address, String type, String rule,
+    public void blocked(String requestDocument, String address, String type, String rule,
                               String sourceTitle, String details) {
-        // A late acknowledgement from the previous document must not enter the new page.
-        if (document.isEmpty() || !document.equals(requestDocument)) return;
-        total++;
-        Entry entry = new Entry(++sequence, System.currentTimeMillis(), ModuleLog.safeUrl(address),
-                clip(type == null ? "" : type, 80),
-                clip(rule == null ? "" : rule, 1024),
-                clip(sourceTitle == null ? "" : sourceTitle, 256),
-                clip(details == null ? "" : details, 16 * 1024));
-        entries.addFirst(entry); characters += size(entry);
-        while (entries.size() > 500 || characters > 1024 * 1024) characters -= size(entries.removeLast());
-        changed();
+        List<Runnable> snapshot;
+        synchronized (this) {
+            // A late acknowledgement from the previous document must not enter the new page.
+            if (document.isEmpty() || !document.equals(requestDocument)) return;
+            total++;
+            Entry entry = new Entry(++sequence, System.currentTimeMillis(), ModuleLog.safeUrl(address),
+                    clip(type == null ? "" : type, 80),
+                    clip(rule == null ? "" : rule, 1024),
+                    clip(sourceTitle == null ? "" : sourceTitle, 256),
+                    clip(details == null ? "" : details, 16 * 1024));
+            entries.addFirst(entry); characters += size(entry);
+            while (entries.size() > 500 || characters > 1024 * 1024) characters -= size(entries.removeLast());
+            snapshot = new ArrayList<>(listeners);
+        }
+        for (Runnable listener : snapshot) listener.run();
     }
 
     private static int size(Entry entry) {
@@ -65,5 +73,4 @@ public final class AdBlockPageLog {
     private static String clip(String value, int limit) {
         return value.length() <= limit ? value : value.substring(0, limit) + "\n…（内容过长，已截断）";
     }
-    private void changed() { for (Runnable action : listeners) action.run(); }
 }

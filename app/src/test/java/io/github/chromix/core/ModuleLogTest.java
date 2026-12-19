@@ -236,4 +236,18 @@ public class ModuleLogTest {
         assertEquals(3, restored.recent(NATIVE).get(0).count());
         assertEquals(3, restored.query(ADBLOCK, ModuleLog.Level.WARN, null, "", 0, 10).get(0).count());
     }
+
+    @org.junit.Test public void listenerCanUnsubscribeOutsideTheLogLock() throws Exception {
+        try (ModuleLog log = new ModuleLog()) {
+            var done = new java.util.concurrent.CompletableFuture<Boolean>();
+            log.observe(new Runnable() {
+                @Override public void run() {
+                    log.removeObserver(this);
+                    done.complete(Thread.holdsLock(log));
+                }
+            });
+            log.recording(true);
+            org.junit.Assert.assertFalse(done.get(3, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
 }

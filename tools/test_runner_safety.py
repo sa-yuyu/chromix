@@ -14,6 +14,30 @@ runner = runpy.run_path(str(Path(__file__).with_name('test')))
 
 
 class RunnerSafety(unittest.TestCase):
+    def test_cleanup_keeps_original_failure_and_all_restore_errors(self):
+        for name in ('func:hooks+webrtc', 'func:off-state'):
+            for ok in (True, False):
+                for errors in ([], ['restore A', 'restore B']):
+                    with self.subTest(name=name, ok=ok, errors=errors):
+                        detail = 'passed' if ok else 'original failure'
+                        step = runner['StepResult'](name, ok, 0, detail, 'evidence')
+                        result = runner['cleanup_result'](step, errors, 0)
+                        self.assertEqual(result.ok, ok and not errors)
+                        self.assertTrue(result.detail.startswith(detail))
+                        self.assertTrue(result.output.startswith('evidence'))
+                        for error in errors:
+                            self.assertIn(error, result.detail)
+                            self.assertIn(error, result.output)
+
+    def test_fixture_cleanup_runs_all_actions_without_replacing_body_error(self):
+        errors = []
+        cleanup = Mock(side_effect=[RuntimeError("first"), RuntimeError("second")])
+        with self.assertRaisesRegex(AssertionError, "original"), runner["ExitStack"]() as stack:
+            for _ in range(2):
+                stack.callback(runner["collect_cleanup"], errors, cleanup)
+            raise AssertionError("original")
+        self.assertEqual(["cleanup: first", "cleanup: second"], errors)
+
     def test_tab_pressure_flags_are_scoped_and_removed_on_failure(self):
         isolated = runner['isolated_chrome']
         for stress in (True, False):

@@ -218,7 +218,7 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_pagePlan(
 
 #[no_mangle]
 pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_destroy(_: JNIEnv, _: JClass) {
-    ENGINE.set(State::Empty);
+    let _ = std::panic::catch_unwind(|| ENGINE.set(State::Empty));
 }
 
 #[no_mangle]

@@ -689,6 +689,70 @@ async function runChromeTests() {
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
 
+    cdp.drainEvents('Page.loadEventFired', sessionId);
+    await cdp.send('Page.navigate', { url: baseUrl + '/empty.html' }, sessionId);
+    await cdp.waitForEvent('Page.loadEventFired', sessionId);
+    const scriptlet = readRes('adblock/scriptlet-bootstrap.js')
+      .replace('__CONFIG__', JSON.stringify({ enabled: true, key: '__cxTest', host: '127.0.0.1', disabledSites: [] }))
+      .replace('__PROGRAM__', 'window.testRan = (window.testRan || 0) + 1;');
+    const check = await cdp.send('Runtime.evaluate', {
+      expression: ` (async () => {
+        ${readRes('adblock/element-picker.js')}
+        ${readRes('adblock/cosmetic-runtime.js')}
+        ${scriptlet}
+        ${scriptlet}
+        if (window.testRan !== 1 || !Object.isFrozen(window.__cxTest)
+            || Reflect.deleteProperty(window, '__cxTest')) throw Error('scriptlet state');
+        const frame = document.createElement('iframe');
+        frame.id = 'sub';
+        const label = document.createElement('div');
+        label.id = 'same';
+        document.body.append(label, frame);
+        frame.contentDocument.body.innerHTML = '<div id="same"></div>';
+        const picker = new ElementPicker({document, documentId:'doc', save: async () => ({saved:true})});
+        picker.start();
+        let rejected = false;
+        try { picker.select(frame.contentDocument.querySelector('#same')); } catch { rejected = true; }
+        if (!rejected) throw Error('foreign node accepted');
+        picker.select(frame);
+        await picker.preview();
+        if (getComputedStyle(frame).display !== 'none' || getComputedStyle(label).display === 'none')
+          throw Error('wrong preview document');
+        frame.remove();
+        rejected = false;
+        try { await picker.commit(); } catch { rejected = true; }
+        if (!rejected) throw Error('detached node saved');
+        picker.cancel();
+        const make = () => {
+          const host = document.createElement('div');
+          const root = host.attachShadow({mode:'open'});
+          root.innerHTML = '<span class="ad"></span>';
+          document.body.append(host);
+          return root;
+        };
+        const runtime = new CosmeticRuntime({document, documentId:'doc', query: async ({url}) =>
+          ({url,documentId:'doc',sessionId:'s',revision:1,enabled:true,css:['.ad {display:none!important}']})});
+        const roots = Array.from({length:128}, make);
+        const original = CSSStyleSheet.prototype.replaceSync;
+        CSSStyleSheet.prototype.replaceSync = () => {throw Error('unsupported')};
+        try { if (!await runtime.start()) throw Error('refresh failed'); }
+        finally { CSSStyleSheet.prototype.replaceSync = original; }
+        if (roots[0].querySelectorAll('style').length !== 1) throw Error('missing fallback');
+        for (const root of roots) root.host.remove();
+        const current = make();
+        await Promise.resolve();
+        if (getComputedStyle(current.querySelector('span')).display !== 'none') throw Error('root capacity leaked');
+        dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        await runtime.refresh();
+        if (current.adoptedStyleSheets.length !== 1 || current.querySelector('style')) throw Error('duplicate styles');
+        runtime.dispose();
+        return current.adoptedStyleSheets.length === 0;
+      })()`, awaitPromise: true, returnByValue: true
+    }, sessionId);
+    assert.equal(check.result.value, true, check.exceptionDetails?.exception?.description);
+    console.log('PASS picker document, shadow lifecycle and scriptlet state');
+
     const token = 'chrome-token';
     const orderScript = {
       id: 'order-check',

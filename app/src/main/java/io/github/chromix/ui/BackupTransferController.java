@@ -44,6 +44,22 @@ final class BackupTransferController {
     private static final String EXPORT_SESSION = "io.github.chromix.pending_export";
     private static final String IMPORT_SESSION = "io.github.chromix.pending_import";
 
+    private static final java.util.Set<File> activeFiles = new java.util.HashSet<>();
+
+    static synchronized File createExport(File cache) throws java.io.IOException {
+        File[] stale = cache.listFiles(file -> file.getName().matches("chromix-backup-[0-9]+\\.zip"));
+        if (stale != null) for (File file : stale) {
+            if (!activeFiles.contains(file) && file.isFile()) file.delete();
+        }
+        File file = File.createTempFile("chromix-backup-", ".zip", cache);
+        activeFiles.add(file);
+        return file;
+    }
+
+    static synchronized void discardExport(File file) {
+        if (file != null) { activeFiles.remove(file); file.delete(); }
+    }
+
     private static final class ExportPayload {
         final byte[] bytes;
         volatile File tempFile;
@@ -53,7 +69,7 @@ final class BackupTransferController {
 
         ExportPayload(byte[] bytes) { this.bytes = bytes; }
 
-        void cleanup() { if (tempFile != null) tempFile.delete(); }
+        void cleanup() { discardExport(tempFile); }
     }
 
     private static final class ImportRequest {
@@ -132,7 +148,7 @@ final class BackupTransferController {
             runFile(() -> {
                 File file = null;
                 try {
-                    file = File.createTempFile("chromix-backup-", ".zip", cache);
+                    file = createExport(cache);
                     store.backupToFile(selected, file);
                     // close() may drop queued UI callbacks. Publish the file for cleanup first.
                     pending.tempFile = file;
@@ -142,7 +158,7 @@ final class BackupTransferController {
                         deliverBackup(token);
                     });
                 } catch (Exception failure) {
-                    if (file != null) file.delete();
+                    discardExport(file);
                     ui.main.post(() -> {
                         pending.failure = failure;
                         deliverBackup(token);

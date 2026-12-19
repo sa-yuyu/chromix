@@ -163,4 +163,27 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
             cache.delete();
         }
     }
+
+    public void testStaleExportDoesNotDeleteAnotherActiveExport() throws Exception {
+        File folder = new File(getInstrumentation().getTargetContext().getCacheDir(),
+                "backup-test-" + java.util.UUID.randomUUID());
+        assertTrue(folder.mkdir());
+        File first = null, second = null;
+        File leftover = new File(folder, "chromix-backup-123.zip");
+        File unrelated = new File(folder, "other.zip");
+        try {
+            first = BackupTransferController.createExport(folder);
+            assertTrue(leftover.createNewFile());
+            assertTrue(unrelated.createNewFile());
+            second = BackupTransferController.createExport(folder);
+            assertTrue(first.isFile());
+            assertTrue(second.isFile());
+            assertTrue(unrelated.isFile());
+            assertFalse(leftover.exists());
+        } finally {
+            BackupTransferController.discardExport(first);
+            BackupTransferController.discardExport(second);
+            unrelated.delete(); leftover.delete(); folder.delete();
+        }
+    }
 }

@@ -21,7 +21,7 @@ public final class ScriptDownloadPicker {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<Integer, Pending> ACTIVE = new HashMap<>();
     private static final Set<Class<?>> HOSTS = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static int sequence = 0x7200;
+    private static final PickerCodes CODES = new PickerCodes();
     private static int writers;
     public static void host(Class<?> type) { HOSTS.add(type); }
     public static boolean supported(Activity activity) { return HOSTS.stream().anyMatch(type -> type.isInstance(activity)); }
@@ -33,8 +33,8 @@ public final class ScriptDownloadPicker {
             throw new IllegalStateException("请选择来源标签页后再下载");
         for (Pending pending : ACTIVE.values()) if (pending.activity.get() == activity)
             throw new IllegalStateException("当前窗口已有保存操作，请完成后重试");
-        if (ACTIVE.size() >= 4 || writers >= 4 || sequence > 0x7fff) throw new IllegalStateException("保存操作过多，请稍后重试或重启 Chrome");
-        Pending pending = new Pending(owner, activity, file, cancel, allowed, callback, sequence++);
+        if (ACTIVE.size() >= 4 || writers >= 4) throw new IllegalStateException("保存操作过多，请稍后重试或重启 Chrome");
+        Pending pending = new Pending(owner, activity, file, cancel, allowed, callback, CODES.acquire());
         ACTIVE.put(pending.code, pending);
         try {
             activity.startActivityForResult(intent(name, mime), pending.code);
@@ -42,6 +42,7 @@ public final class ScriptDownloadPicker {
             MAIN.post(pending.monitor);
         } catch (RuntimeException failure) {
             ACTIVE.remove(pending.code);
+            CODES.release(pending.code);
             throw failure; // Caller still owns the staged file on launch failure.
         }
     }
@@ -54,7 +55,8 @@ public final class ScriptDownloadPicker {
 
     public static boolean result(Activity activity, int request, int result, Intent data) {
         Pending pending = ACTIVE.get(request);
-        if (pending == null || pending.activity.get() != activity) return false;
+        if (pending == null) return CODES.consumeLate(request);
+        if (pending.activity.get() != activity) return false;
         if (pending.copying || pending.done) return true;
         pending.selecting = false;
         if (result != Activity.RESULT_OK) { pending.finish(null, "已取消保存", true); return true; }
@@ -132,10 +134,12 @@ public final class ScriptDownloadPicker {
             done = true; MAIN.removeCallbacks(monitor);
             if (error != null) cancel.abort();
             Activity target = activity.get();
+            if (selecting) CODES.awaitResult(code);
+            else CODES.release(code);
+            ACTIVE.remove(code);
             if (selecting && target != null) try { target.finishActivity(code); } catch (RuntimeException ignored) { }
             selecting = false;
             // The writer owns the staged file, but a stuck provider must not retain this window's slot.
-            ACTIVE.remove(code);
             if (!copying) file.close();
             callback.finish(uri, error, aborted, timeout);
         }

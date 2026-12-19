@@ -14,7 +14,7 @@ final class AdBlockFrames implements CdpFrameEvents {
     private final Map<String, CdpFrame> frames = new HashMap<>();
     private final Map<String, JSONObject> network = new LinkedHashMap<>();
     private final Set<String> navigating = new HashSet<>();
-    private String root = "", documentId = "";
+    private String root = "", documentId = "", requestDocument = "";
     private boolean seededParent;
     private boolean historyNavigation;
     private long historyStoppedAt;
@@ -24,13 +24,14 @@ final class AdBlockFrames implements CdpFrameEvents {
     AdBlockFrames() { this(null, ""); }
     AdBlockFrames(AdBlockFrames parent, String attachedRoot) { this.parent = parent; this.attachedRoot = attachedRoot; }
     String attachedRoot() { return attachedRoot; }
+    String requestDocument() { return requestDocument; }
     String documentId() { return documentId; }
     private void updateDocumentId() {
         CdpFrame frame = frames.get(root);
-        if (frame == null) { documentId = ""; return; }
+        if (frame == null) { requestDocument = documentId = ""; return; }
         String loader = frame.loader();
-        String identity = root + "\n" + (loader.isEmpty() ? connectionId + ":" + documentSequence : loader)
-                + "\n" + frame.url();
+        requestDocument = root + "\n" + (loader.isEmpty() ? connectionId + ":" + documentSequence : loader);
+        String identity = requestDocument + "\n" + frame.url();
         try {
             documentId = Base64.getUrlEncoder().withoutPadding().encodeToString(
                     java.security.MessageDigest.getInstance("SHA-256").digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -64,7 +65,7 @@ final class AdBlockFrames implements CdpFrameEvents {
     private void detach(String id) {
         frames.remove(id); navigating.remove(id); remote.remove(id);
         for (CdpFrame frame : new ArrayList<>(frames.values())) if (id.equals(frame.parent())) detach(frame.id());
-        if (root.equals(id)) { root = ""; documentId = ""; historyNavigation = false; }
+        if (root.equals(id)) { root = ""; requestDocument = documentId = ""; historyNavigation = false; }
     }
 
     @Override public void frameAttached(String session, String id, String parentId) {

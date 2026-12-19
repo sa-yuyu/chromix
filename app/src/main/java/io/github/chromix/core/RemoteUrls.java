@@ -14,7 +14,8 @@ public final class RemoteUrls {
             URI uri = URI.create(url);
             String scheme = uri.getScheme();
             if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                    || uri.getHost() == null || uri.getRawUserInfo() != null) return null;
+                    || uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawAuthority().endsWith(":") || uri.getPort() == 0 || uri.getPort() > 65535) return null;
             return uri;
         } catch (IllegalArgumentException | NullPointerException ignored) { return null; }
     }
@@ -35,10 +36,8 @@ public final class RemoteUrls {
     public static String httpUrl(String value) {
         try {
             if (value == null || value.length() > 4096) throw new IllegalArgumentException();
-            URI uri = URI.create(value.trim());
-            if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                    || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawFragment() != null
-                    || uri.getPort() > 65535 || uri.getPort() == 0) throw new IllegalArgumentException();
+            URI uri = webUri(value.trim());
+            if (uri == null || uri.getRawFragment() != null) throw new IllegalArgumentException();
             return uri.toASCIIString();
         } catch (IllegalArgumentException failure) {
             throw new IllegalArgumentException("请输入有效的 HTTP/HTTPS 脚本直链（不含账号密码或 # 片段）");

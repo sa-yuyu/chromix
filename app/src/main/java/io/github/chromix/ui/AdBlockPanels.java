@@ -215,6 +215,12 @@ final class AdBlockPanels {
         });
     }
 
+    private static void closePicker(Activity activity, Dialog dialog) {
+        if (!activity.isDestroyed() && dialog.isShowing()) {
+            try { dialog.dismiss(); } catch (IllegalArgumentException detached) { /* Window already removed. */ }
+        }
+    }
+
     static void showPicker(NativeScriptUi ui, Activity activity, Object tab, String url, AdBlockSession session) {
         Dialog dialog = ui.dialog(activity, string(activity, R.string.pick_an_element), true);
         Context context = dialog.getContext();
@@ -267,11 +273,11 @@ final class AdBlockPanels {
                 presentation(false);
             }
             void render(JSONObject state) {
-                if (!dialog.isShowing() || state == null || !state.has("state")) return;
+                if (activity.isFinishing() || activity.isDestroyed() || !dialog.isShowing() || state == null || !state.has("state")) return;
                 String name = state.optString("state");
-                if ("cancelled".equals(name)) { dialog.dismiss(); return; }
+                if ("cancelled".equals(name)) { closePicker(activity, dialog); return; }
                 if ("saved".equals(name)) {
-                    ui.toast(activity, string(activity, R.string.saved_to_custom_rules_loading_rules)); dialog.dismiss(); return;
+                    ui.toast(activity, string(activity, R.string.saved_to_custom_rules_loading_rules)); closePicker(activity, dialog); return;
                 }
                 selected = "selected".equals(name) || "preview".equals(name) || "saving".equals(name);
                 previewing = "preview".equals(name) || "saving".equals(name);
@@ -302,7 +308,7 @@ final class AdBlockPanels {
             }
             void action(String operation) {
                 if (busy || !dialog.isShowing()) return;
-                if (!ui.current(activity, tab, url)) { dialog.dismiss(); return; }
+                if (activity.isFinishing() || activity.isDestroyed() || !ui.current(activity, tab, url)) { closePicker(activity, dialog); return; }
                 boolean usesSelector = "preview".equals(operation) || "save".equals(operation);
                 if (usesSelector && edited && selector.getText().toString().trim().isEmpty()) {
                     selector.setError(string(activity, R.string.enter_a_selector)); status.setText(string(activity, R.string.enter_a_css_selector_or_tap_reselect));
@@ -360,7 +366,7 @@ final class AdBlockPanels {
         Runnable watch = new Runnable() {
             @Override public void run() {
                 if (!dialog.isShowing()) return;
-                if (!ui.current(activity, tab, url) || session.closed) { dialog.dismiss(); return; }
+                if (activity.isFinishing() || activity.isDestroyed() || !ui.current(activity, tab, url) || session.closed) { closePicker(activity, dialog); return; }
                 ui.main.postDelayed(this, 500);
             }
         };

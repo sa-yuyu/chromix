@@ -170,4 +170,17 @@ public final class AdBlockRefreshDeviceTest extends AndroidTestCase {
 
     public void testSharedDepthFailureIsolated() throws Exception { checkSharedDepth("a", "b"); }
     public void testSharedDepthFailureReverseOrder() throws Exception { checkSharedDepth("b", "a"); }
+
+    public void testConcurrentRootsShareOneLargeChild() throws Exception {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        String body = "! padded rule\n".repeat(150000) + "||ads.test^";
+        try (var lists = open(path -> {
+            if ("shared".equals(path)) { reads.incrementAndGet(); return body; }
+            return "!#include shared\n!#include shared\n||site.test^";
+        })) {
+            var result = lists.prepare(config("a", "b"), Set.of(BASE+"a", BASE+"b"), () -> true, planner);
+            assertEquals(1, reads.get());
+            assertEquals(3, result.lists.length());
+        }
+    }
 }

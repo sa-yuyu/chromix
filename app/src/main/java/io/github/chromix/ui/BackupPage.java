@@ -38,14 +38,17 @@ final class BackupPage {
     private final ScriptStore store;
     private final ChromeSettingsPages.Page page;
     private final TextView summaryView;
+    private final java.util.concurrent.Executor files;
+    private int overviewGeneration;
 
-    BackupPage(ChromeSettingsPages.Page page, NativeUi material, ScriptStore store,
+    BackupPage(ChromeSettingsPages.Page page, NativeUi material, ScriptStore store, java.util.concurrent.Executor files,
                Consumer<EnumSet<BackupArchive.Part>> onExport, Runnable onImport) {
         this.page = page;
         this.activity = page.activity;
         this.context = NativeUi.settingsContext(activity);
         this.material = material;
         this.store = store;
+        this.files = files;
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -154,7 +157,21 @@ final class BackupPage {
     }
 
     private void refreshOverview() {
-        ScriptStore.DataOverview info = store.dataOverview();
+        int request = ++overviewGeneration;
+        files.execute(() -> {
+            ScriptStore.DataOverview result;
+            try { result = store.dataOverview(); }
+            catch (RuntimeException failed) { result = null; }
+            ScriptStore.DataOverview snapshot = result;
+            activity.runOnUiThread(() -> {
+                if (request != overviewGeneration || page.leaving || activity.isFinishing() || activity.isDestroyed()) return;
+                if (snapshot == null) summaryView.setText(string(activity, R.string.action_failed));
+                else showOverview(snapshot);
+            });
+        });
+    }
+
+    private void showOverview(ScriptStore.DataOverview info) {
         String sizeText = info.scriptBytes() < 1024
                 ? info.scriptBytes() + " B"
                 : String.format(Locale.getDefault(), "%.1f KiB", info.scriptBytes() / 1024.0);

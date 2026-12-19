@@ -1,5 +1,18 @@
 # Third-party notices
 
+## Xposed service, editor and regular expressions
+
+The APK includes the following libraries. Their license texts are available in
+the licenses screen and under `app/src/main/assets/licenses/`.
+
+| Library | License | Asset |
+| --- | --- | --- |
+| [libxposed Service 102.0.0](https://github.com/libxposed/service) | Apache-2.0 | libxposed-service.txt |
+| [sora-editor 0.24.7](https://github.com/Rosemoe/sora-editor/tree/0.24.7) | LGPL-2.1 | sora-editor.txt |
+| [RE2/J 1.8](https://github.com/google/re2j/tree/re2j-1.8) | BSD-3-Clause | re2j.txt |
+
+The libxposed API is a compile-time dependency supplied by the host framework.
+
 ## dexlib2 and Guava
 
 `org.smali:dexlib2:2.5.2` reads the installed Chrome APK DEX files for host entry

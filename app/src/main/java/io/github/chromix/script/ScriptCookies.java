@@ -209,21 +209,14 @@ final class ScriptCookies {
         return start(contents, callback, (pending, tabId) -> {
             DevToolsWire page = pending.page(tabId);
             if ("set".equals(mutation.method)) {
-                if (!mutation.allowHttpOnly) {
-                    JSONArray existing = pending.command(page, "Network.getCookies", new JSONObject()
-                            .put("urls", new JSONArray().put(mutation.url.toASCIIString()))).getJSONArray("cookies");
-                    String targetDomain = String.valueOf(mutation.parameters.get("domain"));
-                    String targetPath = String.valueOf(mutation.parameters.get("path"));
-                    for (int i = 0; i < existing.length(); i++) {
-                        JSONObject cookie = existing.getJSONObject(i);
-                        if (cookie.optBoolean("httpOnly")
-                                && !cookie.has("partitionKey") && !cookie.optBoolean("partitionKeyOpaque")
-                                && mutation.name.equals(cookie.optString("name"))
-                                && targetDomain.equalsIgnoreCase(cookie.optString("domain"))
-                                && targetPath.equals(cookie.optString("path"))) {
-                            throw new IOException("请先在全局和脚本设置中允许访问 HttpOnly Cookie");
-                        }
-                    }
+                boolean insecure = "http".equalsIgnoreCase(mutation.url.getScheme());
+                if (insecure || !mutation.allowHttpOnly) {
+                    pending.authorize(guard);
+                    JSONArray existing = pending.allCookies(page);
+                    if (protectedWrite(existing, mutation.parameters, insecure, !mutation.allowHttpOnly))
+                        throw new IOException("Cookie 写入受限");
+                    pending.disconnect();
+                    page = pending.upgradePage(tabId);
                 }
                 pending.authorize(guard);
                 JSONObject result = pending.command(page, "Network.setCookie", new JSONObject(mutation.parameters));
@@ -258,6 +251,25 @@ final class ScriptCookies {
         });
     }
 
+    // Only metadata participates in conflict checks. Response cookies and GM writes
+    // have different HttpOnly authority, but share the same insecure-origin rule.
+    static boolean protectedWrite(JSONArray existing, java.util.Map<String, Object> update,
+            boolean insecure, boolean protectHttpOnly) throws Exception {
+        double now = System.currentTimeMillis() / 1000.0;
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject cookie = existing.getJSONObject(i);
+            if (cookie.has("partitionKey") || cookie.optBoolean("partitionKeyOpaque")
+                    || !cookie.getString("name").equals(update.get("name"))
+                    || (!cookie.getBoolean("session") && cookie.getDouble("expires") <= now)) continue;
+            String domain = cookie.getString("domain"), path = cookie.getString("path");
+            if (protectHttpOnly && cookie.getBoolean("httpOnly")
+                    && domain.equalsIgnoreCase((String) update.get("domain")) && path.equals(update.get("path"))) return true;
+            if (insecure && cookie.getBoolean("secure")
+                    && ScriptRequestCookies.shadowsSecure(update, cookie.getString("name"), domain, path)) return true;
+        }
+        return false;
+    }
+
     Runnable networkSave(Object contents, String address, java.util.List<java.util.Map<String, Object>> updates,
             Guard guard, Callback callback) throws Exception {
         return start(contents, callback, (pending, tabId) -> {
@@ -271,18 +283,7 @@ final class ScriptCookies {
             }
             for (java.util.Map<String, Object> update : updates) {
                 pending.authorize(guard);
-                if (existing != null) {
-                    boolean protectedCookie = false;
-                    for (int i = 0; i < existing.length(); i++) {
-                        JSONObject cookie = existing.getJSONObject(i);
-                        if (!cookie.has("partitionKey") && !cookie.optBoolean("partitionKeyOpaque")
-                                && cookie.getBoolean("secure") && (cookie.getBoolean("session") || cookie.getDouble("expires") > System.currentTimeMillis() / 1000.0)
-                                && ScriptRequestCookies.shadowsSecure(update, cookie.getString("name"), cookie.getString("domain"), cookie.getString("path"))) {
-                            protectedCookie = true; break;
-                        }
-                    }
-                    if (protectedCookie) continue;
-                }
+                if (existing != null && protectedWrite(existing, update, true, false)) continue;
                 if (!pending.command(page, "Network.setCookie", new JSONObject(update)).getBoolean("success"))
                     throw new IOException("Chrome 拒绝保存响应 Cookie");
             }

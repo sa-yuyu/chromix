@@ -187,8 +187,8 @@ public final class NativeDevToolsBridge {
                 restoreState = nativeInlineStatus(false);
                 downloadState = nativeInlineStatus(true);
                 if (!"libchrome_not_loaded".equals(result) && !"invalid_elf_image".equals(result)) {
-                    preparedOnce = true;
-                    new Handler(Looper.getMainLooper()).post(() -> {
+                    if (new Handler(Looper.getMainLooper()).post(() -> {
+                        preparedOnce = true;
                         try {
                             if ("prepared".equals(downloadState)) {
                                 try { downloadState = nativeActivateDownload(); }
@@ -215,8 +215,8 @@ public final class NativeDevToolsBridge {
                         } finally {
                             finishPreparation();
                         }
-                    });
-                    return;
+                    })) return;
+                    throw new IllegalStateException("UI queue closed");
                 }
                 degradeReason = classifyNativeResult(result);
                 degraded = true;

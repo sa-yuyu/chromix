@@ -144,17 +144,21 @@ public final class AdBlockFramesTest {
         assertEquals("", request("child", "Script").getString("originURL"));
     }
     @Test public void testDocumentIdentityDistinguishesReloadAndSameDocumentNavigation() throws Exception {
+        String request = frames.requestDocument();
         String initial = frames.documentId(); assertFalse(initial.isEmpty());
         frames.event("Page.frameAttached", new JSONObject("{frameId:'child',parentFrameId:'top'}"));
         frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'child',parentId:'top',url:'https://frame.example/',loaderId:'c1'}}"));
         assertEquals(initial, frames.documentId());
         frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://news.example/',loaderId:'l2'}}"));
+        assertFalse(request.equals(frames.requestDocument()));
+        request = frames.requestDocument();
         String reloaded = frames.documentId(); assertFalse(initial.equals(reloaded));
         AdBlockFrames reconnect = new AdBlockFrames();
         reconnect.tree(new JSONObject("{frame:{id:'top',url:'https://news.example/',loaderId:'l2'}}"));
         assertEquals(reloaded, reconnect.documentId());
         frames.event("Page.navigatedWithinDocument", new JSONObject("{frameId:'top',url:'https://news.example/?page=2'}"));
         assertFalse(reloaded.equals(frames.documentId()));
+        assertEquals(request, frames.requestDocument());
         frames.event("Page.frameDetached", new JSONObject("{frameId:'top'}")); assertEquals("", frames.documentId());
     }
     @Test public void testFragmentUrlsMatchPageAndPreserveHistoryOnReconnect() throws Exception {

@@ -174,7 +174,7 @@ final class AdBlockScriptlets {
                 JSONObject result = response.optJSONObject("result"), value = result == null ? null : result.optJSONObject("value");
                 if (value == null || !"done".equals(value.optString("state"))) return;
                 inspected.add(unique);
-                documents++; errors += Math.max(0, value.optInt("errors"));
+                documents++; errors += Math.max(0, Math.min(10000, value.optInt("errors")));
                 status = errors > 0 ? "Scriptlet 同步调用有异常" : "已观察 " + documents + " 个文档执行";
             }, loop);
         }
