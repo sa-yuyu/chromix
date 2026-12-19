@@ -127,6 +127,9 @@
     };
     // requests.js emits [], [text], [encoded, 'usp'], [entries, 'fd'] or [object, 'bin'].
     const body = details.data[0], format = details.data[1];
+    // Chrome VM rejects an empty FormData during message transfer, even for GET/HEAD.
+    if (format === 'fd' && !body.length) return { __proto__: null,
+      error: "Failed to execute 'postMessage' on 'Client': FormData object could not be cloned." };
     if (body != null && !S.includes(S.array(['GET', 'HEAD']), data.method)) {
       if (format === 'usp') {
         encodeText(body);

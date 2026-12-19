@@ -48,6 +48,7 @@ public final class ScriptNetwork {
         @Override public int httpStatus() { return status; }
     }
     static final int MAX_BYTES = 512 * 1024;
+    private enum TransferKind { STANDARD, XHR }
     // No shared cookie jar, global Authenticator, or automatic redirect/retry.
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .dns(SafeNetworkDns.NO_DNS_REBINDING)
@@ -185,7 +186,7 @@ public final class ScriptNetwork {
                 }
             };
             Response result = transferWithClient(client, address, method, headers, body, timeout, allowed, cancel,
-                    output, maxBytes, null, snapshot, authentication, cookies, false);
+                    output, maxBytes, null, snapshot, authentication, cookies, TransferKind.STANDARD);
             result.bytes = output.toByteArray(); return result;
         }
     }
@@ -205,7 +206,8 @@ public final class ScriptNetwork {
     static Response transfer(String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies) throws IOException {
-        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output, maxBytes, progress, observer, authentication, cookies, false);
+        return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
+                maxBytes, progress, observer, authentication, cookies, TransferKind.STANDARD);
     }
 
     static Response xhr(String address, String method, Map<String, String> headers, byte[] body,
@@ -230,7 +232,7 @@ public final class ScriptNetwork {
             return response;
         }
         return transferWithClient(HTTP, address, method, headers, body, timeout, allowed, cancel, output,
-                maxBytes, null, observer, authentication, cookies, true);
+                maxBytes, null, observer, authentication, cookies, TransferKind.XHR);
     }
 
     private static final class ConnectionAttempt extends EventListener {
@@ -267,7 +269,7 @@ public final class ScriptNetwork {
     private static Response transferWithClient(OkHttpClient client, String address, String method, Map<String, String> headers, byte[] body,
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
-            boolean retryStale) throws IOException {
+            TransferKind kind) throws IOException {
         String target = ScriptRemote.url(address);
         String upperMethod = method.toUpperCase(Locale.ROOT);
         if (!method.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || List.of("CONNECT", "TRACE", "TRACK").contains(upperMethod))
@@ -284,7 +286,8 @@ public final class ScriptNetwork {
                             .contains(header.getKey().toLowerCase(Locale.ROOT)))
                 throw new IllegalArgumentException("无效或受限制的请求头");
         }
-        retryStale &= method.equals("GET") || method.equals("HEAD");
+        int maxRedirects = kind == TransferKind.XHR ? 20 : 5;
+        boolean retryStale = kind == TransferKind.XHR && (method.equals("GET") || method.equals("HEAD"));
         boolean freshConnection = false;
         int redirects = 0, attempts = 0;
         boolean authenticated = false;
@@ -365,7 +368,7 @@ public final class ScriptNetwork {
                         }
                     }
                     if (List.of(301, 302, 303, 307, 308).contains(status)) {
-                        if (redirects++ >= 5) throw new IOException("重定向次数过多");
+                        if (redirects++ >= maxRedirects) throw new IOException("重定向次数过多");
                         String location = response.header("Location");
                         if (location == null) throw new IOException("重定向缺少地址");
                         String next = ScriptRemote.url(URI.create(target).resolve(location).toString());

@@ -29,7 +29,7 @@ public final class ScriptConfigurationTest {
         }
     }
 
-    @Test public void updateAddressMatchesTheActualCheckIncludingOptOut() throws Exception {
+    @Test public void updatePreferenceIsIndependentOfActualCheckAddressAndOptOut() throws Exception {
         String origin = "https://example.test/original.user.js";
         String download = "https://example.test/actual.user.js";
         String meta = "https://example.test/actual.meta.js";
@@ -39,16 +39,17 @@ public final class ScriptConfigurationTest {
                 {"", fromDownload, download}, {origin, fromDownload, download},
                 {origin, "", origin}, {"", fromMeta, meta}, {origin, fromMeta + fromDownload, meta},
                 {origin, fromMeta + "// @downloadURL NONE\n", ""}, {origin, "// @downloadURL none\n", ""},
-                {origin, "// @updateURL none\n" + fromDownload, ""}, {"", "", ""}}) {
+                {origin, "// @updateURL none\n" + fromDownload, ""},
+                {origin, "// @updateURL none\n// @downloadURL none\n", ""}, {"", "", ""}}) {
             var entry = new ScriptStore.Entry("id", HEADER + row[1] + END, true, row[0]);
             List<String> requests = new ArrayList<>();
             new ScriptRemote(url -> { requests.add(url); return HEADER + END; }).check(entry.script, entry.sourceUrl);
             assertEquals(row[2].isEmpty() ? List.of() : List.of(row[2]), requests);
             JSONObject configuration = config(entry);
             assertFalse(configuration.has("updateUrl"));
-            assertEquals(!row[2].isEmpty(), configuration.getBoolean("willUpdate"));
+            assertTrue(configuration.getBoolean("willUpdate"));
             JSONObject options = configuration.getJSONObject("info").getJSONObject("options");
-            assertEquals(!row[2].isEmpty(), options.getBoolean("check_for_updates"));
+            assertTrue(options.getBoolean("check_for_updates"));
             assertEquals(JSONObject.NULL, options.get("run_at"));
             assertTrue(options.getJSONObject("override").getBoolean("merge_matches"));
         }
@@ -58,7 +59,7 @@ public final class ScriptConfigurationTest {
         for (String extra : List.of("// @downloadURL file:///tmp/sample\n",
                 "// @updateURL https://example.test/one\n// @updateURL https://example.test/two\n")) {
             var entry = new ScriptStore.Entry("id", HEADER + extra + END, true, "https://example.test/original");
-            assertFalse(config(entry).getBoolean("willUpdate"));
+            assertTrue(config(entry).getBoolean("willUpdate"));
             assertThrows(IllegalArgumentException.class, () ->
                     new ScriptRemote(url -> { throw new AssertionError(); }).check(entry.script, entry.sourceUrl));
         }

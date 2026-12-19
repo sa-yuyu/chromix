@@ -434,6 +434,31 @@ public final class ScriptNetworkTest {
         assertEquals(3, bytes.size());
     }
 
+    @Test public void xhrFollowsTwentyRedirectsAndChecksScopeOnEveryHop() throws Exception {
+        try (Server server = new Server(line -> {
+            int left = Integer.parseInt(line.split(" ")[1].substring(1));
+            return left == 0 ? response(200, "", "done") : response(302, "Location: /" + (left - 1) + "\r\n", "");
+        })) {
+            List<String> checked = new ArrayList<>();
+            var result = ScriptNetwork.xhr(server.url("/20"), "GET", Map.of(), null, 5000, checked::add,
+                    new ScriptNetwork.Cancellation(), OutputStream.nullOutputStream(), 64, null, null, null);
+            assertEquals(server.url("/0"), result.url);
+            assertEquals(21, server.requests.size());
+            for (int i = 0; i <= 20; i++) assertEquals(server.url("/" + (20 - i)), checked.get(i));
+
+            server.requests.clear();
+            assertThrows(IOException.class, () -> ScriptNetwork.xhr(server.url("/21"), "GET", Map.of(), null,
+                    5000, url -> true, new ScriptNetwork.Cancellation(), OutputStream.nullOutputStream(), 64, null, null, null));
+            assertEquals(21, server.requests.size());
+            assertTrue(server.requests.get(20).startsWith("GET /1 "));
+
+            server.requests.clear();
+            assertThrows(IOException.class, () -> ScriptNetwork.transfer(server.url("/6"), "GET", Map.of(), null,
+                    5000, url -> true, new ScriptNetwork.Cancellation(), OutputStream.nullOutputStream(), 64, null));
+            assertEquals(6, server.requests.size());
+        }
+    }
+
     @Test public void redirectsFollowOnceAndRecheckScopeBeforeConnecting() throws Exception {
         try (Server destination = new Server(line -> response(200, "", "dest"));
                 Server origin = new Server(line -> response(302, "Location: " + destination.url("/target") + "\r\n", "moved"))) {

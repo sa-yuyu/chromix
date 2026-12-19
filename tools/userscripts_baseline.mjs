@@ -859,7 +859,9 @@ async function checkRequestValidation(createHarness) {
     assert.match(missing.message, /url/i);
     expectOps(rt.exchange(), []);
 
-    for (const bad of [{ url: '' }, { method: 'bad method' }, { headers: { 'bad name': 'x' } }]) {
+    const invalid = [{ url: '' }, { method: 'bad method' }, { headers: { 'bad name': 'x' } }];
+    for (const method of ['GET', 'HEAD', 'POST']) invalid.push({ method, data: new FormData() });
+    for (const bad of invalid) {
       const events = [];
       const task = rt.value({ url: '/fixture', ...bad }, e => events.push(e), events);
       assert.equal(typeof task.abort, 'function');
@@ -867,6 +869,7 @@ async function checkRequestValidation(createHarness) {
       assert.deepEqual(events, []);
       await tick();
       assert.equal(events[0]?.name, 'Error');
+      if (bad.data) assert.match(events[0].message, /FormData object could not be cloned/);
       assert.deepEqual(events, modern ? [events[0], events[0]] : [events[0]]);
       task.abort();
       expectOps(rt.exchange(), []);

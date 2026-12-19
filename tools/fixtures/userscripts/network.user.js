@@ -68,7 +68,11 @@ __CHECK__
     let error, loaded = false;
     const invalid = GM_xmlhttpRequest({ onerror(value) { error = value; } });
     assert(invalid === undefined && error instanceof Error, '初始化错误未交给 onerror');
-    for (const options of [{url:''}, {method:'bad method'}, {headers:{'bad name':'x'}}]) {
+    const cleared = new FormData();
+    cleared.append('field', 'value');
+    cleared.delete('field');
+    for (const options of [{url:''}, {method:'bad method'}, {headers:{'bad name':'x'}},
+      {method:'POST', data:new FormData()}, {method:'POST', data:cleared}]) {
       const order = [];
       const task = GM.xmlHttpRequest({url:root+'rejected-option', anonymous:true, ...options,
         onerror(e) { error = e; order.push(e.name); }, onloadend() { order.push('end'); }});

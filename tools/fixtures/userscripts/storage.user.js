@@ -8,6 +8,7 @@
 // @version 1
 // @description The closing line is // ==/UserScript==
 // @downloadURL https://example.test/storage.user.js
+// @updateURL none
 // @require data:application/javascript,const%20selftestDependency%20%3D%2042%3B
 // @resource inline data:text/plain;charset=utf-8,%E4%B8%AD%E6%96%87+ok%20%F0%9F%98%80
 // @resource bytes data:application/octet-stream;base64,AAH/
@@ -40,7 +41,8 @@ __CHECK__
       const meta = GM_info.script, options = meta.options;
       assert(meta.downloadURL === 'https://example.test/storage.user.js' && !('match' in meta)
         && Array.isArray(meta.matches) && !('run-at' in meta), '元数据或匹配规则错误');
-      assert(options.check_for_updates === GM_info.scriptWillUpdate && options.run_at === null
+      assert(meta.updateURL === 'none' && options.check_for_updates === true && GM_info.scriptWillUpdate === true
+        && options.run_at === null
         && options.inject_into === null && options.noframes === null && options.override.merge_matches
         && Array.isArray(options.override.use_matches) && Array.isArray(options.tags), '脚本选项错误');
       assert(GM_info.scriptMetaStr.includes('// @downloadURL ' + meta.downloadURL)
