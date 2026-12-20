@@ -29,6 +29,8 @@ final class StartupRestoreReload {
     private final long deadline = Process.getStartElapsedRealtime() + 4000;
     private final ScriptEngine scripts;
     private final AdBlockService ads;
+    private final java.util.function.BooleanSupplier incognitoScripts;
+    private final java.util.function.BooleanSupplier incognitoFilter;
     private WeakReference<Activity> window = new WeakReference<>(null);
     private Object contents, page;
     private int tabId;
@@ -47,8 +49,16 @@ final class StartupRestoreReload {
     private Object restoreOwner, restoreTab;
 
     StartupRestoreReload(ScriptEngine scripts, AdBlockService ads) {
+        this(scripts, ads, () -> false, () -> false);
+    }
+
+    StartupRestoreReload(ScriptEngine scripts, AdBlockService ads,
+                         java.util.function.BooleanSupplier incognitoScripts,
+                         java.util.function.BooleanSupplier incognitoFilter) {
         this.scripts = scripts;
         this.ads = ads;
+        this.incognitoScripts = incognitoScripts != null ? incognitoScripts : () -> false;
+        this.incognitoFilter = incognitoFilter != null ? incognitoFilter : () -> false;
     }
 
     void start(Activity activity) {
@@ -89,11 +99,12 @@ final class StartupRestoreReload {
                         if (tab == restoreTab || !(boolean) HostReflection.callMethod(restoreTab, "isHidden")) return;
                         releaseRestore();
                     }
-                    if ((boolean) HostReflection.callMethod(tab, "isIncognito")) return;
+                    boolean incognito = (boolean) HostReflection.callMethod(tab, "isIncognito");
+                    if (incognito && !incognitoScripts.getAsBoolean() && !incognitoFilter.getAsBoolean()) return;
                     String target = (String) spec.get(getUrl.invoke(tab));
                     if (RemoteUrls.webUri(target) == null) return;
-                    needsEarly = scripts.needsEarlyRegistration(target);
-                    needsFilter = ads.needsColdReload(target);
+                    needsEarly = (!incognito || incognitoScripts.getAsBoolean()) && scripts.needsEarlyRegistration(target);
+                    needsFilter = (!incognito || incognitoFilter.getAsBoolean()) && ads.needsColdReload(target);
                     if (!needsEarly && !needsFilter) return;
                     Object wc = HostReflection.callMethod(tab, "getWebContents");
                     if (wc != null && restoreReady(wc, needsEarly, needsFilter)) return;
@@ -229,7 +240,9 @@ final class StartupRestoreReload {
     }
 
     void document(Object owner, Object identity, Object frame, String address) throws Exception {
-        if (!active || contents != null || ChromeHost.incognito(owner)) return;
+        if (!active || contents != null) return;
+        boolean incognito = ChromeHost.incognito(owner);
+        if (incognito && !incognitoScripts.getAsBoolean() && !incognitoFilter.getAsBoolean()) return;
         Activity activity = ChromeHost.activity(owner);
         Activity launcher = window.get();
         if (launcher == null || activity == null || launcher.getTaskId() != activity.getTaskId()) return;
@@ -237,8 +250,8 @@ final class StartupRestoreReload {
         if (tab != null && HostReflection.callMethod(tab, "getWebContents") != owner) return;
         Object source = io.github.chromix.host.ScriptBrowser.findTab(owner);
         // Only a missed top-level injection can justify reloading the restored document.
-        boolean scriptsRequired = scripts.hasEarlyMainScript(address);
-        boolean adsRequired = ads.needsColdReload(address);
+        boolean scriptsRequired = (!incognito || incognitoScripts.getAsBoolean()) && scripts.hasEarlyMainScript(address);
+        boolean adsRequired = (!incognito || incognitoFilter.getAsBoolean()) && ads.needsColdReload(address);
         if (!scriptsRequired && !adsRequired) { finish(); return; }
         contents = owner;
         page = identity;

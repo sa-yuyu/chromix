@@ -71,7 +71,7 @@ final class ScriptPages {
             if (contents == null || frame == null || session.page.get() == null || primary == null
                     || primary.get() != session.page.get() || sessions.get(contents) != session
                     || ChromeHost.destroyed(contents)
-                    || ChromeHost.incognito(contents)
+                    || (ChromeHost.incognito(contents) && !engine.incognitoScriptsAllowed())
                     || ChromeHost.mainFrame(contents) != frame
                     || ChromeHost.nativePointer(frame) == 0
                     || !ChromeHost.active(frame)) return false;

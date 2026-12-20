@@ -263,15 +263,27 @@ public final class ScriptEarlyRuntime {
         main.postDelayed(ticker, 1000);
     }
 
+    private void disposeConnection(Object contents) {
+        Connection existing = connection(contents);
+        if (existing != null) {
+            existing.dispose();
+            connections.remove(existing);
+        }
+    }
+
     void observe(Object contents) {
         if (closed) return;
         try {
-            if (contents == null || ChromeHost.destroyed(contents)
-                    || ChromeHost.incognito(contents)) return;
+            if (contents == null || ChromeHost.destroyed(contents)) return;
+            boolean incognito = ChromeHost.incognito(contents);
+            if (incognito && !store.incognitoScripts()) {
+                disposeConnection(contents);
+                return;
+            }
             Connection connection = connection(contents);
             if (connection == null) {
                 Object tab = ScriptBrowser.findTab(contents);
-                connection = new Connection(contents, ChromeHost.tabId(tab));
+                connection = new Connection(contents, ChromeHost.tabId(tab), incognito);
                 connections.add(connection);
             }
             connection.refresh();
@@ -279,10 +291,15 @@ public final class ScriptEarlyRuntime {
     }
 
     void prepareNavigation(Object contents, int tabId, long deadline) {
-        if (closed || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
+        if (closed || ChromeHost.destroyed(contents)) return;
+        boolean incognito = ChromeHost.incognito(contents);
+        if (incognito && !store.incognitoScripts()) {
+            disposeConnection(contents);
+            return;
+        }
         Connection c = connection(contents);
         if (c == null) {
-            c = new Connection(contents, tabId);
+            c = new Connection(contents, tabId, incognito);
             connections.add(c);
         }
         if (c.startupDeadline == 0) {
@@ -297,7 +314,8 @@ public final class ScriptEarlyRuntime {
         for (Connection connection : new ArrayList<>(connections)) {
             Object contents = connection.contents.get();
             try {
-                if (contents == null || ChromeHost.destroyed(contents)) {
+                if (contents == null || ChromeHost.destroyed(contents)
+                        || (connection.incognito && !store.incognitoScripts())) {
                     connection.dispose(); connections.remove(connection); continue;
                 }
                 connection.refresh();
@@ -453,6 +471,7 @@ public final class ScriptEarlyRuntime {
 
         final WeakReference<Object> contents;
         final int tabId;
+        final boolean incognito;
         final String wakeBinding = "__userscript_wake_" + UUID.randomUUID().toString().replace("-", "");
         final String anchor = UUID.randomUUID().toString();
         final String pagePrimKey = "__cp_prim_" + UUID.randomUUID().toString().replace("-", "");
@@ -479,7 +498,12 @@ public final class ScriptEarlyRuntime {
         volatile int disconnectStreak;
         volatile long startupDeadline;
         final long createdAt = android.os.SystemClock.uptimeMillis();
-        Connection(Object contents, int tabId) { this.contents = new WeakReference<>(contents); this.tabId = tabId; }
+        Connection(Object contents, int tabId) { this(contents, tabId, false); }
+        Connection(Object contents, int tabId, boolean incognito) {
+            this.contents = new WeakReference<>(contents);
+            this.tabId = tabId;
+            this.incognito = incognito;
+        }
 
         private String diagnosticFailure() {
             if (failure != null) return failure;
@@ -598,7 +622,7 @@ public final class ScriptEarlyRuntime {
             long next = store.configurationRevision(), configRevision = store.scriptConfigurationRevision();
             long valuesRevision = store.valuesRevision();
             if (disposed) return;
-            boolean scriptsNeeded = demand().scripts;
+            boolean scriptsNeeded = needed();
             if (!scriptsNeeded) {
                 scripts.cancel();
             }
@@ -844,7 +868,7 @@ public final class ScriptEarlyRuntime {
         }
 
         boolean needed() {
-            return demand().scripts;
+            return demand().scripts && (!incognito || store.incognitoScripts());
         }
 
         /** Unlike dispose(), this leaves the owner available for a later re-enable. */

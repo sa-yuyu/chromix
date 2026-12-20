@@ -46,7 +46,9 @@ final class AdBlockConnections {
     final class Tab {
         String initialUrl;
         final WeakReference<Object> contents;
-        final AdBlockCounts.Tab counts = AdBlockConnections.this.counts.new Tab();
+        final boolean incognito;
+        final AdBlockCounts.Tab counts;
+        final ModuleLog sessionLog;
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
         AdBlockSession session;
@@ -58,7 +60,15 @@ final class AdBlockConnections {
         };
         StartupRetry startupRetry = StartupRetry.AVAILABLE;
         String lastFailure;
-        Tab(Object contents, int id) { this.contents = new WeakReference<>(contents); this.id = id; }
+        Tab(Object contents, int id) { this(contents, id, false); }
+        Tab(Object contents, int id, boolean incognito) {
+            this.contents = new WeakReference<>(contents);
+            this.id = id;
+            this.incognito = incognito;
+            this.counts = AdBlockConnections.this.counts.new Tab(!incognito);
+            // Keep incognito session diagnostics in memory only (no attached ModuleLogStore).
+            this.sessionLog = incognito ? new ModuleLog() : AdBlockConnections.this.log;
+        }
     }
 
     void stop(Tab tab) {
@@ -85,11 +95,13 @@ final class AdBlockConnections {
         tab.startupRetry = tab.startupRetry.finish();
         try {
             Object contents = tab.contents.get();
-            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return;
+            if (contents == null || ChromeHost.destroyed(contents)) return;
+            if ((tab.incognito || ChromeHost.incognito(contents)) && !service.incognitoEnabled()) return;
             // A single lost session must be ready before visibilitychange issues requests.
             // Keep backing off repeated failures on hidden tabs under load.
             if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
-            AdBlockSession session = new AdBlockSession(tab.id, () -> service.engine, () -> service.config, log, tab.counts, tab.pageLog, service::saveElement);
+            AdBlockSession session = new AdBlockSession(tab.id, () -> service.engine, () -> service.config,
+                    tab.sessionLog, tab.counts, tab.pageLog, service::saveElement);
             session.initialUrl = tab.initialUrl;
             tab.initialUrl = null;
             sessions.add(session);
@@ -150,7 +162,7 @@ final class AdBlockConnections {
             return;
         }
         String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
-        if (tab.lastFailure == null) {
+        if (tab.lastFailure == null && !tab.incognito) {
             log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
                     "标签页 " + tab.id + "：" + reason);
         }
@@ -174,10 +186,11 @@ final class AdBlockConnections {
 
     void tick(boolean enabled) {
         sessions.removeIf(AdBlockSession::terminated);
+        boolean incognitoDisabled = !service.incognitoEnabled();
         for (Tab tab : new ArrayList<>(tabs)) {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents)) { removeDestroyedTab(tab); continue; }
-            if (!enabled || ChromeHost.incognito(contents)) {
+            if (!enabled || ((tab.incognito || ChromeHost.incognito(contents)) && incognitoDisabled)) {
                 stop(tab); continue;
             }
             if (tab.session != null && tab.session.closed) {
@@ -190,7 +203,9 @@ final class AdBlockConnections {
                     if (browser != null) browser.reconnect(connections, System.nanoTime());
                     if (tab.lastFailure != null) {
                         tab.lastFailure = null;
-                        log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);
+                        if (!tab.incognito) {
+                            log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);
+                        }
                     }
                 }
                 tab.session.tick();

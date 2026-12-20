@@ -127,7 +127,7 @@ public final class ChromixModule extends XposedModule {
         ModuleStrings.initialize(moduleInfo);
         NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName(), chromeMajor, nativeCachePath);
         adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
-        startupReload = new StartupRestoreReload(userscripts, adblock);
+        startupReload = new StartupRestoreReload(userscripts, adblock, store::incognitoScripts, store::incognitoAdBlock);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
             @Override public boolean isWebUrl(String url) { return RemoteUrls.webUri(url) != null; }
             @Override public boolean hasEarlyScript(String url) { return userscripts.needsEarlyRegistration(url); }
@@ -139,6 +139,8 @@ public final class ChromixModule extends XposedModule {
             }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
             @Override public boolean startupNewTabEnabled() { return store.chrome(ChromeFlag.STARTUP_NEW_TAB); }
+            @Override public boolean incognitoScriptsEnabled() { return store.incognitoScripts(); }
+            @Override public boolean incognitoFilterEnabled() { return store.incognitoAdBlock(); }
             @Override public void coldLauncherStart(android.app.Activity activity) {
                 try {
                     boolean enabled = store.chrome(ChromeFlag.STARTUP_NEW_TAB);

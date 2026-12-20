@@ -8,16 +8,23 @@ import java.util.Set;
 
 /** Cookie selection and script scope checks, independent of Chrome's obfuscated classes. */
 final class ScriptCookieQuery {
-    // The Cookie client always uses the requesting tab and rejects incognito tabs.
-    static final String CURRENT_STORE = "0";
+    static final String REGULAR_STORE = "0";
+    static final String CURRENT_STORE = REGULAR_STORE;
+    static final String INCOGNITO_STORE = "1";
+    static String storeId(boolean incognito) { return incognito ? INCOGNITO_STORE : REGULAR_STORE; }
     static final class OptionError extends IllegalArgumentException {
         OptionError(String message) { super(message); }
     }
 
     static void validateOptions(Map<String, Object> options, Set<String> accepted) {
+        validateOptions(options, accepted, false);
+    }
+
+    static void validateOptions(Map<String, Object> options, Set<String> accepted, boolean incognito) {
+        String expectedStore = storeId(incognito);
         for (String key : options.keySet()) {
             if ("storeId".equals(key)) {
-                if (!CURRENT_STORE.equals(string(options, key))) throw new IllegalArgumentException("不支持的 Cookie 存储区");
+                if (!expectedStore.equals(string(options, key))) throw new IllegalArgumentException("不支持的 Cookie 存储区");
             } else if (!accepted.contains(key)) throw new OptionError("不支持的 Cookie 选项：" + key);
         }
     }
@@ -27,16 +34,23 @@ final class ScriptCookieQuery {
     final String domain, name, path;
     final Boolean secure, session;
     final boolean domainOnly;
+    final boolean incognito;
     private final java.util.function.Predicate<String> scope;
 
     ScriptCookieQuery(UserScript script, String currentUrl, Map<String, Object> options) {
-        this(script, currentUrl, options, ignored -> true);
+        this(script, currentUrl, options, ignored -> true, false);
     }
 
     ScriptCookieQuery(UserScript script, String currentUrl, Map<String, Object> options,
             java.util.function.Predicate<String> customScope) {
+        this(script, currentUrl, options, customScope, false);
+    }
+
+    ScriptCookieQuery(UserScript script, String currentUrl, Map<String, Object> options,
+            java.util.function.Predicate<String> customScope, boolean incognito) {
+        this.incognito = incognito;
         scope = address -> script.matches(address) && customScope.test(address);
-        validateOptions(options, FIELDS);
+        validateOptions(options, FIELDS, incognito);
         String address = string(options, "url");
         String inputDomain = string(options, "domain");
         domain = inputDomain == null ? null : normalizeDomain(inputDomain);

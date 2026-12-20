@@ -399,6 +399,15 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     public static final String COOKIE_HTTP_ONLY = "permission:cookieHttpOnly";
+    public static final String INCOGNITO_ENABLED = "permission:incognito";
+    public static final String INCOGNITO_ADBLOCK = "permission:incognito:adblock";
+    public static final String INCOGNITO_SCRIPTS = "permission:incognito:scripts";
+    public static final String INCOGNITO_DOWNLOADER = "permission:incognito:downloader";
+
+    public static boolean isIncognitoPolicyKey(String key) {
+        return INCOGNITO_ENABLED.equals(key) || INCOGNITO_ADBLOCK.equals(key)
+                || INCOGNITO_SCRIPTS.equals(key) || INCOGNITO_DOWNLOADER.equals(key);
+    }
 
     public static String cookiePermission(String id) { return "script:" + id + ":permission:cookieHttpOnly"; }
 
@@ -407,6 +416,26 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public boolean cookieHttpOnly(String id) {
         return optedIn(COOKIE_HTTP_ONLY) && optedIn(cookiePermission(id));
+    }
+
+    public boolean incognitoEnabled() { return optedIn(INCOGNITO_ENABLED); }
+
+    public boolean incognitoAdBlockSelected() { return allowed(INCOGNITO_ADBLOCK); }
+
+    public boolean incognitoScriptsSelected() { return optedIn(INCOGNITO_SCRIPTS); }
+
+    public boolean incognitoDownloaderSelected() { return optedIn(INCOGNITO_DOWNLOADER); }
+
+    @Override public boolean incognitoAdBlock() {
+        return incognitoEnabled() && incognitoAdBlockSelected();
+    }
+
+    public boolean incognitoScripts() {
+        return incognitoEnabled() && incognitoScriptsSelected();
+    }
+
+    public boolean incognitoDownloader() {
+        return incognitoEnabled() && incognitoDownloaderSelected();
     }
 
     public synchronized void policy(String key, boolean enabled) {
@@ -447,6 +476,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         public final int disabledSiteCount;
         public final boolean includesChrome;
         public final int strippedHttpOnlyPermissions;
+        public final int strippedIncognitoPermissions;
         public final int strippedTrustedSubscriptions;
         public final long exportedAt;
         public final String moduleVersion;
@@ -460,6 +490,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             disabledSiteCount = backup.disabledSiteCount;
             includesChrome = backup.chrome != null;
             strippedHttpOnlyPermissions = includesScripts ? backup.scripts.strippedHttpOnlyPermissions : 0;
+            strippedIncognitoPermissions = includesScripts ? backup.scripts.strippedIncognitoPermissions : 0;
             strippedTrustedSubscriptions = backup.strippedTrustedSubscriptions;
             exportedAt = backup.exportedAt;
             moduleVersion = backup.moduleVersion;
@@ -499,12 +530,15 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         public String strippedSecurityNote() { return strippedSecurityNote(available); }
         public String strippedSecurityNote(Set<BackupArchive.Part> chosen) {
             int httpOnly = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? strippedHttpOnlyPermissions : 0;
+            int incognito = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? strippedIncognitoPermissions : 0;
             int trusted = chosen.contains(BackupArchive.Part.ADBLOCK) ? strippedTrustedSubscriptions : 0;
-            if (httpOnly + trusted == 0) return "";
+            if (httpOnly + incognito + trusted == 0) return "";
             List<String> items = new ArrayList<>();
             if (httpOnly > 0) items.add(httpOnly + " 项 HttpOnly Cookie 授权");
+            if (incognito > 0) items.add(incognito + " 项无痕模式授权");
             if (trusted > 0) items.add(trusted + " 个受信任广告订阅标记");
-            return "出于安全考虑，导入时已自动移除 " + String.join("与", items) + "；如需开启请在恢复后手动重新授权。";
+            String joined = items.size() <= 2 ? String.join("与", items) : String.join("、", items);
+            return "出于安全考虑，导入时已自动移除 " + joined + "；如需开启请在恢复后手动重新授权。";
         }
     }
 

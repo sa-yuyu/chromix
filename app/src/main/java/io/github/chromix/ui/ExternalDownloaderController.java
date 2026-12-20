@@ -125,10 +125,24 @@ final class ExternalDownloaderController {
         }
     }
 
+    private static boolean isActiveTabIncognito(Activity activity) {
+        if (!ChromeHostResolver.ready()) return false;
+        try {
+            Object tab = ChromeHost.activeTab(activity);
+            if (tab == null) return false;
+            Object contents = HostReflection.callMethod(tab, "getWebContents");
+            return contents != null ? ChromeHost.incognito(contents)
+                    : Boolean.TRUE.equals(HostReflection.callMethod(tab, "isIncognito"));
+        } catch (Exception | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     boolean openDownloaderDownloads(Activity activity) {
         if (!ui.alive(activity)) return false;
         try {
             if (!store.externalDownloaderEnabled()) return false;
+            if (!store.incognitoDownloader() && isActiveTabIncognito(activity)) return false;
             String target = ExternalDownloader.effectiveTarget(activity, store.externalDownloader());
             Intent intent = ExternalDownloader.launchIntent(activity, target);
             if (intent == null) {
@@ -148,19 +162,25 @@ final class ExternalDownloaderController {
         if (ui.isClosed()) return false;
         String address = DownloadRequest.address(url, method);
         if (address == null || ScriptInstallLink.address(address) != null) return false;
+        boolean incognito = false;
         try {
             boolean external = store.externalDownloaderEnabled();
             boolean confirm = store.chrome(ChromeFlag.CONFIRM_DOWNLOAD);
             if (!external && (!confirm || (!NativeDevToolsBridge.downloadInstalled()
                     && !ChromeHostResolver.has("download_in_chrome")))) return false;
             String configured = store.externalDownloader();
-            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
+            if (contents == null || ChromeHost.destroyed(contents)) return false;
+            incognito = ChromeHost.incognito(contents);
+            if (incognito && !store.incognitoDownloader()) return false;
+            final boolean isIncognito = incognito;
             Activity activity = ChromeHost.activity(contents);
             if (activity == null) return false;
             String target = external ? ExternalDownloader.effectiveTarget(activity, configured) : activity.getPackageName();
             String detail = downloadDetail(activity, target, address, method);
             if (!ui.foregroundContents(activity, sourceTab, contents) || !activity.hasWindowFocus()) {
-                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.use_chrome), detail + string(activity, R.string.reason_the_source_tab_or_window_lost_focus));
+                if (!isIncognito) {
+                    log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.use_chrome), detail + string(activity, R.string.reason_the_source_tab_or_window_lost_focus));
+                }
                 return false;
             }
             if (!configured.isEmpty() && target.isEmpty() && !ExternalDownloader.systemTarget(configured)) {
@@ -175,12 +195,14 @@ final class ExternalDownloaderController {
                         ChromeHostResolver.call("download_in_chrome", delegate, address);
                         return true;
                     }
-                    return handoff(activity, selected, address, userAgent, downloadDetail(activity, selected, address, method), true);
+                    return handoff(activity, selected, address, userAgent, downloadDetail(activity, selected, address, method), true, isIncognito);
                 }).show();
             }
-            return handoff(activity, target, address, userAgent, detail, false);
+            return handoff(activity, target, address, userAgent, detail, false, isIncognito);
         } catch (Exception failure) {
-            log.warnFailure(ModuleLog.Source.MODULE, "external_download", "下载转交失败，保留 Chrome 下载", "", failure);
+            if (!incognito) {
+                log.warnFailure(ModuleLog.Source.MODULE, "external_download", "下载转交失败，保留 Chrome 下载", "", failure);
+            }
             return false;
         }
     }
@@ -191,37 +213,43 @@ final class ExternalDownloaderController {
                 + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
     }
 
-    private boolean handoff(Activity activity, String target, String address, String userAgent, String detail, boolean confirmed) {
-        if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail, userAgent, confirmed);
+    private boolean handoff(Activity activity, String target, String address, String userAgent, String detail, boolean confirmed, boolean incognito) {
+        if (target.isEmpty()) return enqueueSystemDownload(activity, address, detail, userAgent, confirmed, incognito);
         Intent intent = ExternalDownloader.resolve(activity, target, address, userAgent);
         if (intent == null && confirmed) return false;
         if (intent == null) return enqueueSystemDownload(activity, address,
-                detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent, confirmed);
+                detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent, confirmed, incognito);
         detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
                 + string(activity, R.string.mime_label) + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
         try { activity.startActivity(intent); }
         catch (android.content.ActivityNotFoundException removed) {
             if (confirmed) return false;
-            return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable), userAgent, confirmed);
+            return enqueueSystemDownload(activity, address, detail + string(activity, R.string.fallback_the_app_is_unavailable), userAgent, confirmed, incognito);
         }
         catch (RuntimeException failure) {
             if (confirmed) return false;
-            log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
+            if (!incognito) {
+                log.warnFailure(ModuleLog.Source.MODULE, "external_download", string(activity, R.string.could_not_start_downloader_using_chrome), detail, failure);
+            }
             ui.toast(activity, string(activity, R.string.could_not_open_downloader_continuing_in_chrome));
             return false;
         }
         // Delivery already succeeded; logging failure must not also start Chrome's download.
-        try {
-            log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.link_handed_off), detail
-                    + string(activity, R.string.android_accepted_the_request_the_target_app_handles));
-        } catch (RuntimeException ignored) { }
+        if (!incognito) {
+            try {
+                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.external_downloader), string(activity, R.string.link_handed_off), detail
+                        + string(activity, R.string.android_accepted_the_request_the_target_app_handles));
+            } catch (RuntimeException ignored) { }
+        }
         return true;
     }
 
-    private boolean enqueueSystemDownload(Activity activity, String address, String detail, String userAgent, boolean confirmed) {
+    private boolean enqueueSystemDownload(Activity activity, String address, String detail, String userAgent, boolean confirmed, boolean incognito) {
         if (!SystemDownloader.available(activity)) {
-            log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.download_service_unavailable_using_chrome), detail,
-                    new IllegalStateException(string(activity, R.string.system_download_service_unavailable)));
+            if (!incognito) {
+                log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.download_service_unavailable_using_chrome), detail,
+                        new IllegalStateException(string(activity, R.string.system_download_service_unavailable)));
+            }
             if (!confirmed) ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }
@@ -231,14 +259,18 @@ final class ExternalDownloaderController {
             try {
                 task = SystemDownloader.enqueue(appContext, address, SystemDownloader.Metadata.empty(address), userAgent);
             } catch (RuntimeException failure) {
-                log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_download_using_chrome), detail, failure);
+                if (!incognito) {
+                    log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_download_using_chrome), detail, failure);
+                }
                 if (!confirmed) ui.toast(activity, string(activity, R.string.could_not_create_download_continuing_in_chrome));
                 return false;
             }
             try {
-                log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.system_downloader), string(activity, R.string.download_queued), detail
-                        + string(activity, R.string.service_android_downloadmanager_download_id) + task.id()
-                        + string(activity, R.string.saved_to_download) + task.filename());
+                if (!incognito) {
+                    log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.system_downloader), string(activity, R.string.download_queued), detail
+                            + string(activity, R.string.service_android_downloadmanager_download_id) + task.id()
+                            + string(activity, R.string.saved_to_download) + task.filename());
+                }
                 ui.toast(activity, string(activity, R.string.added_to_system_downloads) + task.filename());
             } catch (RuntimeException ignored) { }
             return true;
@@ -258,7 +290,9 @@ final class ExternalDownloaderController {
                 try {
                     task = SystemDownloader.enqueue(appContext, address, metadata, userAgent);
                 } catch (RuntimeException failure) {
-                    log.failure(ModuleLog.Source.MODULE, "system_download", enqueueErrorMsg, detail, failure);
+                    if (!incognito) {
+                        log.failure(ModuleLog.Source.MODULE, "system_download", enqueueErrorMsg, detail, failure);
+                    }
                     ui.post(() -> {
                         Activity host = activityRef.get();
                         ui.toast(host != null && ui.alive(host) ? host : appContext, enqueueErrorMsg);
@@ -267,12 +301,14 @@ final class ExternalDownloaderController {
                 }
                 // Once enqueue succeeds, presentation/logging must never fail the download.
                 try {
-                    String extra = serviceIdPrefix + task.id()
-                            + savedToPrefix + task.filename();
-                    if (metadata.contentDisposition() != null && !metadata.contentDisposition().isEmpty()) {
-                        extra += dispositionNote;
+                    if (!incognito) {
+                        String extra = serviceIdPrefix + task.id()
+                                + savedToPrefix + task.filename();
+                        if (metadata.contentDisposition() != null && !metadata.contentDisposition().isEmpty()) {
+                            extra += dispositionNote;
+                        }
+                        log.diagnostic(ModuleLog.Source.MODULE, systemDownloaderTitle, downloadQueuedStatus, detail + extra);
                     }
-                    log.diagnostic(ModuleLog.Source.MODULE, systemDownloaderTitle, downloadQueuedStatus, detail + extra);
                     ui.post(() -> {
                         Activity host = activityRef.get();
                         ui.toast(host != null && ui.alive(host) ? host : appContext, addedPrefix + task.filename());
@@ -280,7 +316,9 @@ final class ExternalDownloaderController {
                 } catch (RuntimeException ignored) { }
             });
         } catch (RuntimeException failure) {
-            log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_schedule_download_using_chrome), detail, failure);
+            if (!incognito) {
+                log.warnFailure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_schedule_download_using_chrome), detail, failure);
+            }
             if (!confirmed) ui.toast(activity, string(activity, R.string.downloader_unavailable_continuing_in_chrome));
             return false;
         }

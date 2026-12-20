@@ -109,6 +109,7 @@ final class NativePreferences {
     }
     void summary(Object row, String value) { ((Row) row).summary(value); }
     void checked(Object row, boolean checked) { ((Row) row).checked(checked); }
+    void enabled(Object row, boolean enabled) { ((Row) row).enabled(enabled); }
     void choiceVisible(Object item, boolean visible) {
         Row row = (Row) item;
         int visibility = visible ? View.VISIBLE : View.GONE;
@@ -365,6 +366,7 @@ final class NativePreferences {
         return label;
     }
     private final class Row extends LinearLayout {
+        final TextView titleView;
         final TextView description;
         CompoundButton control;
         BooleanSupplier value;
@@ -374,8 +376,11 @@ final class NativePreferences {
             setMinimumHeight(dp(UiMetrics.ROW_HEIGHT)); setPaddingRelative(dp(UiMetrics.ROW_HORIZONTAL), dp(UiMetrics.ROW_VERTICAL), dp(UiMetrics.ROW_HORIZONTAL), dp(UiMetrics.ROW_VERTICAL));
             setClipToOutline(true);
             LinearLayout labels = new LinearLayout(context); labels.setOrientation(VERTICAL);
-            labels.addView(label(title, 16, NativeUi.color(context, android.R.attr.textColorPrimary)), new LayoutParams(-1, -2));
+            titleView = label(title, 16, NativeUi.color(context, android.R.attr.textColorPrimary));
+            titleView.setTextColor(NativeUi.enabledColors(NativeUi.color(context, android.R.attr.textColorPrimary)));
+            labels.addView(titleView, new LayoutParams(-1, -2));
             description = label("", 14, NativeUi.color(context, android.R.attr.textColorSecondary));
+            description.setTextColor(NativeUi.enabledColors(NativeUi.color(context, android.R.attr.textColorSecondary)));
             description.setPadding(0, dp(4), 0, 0); labels.addView(description, new LayoutParams(-1, -2));
             addView(labels, new LayoutParams(0, -2, 1)); summary(summary);
         }
@@ -388,6 +393,12 @@ final class NativePreferences {
             syncing = true;
             try { control.setChecked(value); }
             finally { syncing = false; }
+        }
+        void enabled(boolean enabled) {
+            setEnabled(enabled);
+            titleView.setEnabled(enabled);
+            description.setEnabled(enabled);
+            if (control != null) control.setEnabled(enabled);
         }
     }
     private static final class Group extends LinearLayout {

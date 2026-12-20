@@ -29,8 +29,9 @@ final class ScriptBackup {
     private record Item(Entry entry, JSONObject values, ScriptExclusions exclusions) {}
 
     private final List<Item> items = new ArrayList<>();
-    private final Map<String, Boolean> policies = new LinkedHashMap<>();
+    final Map<String, Boolean> policies = new LinkedHashMap<>();
     int strippedHttpOnlyPermissions;
+    int strippedIncognitoPermissions;
 
     private ScriptBackup() {}
 
@@ -99,6 +100,14 @@ final class ScriptBackup {
             // Strip sensitive HttpOnly cookie grants on backup restore; require explicit local opt-in.
             if (key.equals(ScriptStore.COOKIE_HTTP_ONLY) || key.endsWith(":permission:cookieHttpOnly")) {
                 if (Boolean.TRUE.equals(enabled)) backup.strippedHttpOnlyPermissions++;
+                continue;
+            }
+            // Strip sensitive incognito grants on backup restore; require explicit local opt-in.
+            if (ScriptStore.isIncognitoPolicyKey(key)) {
+                boolean isNonDefault = key.equals(ScriptStore.INCOGNITO_ADBLOCK)
+                        ? Boolean.FALSE.equals(enabled)
+                        : Boolean.TRUE.equals(enabled);
+                if (isNonDefault) backup.strippedIncognitoPermissions++;
                 continue;
             }
             if (key.startsWith("script:") && !ids.contains(policyId(key))) continue;

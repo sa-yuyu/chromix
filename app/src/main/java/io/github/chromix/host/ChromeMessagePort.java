@@ -91,7 +91,7 @@ public final class ChromeMessagePort implements AutoCloseable {
 
     public void open(Object contents, Object root, Object frame, String page, String offerId,
                      String reply, String ack) throws Exception {
-        if (closed || !available(frame == root) || ChromeHost.incognito(contents) || ChromeHost.mainFrame(contents) != root
+        if (closed || !available(frame == root) || ChromeHost.mainFrame(contents) != root
                 || !ChromeHost.active(root) || !eligible(root, frame, page)) throw new IllegalStateException();
         URI uri = URI.create(page);
         if (uri.getHost() == null || !"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme()))

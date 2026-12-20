@@ -85,8 +85,12 @@ public final class ChromeHost {
     }
 
     public static Object model(Activity activity) throws Exception {
+        return model(activity, false);
+    }
+
+    public static Object model(Activity activity, boolean incognito) throws Exception {
         Object selector = ChromeHostResolver.call("tab_selector", activity);
-        return ChromeHostResolver.call("selector_model", selector, false);
+        return ChromeHostResolver.call("selector_model", selector, incognito);
     }
 
     public static Object activeTab(Activity activity) throws Exception {
@@ -100,7 +104,11 @@ public final class ChromeHost {
     }
 
     public static Object open(Activity activity, String url, Object parent, int position, boolean active) throws Exception {
-        Object creator = ChromeHostResolver.call("tab_creator", activity, false);
+        return open(activity, url, parent, position, active, false);
+    }
+
+    public static Object open(Activity activity, String url, Object parent, int position, boolean active, boolean incognito) throws Exception {
+        Object creator = ChromeHostResolver.call("tab_creator", activity, incognito);
         Class<?> params = type(activity, "org.chromium.content_public.browser.LoadUrlParams");
         Object load = params.getConstructor(String.class, int.class).newInstance(url, 0);
         // tab_model.h: FROM_LONGPRESS_FOREGROUND=4, FROM_LONGPRESS_BACKGROUND=5.

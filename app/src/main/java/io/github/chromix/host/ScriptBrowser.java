@@ -48,7 +48,8 @@ public final class ScriptBrowser {
 
     public static Object findTab(Object contents) throws Exception {
         Activity owner = activity(contents);
-        Object model = ChromeHost.model(owner);
+        boolean incognito = ChromeHost.incognito(contents);
+        Object model = ChromeHost.model(owner, incognito);
         int count = (Integer) HostReflection.callMethod(model, "getCount");
         for (int i = 0; i < count; i++) {
             Object tab = HostReflection.callMethod(model, "getTabAt", i);
@@ -60,7 +61,8 @@ public final class ScriptBrowser {
     public static Object open(Object contents, String address, boolean active, boolean insert, boolean setParent) throws Exception {
         String url = io.github.chromix.core.RemoteUrls.navigationUrl(address);
         Activity owner = activity(contents);
-        Object model = ChromeHost.model(owner);
+        boolean incognito = ChromeHost.incognito(contents);
+        Object model = ChromeHost.model(owner, incognito);
         int count = (Integer) HostReflection.callMethod(model, "getCount"), position = count;
         Object parent = null;
         for (int i = 0; i < count; i++) {
@@ -70,7 +72,7 @@ public final class ScriptBrowser {
             }
         }
         if (parent == null) throw new IllegalStateException("来源标签页已关闭");
-        Object opened = ChromeHost.open(owner, url, setParent ? parent : null, position, active);
+        Object opened = ChromeHost.open(owner, url, setParent ? parent : null, position, active, incognito);
         if (opened == null) throw new IllegalStateException("Chrome 未创建标签页");
         return opened;
     }
@@ -82,10 +84,13 @@ public final class ScriptBrowser {
 
     public static void focus(Object contents) throws Exception {
         Activity owner = activity(contents);
-        Object tab = findTab(contents), model = ChromeHost.model(owner);
+        boolean incognito = ChromeHost.incognito(contents);
+        Object tab = findTab(contents), model = ChromeHost.model(owner, incognito);
         int count = (Integer) HostReflection.callMethod(model, "getCount");
         for (int i = 0; i < count; i++) {
             if (HostReflection.callMethod(model, "getTabAt", i) != tab) continue;
+            // TabModelSelector.selectModel(boolean) is R8-obfuscated in Chrome release APKs
+            // without a verified DEX binding yet, so select within the tab's own model only.
             ChromeHost.selectTab(model, i);
             if (!owner.hasWindowFocus()) {
                 android.app.ActivityManager manager = owner.getSystemService(android.app.ActivityManager.class);

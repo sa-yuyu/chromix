@@ -79,7 +79,7 @@ public final class ScriptEngine {
     }
 
     record PendingCookieRead(String requestId, String scriptId, JSONArray rawCookies,
-            ScriptCookieQuery query, boolean allowHttpOnlyAtRequest) {}
+            ScriptCookieQuery query, boolean allowHttpOnlyAtRequest, boolean incognito) {}
 
     /** Single script execution instance bound to one frame's CDP handle and GM bridge pump. */
     static final class Instance {
@@ -124,6 +124,8 @@ public final class ScriptEngine {
             return true;
         }
 
+        boolean incognito() { return earlyHandle != null && earlyHandle.connection.incognito; }
+
         Object contents() { return parent == null ? null : parent.contents.get(); }
     }
 
@@ -143,6 +145,7 @@ public final class ScriptEngine {
     private final ScriptPages pages = new ScriptPages(this);
 
     public String downloadUserAgent(Object contents) { return pages.downloadUserAgent(contents); }
+    boolean incognitoScriptsAllowed() { return store.incognitoScripts(); }
     private final ScriptEarlyRuntime early;
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
     private final ScriptTransfers transfers;
@@ -150,7 +153,7 @@ public final class ScriptEngine {
     public ScriptEngine(Application application, ScriptStore store, ModuleLog log) throws Exception {
         // Application.attach runs before LoadedApk publishes getApplicationContext().
         this.context = application; this.store = store;
-        this.cookies = new ScriptCookies();
+        this.cookies = new ScriptCookies(store::incognitoScripts);
         transfers = new ScriptTransfers(this, main, context, log, cookies);
         requests = new ScriptRequests(this, store, transfers, context, log);
         bridgePump = new ScriptBridgePump(this, main, store, requests, new ScriptDiagnostics(this, log));
@@ -177,7 +180,8 @@ public final class ScriptEngine {
     public void primaryPage(Object contents, Object page) {
         if (closed) return;
         early.observe(contents);
-        pages.select(contents, page, store.allowed("global"));
+        pages.select(contents, page, store.allowed("global")
+                && (!ChromeHost.incognito(contents) || store.incognitoScripts()));
     }
 
     void resumePage(Session restored) {
@@ -197,14 +201,17 @@ public final class ScriptEngine {
     }
 
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
-        if (closed || RemoteUrls.webUri(url) == null || ChromeHost.incognito(contents)) return;
+        if (closed || RemoteUrls.webUri(url) == null) return;
+        boolean incognito = ChromeHost.incognito(contents);
         primaryPage(contents, page);
-        if (!pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.chrome(ChromeFlag.CONFIRM_DOWNLOAD))) {
+        if ((!incognito || store.incognitoDownloader())
+                && !pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.chrome(ChromeFlag.CONFIRM_DOWNLOAD))) {
             evaluate(frame, "navigator.userAgent", value -> {
                 String ua = DownloadRequest.userAgent(value);
                 if (ua != null) pages.userAgent(page, ua);
             });
         }
+        if (incognito && !store.incognitoScripts()) return;
         if (!store.allowed("global")) return;
         Session session = pages.document(contents, page, frame, url);
         if (session.runtimeStarted || session.stopped) return;
@@ -315,7 +322,8 @@ public final class ScriptEngine {
     }
 
     void onEarlyFrameRestored(Object contents) {
-        if (closed || contents == null || !store.allowed("global")) return;
+        if (closed || contents == null || !store.allowed("global")
+                || (ChromeHost.incognito(contents) && !store.incognitoScripts())) return;
         Session root = pages.active(contents);
         if (root == null || root.stopped || root.suspended) return;
         for (Instance child : new java.util.ArrayList<>(root.children)) {
@@ -513,9 +521,14 @@ public final class ScriptEngine {
 
     static JSONObject selectCookieReply(String requestId, JSONArray rawCookies, UserScript script,
             ScriptCookieQuery query, boolean allowHttpOnly) throws Exception {
+        return selectCookieReply(requestId, rawCookies, script, query, allowHttpOnly, false);
+    }
+
+    static JSONObject selectCookieReply(String requestId, JSONArray rawCookies, UserScript script,
+            ScriptCookieQuery query, boolean allowHttpOnly, boolean incognito) throws Exception {
         JSONObject reply = new JSONObject().put("id", requestId);
         try {
-            reply.put("result", ScriptCookies.select(rawCookies, script, query, allowHttpOnly));
+            reply.put("result", ScriptCookies.select(rawCookies, script, query, allowHttpOnly, incognito));
         } catch (Exception failure) {
             String message = failure.getMessage();
             reply.put("error", message == null || message.isEmpty() ? "Cookie 操作失败" : message);
@@ -529,7 +542,7 @@ public final class ScriptEngine {
             return new JSONObject().put("id", pending.requestId).put("error", "脚本已停用、修改或删除");
         }
         boolean allowHttpOnly = pending.allowHttpOnlyAtRequest && store.cookieHttpOnly(pending.scriptId);
-        return selectCookieReply(pending.requestId, pending.rawCookies, current.script, pending.query, allowHttpOnly);
+        return selectCookieReply(pending.requestId, pending.rawCookies, current.script, pending.query, allowHttpOnly, pending.incognito);
     }
 
     void cookieRequest(Instance instance, ScriptStore.Entry entry, JSONObject data, JSONObject reply) throws Exception {
@@ -541,10 +554,11 @@ public final class ScriptEngine {
             String key = keys.next(); fields.put(key, options.get(key));
         }
         boolean httpOnly = store.cookieHttpOnly(entry.id);
+        boolean incognito = instance.incognito();
         java.util.function.Predicate<String> scope = address -> !store.excluded(entry.id, address);
-        ScriptCookieQuery query = read ? new ScriptCookieQuery(entry.script, instance.url, fields, scope) : null;
+        ScriptCookieQuery query = read ? new ScriptCookieQuery(entry.script, instance.url, fields, scope, incognito) : null;
         ScriptCookieMutation mutation = read ? null : new ScriptCookieMutation(method, entry.script,
-                instance.url, fields, scope, httpOnly);
+                instance.url, fields, scope, httpOnly, incognito);
         if (documentCount(instance, s -> s.cookieRequests.size()) >= 4) throw new IllegalStateException("每页最多 4 个并发 Cookie 操作");
         String requestId = reply.getString("id");
         int epoch = instance.epoch;
@@ -557,7 +571,7 @@ public final class ScriptEngine {
                 if (current == null) throw new IllegalStateException("脚本已停用、修改或删除");
                 if (error != null) throw new IllegalStateException(error);
                 if (read) {
-                    instance.pendingCookieReads.add(new PendingCookieRead(requestId, entry.id, result, query, httpOnly));
+                    instance.pendingCookieReads.add(new PendingCookieRead(requestId, entry.id, result, query, httpOnly, incognito));
                     wakePumpNow(instance);
                     return;
                 }

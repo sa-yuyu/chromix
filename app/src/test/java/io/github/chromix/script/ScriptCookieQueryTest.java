@@ -124,6 +124,49 @@ public class ScriptCookieQueryTest {
         assertEquals(1, okReply.getJSONArray("result").length());
     }
 
+    @Test public void incognitoStoreIdMatchesProfileAndSelectEmitsMatchingStore() throws Exception {
+        assertEquals("0", ScriptCookieQuery.storeId(false));
+        assertEquals("1", ScriptCookieQuery.storeId(true));
+        for (String method : java.util.List.of("list", "set", "delete")) {
+            for (boolean incognito : new boolean[]{false, true}) {
+                String expected = incognito ? "1" : "0";
+                String crossProfile = incognito ? "0" : "1";
+                Map<String, Object> allowed = Map.of("storeId", expected, "name", "fixture");
+                Map<String, Object> omitted = Map.of("name", "fixture");
+                Map<String, Object> rejected = Map.of("storeId", crossProfile, "name", "fixture");
+                if ("list".equals(method)) {
+                    assertEquals(incognito, new ScriptCookieQuery(script, "https://www.example.test/page",
+                            allowed, ignored -> true, incognito).incognito);
+                    assertEquals(incognito, new ScriptCookieQuery(script, "https://www.example.test/page",
+                            omitted, ignored -> true, incognito).incognito);
+                    assertThrows(IllegalArgumentException.class, () -> new ScriptCookieQuery(script,
+                            "https://www.example.test/page", rejected, ignored -> true, incognito));
+                } else {
+                    var okMutation = new ScriptCookieMutation(method, script, "https://www.example.test/page",
+                            allowed, ignored -> true, false, incognito);
+                    assertFalse(okMutation.parameters.containsKey("storeId"));
+                    new ScriptCookieMutation(method, script, "https://www.example.test/page",
+                            omitted, ignored -> true, false, incognito);
+                    assertThrows(IllegalArgumentException.class, () -> new ScriptCookieMutation(method, script,
+                            "https://www.example.test/page", rejected, ignored -> true, false, incognito));
+                }
+            }
+        }
+        var raw = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "tok").put("value", "v")
+                        .put("domain", "www.example.test").put("path", "/").put("secure", true)
+                        .put("httpOnly", false).put("session", true).put("expires", -1));
+        var regularQuery = new ScriptCookieQuery(script, "https://www.example.test/", Map.of(), ignored -> true, false);
+        var incognitoQuery = new ScriptCookieQuery(script, "https://www.example.test/", Map.of(), ignored -> true, true);
+        assertEquals("0", ScriptCookies.select(raw, script, regularQuery, false).getJSONObject(0).getString("storeId"));
+        assertEquals("0", ScriptCookies.select(raw, script, regularQuery, false, false).getJSONObject(0).getString("storeId"));
+        assertEquals("1", ScriptCookies.select(raw, script, incognitoQuery, false, true).getJSONObject(0).getString("storeId"));
+        assertEquals("0", ScriptEngine.selectCookieReply("r-0", raw, script, regularQuery, false, false)
+                .getJSONArray("result").getJSONObject(0).getString("storeId"));
+        assertEquals("1", ScriptEngine.selectCookieReply("r-1", raw, script, incognitoQuery, false, true)
+                .getJSONArray("result").getJSONObject(0).getString("storeId"));
+    }
+
     @Test public void httpOnlyRevocationBlocksDeleteBeforeSelectionAndBetweenDeletes() throws Exception {
         var mutation = new ScriptCookieMutation("delete", script, "https://www.example.test/page",
                 Map.of("name", "sid"), ignored -> true, true);

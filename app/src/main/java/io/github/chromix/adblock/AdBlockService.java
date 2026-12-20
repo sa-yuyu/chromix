@@ -166,13 +166,18 @@ public final class AdBlockService {
                 && ChromeHostResolver.has("tab_selector") && ChromeHostResolver.has("selector_model");
     }
 
+    public boolean incognitoEnabled() { return store.incognitoAdBlock(); }
+
     public void observe(Object contents) {
         observe(contents, 0, null);
     }
 
     public boolean observe(Object contents, int tabId, String url) {
+        boolean incognito = false;
         try {
-            if (contents == null || ChromeHost.destroyed(contents) || ChromeHost.incognito(contents)) return false;
+            if (contents == null || ChromeHost.destroyed(contents)) return false;
+            incognito = ChromeHost.incognito(contents);
+            if (incognito && !store.incognitoAdBlock()) return false;
             for (Tab tab : tabs) {
                 if (tab.contents.get() == contents) {
                     if (tab.session == null && url != null && ScriptBrowser.openedWithOpener(contents))
@@ -191,14 +196,16 @@ public final class AdBlockService {
                 }
                 return false;
             }
-            Tab tab = connections.new Tab(contents, resolvedId);
+            Tab tab = connections.new Tab(contents, resolvedId, incognito);
             tab.initialUrl = ScriptBrowser.openedWithOpener(contents) ? url : null;
             tabs.add(tab);
             connections.connectIfReady(tab);
             return tab.session != null || engine == null;
         } catch (Exception failure) {
-            log.foldedWarn(ModuleLog.Source.ADBLOCK, "observe_failed",
-                    "广告会话登记失败", "已放行", failure.getClass().getSimpleName());
+            if (!incognito) {
+                log.foldedWarn(ModuleLog.Source.ADBLOCK, "observe_failed",
+                        "广告会话登记失败", "已放行", failure.getClass().getSimpleName());
+            }
             return false;
         }
     }
@@ -215,8 +222,9 @@ public final class AdBlockService {
 
     public boolean canWaitForFilter(Object contents, String url, boolean observed) {
         try {
+            if (closed || (contents != null && ChromeHost.incognito(contents) && !store.incognitoAdBlock())) return false;
             JSONObject settings = config == null ? config() : config;
-            if (closed || !settings.optBoolean("enabled")
+            if (!settings.optBoolean("enabled")
                     || !siteEnabled(RemoteUrls.site(url))) return false;
             AdBlockEngine current = engine;
             if (current != null) {

@@ -39,7 +39,7 @@ final class ScriptCookies {
         boolean setCookie(JSONObject params) throws Exception;
         void deleteCookie(String name, String domain, String path) throws Exception;
     }
-    private interface Operation { JSONArray run(Pending pending, int tabId) throws Exception; }
+    private interface Operation { JSONArray run(Pending pending, int tabId, boolean incognito) throws Exception; }
 
     static boolean isTimeoutFailure(Throwable failure) {
         int depth = 0;
@@ -52,7 +52,14 @@ final class ScriptCookies {
     }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workers = Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-cookies"));
+    private final java.util.function.BooleanSupplier allowIncognito;
     private int active;
+
+    ScriptCookies() { this(() -> false); }
+
+    ScriptCookies(java.util.function.BooleanSupplier allowIncognito) {
+        this.allowIncognito = allowIncognito;
+    }
 
     void close() { workers.shutdownNow(); main.removeCallbacksAndMessages(null); }
 
@@ -136,16 +143,22 @@ final class ScriptCookies {
             return page;
         }
 
-        JSONArray fetch(int tabId, ScriptCookieQuery query) throws Exception {
+        JSONArray fetch(int tabId, ScriptCookieQuery query, boolean incognito) throws Exception {
             DevToolsWire page = page(tabId);
             if (!query.domainOnly) {
                 return command(page, "Network.getCookies", new JSONObject()
                         .put("urls", new JSONArray().put(query.url.toASCIIString()))).getJSONArray("cookies");
             }
-            return allCookies(page);
+            return allCookies(page, incognito);
         }
 
-        JSONArray allCookies(DevToolsWire page) throws Exception {
+        JSONArray allCookies(DevToolsWire page, boolean incognito) throws Exception {
+            if (incognito) {
+                // On an incognito tab socket, Network.getAllCookies is strictly isolated to the
+                // OTR Cookie Store. Storage.getCookies({}) leaks regular profile cookies, and
+                // browser-target Storage.getCookies rejects user-created OTR context IDs.
+                return command(page, "Network.getAllCookies", new JSONObject()).getJSONArray("cookies");
+            }
             // Storage.getCookies on a page defaults to the default profile, not necessarily that
             // page's profile. Resolve its context explicitly and query the browser target instead.
             String contextId = command(page, "Target.getTargetInfo", new JSONObject())
@@ -211,7 +224,7 @@ final class ScriptCookies {
     }
 
     Runnable list(Object contents, ScriptCookieQuery query, Callback callback) throws Exception {
-        return start(contents, callback, (pending, tabId) -> pending.fetch(tabId, query));
+        return start(contents, callback, (pending, tabId, incognito) -> pending.fetch(tabId, query, incognito));
     }
 
     Runnable mutate(Object contents, ScriptCookieMutation mutation, Guard guard, Callback callback) throws Exception {
@@ -220,15 +233,17 @@ final class ScriptCookies {
 
     Runnable mutate(Object contents, ScriptCookieMutation mutation, UserScript script,
             java.util.function.Predicate<String> customScope, MutationGuard guard, Callback callback) throws Exception {
-        return start(contents, callback, (pending, tabId) -> {
+        return start(contents, callback, (pending, tabId, incognito) -> {
             final DevToolsWire[] page = {pending.page(tabId)};
             executeMutation(mutation, script, customScope, () -> pending.authorize(guard), new MutationIo() {
                 @Override public JSONArray allCookies() throws Exception {
-                    return pending.allCookies(page[0]);
+                    return pending.allCookies(page[0], incognito);
                 }
                 @Override public void reconnectPage() throws Exception {
-                    pending.disconnect();
-                    page[0] = pending.upgradePage(tabId);
+                    if (!incognito) {
+                        pending.disconnect();
+                        page[0] = pending.upgradePage(tabId);
+                    }
                 }
                 @Override public JSONArray getCookies(String url) throws Exception {
                     return pending.command(page[0], "Network.getCookies", new JSONObject()
@@ -289,7 +304,7 @@ final class ScriptCookies {
     }
 
     Runnable networkRead(Object contents, String address, Guard guard, Callback callback) throws Exception {
-        return start(contents, callback, (pending, tabId) -> {
+        return start(contents, callback, (pending, tabId, incognito) -> {
             DevToolsWire page = pending.page(tabId);
             pending.authorize(guard);
             JSONArray result = pending.command(page, "Network.getCookies", new JSONObject()
@@ -320,14 +335,17 @@ final class ScriptCookies {
 
     Runnable networkSave(Object contents, String address, java.util.List<java.util.Map<String, Object>> updates,
             Guard guard, Callback callback) throws Exception {
-        return start(contents, callback, (pending, tabId) -> {
+        return start(contents, callback, (pending, tabId, incognito) -> {
             DevToolsWire page = pending.page(tabId);
             JSONArray existing = null;
             pending.authorize(guard);
             if (URI.create(address).getScheme().equalsIgnoreCase("http")) {
                 // Include Secure cookies on sibling hosts before accepting a broader Domain cookie.
-                existing = pending.allCookies(page);
-                pending.disconnect(); page = pending.upgradePage(tabId);
+                existing = pending.allCookies(page, incognito);
+                if (!incognito) {
+                    pending.disconnect();
+                    page = pending.upgradePage(tabId);
+                }
             }
             for (java.util.Map<String, Object> update : updates) {
                 pending.authorize(guard);
@@ -391,7 +409,9 @@ final class ScriptCookies {
     private Runnable start(Object contents, Callback callback, Operation operation) throws Exception {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Cookie 操作必须在主线程");
         if (active >= 8) throw new IllegalStateException("Cookie 操作过多，请稍后重试");
-        if (contents == null || ChromeHost.incognito(contents)) {
+        if (contents == null) throw new IllegalStateException("来源标签页不可用");
+        boolean incognito = ChromeHost.incognito(contents);
+        if (incognito && !allowIncognito.getAsBoolean()) {
             throw new IllegalStateException("无痕 Cookie 暂不支持");
         }
         int tabId = ChromeHost.tabId(ScriptBrowser.findTab(contents));
@@ -401,7 +421,7 @@ final class ScriptCookies {
         try {
             pending.task = workers.submit(() -> {
                 JSONArray result = null; String error = null; boolean timedOut = false;
-                try { result = operation.run(pending, tabId); }
+                try { result = operation.run(pending, tabId, incognito); }
                 catch (Exception failure) {
                     timedOut = isTimeoutFailure(failure);
                     error = failure instanceof IOException || failure instanceof IllegalArgumentException
@@ -416,6 +436,11 @@ final class ScriptCookies {
     }
 
     static JSONArray select(JSONArray cookies, UserScript script, ScriptCookieQuery query, boolean allowHttpOnly) throws Exception {
+        return select(cookies, script, query, allowHttpOnly, false);
+    }
+
+    static JSONArray select(JSONArray cookies, UserScript script, ScriptCookieQuery query, boolean allowHttpOnly,
+            boolean incognito) throws Exception {
         JSONArray result = new JSONArray();
         int bytes = 0; long now = System.currentTimeMillis();
         if (cookies == null) throw new IllegalStateException("Chrome 未返回 Cookie 数据");
@@ -430,7 +455,8 @@ final class ScriptCookies {
                     partitioned, allowHttpOnly, now)) continue;
             JSONObject item = new JSONObject().put("name", name).put("value", cookie.getString("value"))
                     .put("domain", domain).put("path", path).put("secure", secure).put("httpOnly", httpOnly)
-                    .put("hostOnly", !domain.startsWith(".")).put("session", session).put("storeId", ScriptCookieQuery.CURRENT_STORE)
+                    .put("hostOnly", !domain.startsWith(".")).put("session", session)
+                    .put("storeId", ScriptCookieQuery.storeId(incognito))
                     .put("sameSite", switch (cookie.optString("sameSite")) {
                         case "None" -> "no_restriction"; case "Lax" -> "lax"; case "Strict" -> "strict"; default -> "unspecified";
                     });

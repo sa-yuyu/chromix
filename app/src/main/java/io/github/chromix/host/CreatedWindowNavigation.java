@@ -58,7 +58,8 @@ final class CreatedWindowNavigation {
     // Send the prepared program while the original addNewContents callback owns both tabs.
     private void injectPopup(Object opener, Object contents, String url) {
         try {
-            if (opener == null || opener == contents || ChromeHost.destroyed(opener) || ChromeHost.incognito(opener)) return;
+            if (opener == null || opener == contents || ChromeHost.destroyed(opener)
+                    || (ChromeHost.incognito(opener) && !delegate.incognitoFilterEnabled())) return;
             String source = delegate.popupScript(opener, url);
             if (source == null) return;
             Object frame = ChromeHost.mainFrame(contents);
@@ -114,12 +115,15 @@ final class CreatedWindowNavigation {
                 if (ScriptBrowser.openedWithOpener(call.args[1])) {
                     Object contents = call.args[1];
                     if (Boolean.TRUE.equals(call.getResult()) && ChromeHostResolver.ready()
-                            && contents != null && !ChromeHost.destroyed(contents) && !ChromeHost.incognito(contents)) {
-                        String url = ChromeHost.urlSpec(call.args[2]);
-                        if (delegate.isWebUrl(url) && delegate.needsFilter(url)) {
-                            injectPopup(call.args[0], contents, url);
-                            delegate.prepareNavigation(contents, ChromeHost.tabId(ScriptBrowser.findTab(contents)),
-                                    0L, false, true, url);
+                            && contents != null && !ChromeHost.destroyed(contents)) {
+                        boolean incognito = ChromeHost.incognito(contents);
+                        if (!incognito || delegate.incognitoFilterEnabled()) {
+                            String url = ChromeHost.urlSpec(call.args[2]);
+                            if (delegate.isWebUrl(url) && delegate.needsFilter(url)) {
+                                injectPopup(call.args[0], contents, url);
+                                delegate.prepareNavigation(contents, ChromeHost.tabId(ScriptBrowser.findTab(contents)),
+                                        0L, false, true, url);
+                            }
                         }
                     }
                     return;
@@ -132,18 +136,20 @@ final class CreatedWindowNavigation {
                 if (!Boolean.TRUE.equals(call.getResult()) || !ChromeHostResolver.ready()
                         || (int) call.args[3] != NEW_FOREGROUND_TAB || !(boolean) call.args[5]) return;
                 Object wc = call.args[1];
-                if (wc == null || ChromeHost.destroyed(wc) || ChromeHost.incognito(wc)) return;
+                if (wc == null || ChromeHost.destroyed(wc)) return;
+                boolean incognito = ChromeHost.incognito(wc);
+                if (incognito && !delegate.incognitoScriptsEnabled() && !delegate.incognitoFilterEnabled()) return;
                 String address = ChromeHost.urlSpec(call.args[2]);
                 if (!delegate.isWebUrl(address)) return;
                 NavigationReadiness state = NavigationReadiness.pending(
-                        () -> delegate.hasEarlyScript(address) && !delegate.earlyReady(wc),
-                        () -> delegate.needsFilter(address) && !delegate.filterReady(wc));
+                        () -> StartupScriptNavigation.allowEarly(delegate, incognito, address) && !delegate.earlyReady(wc),
+                        () -> StartupScriptNavigation.allowFilter(delegate, incognito, address) && !delegate.filterReady(wc));
                 if (state == NavigationReadiness.READY) return;
                 boolean early = state == NavigationReadiness.SCRIPTS_PENDING;
                 Method resume = ChromeHostResolver.require("resume_created_contents");
                 if (!resume.getDeclaringClass().isInstance(wc)) return;
                 Object tab = ScriptBrowser.findTab(wc);
-                candidate = new Window(call.thisObject, tab, wc, address, resume, early);
+                candidate = new Window(call.thisObject, tab, wc, address, resume, early, incognito);
             }
         });
     }
@@ -170,14 +176,15 @@ final class CreatedWindowNavigation {
         final Object owner, tab, wc;
         final String address;
         final Method resume;
-        final boolean early;
+        final boolean early, incognito;
         final long deadline = SystemClock.uptimeMillis() + StartupScriptNavigation.WAIT_MS;
         Object warmup;
         boolean filter;
         boolean waiting;
 
-        Window(Object owner, Object tab, Object wc, String address, Method resume, boolean early) {
+        Window(Object owner, Object tab, Object wc, String address, Method resume, boolean early, boolean incognito) {
             this.early = early;
+            this.incognito = incognito;
             this.owner = owner;
             this.tab = tab;
             this.wc = wc;
@@ -210,7 +217,7 @@ final class CreatedWindowNavigation {
                             warmup = params.newInstance("javascript:void(0)", 0);
                             load.invoke(tab, warmup);
                             if (!current()) return;
-                            filter = delegate.needsFilter(address);
+                            filter = StartupScriptNavigation.allowFilter(delegate, incognito, address);
                             delegate.prepareNavigation(wc, ChromeHost.tabId(tab), deadline, early, filter, address);
                         }
                         if (pending.get(tab) != this) return;

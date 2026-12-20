@@ -84,7 +84,8 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
     private boolean live() {
         return !closed && owner.active(epoch) && document.bodyPort == this && handle.live()
                 && generation == handle.connection.connectionGeneration && loader.equals(document.loader)
-                && (isolated == null || handle.connection.frames.live(isolated));
+                && (isolated == null || handle.connection.frames.live(isolated))
+                && (!handle.connection.incognito || engine.incognitoScriptsAllowed());
     }
 
     // Called on the CDP reader. Unknown payloads must not create UI work.
@@ -99,7 +100,7 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
         main.postDelayed(expire, 1800);
         try {
             Object wc = owner.contents();
-            if (!live() || wc == null || ChromeHost.incognito(wc) || loader.isEmpty()
+            if (!live() || wc == null || (ChromeHost.incognito(wc) && !engine.incognitoScriptsAllowed()) || loader.isEmpty()
                     || handle.context.uniqueId.isEmpty() || !ChromeMessagePort.available(handle.mainFrame())) {
                 close();
                 return;

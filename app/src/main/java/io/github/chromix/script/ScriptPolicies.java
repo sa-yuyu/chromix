@@ -109,6 +109,7 @@ final class ScriptPolicies {
 
     static boolean isScriptPolicyKey(String key) {
         return key.equals("global") || key.equals(ScriptStore.COOKIE_HTTP_ONLY)
+                || ScriptStore.isIncognitoPolicyKey(key)
                 || key.startsWith("site:") || key.startsWith("script:");
     }
 

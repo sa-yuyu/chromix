@@ -80,6 +80,7 @@ final class ScriptPagePanel {
         String url = ChromeHost.urlSpec(HostReflection.callMethod(tab, "getUrl"));
         String site = RemoteUrls.site(url);
         boolean privateTab = (Boolean) HostReflection.callMethod(tab, "isIncognito");
+        boolean incognitoBlocked = privateTab && !ui.store.incognitoScripts();
         Runnable[] request = new Runnable[1];
         Runnable changed = () -> {
             host.notifyChanged(string(activity, R.string.refresh_scripts),
@@ -93,25 +94,29 @@ final class ScriptPagePanel {
             siteRow.setPaddingRelative(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 4),
                     NativeScriptUi.dp(context, 4), NativeScriptUi.dp(context, 4));
         }
-        TextView address = ui.text(siteRow, privateTab ? string(activity, R.string.userscripts_are_disabled_in_incognito_tabs) : site.isEmpty() ? string(activity, R.string.scripts_unavailable_on_this_page) : site, 16);
+        TextView address = ui.text(siteRow, incognitoBlocked ? string(activity, R.string.userscripts_are_disabled_in_incognito_tabs) : site.isEmpty() ? string(activity, R.string.scripts_unavailable_on_this_page) : site, 16);
         address.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         address.setAccessibilityHeading(true);
         address.setPaddingRelative(0, 0, NativeScriptUi.dp(context, 8), 0);
         address.setMaxLines(1); address.setEllipsize(TextUtils.TruncateAt.END);
         address.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        if (!site.isEmpty() && !privateTab) {
+        if (!site.isEmpty() && !incognitoBlocked) {
             address.setContentDescription(string(activity, R.string.current_site) + site);
             ui.panelSwitch(siteRow, string(activity, R.string.enable_userscripts_on_this_site), ui.store.allowed("site:" + site), enabled -> {
                 ui.store.policy("site:" + site, enabled); changed.run();
             });
-            ui.iconAction(siteRow, Icon.SEARCH, string(activity, R.string.find_scripts_for_this_site), () -> {
-                host.dismiss();
-                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
-                        "https://greasyfork.org/scripts/by-site/" + Uri.encode(java.net.URI.create(url).getHost())))
-                        .setPackage(activity.getPackageName()));
-            });
+            if (!privateTab) {
+                ui.iconAction(siteRow, Icon.SEARCH, string(activity, R.string.find_scripts_for_this_site), () -> {
+                    host.dismiss();
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://greasyfork.org/scripts/by-site/" + Uri.encode(java.net.URI.create(url).getHost())))
+                            .setPackage(activity.getPackageName()));
+                });
+            }
         }
-        ui.iconAction(siteRow, Icon.SETTINGS, string(activity, R.string.userscript_settings), () -> { host.dismiss(); ui.pages.openFromPanel(activity, "scripts"); });
+        String settingsRoute = incognitoBlocked ? "incognito_settings" : "scripts";
+        String settingsLabel = incognitoBlocked ? string(activity, R.string.incognito_settings) : string(activity, R.string.userscript_settings);
+        ui.iconAction(siteRow, Icon.SETTINGS, settingsLabel, () -> { host.dismiss(); ui.pages.openFromPanel(activity, settingsRoute); });
         TextView summary = ui.secondary(container, string(activity, R.string.reading_script_status));
         summary.setPaddingRelative(NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, 8),
                 NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, host.embedded() ? 4 : 8));
@@ -142,7 +147,7 @@ final class ScriptPagePanel {
                     ui.attempt(context, () -> render(snapshot, session));
                     if (host.isShowing()) ui.main.postDelayed(this, 2500);
                 };
-                if (session == null || privateTab) received.accept(null);
+                if (session == null || incognitoBlocked) received.accept(null);
                 else engine.snapshot(session, requested, received);
             }
             private void render(JSONObject snapshot, ScriptEngine.Session session) {
@@ -190,17 +195,17 @@ final class ScriptPagePanel {
                     boolean excluded = ui.store.excluded(e.id, url)
                             || started && ui.store.excluded(e.id, session.initialUrl);
                     boolean frameRunnable = state != null && state.optBoolean("runnable");
-                    boolean runnable = !privateTab && (frameRunnable || !excluded && ui.store.runnable(e, started ? session.initialUrl : url));
+                    boolean runnable = !incognitoBlocked && (frameRunnable || !excluded && ui.store.runnable(e, started ? session.initialUrl : url));
                     if (state != null && state.optInt("instances") > 1) status += " · " + state.optInt("instances") + string(activity, R.string.frames);
                     if (runnable && state != null && !e.script.matches(url)) status += string(activity, R.string.running_in_the_current_document);
                     if (!runnable) {
-                        status = privateTab ? string(activity, R.string.disabled_in_incognito) : !ui.store.allowed("global") ? string(activity, R.string.userscripts_disabled_globally)
+                        status = incognitoBlocked ? string(activity, R.string.disabled_in_incognito) : !ui.store.allowed("global") ? string(activity, R.string.userscripts_disabled_globally)
                                 : !e.enabled ? string(activity, R.string.script_disabled) : !ui.store.allowed("site:" + site) ? string(activity, R.string.userscripts_disabled_on_this_site)
                                 : excluded ? string(activity, R.string.disabled_by_an_exclusion_rule)
                                 : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label)
                                         + String.join(string(activity, R.string.script_list_separator), e.script.limitations)
                                 : string(activity, R.string.disabled_label);
-                        brief = privateTab ? string(activity, R.string.off_in_incognito) : !ui.store.allowed("global") || !e.enabled ? string(activity, R.string.disabled_label)
+                        brief = incognitoBlocked ? string(activity, R.string.off_in_incognito) : !ui.store.allowed("global") || !e.enabled ? string(activity, R.string.disabled_label)
                                 : !ui.store.allowed("site:" + site) ? string(activity, R.string.off_on_this_site)
                                 : excluded ? string(activity, R.string.excluded)
                                 : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label_text) : string(activity, R.string.disabled_label);

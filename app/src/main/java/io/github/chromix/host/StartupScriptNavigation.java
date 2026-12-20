@@ -31,9 +31,19 @@ public final class StartupScriptNavigation {
         boolean canWaitForFilter(Object contents, String url, boolean observed);
         void launcherStart(Activity activity);
         default boolean startupNewTabEnabled() { return true; }
+        default boolean incognitoScriptsEnabled() { return false; }
+        default boolean incognitoFilterEnabled() { return false; }
         default void coldLauncherStart(Activity activity) {}
         default String popupScript(Object opener, String url) { return null; }
         void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url);
+    }
+
+    static boolean allowEarly(Delegate delegate, boolean incognito, String url) {
+        return (!incognito || delegate.incognitoScriptsEnabled()) && delegate.hasEarlyScript(url);
+    }
+
+    static boolean allowFilter(Delegate delegate, boolean incognito, String url) {
+        return (!incognito || delegate.incognitoFilterEnabled()) && delegate.needsFilter(url);
     }
 
     private final Delegate delegate;
@@ -181,11 +191,14 @@ public final class StartupScriptNavigation {
                 if (old != null) main.removeCallbacks(old);
                 if (!"".equals(visibleUrl.get(getUrl.invoke(tab)))) return;
                 String address = (String) url.get(arguments);
-                if (!delegate.isWebUrl(address) || (boolean) HostReflection.callMethod(tab, "isIncognito")) return;
+                if (!delegate.isWebUrl(address)) return;
+                boolean incognitoTab = (boolean) HostReflection.callMethod(tab, "isIncognito");
+                if (incognitoTab && !delegate.incognitoScriptsEnabled() && !delegate.incognitoFilterEnabled()) return;
                 Object contents = HostReflection.callMethod(tab, "getWebContents");
-                if (contents == null || ChromeHost.incognito(contents)) return;
-                boolean early = delegate.hasEarlyScript(address);
-                boolean filter = delegate.needsFilter(address);
+                if (contents == null) return;
+                boolean incognito = incognitoTab || ChromeHost.incognito(contents);
+                boolean early = allowEarly(delegate, incognito, address);
+                boolean filter = allowFilter(delegate, incognito, address);
                 if (!early && !filter) return;
                 if (NavigationReadiness.check(early, () -> delegate.earlyReady(contents),
                         filter, () -> delegate.filterReady(contents)) == NavigationReadiness.READY) return;

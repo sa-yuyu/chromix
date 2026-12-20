@@ -283,9 +283,9 @@ final class BackupPage {
         Runnable syncSelection = () -> {
             confirmBtn.setEnabled(!chosen.isEmpty());
             int cookies = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? preview.strippedHttpOnlyPermissions : 0;
+            int incognito = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? preview.strippedIncognitoPermissions : 0;
             int trusted = chosen.contains(BackupArchive.Part.ADBLOCK) ? preview.strippedTrustedSubscriptions : 0;
-            String note = cookies + trusted == 0 ? "" : ModuleStrings.forHost(activity)
-                    .getString(R.string.backup_security, cookies, trusted);
+            String note = securityNote(ModuleStrings.forHost(activity)::getString, cookies, incognito, trusted);
             securityBanner.setText(note);
             securityBanner.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
         };
@@ -340,6 +340,16 @@ final class BackupPage {
         syncSelection.run();
 
         NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
+    }
+
+    static String securityNote(java.util.function.IntFunction<String> labeler, int cookies, int incognito, int trusted) {
+        if (cookies + incognito + trusted == 0) return "";
+        java.util.List<String> items = new java.util.ArrayList<>(3);
+        if (cookies > 0) items.add(String.format(Locale.getDefault(), labeler.apply(R.string.backup_security_httponly), cookies));
+        if (incognito > 0) items.add(String.format(Locale.getDefault(), labeler.apply(R.string.backup_security_incognito), incognito));
+        if (trusted > 0) items.add(String.format(Locale.getDefault(), labeler.apply(R.string.backup_security_trusted), trusted));
+        return String.format(Locale.getDefault(), labeler.apply(R.string.backup_security_note),
+                String.join(labeler.apply(R.string.script_list_separator), items));
     }
 
     private static String formatManifestMeta(Activity activity, ScriptStore.BackupPreview preview) {

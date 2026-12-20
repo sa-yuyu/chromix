@@ -695,7 +695,6 @@
     <string name="progress_count">Compiling lists (%1$d/%2$d)…</string>
     <string name="backup_script_detail">Scripts with stored data and site rules: %1$d</string>
     <string name="backup_chrome_detail">WebRTC, QUIC, downloader and shortcuts</string>
-    <string name="backup_security">For security, restore clears HttpOnly cookie grants (%1$d) and trusted subscription flags (%2$d). Grant them again after restoring if needed.</string>
     <string name="policy_webrtc">Block unproxied UDP to protect your IP address in regular and incognito tabs.</string>
     <string name="policy_quic">Disable HTTP/3 (QUIC) and use TCP connections.</string>
     <string name="policy_notice">Turn this switch off before disabling or uninstalling chromix to restore the Chrome setting.</string>
@@ -798,4 +797,16 @@
     <string name="subscription_ratio">%1$d/%2$d enabled</string>
     <string name="script_update_check">Check for script updates</string>
     <string name="adblock_update_busy">Rules are being prepared. Try updating again when ready.</string>
+    <string name="incognito_settings">Incognito mode</string>
+    <string name="incognito_enable_title">Enable in incognito mode</string>
+    <string name="incognito_enable_summary">Allow selected features to run in incognito tabs</string>
+    <string name="incognito_enabled_summary">Enabled: %1$s</string>
+    <string name="incognito_master_on_none">Master switch on; no features enabled</string>
+    <string name="incognito_adblock_summary">Blocked counts and logs are not saved. Site exceptions and element rules added in incognito are saved globally.</string>
+    <string name="incognito_scripts_summary">Scripts share storage with regular tabs, receive GM_info.isIncognito = true, and isolate cookies to the current incognito session.</string>
+    <string name="incognito_downloader_summary">Download links and User-Agent are sent to the selected downloader or system download service, which may keep download history.</string>
+    <string name="backup_security_note">For security, restore clears %1$s. Grant them again after restoring if needed.</string>
+    <string name="backup_security_httponly">HttpOnly cookie grants (%1$d)</string>
+    <string name="backup_security_incognito">incognito mode grants (%1$d)</string>
+    <string name="backup_security_trusted">trusted subscription flags (%1$d)</string>
 </resources>

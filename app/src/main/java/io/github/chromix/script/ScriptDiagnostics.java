@@ -16,6 +16,7 @@ final class ScriptDiagnostics {
     }
 
     void record(Instance instance, JSONObject result) {
+        if (instance.incognito()) return;
         recordErrors(instance, result.optJSONArray("errors"));
         recordLogs(instance, result.optJSONArray("logs"), false);
         recordLogs(instance, result.optJSONArray("logDrops"), true);
@@ -64,6 +65,8 @@ final class ScriptDiagnostics {
     }
     void instanceError(Instance instance, String reason) {
         instance.failure = reason;
-        log.error(ModuleLog.Source.SCRIPT, "runtime", "脚本运行环境", reason, 1);
+        if (!instance.incognito()) {
+            log.error(ModuleLog.Source.SCRIPT, "runtime", "脚本运行环境", reason, 1);
+        }
     }
 }

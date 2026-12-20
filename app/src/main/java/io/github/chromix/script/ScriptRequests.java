@@ -100,8 +100,10 @@ final class ScriptRequests {
                 case CLOSE_TAB -> closeTab(session, scriptId, data, reply);
             }
         } catch (Exception failure) {
-            log.failure(ModuleLog.Source.SCRIPT, scriptId + ":" + op, "GM 操作失败",
-                    "操作　" + ModuleLog.scriptName(op) + "\n页面　" + ModuleLog.safeUrl(session.url), failure);
+            if (!session.incognito()) {
+                log.failure(ModuleLog.Source.SCRIPT, scriptId + ":" + op, "GM 操作失败",
+                        "操作　" + ModuleLog.scriptName(op) + "\n页面　" + ModuleLog.safeUrl(session.url), failure);
+            }
             if ("xhr".equals(op) || "download".equals(op)) {
                 transfers.failed(session, scriptId, id);
             }

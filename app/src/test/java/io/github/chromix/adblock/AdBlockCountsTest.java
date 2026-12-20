@@ -109,6 +109,31 @@ public class AdBlockCountsTest {
         assertEquals(1, reports.get());
         assertEquals(1, database.get());
     }
+    @Test public void nonPersistentIncognitoTabCountsOnlyInMemory() {
+        AtomicLong database = new AtomicLong(10);
+        AtomicLong nonZeroWrites = new AtomicLong();
+        Store store = new Store(database) {
+            @Override public long add(long delta) {
+                if (delta != 0) nonZeroWrites.incrementAndGet();
+                return super.add(delta);
+            }
+        };
+        AdBlockCounts counts = new AdBlockCounts(store, error -> fail(error.toString()));
+        try (counts) {
+            AdBlockCounts.Tab regular = counts.new Tab();
+            AdBlockCounts.Tab incognito = counts.new Tab(false);
+            assertTrue(regular.persistent());
+            assertFalse(incognito.persistent());
+            incognito.completed("allowed");
+            incognito.completed("blocked");
+            incognito.completed("blocked");
+            assertEquals(2, incognito.blocked());
+            assertEquals(0, regular.blocked());
+        }
+        assertEquals(0, nonZeroWrites.get());
+        assertEquals(10, database.get());
+        assertEquals(10, counts.total());
+    }
     @Test public void overlappingInstancesAddTheirOwnDeltasAndNeverOverwriteEachOther() {
         AtomicLong database = new AtomicLong(100);
         try (AdBlockCounts first = new AdBlockCounts(new Store(database), error -> fail(error.toString()));

@@ -20,15 +20,20 @@ final class ScriptCookieMutation {
 
     ScriptCookieMutation(String method, UserScript script, String currentUrl, Map<String, Object> fields,
             Predicate<String> customScope, boolean allowHttpOnly) {
+        this(method, script, currentUrl, fields, customScope, allowHttpOnly, false);
+    }
+
+    ScriptCookieMutation(String method, UserScript script, String currentUrl, Map<String, Object> fields,
+            Predicate<String> customScope, boolean allowHttpOnly, boolean incognito) {
         if (!"set".equals(method) && !"delete".equals(method)) {
             throw new IllegalArgumentException("未知的 Cookie 操作");
         }
         this.method = method;
         Set<String> accepted = "set".equals(method) ? SET_FIELDS : DELETE_FIELDS;
-        ScriptCookieQuery.validateOptions(fields, accepted);
+        ScriptCookieQuery.validateOptions(fields, accepted, incognito);
         Map<String, Object> target = new LinkedHashMap<>();
         if (fields.containsKey("url")) target.put("url", fields.get("url"));
-        url = new ScriptCookieQuery(script, currentUrl, target, customScope).url;
+        url = new ScriptCookieQuery(script, currentUrl, target, customScope, incognito).url;
         String inputName = ScriptCookieQuery.string(fields, "name");
         if (inputName == null && "delete".equals(method)) throw new ScriptCookieQuery.OptionError("删除 Cookie 必须指定 name");
         name = inputName == null ? "" : inputName;

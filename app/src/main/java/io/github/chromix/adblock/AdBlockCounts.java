@@ -92,9 +92,17 @@ final class AdBlockCounts implements AutoCloseable {
     // The service retains this counter across filter reconnects for the same tab.
     final class Tab {
         private final AtomicLong blocked = new AtomicLong();
+        private final boolean persistent;
+        Tab() { this(true); }
+        Tab(boolean persistent) { this.persistent = persistent; }
+        boolean persistent() { return persistent; }
         long blocked() { return blocked.get(); }
         void completed(String outcome) {
             if ("blocked".equals(outcome)) {
+                if (!persistent) {
+                    blocked.incrementAndGet();
+                    return;
+                }
                 synchronized (AdBlockCounts.this) {
                     if (closing) return;
                     blocked.incrementAndGet();

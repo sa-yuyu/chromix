@@ -94,14 +94,17 @@ final class AdBlockPanels {
         String url = ChromeHost.urlSpec(HostReflection.callMethod(tab, "getUrl"));
         String site = RemoteUrls.site(url);
         boolean privateTab = (Boolean) HostReflection.callMethod(tab, "isIncognito");
-        boolean supported = !privateTab && !site.isEmpty();
+        boolean incognitoBlocked = privateTab && !ui.adblock.incognitoEnabled();
+        boolean supported = !incognitoBlocked && !site.isEmpty();
+        String settingsRoute = incognitoBlocked ? "incognito_settings" : "adblock";
+        String settingsLabel = incognitoBlocked ? string(activity, R.string.incognito_settings) : string(activity, R.string.ad_blocking_settings);
 
         if (!host.embedded()) {
             LinearLayout header = ui.actions(container);
             TextView title = ui.text(header, string(activity, R.string.adblock), 18);
             title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            ui.iconAction(header, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+            ui.iconAction(header, Icon.SETTINGS, settingsLabel, () -> { host.dismiss(); ui.pages.open(activity, settingsRoute); });
         }
 
         LinearLayout identity;
@@ -174,11 +177,11 @@ final class AdBlockPanels {
             identity = null;
             if (host.embedded()) {
                 LinearLayout row = ui.actions(container);
-                status = ui.secondary(row, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
+                status = ui.secondary(row, incognitoBlocked ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
                 status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                ui.iconAction(row, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
+                ui.iconAction(row, Icon.SETTINGS, settingsLabel, () -> { host.dismiss(); ui.pages.open(activity, settingsRoute); });
             } else {
-                status = ui.secondary(container, privateTab ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
+                status = ui.secondary(container, incognitoBlocked ? string(activity, R.string.filtering_is_off_in_incognito_tabs) : string(activity, R.string.filtering_unavailable_on_this_page));
             }
         }
 

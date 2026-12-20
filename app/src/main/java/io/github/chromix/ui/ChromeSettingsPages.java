@@ -260,7 +260,10 @@ final class ChromeSettingsPages {
         return (Page) HostReflection.getAdditionalInstanceField(fragment, PAGE);
     }
     static int titleResource(Bundle args) {
-        return switch (args.getString(ROUTE, "")) {
+        return titleResource(args.getString(ROUTE, ""), args.containsKey("scriptId"));
+    }
+    static int titleResource(String route, boolean hasScriptId) {
+        return switch (route == null ? "" : route) {
             case "scripts" -> R.string.userscripts;
             case "detail" -> R.string.details;
             case "adblock" -> R.string.adblock;
@@ -273,9 +276,10 @@ final class ChromeSettingsPages {
             case "chrome_settings" -> R.string.chrome_settings;
             case "downloader_settings" -> R.string.chrome_settings;
             case "script_settings" -> R.string.script_settings;
+            case "incognito_settings" -> R.string.incognito_settings;
             case "hooks" -> R.string.hooks;
             case "backups" -> R.string.backups;
-            case "editor" -> args.containsKey("scriptId") ? R.string.edit_script : R.string.install_script;
+            case "editor" -> hasScriptId ? R.string.edit_script : R.string.install_script;
             default -> R.string.app_name;
         };
     }

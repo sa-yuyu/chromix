@@ -18,5 +18,7 @@ public final class ScriptTemplatesTest {
         assertTrue(templates.bootstrap().contains("__RUNTIME__"));
         assertTrue(templates.pagePrim().contains("__PAGE_PRIM_KEY__"));
         assertTrue(templates.pageFlush().contains("__PAGE_STAGE_SECRET__"));
+        assertTrue(source.contains("isIncognito: Boolean(script.isIncognito)"));
+        assertFalse(source.contains("isIncognito: false"));
     }
 }

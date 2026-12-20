@@ -334,7 +334,7 @@ public final class NativeScriptUi {
                 case "editor" -> managerPage.buildFallbackEditor(page);
                 case "detail" -> new ScriptDetailsPage(this, page).root;
                 case "adblock" -> AdBlockSettingsPage.overview(this, page);
-                case "module", "script_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
+                case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
                     yield new BackupPage(page, material, store, this::runFile,
@@ -409,7 +409,7 @@ public final class NativeScriptUi {
 
     /** Resolve the foreground owner before asking Chromium to cancel the navigation. */
     Runnable linkInstaller(Object contents, String address) throws Exception {
-        if (contents == null || (Boolean) HostReflection.callMethod(contents, "isIncognito")) return null;
+        if (contents == null || ((Boolean) HostReflection.callMethod(contents, "isIncognito") && !store.incognitoScripts())) return null;
         Activity activity = ScriptBrowser.activity(contents);
         if (!foregroundContents(activity, contents)) return null;
         return () -> attempt(activity, () -> {
@@ -425,7 +425,6 @@ public final class NativeScriptUi {
         if (!alive(activity)) return false;
         Object tab = activeTab(activity);
         return tab != null && (sourceTab == null || sourceTab == tab)
-                && !(Boolean) HostReflection.callMethod(tab, "isIncognito")
                 && HostReflection.callMethod(tab, "getWebContents") == contents;
     }
 
@@ -439,6 +438,18 @@ public final class NativeScriptUi {
         };
         page.refresh.run();
         return prefs.root;
+    }
+
+    static String incognitoSummary(java.util.function.IntFunction<String> labeler,
+            boolean enabled, boolean adblock, boolean scripts, boolean downloader) {
+        if (!enabled) return labeler.apply(R.string.off);
+        List<String> active = new ArrayList<>(3);
+        if (adblock) active.add(labeler.apply(R.string.adblock));
+        if (scripts) active.add(labeler.apply(R.string.userscripts));
+        if (downloader) active.add(labeler.apply(R.string.external_downloader));
+        if (active.isEmpty()) return labeler.apply(R.string.incognito_master_on_none);
+        return String.format(java.util.Locale.ROOT, labeler.apply(R.string.incognito_enabled_summary),
+                String.join(labeler.apply(R.string.script_list_separator), active));
     }
 
     private void preferences(ChromeSettingsPages.Page page, NativePreferences prefs) {
@@ -458,6 +469,11 @@ public final class NativeScriptUi {
                             saveAdblock("enabled", value);
                             page.refresh.run();
                         });
+                Object incognito = prefs.linkToggle(features, strings.getString(R.string.incognito_settings), "",
+                        () -> pages.open(activity, "incognito_settings"), store::incognitoEnabled, value -> {
+                            store.policy(ScriptStore.INCOGNITO_ENABLED, value);
+                            page.refresh.run();
+                        });
                 prefs.link(features, strings.getString(R.string.chrome_settings), strings.getString(R.string.chrome_summary), "chrome_settings");
                 Object data = prefs.category(strings.getString(R.string.data_management));
                 prefs.link(data, strings.getString(R.string.backups), strings.getString(R.string.backup_summary), "backups");
@@ -474,7 +490,53 @@ public final class NativeScriptUi {
                 page.refresh = () -> {
                     prefs.summary(scripts, strings.getString(store.allowed("global") ? R.string.scripts_enabled_summary : R.string.scripts_disabled_summary));
                     prefs.checked(adSwitch, adblockConfig().optBoolean("enabled"));
+                    boolean incognitoOn = store.incognitoEnabled();
+                    prefs.checked(incognito, incognitoOn);
+                    prefs.summary(incognito, incognitoSummary(strings::getString, incognitoOn,
+                            store.incognitoAdBlockSelected(), store.incognitoScriptsSelected(),
+                            store.incognitoDownloaderSelected()));
                     compatibility.accept(ChromeCompatibility.inspect(this).status());
+                };
+            }
+            case "incognito_settings" -> {
+                Object master = prefs.toggle(prefs.screen,
+                        strings.getString(R.string.incognito_enable_title),
+                        strings.getString(R.string.incognito_enable_summary),
+                        store::incognitoEnabled, value -> {
+                            store.policy(ScriptStore.INCOGNITO_ENABLED, value);
+                            page.refresh.run();
+                        });
+                Object features = prefs.category(strings.getString(R.string.features));
+                Object adRow = prefs.toggle(features,
+                        strings.getString(R.string.adblock),
+                        strings.getString(R.string.incognito_adblock_summary),
+                        store::incognitoAdBlockSelected, value -> {
+                            store.policy(ScriptStore.INCOGNITO_ADBLOCK, value);
+                            page.refresh.run();
+                        });
+                Object scriptsRow = prefs.toggle(features,
+                        strings.getString(R.string.userscripts),
+                        strings.getString(R.string.incognito_scripts_summary),
+                        store::incognitoScriptsSelected, value -> {
+                            store.policy(ScriptStore.INCOGNITO_SCRIPTS, value);
+                            page.refresh.run();
+                        });
+                Object downloaderRow = prefs.toggle(features,
+                        strings.getString(R.string.external_downloader),
+                        strings.getString(R.string.incognito_downloader_summary),
+                        store::incognitoDownloaderSelected, value -> {
+                            store.policy(ScriptStore.INCOGNITO_DOWNLOADER, value);
+                            page.refresh.run();
+                        });
+                page.refresh = () -> {
+                    boolean enabled = store.incognitoEnabled();
+                    prefs.checked(master, enabled);
+                    prefs.checked(adRow, store.incognitoAdBlockSelected());
+                    prefs.checked(scriptsRow, store.incognitoScriptsSelected());
+                    prefs.checked(downloaderRow, store.incognitoDownloaderSelected());
+                    prefs.enabled(adRow, enabled);
+                    prefs.enabled(scriptsRow, enabled);
+                    prefs.enabled(downloaderRow, enabled);
                 };
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);

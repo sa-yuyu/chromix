@@ -320,7 +320,7 @@
       fail: error => record.fail(error),
     };
     const info = { __proto__: null, downloadMode: 'native', scriptMetaStr: script.meta,
-      scriptWillUpdate: Boolean(script.willUpdate), uuid: script.uuid || script.id, isIncognito: false };
+      scriptWillUpdate: Boolean(script.willUpdate), uuid: script.uuid || script.id, isIncognito: Boolean(script.isIncognito) };
     const local = installApi(script, record, backend, { __proto__: null, info, version: managerVersion, realm,
       imageAddress, uaData, readUserAgent,
       platform: { __proto__: null, ...hostPlatform, mobile: uaData ? Boolean(readMobile()) : S.regex(/Android|Mobile/).test(readUserAgent() || '') },

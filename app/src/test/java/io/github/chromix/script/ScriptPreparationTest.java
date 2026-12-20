@@ -57,4 +57,32 @@ public final class ScriptPreparationTest {
         assertFalse(ScriptPreparation.unchanged(prepared, edited, "old policy", "{}"));
         assertFalse(ScriptPreparation.unchanged(null, entry, "old policy", "{}"));
     }
+
+    @Test public void plainPopupAndStartupCacheKeepIsIncognitoDynamic() throws Exception {
+        String source = "// ==UserScript==\n// @name Popup\n// @match https://example.test/*\n// @grant none\n// ==/UserScript==\nvoid 0;";
+        var entry = new ScriptStore.Entry("one", source, true, "", 1);
+        var assets = new JSONObject().put("requires", new JSONArray()).put("resources", new JSONObject());
+        JSONObject base = ScriptConfiguration.build(entry, assets);
+        assertFalse(base.has("isIncognito"));
+        String prefix = ScriptStartupCache.compile(base);
+        assertFalse(prefix.contains("isIncognito"));
+
+        for (boolean incognito : new boolean[]{false, true}) {
+            JSONObject dynamic = new JSONObject();
+            ScriptPreparation.attachPolicyAndRegex(entry, dynamic, new ScriptExclusions(List.of()), new JSONArray());
+            dynamic.put("isIncognito", incognito);
+            String cachedArg = ScriptStartupCache.argument(prefix, dynamic, null);
+            String cachedJson = new org.json.JSONTokener(cachedArg).nextValue().toString();
+            assertEquals(incognito, new JSONObject(cachedJson).getBoolean("isIncognito"));
+
+            JSONObject full = new JSONObject(base.toString()).put("isIncognito", incognito);
+            String fullArg = ScriptStartupCache.argument(null, full, null);
+            String fullJson = new org.json.JSONTokener(fullArg).nextValue().toString();
+            assertEquals(incognito, new JSONObject(fullJson).getBoolean("isIncognito"));
+
+            String expr = PlainPopup.expression(base, 12.5, "https://example.test/", "1.0.0", new JSONObject(), incognito);
+            assertTrue(expr.contains("\"isIncognito\":" + incognito));
+            assertFalse(expr.contains("\"isIncognito\":" + !incognito));
+        }
+    }
 }

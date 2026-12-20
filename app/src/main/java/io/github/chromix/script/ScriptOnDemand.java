@@ -42,7 +42,7 @@ final class ScriptOnDemand {
         }
         if (task.sameOriginPopup && entry.script.plainPopup()) {
             try {
-                String expression = PlainPopup.expression(task.config.metadata(), timeOrigin, url, BuildConfig.VERSION_NAME, platform);
+                String expression = PlainPopup.expression(task.config.metadata(), timeOrigin, url, BuildConfig.VERSION_NAME, platform, connection.incognito);
                 transport.execute(() -> {
                     CompletableFuture<JSONObject> evaluation;
                     try {
@@ -86,6 +86,7 @@ final class ScriptOnDemand {
             item.valuesRevision = task.config.values().revision();
             JSONObject config = new JSONObject(task.config.metadata().toString());
             ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, new JSONArray(store.disabledSites(entry.id)));
+            config.put("isIncognito", connection.incognito);
             item.source = connection.scripts.source(item, config, null, false, false);
             transport.execute(() -> {
                 DeferredScript.Result result = DeferredScript.Result.NOT_SENT;

@@ -72,6 +72,7 @@ final class ScriptPreparation {
                         : new JSONObject();
                 if (config.has("error")) throw new IllegalStateException(config.getString("error"));
                 attachPolicyAndRegex(entry, config, exclusions, policy.getJSONArray("disabledSites"));
+                config.put("isIncognito", connection.incognito);
                 String boot = source(item, config, prefix, false, true);
                 if (item.values == null) item.source = boot;
                 else {

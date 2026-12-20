@@ -7,9 +7,10 @@ import org.json.JSONObject;
 final class PlainPopup {
     private PlainPopup() {}
 
-    static String expression(JSONObject config, double origin, String url, String version, JSONObject platform) throws Exception {
+    static String expression(JSONObject config, double origin, String url, String version, JSONObject platform,
+            boolean incognito) throws Exception {
         JSONObject info = new JSONObject().put("scriptHandler", "chromix").put("version", version)
-                .put("injectInto", "page").put("isIncognito", false)
+                .put("injectInto", "page").put("isIncognito", incognito)
                 .put("script", config.getJSONObject("info")).put("scriptMetaStr", config.optString("meta"))
                 .put("platform", platform)
                 .put("uuid", config.optString("uuid", config.optString("id")))

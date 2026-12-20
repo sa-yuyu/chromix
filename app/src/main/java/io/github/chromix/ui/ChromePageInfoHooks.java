@@ -276,7 +276,7 @@ public final class ChromePageInfoHooks {
     }
 
     private static RowSummary computeScriptSummary(java.util.function.IntFunction<String> labeler, ScriptStore store, String url, String site, boolean privateTab) {
-        if (privateTab) return new RowSummary("", labeler.apply(R.string.userscripts_are_disabled_in_incognito_tabs), Tone.MUTED);
+        if (privateTab && !store.incognitoScripts()) return new RowSummary("", labeler.apply(R.string.userscripts_are_disabled_in_incognito_tabs), Tone.MUTED);
         if (site.isEmpty()) return new RowSummary("", labeler.apply(R.string.userscripts_unavailable_on_this_page), Tone.MUTED);
         boolean globalEnabled = store.allowed("global");
         boolean siteEnabled = store.allowed("site:" + site);
@@ -298,7 +298,7 @@ public final class ChromePageInfoHooks {
 
     private static RowSummary computeAdblockSummary(android.content.res.Resources strings, AdBlockService adblock, Object contents,
                                                     String url, String site, boolean privateTab) {
-        if (privateTab) return new RowSummary("", strings.getString(R.string.filtering_is_off_in_incognito_tabs), Tone.MUTED);
+        if (privateTab && !adblock.incognitoEnabled()) return new RowSummary("", strings.getString(R.string.filtering_is_off_in_incognito_tabs), Tone.MUTED);
         if (site.isEmpty()) return new RowSummary("", strings.getString(R.string.filtering_unavailable_on_this_page), Tone.MUTED);
         boolean enabled = adblock.enabled();
         boolean siteEnabled = true;
