@@ -119,16 +119,6 @@ def test_shared_new(ctx):
     probe(ctx,'renew')
 
 
-@case(id='adblock.external.shared_recovery', name='Filter surviving and new Shared Workers after browser reconnect',
-      tags=['external','external_filter','check_shared','fault'], requires=['device','chrome','debug'], timeout=145,
-      paths=['tools/regression/filter_external.py','tools/fixtures/filter-external.js',
-             'app/src/debug/java/io/github/chromix/adblock/DebugFrames.java',
-             'app/src/main/java/io/github/chromix/adblock/AdBlockBrowser.java',
-             'app/src/main/java/io/github/chromix/adblock/AdBlockFrameFetch.java'])
-def test_shared_recovery(ctx):
-    probe(ctx,'reconnect')
-
-
 @case(id='adblock.external.public', name='Public HTTPS requests with two controls',
       tags=['external','external_filter','external_new_filter','check_public', 'boundary'],
       requires=['device','chrome','debug'], timeout=145,

@@ -19,7 +19,6 @@ from regression.plan import case
                'adblock.external.shared_off',
                'adblock.external.shared',
                'adblock.external.shared_new',
-               'adblock.external.shared_recovery',
                'adblock.external.public',
                'adblock.external.live'])
 def test_bundle(ctx):

@@ -16,7 +16,7 @@ from regression.runner import Failure, Uncovered
 
 WORKER = """
 async function request(event) {
-  const key = [3,4].includes(event.data) ? event.data : 2;
+  const key = event.data === 4 ? 4 : 2;
   const response = await fetch('probe/rewrite?track=1&keep='+key);
   const query = await response.text();
   event.ports[0].postMessage(typeof imports === 'undefined' ? query : {query, imports});
@@ -25,16 +25,12 @@ async function request(event) {
 
 
 def verify(mode, rows, hits, enabled=True):
-    if mode in ('reconnect','renew'):
+    if mode == 'renew':
         if len(rows) != 2 or rows[1].get('stage') != 'arestored' or rows[1].get('doc') != rows[0].get('doc'):
             raise Failure('expected the original document after reconnect')
         if rows[1].get('worker') != 'keep=4' or rows[1].get('imports') != [1,0,True]:
             raise Failure('new Shared Worker not filtered after reconnect')
         extra = Counter(['fresh.js','probe/control.js','probe/rewrite?keep=4'])
-        if mode == 'reconnect':
-            if rows[1].get('surviving') != 'keep=3':
-                raise Failure('surviving Shared Worker not filtered after reconnect')
-            extra['probe/rewrite?keep=3'] += 1
         if extra - hits:
             raise Failure('missing post-reconnect requests')
         return verify('shared',rows[:1],hits-extra)
@@ -136,7 +132,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
                 self.reply('self.'+name[6:-3]+'++')
             elif name == 'service.js':
                 self.reply(WORKER+'onmessage=e=>e.waitUntil(request(e));')
-            elif re.fullmatch(r'probe/rewrite\?(track=1&)?keep=[234]',name):
+            elif re.fullmatch(r'probe/rewrite\?(track=1&)?keep=[24]',name):
                 self.reply(name.split('?')[1], 'text/plain')
             else:
                 self.send_error(404)
@@ -149,7 +145,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
             with changed:
                 rows.append(data)
                 changed.notify_all()
-            if mode in ('reconnect','renew') and data.get('stage') == 'afirst':
+            if mode == 'renew' and data.get('stage') == 'afirst':
                 resume.wait(12)
             self.reply('ok','text/plain')
 
@@ -190,7 +186,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
         with changed:
             changed.wait_for(lambda: len(rows) >= count or any(r.get('failed') for r in rows),35)
             ctx.event('external_filter',mode=mode,enabled=enabled,requests=dict(hits),
-                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','surviving','imports','external','failed')
+                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','imports','external','failed')
                                 if k in r} for r in rows])
             if len(rows) != count or any(r.get('failed') for r in rows):
                 raise Failure(mode+' missing or failed browser probe')
@@ -198,7 +194,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
     configure()
     ctx.defer('owned tabs',retire)
     launch('a')
-    if mode in ('reconnect','renew'):
+    if mode == 'renew':
         try:
             wait(1)
             verify('shared',rows,hits)

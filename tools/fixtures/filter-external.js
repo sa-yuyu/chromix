@@ -10,7 +10,7 @@
     el.src = stage+'/'+name+'.js';
     document.head.append(el);
   });
-  async function worker(type, shared, key = 2) {
+  async function worker(type, script = 'shared.js', key = 2) {
     if (type === 'shared' && !window.SharedWorker) return 'unsupported';
     const channel = new MessageChannel();
     let reg, port;
@@ -19,7 +19,7 @@
         channel.port1.onmessage = event => resolve(event.data);
       });
       if (type === 'shared') {
-        port = shared || new SharedWorker('shared.js').port;
+        port = new SharedWorker(script).port;
         port.postMessage(key,[channel.port2]);
       } else {
         reg = await navigator.serviceWorker.register('service.js');
@@ -32,7 +32,7 @@
       return await Promise.race([result,new Promise(resolve => setTimeout(()=>resolve('timeout'),5000))]);
     } finally {
       channel.port1.close();
-      if (port && !shared) port.close();
+      if (port) port.close();
       if (reg && !await reg.unregister()) throw Error('unregister');
     }
   }
@@ -40,25 +40,14 @@
     const stage = role+(event.persisted ? 'back' : 'first');
     const pair = await Promise.all(['control','blocked'].map(name=>script(stage,name)));
     const data = {stage,pair,opener:!!window.opener};
-    if (mode === 'reconnect' || mode === 'renew') {
+    if (mode === 'renew') {
       if (!window.SharedWorker) return send({...data,worker:'unsupported'});
-      const original = new SharedWorker('shared.js').port;
-      try {
-        const before = await worker('shared', original);
-        if (mode === 'renew') original.close();
-        await send({...data,worker:before.query,imports:before.imports});
-        if (mode === 'reconnect') {
-          const surviving = await worker('shared', original, 3);
-          data.surviving = surviving.query ?? surviving;
-        }
-        const fresh = new SharedWorker('fresh.js').port;
-        try {
-          const after = await worker('shared', fresh, 4);
-          data.worker = after.query ?? after;
-          data.imports = after.imports;
-        } finally { fresh.close(); }
-        data.stage = 'arestored';
-      } finally { original.close(); }
+      const before = await worker('shared');
+      await send({...data,worker:before.query,imports:before.imports});
+      const after = await worker('shared', 'fresh.js', 4);
+      data.worker = after.query ?? after;
+      data.imports = after.imports;
+      data.stage = 'arestored';
     }
     if (mode === 'popup') data.runs = [popupFirst,window.cxPopupRuns || 0];
     if (mode === 'shared') {
