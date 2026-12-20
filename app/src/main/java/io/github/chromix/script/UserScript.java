@@ -18,7 +18,6 @@ import java.util.regex.Pattern;
 /** Pure metadata and URL policy; never defaults to running on every website. */
 public final class UserScript {
     public static final int MAX_BYTES = 16 * 1024 * 1024;
-    private static final Pattern META = Pattern.compile("^\\s*//\\s*@([\\w-]+(?::[a-zA-Z0-9]+(?:-[a-zA-Z0-9]++)*+)?)(?:\\s+(.*))?$");
     private static final Pattern MATCH = Pattern.compile("^(\\*|https?)://([^/]+)(/.*)$");
     public static final Set<String> GRANTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("none", "unsafeWindow", "GM_info", "GM.info",
             "GM_addStyle", "GM.addStyle", "GM_registerMenuCommand", "GM.registerMenuCommand",
@@ -189,20 +188,64 @@ public final class UserScript {
             if (!trimmed.isEmpty() && !trimmed.startsWith("//")) {
                 throw new IllegalArgumentException("元数据块中只能包含注释");
             }
-            Matcher match = META.matcher(line);
-            if (match.matches()) {
-                String value = match.group(2) == null ? "" : match.group(2).trim();
-                String key = match.group(1);
+            MetaEntry entry = parseMetaEntry(line);
+            if (entry != null) {
+                String key = entry.key;
                 int colon = key.indexOf(':');
                 if (colon >= 0) {
                     String base = key.substring(0, colon);
                     if (!base.equals("name") && !base.equals("description")) continue;
                     key = base + key.substring(colon).toLowerCase(Locale.ROOT);
                 }
-                metadata.computeIfAbsent(key, ignored -> new ArrayList<>()).add(value);
+                metadata.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry.value);
             }
         }
         throw new IllegalArgumentException("缺少完整的 UserScript 元数据块");
+    }
+
+    private record MetaEntry(String key, String value) {}
+
+    private static MetaEntry parseMetaEntry(String line) {
+        int len = line.length(), i = 0;
+        while (i < len && isAsciiSpace(line.charAt(i))) i++;
+        if (i + 2 > len || line.charAt(i) != '/' || line.charAt(i + 1) != '/') return null;
+        i += 2;
+        while (i < len && isAsciiSpace(line.charAt(i))) i++;
+        if (i >= len || line.charAt(i) != '@') return null;
+        int keyStart = ++i;
+        while (i < len && isKeyChar(line.charAt(i))) i++;
+        if (i == keyStart) return null;
+        if (i < len && line.charAt(i) == ':') {
+            int tagStart = ++i;
+            while (i < len && isAsciiAlphaNum(line.charAt(i))) i++;
+            if (i == tagStart) return null;
+            while (i < len && line.charAt(i) == '-') {
+                tagStart = ++i;
+                while (i < len && isAsciiAlphaNum(line.charAt(i))) i++;
+                if (i == tagStart) return null;
+            }
+        }
+        String key = line.substring(keyStart, i);
+        if (i == len) return new MetaEntry(key, "");
+        if (!isAsciiSpace(line.charAt(i))) return null;
+        while (i < len && isAsciiSpace(line.charAt(i))) i++;
+        for (int j = i; j < len; j++) {
+            char ch = line.charAt(j);
+            if (ch == '\r' || ch == '\n' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029') return null;
+        }
+        return new MetaEntry(key, line.substring(i).trim());
+    }
+
+    private static boolean isAsciiSpace(char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\u000B' || ch == '\f' || ch == '\r';
+    }
+
+    private static boolean isAsciiAlphaNum(char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+    }
+
+    private static boolean isKeyChar(char ch) {
+        return isAsciiAlphaNum(ch) || ch == '_' || ch == '-';
     }
 
     public List<String> values(String key) { return metadata.getOrDefault(key, Collections.emptyList()); }

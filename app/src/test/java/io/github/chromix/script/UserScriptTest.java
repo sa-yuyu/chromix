@@ -314,4 +314,36 @@ public class UserScriptTest {
         assertEquals("https://example.com/support", info.get("supportURL"));
         assertEquals(java.util.List.of(java.util.Map.of("name", "css", "url", "https://example.com/a.css")), info.get("resources"));
     }
+    @Test(timeout = 1000) public void parsesMetadataLinesWithoutBacktrackingOnRepeatedWhitespace() {
+        String spaces = "  ".repeat(25_000);
+        UserScript script = parse("// @match https://example.test/*\n"
+                + "//@- " + spaces + "x\ry\n"
+                + "//@- " + spaces + "\u2028\n"
+                + "// @author Safe");
+        assertEquals("Safe", script.info().get("author"));
+        assertTrue(script.values("-").isEmpty());
+    }
+    @Test public void parsesMetadataKeysLocalesAndWhitespaceEdges() {
+        UserScript script = parse("\t //\t @match \t https://example.test/* \t\n"
+                + "  //  @noframes   \t \n"
+                + "// @name:zh-Hans-CN   中文名  \n"
+                + "// @\n"
+                + "// @name: ignored\n"
+                + "// @name:zh- ignored\n"
+                + "// @name:zh--CN ignored\n"
+                + "// @name:zh_CN ignored\n"
+                + "// @bad!key ignored\n"
+                + "// @author first\rsecond\n"
+                + "// @author line\u2028sep\n"
+                + "// @author ok");
+        assertTrue(script.metadata.containsKey("noframes"));
+        assertEquals(java.util.List.of(""), script.values("noframes"));
+        assertEquals("中文名", script.displayName(java.util.Locale.forLanguageTag("zh-Hans-CN")));
+        assertEquals(java.util.List.of("ok"), script.values("author"));
+        assertFalse(script.metadata.containsKey("name:"));
+        assertFalse(script.metadata.containsKey("name:zh-"));
+        assertFalse(script.metadata.containsKey("name:zh--cn"));
+        assertFalse(script.metadata.containsKey("name:zh_cn"));
+        assertFalse(script.metadata.containsKey("bad!key"));
+    }
 }
