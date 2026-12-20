@@ -296,13 +296,13 @@ final class ScriptTransfers {
                         url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
                         64L * 1024 * 1024, observer, authentication, cookieAccess);
                 transfer.stream.complete(result);
-                if (!local && (log.recording() || result.status >= 400)) log.networkResult(
+                if (!session.incognito() && !local && (log.recording() || result.status >= 400)) log.networkResult(
                         "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,
                         "请求地址　" + ModuleLog.safeUrl(address) + "\n最终地址　" + ModuleLog.safeUrl(result.url)
                                 + "\n方法　" + method + "\n接收　" + result.loaded + " bytes\n耗时　"
                                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
             } catch (Exception failure) {
-                if (!cancel.cancelled) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":xhr", "GM 请求失败",
+                if (!cancel.cancelled && !session.incognito()) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":xhr", "GM 请求失败",
                         ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (local ? "本地数据" : ModuleLog.safeUrl(address)), failure);
                 transfer.stream.fail(failure instanceof java.io.UncheckedIOException io ? io.getCause() : failure);
             }
@@ -395,11 +395,13 @@ final class ScriptTransfers {
                                         try {
                                             if (error != null) {
                                                 reply.put("error", error).put("aborted", aborted).put("timeout", timedOut);
-                                                if (aborted) log.diagnostic(ModuleLog.Source.SCRIPT,
-                                                        "GM 下载 · " + ModuleLog.scriptName(entry.script.name), "保存已取消", "阶段　选择位置或写入目标文件");
-                                                else log.event(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(entry.script.name),
-                                                        timedOut ? "保存超时" : "保存失败", "阶段　选择位置或写入目标文件");
-                                            } else downloadResult(reply, outcome, entry.script.name, name, uri);
+                                                if (!session.incognito()) {
+                                                    if (aborted) log.diagnostic(ModuleLog.Source.SCRIPT,
+                                                            "GM 下载 · " + ModuleLog.scriptName(entry.script.name), "保存已取消", "阶段　选择位置或写入目标文件");
+                                                    else log.event(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(entry.script.name),
+                                                            timedOut ? "保存超时" : "保存失败", "阶段　选择位置或写入目标文件");
+                                                }
+                                            } else downloadResult(reply, outcome, entry.script.name, name, uri, session.incognito());
                                         } catch (Exception failure) {
                                             try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
                                         }
@@ -409,10 +411,12 @@ final class ScriptTransfers {
                             engine.enqueueReply(session, new JSONObject().put("id", id).put("event", "downloadSaving").put("more", true));
                             return;
                         }
-                        downloadResult(reply, outcome, entry.script.name, name, completed.publish(contentType));
+                        downloadResult(reply, outcome, entry.script.name, name, completed.publish(contentType), session.incognito());
                     } catch (Exception failure) {
-                        log.failure(ModuleLog.Source.SCRIPT, scriptId + ":save", "GM 下载保存失败",
-                                ModuleLog.scriptName(entry.script.name) + "\n阶段　发布文件或打开保存位置选择器", failure);
+                        if (!session.incognito()) {
+                            log.failure(ModuleLog.Source.SCRIPT, scriptId + ":save", "GM 下载保存失败",
+                                    ModuleLog.scriptName(entry.script.name) + "\n阶段　发布文件或打开保存位置选择器", failure);
+                        }
                         try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
                     } finally {
                         if (!handedToPicker) {
@@ -423,7 +427,7 @@ final class ScriptTransfers {
                 });
             } catch (Exception failure) {
                 if (download != null) download.close();
-                if (!cancel.cancelled) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":download", "GM 下载传输失败",
+                if (!cancel.cancelled && !session.incognito()) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":download", "GM 下载传输失败",
                         ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (blob ? "本地数据" : ModuleLog.safeUrl(address)), failure);
                 try { reply.put("error", String.valueOf(failure.getMessage()))
                         .put("timeout", failure instanceof java.net.SocketTimeoutException); } catch (Exception ignored) { }
@@ -572,10 +576,12 @@ final class ScriptTransfers {
         engine.enqueueReply(session, reply);
     }
 
-    private void downloadResult(JSONObject reply, JSONObject outcome, String script, String name, String uri) throws Exception {
+    private void downloadResult(JSONObject reply, JSONObject outcome, String script, String name, String uri, boolean incognito) throws Exception {
         if (!outcome.has("finalUrl")) outcome.put("url", uri);
         reply.put("result", outcome);
-        log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
-                "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
+        if (!incognito) {
+            log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
+                    "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
+        }
     }
 }

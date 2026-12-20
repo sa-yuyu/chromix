@@ -73,7 +73,7 @@
     <string name="permissions_summary">Script settings and permissions</string>
     <string name="refresh_scripts">Reload the page to apply changes to running scripts.</string>
     <string name="enable_filter">Enable ad blocking</string>
-    <string name="filter_summary">Filter requests and hide elements in regular tabs. Reload the page after enabling.</string>
+    <string name="filter_summary">Filter requests and hide elements. Reload the page after enabling.</string>
     <string name="chrome_summary">Shortcuts, downloads, WebRTC and QUIC</string>
     <string name="data_management">Data management</string>
     <string name="backup_summary">Userscripts, ad blocking and Chrome settings</string>

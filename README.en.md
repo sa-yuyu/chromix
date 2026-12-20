@@ -83,7 +83,7 @@ On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can
 ## Usage notes
 
 - **Missing controls or problems after an update.** Check your full Chrome version and LSPosed scope, then force-stop and reopen Chrome. Open **Module settings** from the **chromix** app home screen (falls back to a built-in settings sheet if Chrome’s settings entry is unavailable) or go to **Settings → chromix → Module settings → Debug** to check **Hook status** and **Module log**. When reporting an issue, tap **Copy report** on the Hook status page.
-- **Incognito mode.** Userscripts and ad blocking apply only to regular tabs by default.
+- **Incognito mode.** Off by default. Enable ad blocking, userscripts, and external downloader in **Module settings → Incognito mode**; incognito block counts and module logs are not persisted.
 
 ## Userscript compatibility
 

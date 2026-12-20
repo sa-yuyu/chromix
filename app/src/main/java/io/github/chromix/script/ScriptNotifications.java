@@ -45,15 +45,21 @@ final class ScriptNotifications {
     private static final class Notice {
         final String token = UUID.randomUUID().toString(), script, request, tag, url, zombieUrl;
         final long zombieTimeout;
+        final boolean incognito;
         boolean zombie, completed;
         final WeakReference<Object> owner;
         final BiConsumer<Boolean, String> done;
         Runnable expiry, zombieExpiry, cancelImage;
-        Notice(Object owner, String script, String request, String tag, String url, String zombieUrl, long zombieTimeout, BiConsumer<Boolean, String> done) {
+        Notice(Object owner, String script, String request, String tag, String url, String zombieUrl, long zombieTimeout,
+                boolean incognito, BiConsumer<Boolean, String> done) {
             this.owner = new WeakReference<>(owner); this.script = script; this.tag = tag;
             this.request = request; this.url = url; this.done = done;
-            this.zombieUrl = zombieUrl; this.zombieTimeout = zombieTimeout;
+            this.zombieUrl = zombieUrl; this.zombieTimeout = zombieTimeout; this.incognito = incognito;
         }
+    }
+
+    static boolean allowsZombie(boolean incognito, long zombieTimeout, boolean scriptEnabled) {
+        return !incognito && zombieTimeout > 0 && scriptEnabled;
     }
 
     ScriptNotifications(Context context, Predicate<String> enabled) {
@@ -83,7 +89,7 @@ final class ScriptNotifications {
     }
 
     void show(Object owner, String script, String request, String scriptName, JSONObject data,
-            BooleanSupplier imageAuthorized, BiConsumer<Boolean, String> done) throws Exception {
+            boolean incognito, BooleanSupplier imageAuthorized, BiConsumer<Boolean, String> done) throws Exception {
         if (!manager.areNotificationsEnabled()) throw new IllegalStateException("请在 Android 设置中开启 Chrome 通知权限");
         String text = data.getString("text"), title = data.optString("title", scriptName), tag = data.optString("tag");
         if (text.isEmpty() || text.length() > 4096 || title.length() > 160 || tag.length() > 128) {
@@ -107,7 +113,7 @@ final class ScriptNotifications {
             if (!tag.isEmpty() && notice.tag.equals(tag)) replaced = notice;
         }
         if (replaced == null && (notices.size() >= 32 || count >= 8)) throw new IllegalStateException("通知数量超过上限");
-        Notice notice = new Notice(owner, script, request, tag, url, zombieUrl, zombieTimeout, done);
+        Notice notice = new Notice(owner, script, request, tag, url, zombieUrl, zombieTimeout, incognito, done);
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch == null) throw new IllegalStateException("无法打开 Chrome");
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -198,7 +204,7 @@ final class ScriptNotifications {
         for (Notice notice : new ArrayList<>(notices.values())) if (notice.owner.get() == owner) {
             cancelImage(notice);
             if (notice.zombie) continue; // Closing a suspended page must not extend its deadline.
-            if (notice.zombieTimeout > 0 && enabled.test(notice.script)) {
+            if (allowsZombie(notice.incognito, notice.zombieTimeout, enabled.test(notice.script))) {
                 notice.zombie = true;
                 // An existing explicit timeout still wins if it expires first.
                 notice.zombieExpiry = () -> finish(notice.token, false);
@@ -216,10 +222,14 @@ final class ScriptNotifications {
         if (notice.cancelImage != null) { notice.cancelImage.run(); notice.cancelImage = null; }
     }
 
-    void prune(Predicate<String> enabled) {
+    void prune(Predicate<String> enabled, boolean incognitoAllowed) {
         for (Notice notice : new ArrayList<>(notices.values())) {
-            if ((!notice.zombie && notice.owner.get() == null) || !enabled.test(notice.script) || !this.enabled.test(notice.script)) finish(notice.token, false);
+            if ((!notice.zombie && notice.owner.get() == null)
+                    || (notice.incognito && !incognitoAllowed)
+                    || !enabled.test(notice.script) || !this.enabled.test(notice.script)) finish(notice.token, false);
         }
-        clickedLinks.values().removeIf(notice -> notice.owner.get() == null || !enabled.test(notice.script));
+        clickedLinks.values().removeIf(notice -> notice.owner.get() == null
+                || (notice.incognito && !incognitoAllowed)
+                || !enabled.test(notice.script));
     }
 }

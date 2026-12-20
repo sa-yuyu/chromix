@@ -44,7 +44,7 @@ final class ScriptRequests {
     void drain(Instance instance) throws Exception {
         if (notifications != null) notifications.prune(id -> {
             ScriptStore.Entry entry = store.find(id); return entry != null && entry.enabled;
-        });
+        }, store.incognitoScripts());
         transfers.drain(instance);
         java.util.Iterator<Map.Entry<String, OwnedTab>> tabs = instance.tabs.entrySet().iterator();
         while (tabs.hasNext()) {
@@ -122,7 +122,7 @@ final class ScriptRequests {
                     && ScriptOperation.NOTIFICATION.allowed(candidate.script);
         });
         WeakReference<Instance> owner = new WeakReference<>(session);
-        notifications.show(session, scriptId, id, entry.script.name, data, () -> {
+        notifications.show(session, scriptId, id, entry.script.name, data, session.incognito(), () -> {
             Instance active = owner.get();
             return active != null && engine.authorized(active, scriptId) != null;
         }, (clicked, link) -> {

@@ -498,7 +498,12 @@ public final class ScriptEngine {
         instance.replies.clear(); instance.tabs.clear(); instance.values.reset();
     }
 
+    void stopContents(Object contents) {
+        pages.stop(contents);
+    }
+
     ScriptStore.Entry authorized(Instance instance, String id) {
+        if (instance.incognito() && !store.incognitoScripts()) return null;
         if (!currentInstance(instance)) return null;
         ScriptStore.Entry entry = store.find(id);
         return entry != null && store.runnable(entry, instance.initialUrl)
@@ -852,6 +857,7 @@ public final class ScriptEngine {
         if (!handle.belongs(root.timeOrigin) || !currentPage(root)) return false;
         // Only a handle from this confirmed document may supply its original URL.
         if (handle.mainFrame() && !root.runtimeStarted && root.children.isEmpty()) root.initialUrl = handle.url;
+        if (handle.connection.incognito && !store.incognitoScripts()) return true;
         ScriptStore.Entry entry = store.find(handle.entry.id);
         if (entry == null || !entry.sameContent(handle.entry) || !store.runnable(entry, handle.url)) return true;
         for (Instance child : root.children) if (!child.stopped && child.sources.containsKey(entry.id)

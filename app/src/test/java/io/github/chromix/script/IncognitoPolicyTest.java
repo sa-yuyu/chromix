@@ -166,4 +166,11 @@ public final class IncognitoPolicyTest {
         assertFalse(adblockOnlyNote.contains("HttpOnly"));
         assertTrue(adblockOnlyNote.contains("受信任"));
     }
+
+    @Test public void incognitoNotificationsNeverPersistAsZombieNotifications() {
+        assertFalse(ScriptNotifications.allowsZombie(true, 60_000L, true));
+        assertFalse(ScriptNotifications.allowsZombie(false, 0L, true));
+        assertFalse(ScriptNotifications.allowsZombie(false, 60_000L, false));
+        assertTrue(ScriptNotifications.allowsZombie(false, 60_000L, true));
+    }
 }

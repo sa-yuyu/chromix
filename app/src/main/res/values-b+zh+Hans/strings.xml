@@ -72,7 +72,7 @@
     <string name="permissions_summary">脚本设置与权限</string>
     <string name="refresh_scripts">刷新页面后生效；已运行脚本需刷新停止</string>
     <string name="enable_filter">启用广告过滤</string>
-    <string name="filter_summary">普通标签页的网络过滤和元素隐藏，开启后请刷新网页</string>
+    <string name="filter_summary">过滤网络请求并隐藏页面元素，开启后请刷新网页</string>
     <string name="chrome_summary">快捷入口、下载器、WebRTC、QUIC</string>
     <string name="data_management">数据管理</string>
     <string name="backup_summary">用户脚本、广告拦截和 Chrome 设置</string>

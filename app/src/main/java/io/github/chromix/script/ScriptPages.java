@@ -82,6 +82,19 @@ final class ScriptPages {
         } catch (Throwable failure) { return false; }
     }
 
+    void stop(Object contents) {
+        if (contents == null) return;
+        Session active = sessions.remove(contents);
+        if (active != null) engine.stopPage(active);
+        java.util.Iterator<Session> it = documents.values().iterator();
+        while (it.hasNext()) {
+            Session cached = it.next();
+            if (cached.contents.get() != contents) continue;
+            if (cached != active) engine.stopPage(cached);
+            it.remove();
+        }
+    }
+
     void close() {
         for (Session session : snapshot()) engine.stopPage(session);
         documents.clear();

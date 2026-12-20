@@ -269,6 +269,7 @@ public final class ScriptEarlyRuntime {
             existing.dispose();
             connections.remove(existing);
         }
+        engine.stopContents(contents);
     }
 
     void observe(Object contents) {
@@ -316,7 +317,9 @@ public final class ScriptEarlyRuntime {
             try {
                 if (contents == null || ChromeHost.destroyed(contents)
                         || (connection.incognito && !store.incognitoScripts())) {
-                    connection.dispose(); connections.remove(connection); continue;
+                    connection.dispose(); connections.remove(connection);
+                    if (contents != null) engine.stopContents(contents);
+                    continue;
                 }
                 connection.refresh();
                 attach(contents);
@@ -1130,6 +1133,7 @@ public final class ScriptEarlyRuntime {
         }
 
         boolean stillRunnable(ScriptStore.Entry entry, String url) {
+            if (incognito && !store.incognitoScripts()) return false;
             ScriptStore.Entry latest = store.find(entry.id);
             return entry.sameContent(latest) && store.runnable(latest, url);
         }
