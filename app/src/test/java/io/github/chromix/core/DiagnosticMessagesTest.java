@@ -31,4 +31,16 @@ public class DiagnosticMessagesTest {
             assertEquals("No applicable rules", messages.render("没有适用的规则", true));
         }
     }
+
+    @Test public void downloadHandoffAndLogStorageMessagesTranslate() throws Exception {
+        try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
+            var messages = new DiagnosticMessages.Catalog(reader);
+            for (var pair : java.util.Map.of(
+                    "下载转交失败，保留 Chrome 下载", "Download handoff failed. Keeping Chrome download.",
+                    "日志存储失败 · 新记录暂存内存，稍后重试", "Could not save the log. New entries stay in memory until retry.").entrySet()) {
+                assertEquals(pair.getValue(), messages.render(pair.getKey(), true));
+                assertEquals(pair.getKey(), messages.render(pair.getKey(), false));
+            }
+        }
+    }
 }

@@ -31,11 +31,14 @@ public final class AdBlockLogDetails {
         StringBuilder details = new StringBuilder();
         String reason = decision.reason();
         field(details, "原因", switch (reason) {
-            case "rule" -> "命中拦截规则";
-            case "exception-rule" -> "命中例外规则";
+            case "rule", "network-rule" -> "命中拦截规则";
+            case "exception-rule", "exception" -> "命中例外规则";
             case "no-match" -> "未命中规则";
             case "site-exception" -> "本站已设为例外";
+            case "strict-bypass" -> "严格拦截临时放行";
             case "main-frame-not-supported" -> "主页面请求";
+            case "unsupported" -> "不支持的请求类型";
+            case "no-origin" -> "缺少来源文档";
             case "removeparam" -> "清理查询参数";
             case "redirect-resource" -> "使用内置替代资源";
             case "match-timeout" -> "匹配超时";

@@ -24,7 +24,7 @@ final class AdBlockSubscriptionState {
     void finish() { updating = Collections.emptySet(); }
 
     void failed(String source, String reason) {
-        sourceNotes.put(source, "更新失败：" + reason);
+        sourceNotes.put(source, reason);
     }
 
     void publish(Result result) {

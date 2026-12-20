@@ -133,7 +133,6 @@
     <string name="editor_modified">已修改 · 行数：%1$d · %2$s</string>
     <string name="scripts_enabled_summary">已启用 · 脚本设置与权限</string>
     <string name="scripts_disabled_summary">已关闭 · 脚本设置与权限</string>
-    <string name="pull_updates">下拉或点击检查更新</string>
     <string name="update_all">一键更新</string>
     <string name="updating">更新中</string>
     <string name="search_scripts">搜索脚本</string>
@@ -339,7 +338,6 @@
     <string name="failed_label">" 个失败"</string>
     <string name="subscription_updates_failed">" 个订阅更新失败"</string>
     <string name="rules_not_loaded">规则尚未加载</string>
-    <string name="label_0_items">0 项</string>
     <string name="tap_to_collapse">，点击收起</string>
     <string name="tap_to_expand">，点击展开</string>
     <string name="update">"更新 "</string>
@@ -378,6 +376,7 @@
     <string name="site_controls_menu_shortcuts_external_downloader_webrtc_and">网站控件与菜单快捷入口、外部下载器、WebRTC 与 QUIC</string>
     <string name="export_a_timestamped_zip_with_a_manifest_when">导出为分区 ZIP 文件（自动带时间戳与备份清单）；恢复时支持先选择文件预览包内清单，再按需勾选分区并选择「覆盖替换」或「合并导入」。解压上限 64 MiB。</string>
     <string name="userscripts_label">" 个用户脚本"</string>
+    <string name="parenthesized_value">（%1$s）</string>
     <string name="custom_subscriptions_label">" 个自定义订阅"</string>
     <string name="site_exceptions">" 个例外站点"</string>
     <string name="restore_backup_label">恢复数据备份</string>
@@ -399,8 +398,8 @@
     <string name="exported">已导出</string>
     <string name="merging_backup">正在合并恢复…</string>
     <string name="restoring">正在恢复…</string>
-    <string name="merged">已合并</string>
-    <string name="reload_pages_to_apply">；刷新网页后生效</string>
+    <string name="merged_summary">已合并：%1$s。重新加载页面后生效。</string>
+    <string name="restored_summary">已恢复：%1$s。重新加载页面后生效。</string>
     <string name="restore_failed">恢复失败</string>
     <string name="original_data_retained">原数据已保留。\n</string>
     <string name="original_data_unchanged">原数据未更改。\n</string>
@@ -420,7 +419,6 @@
     <string name="blocked">"已拦截 "</string>
     <string name="enabled">已启用</string>
     <string name="system_downloader">系统下载器</string>
-    <string name="external_download_app">自定义下载器</string>
     <string name="choose_an_app_to_handle_downloads">选择接管网页下载任务的应用</string>
     <string name="use_chrome_downloads">使用 Chrome 内置下载</string>
     <string name="use_the_system_download_service">交由系统默认下载应用处理</string>
@@ -437,6 +435,7 @@
     <string name="fallback_the_app_was_removed_or_disabled">\n回退原因　所选应用已卸载或停用</string>
     <string name="fallback_the_app_cannot_open_links">\n回退原因　所选应用没有可用的链接接收入口</string>
     <string name="handler">"\n接收入口　"</string>
+    <string name="mime_label">"\nMIME　"</string>
     <string name="unspecified">未指定</string>
     <string name="fallback_the_app_is_unavailable">\n回退原因　所选应用已不可用</string>
     <string name="could_not_start_downloader_using_chrome">外部下载器启动失败，使用 Chrome</string>
@@ -469,7 +468,6 @@
     <string name="finished">" · 已结束 "</string>
     <string name="check_again">重新检查</string>
     <string name="copy_report">复制报告</string>
-    <string name="needs_attention">需要关注（</string>
     <string name="browser_and_core">网页与核心</string>
     <string name="ad_blocking_hooks">广告拦截入口</string>
     <string name="settings_and_system">设置与系统</string>
@@ -558,22 +556,19 @@
     <string name="update_download_url">下载更新地址</string>
     <string name="embedded_image_data_url">内嵌图片（data URL）</string>
     <string name="script_deleted">脚本已删除</string>
-    <string name="updating_scripts">正在批量更新脚本</string>
-    <string name="apply_all">"一键更新全部 "</string>
-    <string name="available_updates">" 个可用更新"</string>
     <string name="check_failed">检查失败：</string>
-    <string name="update_available_label">"可更新至 "</string>
     <string name="enable_script">"启用脚本 "</string>
     <string name="disabled_label">已停用</string>
-    <string name="reload_the_page_to_apply_label">」，刷新网页后生效</string>
+    <string name="script_enabled_reload">已启用「%1$s」，刷新网页后生效</string>
+    <string name="script_disabled_reload">已停用「%1$s」，刷新网页后生效</string>
     <string name="unsupported_label">暂不支持：</string>
     <string name="update_script">更新脚本</string>
     <string name="reinstall_script">重装脚本</string>
     <string name="delete_script">删除脚本</string>
     <string name="delete_script_label">删除脚本？</string>
     <string name="reload_open_pages_to_stop_the_running_script">\n已运行的页面需刷新后停止。</string>
-    <string name="deleted_label">已删除「</string>
-    <string name="restored">已恢复「</string>
+    <string name="script_deleted_name">已删除「%1$s」</string>
+    <string name="script_restored_name">已恢复「%1$s」</string>
     <string name="enter_a_direct_link_to_download_and_preview">输入用户脚本的在线直链，下载并预览后再安装</string>
     <string name="script_url_required">脚本链接（必填）</string>
     <string name="use_a_direct_https_or_http_user_js">支持 HTTPS / HTTP 的 .user.js 直链</string>
@@ -606,7 +601,7 @@
     <string name="could_not_read_saved_script">读取编辑器保存内容失败</string>
     <string name="could_not_save_script">脚本保存失败</string>
     <string name="choose_a_different_name_or_namespace_a_script">存在同名脚本，请使用不同名称或命名空间</string>
-    <string name="this_will_update">将更新已有脚本「</string>
+    <string name="this_will_update_script">将更新已有脚本「%1$s」。\n</string>
     <string name="version_label_text">版本：</string>
     <string name="keeps_the_current_enabled_state_and_site_settings">保留原来的启用状态和本站设置。\n</string>
     <string name="the_script_will_not_run_with_these_unsupported">本版暂不支持以下声明，保存后不会执行：\n</string>

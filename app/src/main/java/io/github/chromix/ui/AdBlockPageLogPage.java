@@ -43,6 +43,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
     private final Rows adapter = new Rows();
     private List<AdBlockPageLog.Entry> allRows = List.of();
     private List<AdBlockPageLog.Entry> rows = List.of();
+    private long totalCount;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
     private final Runnable redraw = () -> { queued.set(false); refresh(); };
@@ -114,11 +115,12 @@ public final class AdBlockPageLogPage extends LinearLayout {
         long anchor = first < rows.size() && (first > 0 || offset < 0) ? rows.get(first).id() : 0;
         AdBlockPageLog.Snapshot snapshot = log == null ? new AdBlockPageLog.Snapshot("", 0, List.of()) : log.snapshot(pageAddress);
         allRows = snapshot.entries();
-        applyFilterInternal(snapshot.total(), anchor, offset);
+        totalCount = snapshot.total();
+        applyFilterInternal(totalCount, anchor, offset);
     }
 
     private void applyFilter() {
-        applyFilterInternal(allRows.size(), 0, 0);
+        applyFilterInternal(totalCount, 0, 0);
     }
 
     private void applyFilterInternal(long total, long anchor, int offset) {

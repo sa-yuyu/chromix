@@ -341,7 +341,9 @@ final class ScriptManagerPage {
                         // Rebind from storage even if the switch changed but the write failed.
                         page.refresh.run();
                     }
-                    NativeUi.snackbar(view.root, (value ? string(activity, R.string.enabled) : string(activity, R.string.disabled_label)) + "「" + script.displayName(ModuleStrings.locale(activity)) + string(activity, R.string.reload_the_page_to_apply_label), null, null);
+                    NativeUi.snackbar(view.root, ModuleStrings.forHost(activity).getString(
+                            value ? R.string.script_enabled_reload : R.string.script_disabled_reload,
+                            script.displayName(ModuleStrings.locale(activity))), null, null);
                 }));
                 if (item.getChildCount() > 1) item.removeViewAt(1);
                 if (e.id.equals(expandedId)) {
@@ -380,7 +382,8 @@ final class ScriptManagerPage {
                 desc.setPadding(NativeScriptUi.dp(context, 2), 0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8));
             }
             if (!script.limitations.isEmpty()) {
-                TextView lim = ui.secondary(drawer, string(activity, R.string.unsupported_label) + String.join("、", script.limitations));
+                TextView lim = ui.secondary(drawer, string(activity, R.string.unsupported_label)
+                        + String.join(string(activity, R.string.script_list_separator), script.limitations));
                 lim.setTextSize(UiMetrics.CAPTION);
                 lim.setPadding(NativeScriptUi.dp(context, 2), 0, NativeScriptUi.dp(context, 2), NativeScriptUi.dp(context, 8));
             }
@@ -435,7 +438,8 @@ final class ScriptManagerPage {
                                     updater.forgetUpdate(id);
                                     if (id.equals(expandedId)) expandedId = "";
                                     ui.notifyUpdates();
-                                    SnackbarOverlay.show(view.root, string(activity, R.string.deleted_label) + name + "」",
+                                    SnackbarOverlay.show(view.root,
+                                            ModuleStrings.forHost(activity).getString(R.string.script_deleted_name, name),
                                             string(activity, R.string.undo), () -> undoDelete(deleted, name),
                                             () -> releaseUndo(deleted, id));
                                 });
@@ -461,7 +465,8 @@ final class ScriptManagerPage {
                     ui.post(() -> {
                         updater.updateSummary();
                         ui.notifyUpdates();
-                        NativeUi.snackbar(view.root, string(activity, R.string.restored) + name + "」", null, null);
+                        NativeUi.snackbar(view.root,
+                                ModuleStrings.forHost(activity).getString(R.string.script_restored_name, name), null, null);
                     });
                 } catch (RuntimeException failure) { deletionError(R.string.restore_failed, failure); }
             });
@@ -500,7 +505,9 @@ final class ScriptManagerPage {
                 () -> { dialog.dismiss(); transfers.selectFile(activity, BackupTransferController.IMPORT_SCRIPT); });
         scriptOption(choices, 3, 4, Icon.SEARCH, strings.getString(R.string.browse_scripts), strings.getString(R.string.browse_hint), () -> {
             dialog.dismiss();
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://greasyfork.org/zh-CN"))
+            String browseUrl = ModuleStrings.locale(activity).getLanguage().equals("zh")
+                    ? "https://greasyfork.org/zh-CN" : "https://greasyfork.org";
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(browseUrl))
                     .setPackage(activity.getPackageName()));
         });
 

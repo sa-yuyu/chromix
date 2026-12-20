@@ -90,7 +90,7 @@ public final class ScriptDownloadPicker {
 
     public static void destroyed(Activity activity) {
         for (Pending pending : new ArrayList<>(ACTIVE.values())) if (pending.activity.get() == activity)
-            pending.finish(null, "来源窗口已关闭，保存已取消", true);
+            pending.finish(null, "来源窗口已关闭，保存已取消", true, false, true);
     }
     static void cancelOwner(Object owner) {
         for (Pending pending : new ArrayList<>(ACTIVE.values())) if (pending.owner == owner)
@@ -127,17 +127,21 @@ public final class ScriptDownloadPicker {
             } catch (RuntimeException failure) { finish(null, "保存授权检查失败", false); }
         }
         void finish(String uri, String error, boolean aborted) {
-            finish(uri, error, aborted, false);
+            finish(uri, error, aborted, false, false);
         }
         void finish(String uri, String error, boolean aborted, boolean timeout) {
+            finish(uri, error, aborted, timeout, false);
+        }
+        void finish(String uri, String error, boolean aborted, boolean timeout, boolean activityDestroyed) {
             if (done) return;
             done = true; MAIN.removeCallbacks(monitor);
             if (error != null) cancel.abort();
             Activity target = activity.get();
-            if (selecting) CODES.awaitResult(code);
+            boolean destroyed = activityDestroyed || target == null || target.isDestroyed();
+            if (selecting && !destroyed) CODES.awaitResult(code);
             else CODES.release(code);
             ACTIVE.remove(code);
-            if (selecting && target != null) try { target.finishActivity(code); } catch (RuntimeException ignored) { }
+            if (selecting && !destroyed) try { target.finishActivity(code); } catch (RuntimeException ignored) { }
             selecting = false;
             // The writer owns the staged file, but a stuck provider must not retain this window's slot.
             if (!copying) file.close();

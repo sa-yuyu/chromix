@@ -32,6 +32,7 @@ import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Structured module log UI with compact M3 header, day-grouped Expressive list, and selectable detail blocks. */
@@ -69,12 +70,11 @@ public final class ModuleLogPage extends LinearLayout {
     private boolean hasMore;
     private String lastQuery = "";
     private long revision = -1, expanded;
-    private boolean syncing, queued;
-    private final Runnable redraw = () -> { queued = false; refresh(false); };
+    private boolean syncing;
+    private final AtomicBoolean queued = new AtomicBoolean();
+    private final Runnable redraw = () -> { queued.set(false); refresh(false); };
     private final Runnable changed = () -> {
-        if (queued) return;
-        queued = true;
-        main.post(redraw);
+        if (queued.compareAndSet(false, true)) main.post(redraw);
     };
 
     ModuleLogPage(ChromeSettingsPages.Page page, NativeUi material, ModuleLog log,
@@ -237,7 +237,7 @@ public final class ModuleLogPage extends LinearLayout {
     @Override protected void onDetachedFromWindow() {
         log.removeObserver(changed);
         main.removeCallbacks(redraw);
-        queued = false;
+        queued.set(false);
         super.onDetachedFromWindow();
     }
 
@@ -272,7 +272,7 @@ public final class ModuleLogPage extends LinearLayout {
         try { record.setChecked(log.recording()); }
         finally { syncing = false; }
 
-        String problem = log.storageProblem();
+        String problem = display(log.storageProblem());
         storage.setText(problem);
         storage.setVisibility(problem.isEmpty() ? GONE : VISIBLE);
 
@@ -459,7 +459,9 @@ public final class ModuleLogPage extends LinearLayout {
     }
 
     private String title(ModuleLog.Entry entry) {
-        return entry.source() == ModuleLog.Source.ADBLOCK || entry.source() == ModuleLog.Source.NATIVE
+        return entry.source() == ModuleLog.Source.ADBLOCK
+                || entry.source() == ModuleLog.Source.NATIVE
+                || entry.source() == ModuleLog.Source.MODULE
                 ? display(entry.title()) : entry.title();
     }
 

@@ -24,6 +24,7 @@ final class NativePreferences {
     final Object screen = new Object();
     final LinearLayout contents;
     final View root;
+    private final ChromeSettingsPages.Page page;
     private final android.app.Activity activity;
     private final Context context;
     private final Consumer<String> navigate;
@@ -31,6 +32,7 @@ final class NativePreferences {
     private Group defaultGroup;
 
     NativePreferences(ChromeSettingsPages.Page page, Consumer<String> navigate) {
+        this.page = page;
         this.activity = page.activity;
         this.navigate = navigate;
         context = NativeUi.settingsContext(page.activity);
@@ -168,8 +170,7 @@ final class NativePreferences {
 
         private void showPicker() {
             if (options.isEmpty() || activity.isFinishing() || activity.isDestroyed()) return;
-            android.app.Dialog dialog = new android.app.Dialog(NativeUi.settingsContext(activity));
-            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            android.app.Dialog dialog = page.dialog(title);
             List<Option> displayed = List.copyOf(options);
             LinearLayout box = pickerContent(dialog.getContext(), title, dialogSubtitle, displayed, selected,
                     string(activity, R.string.cancel), dialog::dismiss, idx -> {

@@ -278,7 +278,7 @@ public final class ScriptNetwork {
             int timeout, Predicate<String> allowed, Cancellation cancel, OutputStream output,
             long maxBytes, Progress progress, Observer observer, Authentication authentication, CookieAccess cookies,
             TransferKind kind) throws IOException {
-        String target = ScriptRemote.url(address);
+        String target = RemoteUrls.httpRequestUrl(address);
         String upperMethod = method.toUpperCase(Locale.ROOT);
         if (!method.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || List.of("CONNECT", "TRACE", "TRACK").contains(upperMethod))
             throw new IllegalArgumentException("不支持的请求方法：" + method);
@@ -367,7 +367,7 @@ public final class ScriptNetwork {
                         if (redirects++ >= maxRedirects) throw new IOException("重定向次数过多");
                         String location = response.header("Location");
                         if (location == null) throw new IOException("重定向缺少地址");
-                        String next = ScriptRemote.url(URI.create(target).resolve(location).toString());
+                        String next = RemoteUrls.httpRequestUrl(URI.create(target).resolve(location).toString());
                         if (URI.create(target).getScheme().equalsIgnoreCase("https")
                                 && !URI.create(next).getScheme().equalsIgnoreCase("https")) throw new IOException("拒绝 HTTPS 降级");
                         if (!RemoteUrls.sameOrigin(target, next)) {

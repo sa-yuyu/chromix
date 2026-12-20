@@ -2,6 +2,7 @@ package io.github.chromix.script;
 
 
 import io.github.chromix.core.ChromixPolicy;
+import io.github.chromix.core.RemoteUrls;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -89,9 +90,9 @@ final class ScriptNotifications {
             throw new IllegalArgumentException("通知内容或标记长度无效");
         }
         String url = data.optString("url");
-        if (!url.isEmpty()) url = ScriptRemote.url(url);
+        if (!url.isEmpty()) url = RemoteUrls.navigationUrl(url);
         String zombieUrl = data.optString("zombieUrl");
-        if (!zombieUrl.isEmpty()) zombieUrl = ScriptRemote.url(zombieUrl);
+        if (!zombieUrl.isEmpty()) zombieUrl = RemoteUrls.navigationUrl(zombieUrl);
         long zombieTimeout = data.optLong("zombieTimeout", 0);
         if (zombieTimeout < 0 || zombieTimeout > 86400000L) throw new IllegalArgumentException("离页通知保留时间必须为 0 到 24 小时");
         long timeout = data.optLong("timeout", 0);

@@ -30,10 +30,65 @@ public final class NativeDevToolsBridge {
     /** Structured reason explaining why the native DevTools bridge is degraded. */
     public enum DegradeReason { NONE, UNVERIFIED_BUILD, UNSUPPORTED_ABI, MISSING_ARM64_LIBRARY, FAILURE }
 
-    private static volatile boolean loaded;
-    private static volatile boolean active;
-    private static volatile boolean preparing;
-    private static volatile boolean preparedOnce;
+    static final class RetryRequest {
+        final ApplicationInfo moduleInfo;
+        final String hostPackage;
+        RetryRequest(ApplicationInfo moduleInfo, String hostPackage) {
+            this.moduleInfo = moduleInfo;
+            this.hostPackage = hostPackage;
+        }
+    }
+
+    static final class PrepareState {
+        volatile boolean loaded;
+        volatile boolean active;
+        volatile boolean preparing;
+        volatile boolean preparedOnce;
+        boolean retryPending;
+        ApplicationInfo pendingModuleInfo;
+        String pendingHostPackage;
+
+        synchronized boolean beginOrQueue(ApplicationInfo moduleInfo, String hostPackage) {
+            // Once libchrome.so has been resolved, avoid re-scanning or rechecking patched inline entries.
+            if (!loaded || active || preparedOnce) return false;
+            if (preparing) {
+                retryPending = true;
+                pendingModuleInfo = moduleInfo;
+                pendingHostPackage = hostPackage;
+                return false;
+            }
+            retryPending = false;
+            pendingModuleInfo = null;
+            pendingHostPackage = null;
+            preparing = true;
+            return true;
+        }
+
+        synchronized RetryRequest finishOrConsumeRetry() {
+            if (retryPending && loaded && !active && !preparedOnce) {
+                RetryRequest retry = new RetryRequest(pendingModuleInfo, pendingHostPackage);
+                retryPending = false;
+                pendingModuleInfo = null;
+                pendingHostPackage = null;
+                // Keep preparing = true across the handoff so waiters observe a single cycle.
+                return retry;
+            }
+            retryPending = false;
+            pendingModuleInfo = null;
+            pendingHostPackage = null;
+            preparing = false;
+            return null;
+        }
+
+        synchronized void abortStart() {
+            retryPending = false;
+            pendingModuleInfo = null;
+            pendingHostPackage = null;
+            preparing = false;
+        }
+    }
+
+    private static final PrepareState prepareState = new PrepareState();
     private static volatile String downloadState = "not_prepared";
     private static volatile String restoreState = "not_prepared";
     private static volatile Runnable preparedListener;
@@ -60,16 +115,16 @@ public final class NativeDevToolsBridge {
 
     private NativeDevToolsBridge() {}
 
-    public static boolean isActive() { return active; }
+    public static boolean isActive() { return prepareState.active; }
 
     public static boolean downloadInstalled() { return "installed".equals(downloadState); }
 
-    public static String downloadStatus() { return loaded ? downloadState : state; }
+    public static String downloadStatus() { return prepareState.loaded ? downloadState : state; }
 
-    public static String restoreStatus() { return loaded ? restoreState : state; }
+    public static String restoreStatus() { return prepareState.loaded ? restoreState : state; }
 
     public static boolean restoreAvailable() {
-        return loaded && (isRestorePrepared(restoreState) || isRestoreInstalled(restoreState));
+        return prepareState.loaded && (isRestorePrepared(restoreState) || isRestoreInstalled(restoreState));
     }
 
     static boolean isRestorePrepared(String status) {
@@ -80,25 +135,36 @@ public final class NativeDevToolsBridge {
         return "installed_dynamic".equals(status);
     }
 
-    public static boolean isPreparing() { return preparing; }
+    public static boolean isPreparing() { return prepareState.preparing; }
 
     public static void setPreparedListener(Runnable listener) { preparedListener = listener; }
 
     private static void finishPreparation() {
-        preparing = false;
+        RetryRequest retry;
+        synchronized (NativeDevToolsBridge.class) {
+            retry = prepareState.finishOrConsumeRetry();
+            if (retry != null) {
+                if (!downloadInstalled()) downloadState = "preparing";
+                if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
+            }
+        }
+        if (retry != null) {
+            startPrepareWorker(retry.hostPackage);
+            return;
+        }
         Runnable listener = preparedListener;
         if (listener != null) new Handler(Looper.getMainLooper()).post(listener);
     }
 
     public static State bridgeState() {
-        if (active) return State.ACTIVE;
-        if (preparing) return State.PREPARING;
+        if (prepareState.active) return State.ACTIVE;
+        if (prepareState.preparing) return State.PREPARING;
         return degraded ? State.DEGRADED : State.UNINITIALIZED;
     }
 
     /** Returns the structured degradation cause when the bridge is degraded. */
     public static DegradeReason degradeReason() {
-        return active || preparing ? DegradeReason.NONE : degradeReason;
+        return prepareState.active || prepareState.preparing ? DegradeReason.NONE : degradeReason;
     }
 
     static DegradeReason classifyNativeResult(String nativeCode) {
@@ -109,13 +175,13 @@ public final class NativeDevToolsBridge {
     }
 
     public static String status() {
-        if (!loaded) return state;
+        if (!prepareState.loaded) return state;
         try { return nativeStatus(); }
         catch (Throwable ignored) { return state; }
     }
 
     public static synchronized void ensureLoaded(ApplicationInfo moduleInfo) {
-        if (loaded) return;
+        if (prepareState.loaded) return;
         if (moduleInfo == null) {
             state = "模块信息缺失";
             degradeReason = DegradeReason.FAILURE;
@@ -124,7 +190,7 @@ public final class NativeDevToolsBridge {
         }
         String loadedFrom = tryLoad(moduleInfo);
         if (loadedFrom != null) {
-            loaded = true;
+            prepareState.loaded = true;
             degradeReason = DegradeReason.NONE;
             degraded = false;
             state = "原生库已加载";
@@ -174,12 +240,14 @@ public final class NativeDevToolsBridge {
     public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage) {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
-            // Once libchrome.so has been resolved, avoid re-scanning or rechecking patched inline entries.
-            if (!loaded || active || preparing || preparedOnce) return;
-            preparing = true;
+            if (!prepareState.beginOrQueue(moduleInfo, hostPackage)) return;
             if (!downloadInstalled()) downloadState = "preparing";
             if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
         }
+        startPrepareWorker(hostPackage);
+    }
+
+    private static void startPrepareWorker(String hostPackage) {
         Thread worker = ReloadWorkers.thread(() -> {
             try {
                 String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage));
@@ -188,7 +256,7 @@ public final class NativeDevToolsBridge {
                 downloadState = nativeInlineStatus(true);
                 if (!"libchrome_not_loaded".equals(result) && !"invalid_elf_image".equals(result)) {
                     if (new Handler(Looper.getMainLooper()).post(() -> {
-                        preparedOnce = true;
+                        prepareState.preparedOnce = true;
                         try {
                             if ("prepared".equals(downloadState)) {
                                 try { downloadState = nativeActivateDownload(); }
@@ -197,13 +265,14 @@ public final class NativeDevToolsBridge {
                             Log.i(TAG, "download=" + downloadState + " restore=" + restoreState);
                             String activated = nativeActivateOnUiThread();
                             state = activated;
-                            active = "installed".equals(activated);
-                            degradeReason = active ? DegradeReason.NONE : classifyNativeResult(activated);
-                            degraded = !active;
+                            boolean isActive = "installed".equals(activated);
+                            prepareState.active = isActive;
+                            degradeReason = isActive ? DegradeReason.NONE : classifyNativeResult(activated);
+                            degraded = !isActive;
                             Log.i(TAG, "activate=" + activated);
                             HookInstaller.log("NATIVE_DEVTOOLS " + activated);
-                            logNative(active ? ModuleLog.Level.INFO : ModuleLog.Level.WARN,
-                                    "原生 DevTools 桥接", active ? "已激活" : "未激活", "状态　" + activated);
+                            logNative(isActive ? ModuleLog.Level.INFO : ModuleLog.Level.WARN,
+                                    "原生 DevTools 桥接", isActive ? "已激活" : "未激活", "状态　" + activated);
                         } catch (Throwable error) {
                             state = "激活异常：" + error.getClass().getSimpleName();
                             degradeReason = DegradeReason.FAILURE;
@@ -237,7 +306,24 @@ public final class NativeDevToolsBridge {
             finishPreparation();
         }, "Chromix-native-devtools");
         worker.setDaemon(true);
-        worker.start();
+        try {
+            worker.start();
+        } catch (Throwable error) {
+            synchronized (NativeDevToolsBridge.class) {
+                prepareState.abortStart();
+            }
+            if ("preparing".equals(downloadState)) downloadState = "prepare_failed";
+            if ("preparing".equals(restoreState)) restoreState = "prepare_failed";
+            state = "定位异常：" + error.getClass().getSimpleName();
+            degradeReason = DegradeReason.FAILURE;
+            degraded = true;
+            Log.w(TAG, state, error);
+            HookInstaller.log("NATIVE_DEVTOOLS_ERROR " + state);
+            logNative(ModuleLog.Level.ERROR, "原生 DevTools 桥接定位失败", "异常",
+                    ModuleLog.failureDetails(error));
+            Runnable listener = preparedListener;
+            if (listener != null) new Handler(Looper.getMainLooper()).post(listener);
+        }
     }
 
     public static final int FLAG_ENABLE_FETCH = 1;
@@ -249,7 +335,7 @@ public final class NativeDevToolsBridge {
     }
 
     public static void updateRoot(String secret, List<ScriptSpec> scripts, int flags) {
-        if (!loaded || secret == null || secret.isEmpty()) return;
+        if (!prepareState.loaded || secret == null || secret.isEmpty()) return;
         int n = scripts == null ? 0 : scripts.size();
         String[] keys = new String[n];
         byte[][] sources = new byte[n][];
@@ -265,13 +351,13 @@ public final class NativeDevToolsBridge {
     }
 
     public static void removeRoot(String secret) {
-        if (!loaded || secret == null || secret.isEmpty()) return;
+        if (!prepareState.loaded || secret == null || secret.isEmpty()) return;
         try { nativeRemoveRoot(secret); }
         catch (Throwable ignored) { }
     }
 
     public static Map<String, String> takeInherited(String childSessionId) {
-        if (!loaded || !active || childSessionId == null || childSessionId.isEmpty()) return null;
+        if (!prepareState.loaded || !prepareState.active || childSessionId == null || childSessionId.isEmpty()) return null;
         try {
             String[] flat = nativeTakeInherited(childSessionId);
             if (flat == null || (flat.length & 1) != 0) return null;
@@ -287,7 +373,7 @@ public final class NativeDevToolsBridge {
     }
 
     private static boolean onUiThread() {
-        return loaded && Looper.myLooper() == Looper.getMainLooper();
+        return prepareState.loaded && Looper.myLooper() == Looper.getMainLooper();
     }
 
     public static boolean beginRestore() {

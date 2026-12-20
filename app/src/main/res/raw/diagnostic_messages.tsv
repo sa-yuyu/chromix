@@ -572,3 +572,5 @@ iframe 已分离	iframe detached
 {0}（系统拒绝访问权限）	{0} (permission denied by system)
 阶段　选择位置或写入目标文件	Stage: choosing a location or writing the file
 阶段　发布文件或打开保存位置选择器	Stage: publishing file or opening the save picker
+下载转交失败，保留 Chrome 下载	Download handoff failed. Keeping Chrome download.
+日志存储失败 · 新记录暂存内存，稍后重试	Could not save the log. New entries stay in memory until retry.

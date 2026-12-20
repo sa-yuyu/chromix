@@ -59,6 +59,7 @@ public final class ScriptEditorActivity extends Activity {
     private IBinder bridge;
     private String token = "";
     private EditorState state;
+    private int cleanLength = -1;
     private EditorValidation validation;
     private EditorToolbar toolbar;
     private TextView errorBanner;
@@ -115,7 +116,9 @@ public final class ScriptEditorActivity extends Activity {
                 String original = cached != null && cached.hasOriginal() ? cached.original() : loaded;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    state = new EditorState(original, intent.getBooleanExtra(EXTRA_RETRY, false));
+                    boolean retry = intent.getBooleanExtra(EXTRA_RETRY, false);
+                    cleanLength = retry ? -1 : original.length();
+                    state = new EditorState(original, retry);
                     finishCreate(title, loaded);
                     if (closeAfterLoad) confirmClose();
                 });
@@ -179,7 +182,7 @@ public final class ScriptEditorActivity extends Activity {
         EditorControls controls = new EditorControls(this);
         EditorSearch search = new EditorSearch(this, strings, editor, controls);
         toolbar = new EditorToolbar(this, strings, editor, controls);
-        toolbar.addTo(root, title, state, this::confirmClose, this::saveAndFinish,
+        toolbar.addTo(root, title, state, cleanLength, this::confirmClose, this::saveAndFinish,
                 search::toggleSearch, barBg, fg, fgSub, accent);
         search.addTo(root, barBg, fg, fgSub, accent, inputBg, dividerColor);
 
@@ -231,7 +234,7 @@ public final class ScriptEditorActivity extends Activity {
             editVersion++;
             validation.changed();
         });
-        toolbar.updateToolbarState();
+        toolbar.initializeToolbarState();
         validation.validateMetadataLive();
         setContentView(root);
     }
@@ -372,6 +375,7 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (toolbar != null) toolbar.dismissDialogs();
         if (discardDialog != null) { discardDialog.dismiss(); discardDialog = null; }
         if (validation != null) validation.cancel();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {

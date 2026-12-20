@@ -16,7 +16,6 @@ final class ScriptCookieMutation {
     final String method, name;
     final URI url;
     final boolean httpOnly;
-    final boolean allowHttpOnly;
     final Map<String, Object> parameters;
 
     ScriptCookieMutation(String method, UserScript script, String currentUrl, Map<String, Object> fields,
@@ -25,7 +24,6 @@ final class ScriptCookieMutation {
             throw new IllegalArgumentException("未知的 Cookie 操作");
         }
         this.method = method;
-        this.allowHttpOnly = allowHttpOnly;
         Set<String> accepted = "set".equals(method) ? SET_FIELDS : DELETE_FIELDS;
         ScriptCookieQuery.validateOptions(fields, accepted);
         Map<String, Object> target = new LinkedHashMap<>();

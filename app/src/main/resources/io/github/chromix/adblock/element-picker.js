@@ -54,7 +54,7 @@ class ElementPicker {
 
     get state() { return { state: this.#state, selector: this.#selector, candidates: [...this.#candidates], count: this.#count,
         selectionId: this.#selectionId, anchorY: this.#anchorY, canGoBack: this.#path.length > 0,
-        canSelectParent: this.#canPick(this.#target?.parentElement) }; }
+        canSelectParent: this.#canPick(this.#target && this.#parentElement(this.#target)) }; }
     #emit(extra = {}) {
         // A presentation callback must not turn a completed save into a retry.
         try { this.#notify({ ...this.state, ...extra }); } catch { /* Host UI owns notification failures. */ }
@@ -83,6 +83,39 @@ class ElementPicker {
         this.#document.defaultView.addEventListener('scroll', this.#viewport, true);
         this.#document.defaultView.addEventListener('resize', this.#viewport);
         this.#emit();
+    }
+
+    #attr(element, name) {
+        const fn = this.#document.defaultView?.Element?.prototype?.getAttribute;
+        return typeof fn === 'function' ? fn.call(element, name) : element.getAttribute?.(name);
+    }
+
+    #classes(element) {
+        const raw = this.#attr(element, 'class');
+        if (typeof raw !== 'string' || !raw) return [];
+        const unique = new Set();
+        for (const token of raw.split(/[\t\n\f\r ]+/)) {
+            if (token) unique.add(token);
+        }
+        return Array.from(unique);
+    }
+
+    #localName(element) {
+        const proto = this.#document.defaultView?.Element?.prototype;
+        const getter = proto ? Object.getOwnPropertyDescriptor(proto, 'localName')?.get : null;
+        return getter ? getter.call(element) : element.localName;
+    }
+
+    #parentElement(element) {
+        const proto = this.#document.defaultView?.Node?.prototype;
+        const getter = proto ? Object.getOwnPropertyDescriptor(proto, 'parentElement')?.get : null;
+        return getter ? getter.call(element) : element.parentElement;
+    }
+
+    #children(element) {
+        const proto = this.#document.defaultView?.Element?.prototype;
+        const getter = proto ? Object.getOwnPropertyDescriptor(proto, 'children')?.get : null;
+        return element ? (getter ? getter.call(element) : element.children) : null;
     }
 
     #canPick(element) {
@@ -125,9 +158,11 @@ class ElementPicker {
             boxShadow: '0 0 0 1px rgba(0,0,0,.25)',
         });
         if (this.#badge) {
-            const tag = element.localName || 'el';
-            const idPart = element.id ? `#${element.id}` : '';
-            const clsPart = !idPart && element.classList?.length ? `.${element.classList[0]}` : '';
+            const tag = this.#localName(element) || 'el';
+            const id = this.#attr(element, 'id');
+            const idPart = id ? `#${id}` : '';
+            const cls = !idPart ? this.#classes(element) : [];
+            const clsPart = cls.length ? `.${cls[0]}` : '';
             const dims = `${Math.round(bounds.width)}×${Math.round(bounds.height)}`;
             this.#badge.textContent = `${tag}${idPart}${clsPart} · ${dims}`;
             this.#badge.style.background = locked ? '#e51c35' : '#1a73e8';
@@ -145,18 +180,22 @@ class ElementPicker {
         const escape = value => this.#document.defaultView.CSS.escape(value)
             .replace(/\\([{}])/g, (_, brace) => brace === '{' ? '\\7b ' : '\\7d ');
         const candidates = [];
-        if (element.id) candidates.push(`#${escape(element.id)}`);
-        const classes = Array.from(element.classList).filter(name => name.length <= 128).slice(0, 3);
-        if (classes.length) candidates.push(`${escape(element.localName)}${classes.map(name => `.${escape(name)}`).join('')}`);
+        const id = this.#attr(element, 'id');
+        if (id) candidates.push(`#${escape(id)}`);
+        const classes = this.#classes(element).filter(name => name.length <= 128).slice(0, 3);
+        const tag = this.#localName(element);
+        if (classes.length) candidates.push(`${escape(tag)}${classes.map(name => `.${escape(name)}`).join('')}`);
         const path = [];
         let node = element;
         while (node && node !== targetDoc.documentElement && path.length < 32) {
-            const siblings = Array.from(node.parentElement?.children || []).filter(sibling => sibling.localName === node.localName);
-            path.unshift(`${escape(node.localName)}:nth-of-type(${siblings.indexOf(node) + 1})`);
+            const nodeTag = this.#localName(node);
+            const siblings = Array.from(this.#children(this.#parentElement(node)) || [])
+                .filter(sibling => this.#localName(sibling) === nodeTag);
+            path.unshift(`${escape(nodeTag)}:nth-of-type(${siblings.indexOf(node) + 1})`);
             const selector = path.join(' > ');
             const matches = targetDoc.querySelectorAll(selector);
             if (matches.length === 1 && matches[0] === element) { candidates.push(selector); break; }
-            node = node.parentElement;
+            node = this.#parentElement(node);
         }
         const valid = Array.from(new Set(candidates)).filter(selector => {
             try { this.#checkedSelector(selector); return true; } catch { return false; }
@@ -178,14 +217,14 @@ class ElementPicker {
     selectParent() {
         if (!this.#target) throw new Error('Select an element first');
         this.#validateElement(this.#target);
-        return this.select(this.#target.parentElement, [...this.#path, this.#target]);
+        return this.select(this.#parentElement(this.#target), [...this.#path, this.#target]);
     }
 
     selectBack() {
         this.#assertURL();
         const child = this.#path.at(-1);
         // A matching selector can now belong to a different sibling after a page update.
-        if (!this.#canPick(child) || child.parentElement !== this.#target) {
+        if (!this.#canPick(child) || this.#parentElement(child) !== this.#target) {
             this.#path = [];
             this.#emit();
             throw new Error('Selected element changed');
@@ -208,7 +247,7 @@ class ElementPicker {
         if (target && selector.trim() === this.#candidates[0] && !target.matches(selector)) {
             if (this.#state === 'preview' && this.#selector === selector.trim()) {
                 this.#clearPreview();
-                this.#state = 'selected'; this.#emit();
+                this.#restoreSelected();
             }
             throw new Error('Selected element changed');
         }
@@ -219,6 +258,14 @@ class ElementPicker {
         return { selector: selector.trim(), count: nodes.length };
     }
 
+    #restoreSelected() {
+        if (this.#state === 'preview') {
+            this.#state = 'selected';
+            if (this.#target) this.#highlight(this.#target);
+            this.#emit();
+        }
+    }
+
     preview(selector = this.#selector) {
         if (!['selected', 'preview'].includes(this.#state)) throw new Error('Select an element first');
         this.#assertURL();
@@ -227,7 +274,14 @@ class ElementPicker {
         this.#clearPreview();
         if (this.#styleSink) {
             const epoch = ++this.#epoch;
-            return this.#styleSink.replace(checked.selector).then(() => {
+            let pending;
+            try {
+                pending = Promise.resolve(this.#styleSink.replace(checked.selector));
+            } catch (error) {
+                if (epoch === this.#epoch) this.#restoreSelected();
+                throw error;
+            }
+            return pending.then(() => {
                 if (epoch !== this.#epoch) throw new Error('Preview was cancelled');
                 this.#assertURL();
                 try {
@@ -235,19 +289,31 @@ class ElementPicker {
                     checked.count = this.#checkedSelector(checked.selector, this.#target).count;
                 } catch (error) {
                     this.#clearPreview();
-                    this.#state = 'selected'; this.#emit();
+                    this.#state = 'selected';
+                    if (this.#target) this.#highlight(this.#target);
+                    this.#emit();
                     throw error;
                 }
                 this.#previewActive = true;
                 this.#selector = checked.selector; this.#state = 'preview'; this.#box.style.display = 'none';
                 this.#count = checked.count;
                 this.#emit({ count: checked.count }); return checked;
+            }, error => {
+                if (epoch === this.#epoch && this.#state === 'preview') {
+                    this.#clearPreview();
+                    this.#restoreSelected();
+                }
+                throw error;
             });
         }
         this.#preview = this.#document.createElement('style');
         this.#preview.textContent = `${checked.selector}\n{display:none!important;}`;
         this.#document.documentElement.append(this.#preview);
-        if (!this.#preview.sheet) { this.#clearPreview(); throw new Error('Preview stylesheet was blocked'); }
+        if (!this.#preview.sheet) {
+            this.#clearPreview();
+            this.#restoreSelected();
+            throw new Error('Preview stylesheet was blocked');
+        }
         this.#selector = checked.selector; this.#state = 'preview'; this.#box.style.display = 'none';
         this.#count = checked.count;
         this.#emit({ count: checked.count }); return checked;

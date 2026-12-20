@@ -17,7 +17,12 @@ final class PickerCodes {
         return FIRST + slot;
     }
 
-    void release(int code) { reserved.clear(code - FIRST); }
+    void release(int code) {
+        if (code < FIRST || code >= FIRST + COUNT) return;
+        int slot = code - FIRST;
+        late.clear(slot);
+        reserved.clear(slot);
+    }
     void awaitResult(int code) { late.set(code - FIRST); }
     boolean consumeLate(int code) {
         if (code < FIRST || code >= FIRST + COUNT || !late.get(code - FIRST)) return false;

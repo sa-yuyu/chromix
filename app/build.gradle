@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'io.github.chromix'
+    namespace = 'io.github.chromix'
     compileSdk 37
-    ndkVersion '27.2.12479018'
+    ndkVersion = '27.2.12479018'
     buildToolsVersion '37.0.0'
-    buildFeatures { buildConfig true }
+    buildFeatures { buildConfig = true }
     useLibrary 'android.test.runner'
     useLibrary 'android.test.base'
     defaultConfig {
@@ -28,7 +28,7 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -151,7 +151,12 @@ tasks.register('buildRustFilter', Exec) {
     environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', rustFlags
     commandLine 'cargo', 'build', '--locked', '--lib', '--release', '--target', triple, '--target-dir', targetDir
     doLast {
-        project.copy { from new File(targetDir, "${triple}/release/libchromix_filter.so"); into abiDir }
+        abiDir.mkdirs()
+        java.nio.file.Files.copy(
+                new File(targetDir, "${triple}/release/libchromix_filter.so").toPath(),
+                new File(abiDir, 'libchromix_filter.so').toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
     }
 }
 

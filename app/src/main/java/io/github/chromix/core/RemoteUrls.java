@@ -8,6 +8,9 @@ import java.util.Locale;
 public final class RemoteUrls {
     private RemoteUrls() { }
 
+    private static final int MAX_DIRECT_LINK_LENGTH = 4096;
+    private static final int MAX_REQUEST_URL_LENGTH = 65536;
+
     /** Page URLs may include a fragment, unlike explicit script and subscription links. */
     public static URI webUri(String url) {
         try {
@@ -35,12 +38,43 @@ public final class RemoteUrls {
 
     public static String httpUrl(String value) {
         try {
-            if (value == null || value.length() > 4096) throw new IllegalArgumentException();
+            if (value == null || value.length() > MAX_DIRECT_LINK_LENGTH) throw new IllegalArgumentException();
             URI uri = webUri(value.trim());
             if (uri == null || uri.getRawFragment() != null) throw new IllegalArgumentException();
             return uri.toASCIIString();
         } catch (IllegalArgumentException failure) {
             throw new IllegalArgumentException("请输入有效的 HTTP/HTTPS 脚本直链（不含账号密码或 # 片段）");
+        }
+    }
+
+    /** Validates an HTTP/HTTPS request URL (XHR, download, redirect), stripping any #fragment. */
+    public static String httpRequestUrl(String value) {
+        try {
+            if (value == null || value.length() > MAX_REQUEST_URL_LENGTH) throw new IllegalArgumentException();
+            String trimmed = value.trim();
+            for (int i = 0; i < trimmed.length(); i++) {
+                char c = trimmed.charAt(i);
+                if (c < 0x20 || c == 0x7f) throw new IllegalArgumentException();
+            }
+            int hash = trimmed.indexOf('#');
+            String withoutFragment = hash >= 0 ? trimmed.substring(0, hash) : trimmed;
+            URI uri = webUri(withoutFragment);
+            if (uri == null) throw new IllegalArgumentException();
+            return uri.toASCIIString();
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException("请输入有效的 HTTP/HTTPS 请求地址（不含账号密码）");
+        }
+    }
+
+    /** Validates an HTTP/HTTPS browser navigation URL, preserving any #fragment. */
+    public static String navigationUrl(String value) {
+        try {
+            if (value == null || value.length() > MAX_REQUEST_URL_LENGTH) throw new IllegalArgumentException();
+            URI uri = webUri(value.trim());
+            if (uri == null) throw new IllegalArgumentException();
+            return uri.toASCIIString();
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException("请输入有效的 HTTP/HTTPS 网页地址（不含账号密码）");
         }
     }
 }

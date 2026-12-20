@@ -58,7 +58,7 @@ public final class ScriptBrowser {
     }
 
     public static Object open(Object contents, String address, boolean active, boolean insert, boolean setParent) throws Exception {
-        String url = io.github.chromix.core.RemoteUrls.httpUrl(address);
+        String url = io.github.chromix.core.RemoteUrls.navigationUrl(address);
         Activity owner = activity(contents);
         Object model = ChromeHost.model(owner);
         int count = (Integer) HostReflection.callMethod(model, "getCount"), position = count;

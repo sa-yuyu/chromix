@@ -177,7 +177,7 @@ final class BackupPage {
                 : String.format(Locale.getDefault(), "%.1f KiB", info.scriptBytes() / 1024.0);
         StringBuilder text = new StringBuilder();
         text.append(info.scriptCount()).append(string(activity, R.string.userscripts_label));
-        if (info.scriptCount() > 0) text.append("（").append(sizeText).append("）");
+        if (info.scriptCount() > 0) text.append(ModuleStrings.forHost(activity).getString(R.string.parenthesized_value, sizeText));
         text.append(" · ").append(info.subscriptionCount()).append(string(activity, R.string.custom_subscriptions_label));
         if (info.customRuleCount() > 0) text.append(" · ").append(info.customRuleCount()).append(string(activity, R.string.rules_label));
         if (info.disabledSiteCount() > 0) text.append(" · ").append(info.disabledSiteCount()).append(string(activity, R.string.site_exceptions));

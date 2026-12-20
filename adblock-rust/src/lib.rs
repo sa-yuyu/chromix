@@ -143,8 +143,16 @@ pub fn cosmetic_plan(
     // invalidate all the other selectors in Chrome's CSS parser.
     let mut sheet = String::new();
     for selector in selectors {
+        if selector.is_empty() {
+            continue;
+        }
         sheet.push_str(&selector);
         sheet.push_str("{display:none!important}\n");
     }
-    serde_json::json!({"css": [sheet]})
+    let css = if sheet.is_empty() {
+        Vec::new()
+    } else {
+        vec![sheet]
+    };
+    serde_json::json!({"css": css})
 }

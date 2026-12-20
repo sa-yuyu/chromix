@@ -47,10 +47,9 @@ final class ScriptValues {
         if (raw.startsWith("n") && raw.matches("n-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
                 && Double.isFinite(Double.parseDouble(raw.substring(1)))) return raw;
         if (raw.startsWith("o{") || raw.startsWith("o[")) {
-            var reader = new org.json.JSONTokener(raw.substring(1));
-            Object object = reader.nextValue();
-            if ((object instanceof JSONObject || object instanceof org.json.JSONArray) && reader.nextClean() == 0) {
-                // Preserve the original encoding. Object text is parsed as data only in gm-values.
+            String json = raw.substring(1);
+            if (isStrictJsonContainer(json)) {
+                // Preserve exact serialized bytes once verified as strict RFC 8259 JSON.
                 return raw;
             }
             throw new IllegalArgumentException("无效的脚本存储编码");
@@ -66,6 +65,147 @@ final class ScriptValues {
         }
         // Android's JSON reader is lenient. Re-encode so the renderer always receives valid JSON.
         return wrapper.toString();
+    }
+
+    /** Strict RFC 8259 validator for object/array roots so lenient org.json syntax cannot reach JSON.parse. */
+    private static boolean isStrictJsonContainer(String input) {
+        StrictJson validator = new StrictJson(input);
+        return validator.parseContainer() && validator.atEnd();
+    }
+
+    private static final class StrictJson {
+        private static final int MAX_DEPTH = 1000;
+        private final String s;
+        private int i;
+        private int depth;
+
+        StrictJson(String s) { this.s = s; }
+
+        boolean atEnd() { skipWs(); return i == s.length(); }
+
+        boolean parseContainer() {
+            skipWs();
+            if (i >= s.length()) return false;
+            char c = s.charAt(i);
+            return c == '{' ? parseObject() : c == '[' && parseArray();
+        }
+
+        private void skipWs() {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++;
+                else break;
+            }
+        }
+
+        private boolean parseValue() {
+            skipWs();
+            if (i >= s.length()) return false;
+            char c = s.charAt(i);
+            if (c == '{') return parseObject();
+            if (c == '[') return parseArray();
+            if (c == '"') return parseString();
+            if (c == 't') return consume("true");
+            if (c == 'f') return consume("false");
+            if (c == 'n') return consume("null");
+            return (c == '-' || (c >= '0' && c <= '9')) && parseNumber();
+        }
+
+        private boolean parseObject() {
+            if (++depth > MAX_DEPTH) return false;
+            i++; // '{'
+            skipWs();
+            if (i < s.length() && s.charAt(i) == '}') { i++; depth--; return true; }
+            while (true) {
+                skipWs();
+                if (!parseString()) return false;
+                skipWs();
+                if (i >= s.length() || s.charAt(i) != ':') return false;
+                i++;
+                if (!parseValue()) return false;
+                skipWs();
+                if (i >= s.length()) return false;
+                char c = s.charAt(i++);
+                if (c == '}') { depth--; return true; }
+                if (c != ',') return false;
+            }
+        }
+
+        private boolean parseArray() {
+            if (++depth > MAX_DEPTH) return false;
+            i++; // '['
+            skipWs();
+            if (i < s.length() && s.charAt(i) == ']') { i++; depth--; return true; }
+            while (true) {
+                if (!parseValue()) return false;
+                skipWs();
+                if (i >= s.length()) return false;
+                char c = s.charAt(i++);
+                if (c == ']') { depth--; return true; }
+                if (c != ',') return false;
+            }
+        }
+
+        private boolean parseString() {
+            if (i >= s.length() || s.charAt(i) != '"') return false;
+            i++;
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') return true;
+                if (c < 0x20) return false;
+                if (c == '\\') {
+                    if (i >= s.length()) return false;
+                    char e = s.charAt(i++);
+                    switch (e) {
+                        case '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> { }
+                        case 'u' -> {
+                            if (i + 4 > s.length()) return false;
+                            for (int k = 0; k < 4; k++) {
+                                char h = s.charAt(i++);
+                                if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return false;
+                            }
+                        }
+                        default -> { return false; }
+                    }
+                }
+            }
+            return false;
+        }
+
+        private boolean parseNumber() {
+            if (s.charAt(i) == '-') {
+                i++;
+                if (i >= s.length()) return false;
+            }
+            char c = s.charAt(i);
+            if (c == '0') {
+                i++;
+            } else if (c >= '1' && c <= '9') {
+                while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+            } else {
+                return false;
+            }
+            if (i < s.length() && s.charAt(i) == '.') {
+                i++;
+                int start = i;
+                while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+                if (i == start) return false;
+            }
+            if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+                i++;
+                if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
+                int start = i;
+                while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+                if (i == start) return false;
+            }
+            return true;
+        }
+
+        private boolean consume(String literal) {
+            if (!s.startsWith(literal, i)) return false;
+            i += literal.length();
+            return true;
+        }
     }
 
     static JSONObject validate(JSONObject values) throws Exception {

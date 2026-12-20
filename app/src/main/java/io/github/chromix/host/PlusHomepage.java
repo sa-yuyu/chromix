@@ -92,7 +92,7 @@ public final class PlusHomepage {
             if (activity == null || activity.isFinishing() || activity.isDestroyed()
                     || !"com.android.chrome".equals(activity.getPackageName())) return;
             var selector = ChromeHostResolver.requireField("startup_selector");
-            if (selector.getDeclaringClass() != activity.getClass()) return;
+            if (!selector.getDeclaringClass().isInstance(activity)) return;
             Object model = selector.get(activity);
             if (model == null || !Boolean.FALSE.equals(ChromeHostResolver.require("startup_private").invoke(model))) return;
             Activity previousClick = click;

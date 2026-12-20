@@ -88,10 +88,12 @@ final class AdBlockFrameFetch implements AdBlockBrowser.Connection {
         if ("Other".equals(type) && !workers.contains(frame)) {
             // Chrome 159 reports the SharedWorker entry script on its creator as Other.
             // Install the subresource patterns before letting that script start.
-            refreshWorkers(() -> {
-                if (route != null && browser.owns(frame, route)) route.accept(this, params);
-                else allow(request);
-            });
+            refreshWorkers(() -> dispatchOtherAfterRefresh(
+                    route != null && browser.owns(frame, route),
+                    () -> route.accept(this, params),
+                    workers, frame,
+                    () -> lookupWorker(frame, request, params),
+                    () -> allow(request)));
             return;
         }
         if (route != null && covers(type)) {
@@ -107,6 +109,17 @@ final class AdBlockFrameFetch implements AdBlockBrowser.Connection {
             allow(request);
             return;
         }
+        lookupWorker(frame, request, params);
+    }
+
+    static void dispatchOtherAfterRefresh(boolean ownsRoute, Runnable routeAction, Set<String> workers,
+                                          String frame, Runnable workerAction, Runnable allowAction) {
+        if (ownsRoute) routeAction.run();
+        else if (workers.contains(frame)) workerAction.run();
+        else allowAction.run();
+    }
+
+    private void lookupWorker(String frame, String request, JSONObject params) {
         if (lookups.incrementAndGet() > 128) {
             lookups.decrementAndGet();
             allow(request);

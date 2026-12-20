@@ -516,4 +516,29 @@ public final class ScriptNetworkTest {
             assertEquals(1, destination.requests.size());
         }
     }
+
+    @Test public void xhrAndDownloadStripFragmentsOnInitialUrlAndRedirects() throws Exception {
+        try (Server server = new Server(line -> line.startsWith("GET /start ")
+                ? response(302, "Location: /final?x=1#redirect-frag\r\n", "")
+                : response(200, "", "ok"))) {
+            var xhrResult = ScriptNetwork.xhr(server.url("/start#initial-frag"),
+                    "GET", Map.of(), null, 5000, url -> true, new ScriptNetwork.Cancellation(),
+                    OutputStream.nullOutputStream(), 64, null, null, null);
+            assertEquals(200, xhrResult.status);
+            assertEquals(server.url("/final?x=1"), xhrResult.url);
+            assertFalse(server.requests.get(0).contains("#"));
+            assertFalse(server.requests.get(1).contains("#"));
+            assertTrue(server.requests.get(0).startsWith("GET /start "));
+            assertTrue(server.requests.get(1).startsWith("GET /final?x=1 "));
+
+            server.requests.clear();
+            var dlResult = ScriptNetwork.download(server.url("/start#dl-frag"),
+                    "GET", Map.of(), null, 5000, url -> true, new ScriptNetwork.Cancellation(),
+                    OutputStream.nullOutputStream(), 64, null, null, null, null);
+            assertEquals(200, dlResult.status);
+            assertEquals(server.url("/final?x=1"), dlResult.url);
+            assertFalse(server.requests.get(0).contains("#"));
+            assertFalse(server.requests.get(1).contains("#"));
+        }
+    }
 }

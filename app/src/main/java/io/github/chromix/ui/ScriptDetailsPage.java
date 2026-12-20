@@ -155,7 +155,7 @@ final class ScriptDetailsPage {
             links.removeAllViews();
             ui.scriptLinks(links, entry);
             related.setVisibility(links.getChildCount() == 0 ? View.GONE : View.VISIBLE);
-            String author = String.join("、", script.values("author"));
+            String author = String.join(string(page.activity, R.string.script_list_separator), script.values("author"));
             authorName.setText(author);
             authorName.setVisibility(author.isEmpty() ? View.GONE : View.VISIBLE);
             description.setText(script.displayDescription(ModuleStrings.locale(activity)));

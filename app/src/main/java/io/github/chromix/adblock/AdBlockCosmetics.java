@@ -181,10 +181,19 @@ public final class AdBlockCosmetics {
             if (error != null && current(doc)) status = "元素隐藏执行器启动失败";
         }, loop);
     }
+    String worldName() { return world; }
+    boolean hasDocument(int context) { return documents.containsKey(context); }
+    String documentLoader(int context) {
+        Document doc = documents.get(context);
+        return doc == null ? null : doc.loader;
+    }
+
     private void reconcile() {
         for (Document doc : new ArrayList<>(documents.values())) {
             if (!doc.booted && doc.loader.isEmpty() && supported(frames.documentUrl(doc.frame))) doc.loader = frames.loader(doc.frame);
-            if (!frames.ids().contains(doc.frame) || !doc.loader.equals(frames.loader(doc.frame))) {
+            // A newly-created world can arrive while the frame is navigating with the old loader still recorded.
+            boolean loaderMismatch = (!doc.loader.isEmpty() || doc.booted) && !doc.loader.equals(frames.loader(doc.frame));
+            if (!frames.ids().contains(doc.frame) || loaderMismatch) {
                 documents.remove(doc.context); retire(doc); continue;
             }
             if (!current(doc)) {
@@ -321,9 +330,14 @@ public final class AdBlockCosmetics {
             if (doc.requests.remove(id, operation) && doc.active) reply(doc, id, value, error);
         }, loop);
     }
-    private static String cssText(JSONArray rules, boolean enabled) {
-        if (!enabled) return ""; StringBuilder css = new StringBuilder();
-        for (int i = 0; i < rules.length(); i++) css.append(rules.optString(i)).append('\n'); return css.toString();
+    static String cssText(JSONArray rules, boolean enabled) {
+        if (!enabled || rules == null) return "";
+        StringBuilder css = new StringBuilder();
+        for (int i = 0; i < rules.length(); i++) {
+            String entry = rules.optString(i);
+            if (!entry.trim().isEmpty()) css.append(entry).append('\n');
+        }
+        return css.toString();
     }
     private static PickerException pickerCause(Throwable error) {
         int depth = 0;

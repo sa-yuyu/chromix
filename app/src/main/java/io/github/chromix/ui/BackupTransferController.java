@@ -348,8 +348,12 @@ final class BackupTransferController {
                             NtpShortcutsPolicy.sync(store);
                         }
                         ui.notifyUpdates();
-                        String verb = mode == ScriptStore.RestoreMode.MERGE ? string(target, R.string.merged) : string(target, R.string.resumed);
-                        ui.toast(context, verb + "：" + chosenParts.stream().map(part -> BackupPage.partTitle(target, part)).collect(java.util.stream.Collectors.joining(", ")) + string(target, R.string.reload_pages_to_apply));
+                        String parts = chosenParts.stream()
+                                .map(part -> BackupPage.partTitle(target, part))
+                                .collect(java.util.stream.Collectors.joining(string(target, R.string.script_list_separator)));
+                        ui.toast(context, ModuleStrings.forHost(target).getString(
+                                mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary,
+                                parts));
                     });
                 } catch (Exception failure) {
                     ui.main.post(() -> {

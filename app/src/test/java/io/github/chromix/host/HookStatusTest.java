@@ -132,12 +132,23 @@ public final class HookStatusTest {
         HookStatus.check();
         assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
         assertEquals("回调异常", HookStatus.entry(id).state);
+        assertEquals("存在异常 · 查看各入口状态", HookStatus.summary());
         assertTrue(HookStatus.entry(id).error.contains("IllegalStateException"));
 
         HookStatus.Target next = active(id, () -> {});
         HookStatus.completed(next, null);
         HookStatus.removed(id);
         assertEquals(HookStatus.Health.DONE, HookStatus.entry(id).health);
+        assertEquals("当前无运行中的入口", HookStatus.summary());
+    }
+    @Test public void rolledBackOnlyMarksSpecifiedActiveHook() {
+        active("document_dom", () -> {});
+        active("startup_tab_load", () -> {});
+        HookStatus.rolledBack("document_dom", new NoSuchMethodException("missing"));
+        assertEquals("已回滚", HookStatus.entry("document_dom").state);
+        assertEquals("待检查", HookStatus.entry("startup_tab_load").state);
+        HookStatus.unavailable(HookStatus.Group.PAGE, new NoSuchMethodException("missing"), false);
+        assertEquals("待检查", HookStatus.entry("startup_tab_load").state);
     }
     @Test public void replacedCallbacksAndChecksCannotModifyNewEntry() {
         HookStatus.Target old = active("menu_click", () -> {

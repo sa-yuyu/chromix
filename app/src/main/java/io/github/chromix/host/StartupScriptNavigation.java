@@ -30,6 +30,7 @@ public final class StartupScriptNavigation {
         boolean filterReady(Object contents);
         boolean canWaitForFilter(Object contents, String url, boolean observed);
         void launcherStart(Activity activity);
+        default boolean startupNewTabEnabled() { return true; }
         default void coldLauncherStart(Activity activity) {}
         default String popupScript(Object opener, String url) { return null; }
         void prepareNavigation(Object contents, int tabId, long deadline, boolean early, boolean filter, String url);
@@ -48,7 +49,31 @@ public final class StartupScriptNavigation {
     private HookHandle loadHook;
     private CreatedWindowNavigation createdWindows;
     private Runnable unregisterLaunchCallback;
-    private boolean sawActivity;
+    static final class ColdStart {
+        private boolean sawActivity;
+        private boolean settled;
+
+        boolean begin(boolean hasSavedState, Runnable onSkipped) {
+            boolean cold = !sawActivity && !hasSavedState;
+            sawActivity = true;
+            if (cold) settled = true;
+            else retire(onSkipped);
+            return cold;
+        }
+
+        void retire(Runnable onSkipped) {
+            if (settled) return;
+            settled = true;
+            onSkipped.run();
+        }
+    }
+
+    static void retireStartupNewTab(Delegate delegate) {
+        if (delegate.startupNewTabEnabled()) HookStatus.removed(StartupNewTab.ID);
+        else HookStatus.disabled(StartupNewTab.ID);
+    }
+
+    private final ColdStart coldStart = new ColdStart();
 
     public StartupScriptNavigation(Delegate delegate) {
         this.delegate = delegate;
@@ -61,10 +86,12 @@ public final class StartupScriptNavigation {
             HookStatus.removed("startup_view");
         }
         HookHandle handle = viewHook;
-        if (handle == null) return;
-        viewHook = null;
-        try { handle.unhook(); } catch (Throwable ignored) { }
-        HookStatus.removed("startup_view");
+        if (handle != null) {
+            viewHook = null;
+            try { handle.unhook(); } catch (Throwable ignored) { }
+            HookStatus.removed("startup_view");
+        }
+        coldStart.retire(() -> retireStartupNewTab(delegate));
     }
 
     public void watchLaunch(Application app) {
@@ -94,8 +121,7 @@ public final class StartupScriptNavigation {
 
     private synchronized void onLaunch(Activity activity, Bundle state) {
         if (SystemClock.uptimeMillis() >= expires) return;
-        boolean cold = !sawActivity && state == null;
-        sawActivity = true;
+        boolean cold = coldStart.begin(state != null, () -> retireStartupNewTab(delegate));
         Intent intent = activity.getIntent();
         if (cold && (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())
                 || !intent.hasCategory(Intent.CATEGORY_LAUNCHER))) delegate.coldLauncherStart(activity);

@@ -90,19 +90,22 @@ public final class ChromixModule extends XposedModule {
 
                     @Override protected void afterCall(HookInstaller.Call hook) {
                         if (hook.hasThrowable()) return;
+                        boolean claimed = false;
                         try {
                             Context context = (Context) hook.args[0];
                             if (!ChromixPolicy.isBrowser(context.getPackageName())
                                     || !attached.compareAndSet(false, true)) return;
+                            claimed = true;
                             HookHandle handle = attachHook;
                             attachHook = null;
                             if (handle != null) {
                                 try { handle.unhook(); } catch (Throwable ignored) { }
                             }
-                            HookStatus.removed("attach");
                             initializeHost((Application) hook.thisObject);
                         } catch (Throwable failure) {
                             error("ATTACH", failure);
+                        } finally {
+                            if (claimed) HookStatus.removed("attach");
                         }
                     }
                 });
@@ -131,6 +134,7 @@ public final class ChromixModule extends XposedModule {
                 return adblock.canWaitForFilter(contents, url, observed);
             }
             @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
+            @Override public boolean startupNewTabEnabled() { return store.chrome(ChromeFlag.STARTUP_NEW_TAB); }
             @Override public void coldLauncherStart(android.app.Activity activity) {
                 try {
                     boolean enabled = store.chrome(ChromeFlag.STARTUP_NEW_TAB);
@@ -177,6 +181,7 @@ public final class ChromixModule extends XposedModule {
         if (!hookAttempted.compareAndSet(false, true)) return;
         NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo(), application.getPackageName());
         List<HookHandle> added = new ArrayList<>();
+        List<String> addedIds = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
         if (startupNavigation != null) try {
             startupReload.install(loader);
@@ -206,6 +211,7 @@ public final class ChromixModule extends XposedModule {
                     }
                 }
             }));
+            addedIds.add("document_dom");
             added.add(HookInstaller.method(type.getDeclaredMethod("primaryPageChanged", page), new HookInstaller.Callback("document_page") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
@@ -221,6 +227,7 @@ public final class ChromixModule extends XposedModule {
                     } catch (Throwable failure) { error("US_PAGE_CHANGED", failure); }
                 }
             }));
+            addedIds.add("document_page");
             Class<?> navigation = Class.forName("org.chromium.content_public.browser.NavigationHandle", false, loader);
             added.add(HookInstaller.method(type.getDeclaredMethod("didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
@@ -234,13 +241,15 @@ public final class ChromixModule extends XposedModule {
                     } catch (Throwable failure) { error("US_NAVIGATION", failure); }
                 }
             }));
+            addedIds.add("document_navigation");
             log("HOOKS_READY loader=" + loader);
         } catch (Throwable failure) {
             for (HookHandle hook : added) {
                 try { hook.unhook(); }
                 catch (Throwable rollback) { error("HOOK_ROLLBACK", rollback); }
             }
-            HookStatus.unavailable(HookStatus.Group.PAGE, failure, true);
+            for (String id : addedIds) HookStatus.rolledBack(id, failure);
+            HookStatus.unavailable(HookStatus.Group.PAGE, failure, false);
             error("HOOK_INSTALL", failure);
         }
         // System callbacks must not wait for DEX discovery or any optional UI mapping.

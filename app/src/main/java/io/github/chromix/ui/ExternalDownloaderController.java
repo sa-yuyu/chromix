@@ -198,7 +198,7 @@ final class ExternalDownloaderController {
         if (intent == null) return enqueueSystemDownload(activity, address,
                 detail + string(activity, R.string.fallback_the_app_cannot_open_links), userAgent, confirmed);
         detail += string(activity, R.string.handler) + intent.getComponent().flattenToShortString()
-                + "\nMIME　" + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
+                + string(activity, R.string.mime_label) + (intent.getType() == null ? string(activity, R.string.unspecified) : intent.getType());
         try { activity.startActivity(intent); }
         catch (android.content.ActivityNotFoundException removed) {
             if (confirmed) return false;
@@ -243,6 +243,13 @@ final class ExternalDownloaderController {
             } catch (RuntimeException ignored) { }
             return true;
         }
+        String systemDownloaderTitle = string(activity, R.string.system_downloader);
+        String downloadQueuedStatus = string(activity, R.string.download_queued);
+        String enqueueErrorMsg = string(activity, R.string.could_not_create_system_download);
+        String serviceIdPrefix = string(activity, R.string.service_android_downloadmanager_download_id);
+        String savedToPrefix = string(activity, R.string.saved_to_download);
+        String dispositionNote = string(activity, R.string.filename_from_content_disposition);
+        String addedPrefix = string(activity, R.string.added_to_system_downloads);
         WeakReference<Activity> activityRef = new WeakReference<>(activity);
         try {
             network.execute(() -> {
@@ -251,24 +258,24 @@ final class ExternalDownloaderController {
                 try {
                     task = SystemDownloader.enqueue(appContext, address, metadata, userAgent);
                 } catch (RuntimeException failure) {
-                    log.failure(ModuleLog.Source.MODULE, "system_download", string(activity, R.string.could_not_create_system_download), detail, failure);
+                    log.failure(ModuleLog.Source.MODULE, "system_download", enqueueErrorMsg, detail, failure);
                     ui.post(() -> {
                         Activity host = activityRef.get();
-                        ui.toast(host != null && ui.alive(host) ? host : appContext, string(activity, R.string.could_not_create_system_download));
+                        ui.toast(host != null && ui.alive(host) ? host : appContext, enqueueErrorMsg);
                     });
                     return;
                 }
                 // Once enqueue succeeds, presentation/logging must never fail the download.
                 try {
-                    String extra = string(activity, R.string.service_android_downloadmanager_download_id) + task.id()
-                            + string(activity, R.string.saved_to_download) + task.filename();
+                    String extra = serviceIdPrefix + task.id()
+                            + savedToPrefix + task.filename();
                     if (metadata.contentDisposition() != null && !metadata.contentDisposition().isEmpty()) {
-                        extra += string(activity, R.string.filename_from_content_disposition);
+                        extra += dispositionNote;
                     }
-                    log.diagnostic(ModuleLog.Source.MODULE, string(activity, R.string.system_downloader), string(activity, R.string.download_queued), detail + extra);
+                    log.diagnostic(ModuleLog.Source.MODULE, systemDownloaderTitle, downloadQueuedStatus, detail + extra);
                     ui.post(() -> {
                         Activity host = activityRef.get();
-                        ui.toast(host != null && ui.alive(host) ? host : appContext, string(activity, R.string.added_to_system_downloads) + task.filename());
+                        ui.toast(host != null && ui.alive(host) ? host : appContext, addedPrefix + task.filename());
                     });
                 } catch (RuntimeException ignored) { }
             });

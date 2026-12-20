@@ -61,4 +61,29 @@ public class ScriptValuesTest {
         assertFalse(ScriptValues.validate(new JSONObject().put("k", "{}")).has("k"));
         assertFalse(ScriptValueBatch.stored(new JSONObject().put("k", "{}")).json().has("k"));
     }
+
+    @Test public void rejectsLenientJsonContainersAndAcceptsStrictRfc8259Json() throws Exception {
+        for (String valid : new String[]{
+                "o{}", "o[]",
+                "o{ \"a\": [1, -2.5e+3, true, false, null, \"\\u4e2d\\u6587\", \"a\\/b\"] }",
+                "o{\"nested\":{\"empty\":[]}}"}) {
+            assertEquals(valid, ScriptValues.validateEntry("k", valid));
+        }
+        for (String invalid : new String[]{
+                "o{a:1}",
+                "o{'a':1}",
+                "o{\"a\":'b'}",
+                "o[1,2,]",
+                "o{\"a\":1,}",
+                "o{a:1;b:2}",
+                "o{\"a\":01}",
+                "o{\"a\":NaN}",
+                "o{\"a\":Infinity}",
+                "o{\"a\":1}/*comment*/",
+                "o{\"a\":\"\u0001\"}",
+                "o{\"a\":\"\\u123\"}",
+                "o{\"a\":\"\\x20\"}"}) {
+            assertThrows(invalid, IllegalArgumentException.class, () -> ScriptValues.validateEntry("k", invalid));
+        }
+    }
 }

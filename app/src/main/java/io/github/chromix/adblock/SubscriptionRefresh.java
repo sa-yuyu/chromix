@@ -14,25 +14,34 @@ import org.json.JSONObject;
 
 /** One refresh. Concurrent downloads are private until an entire root has succeeded. */
 final class SubscriptionRefresh {
+    interface Cache {
+        boolean hasCached(String url);
+        Document cached(String url) throws Exception;
+    }
+
+    private record DownloadKey(String url, boolean restricted) {}
+
     private static final int TOTAL_BYTES = 128 * 1024 * 1024;
-    private final AdBlockLists cache;
+    private final Cache cache;
     private final SubscriptionDownload network;
     private final IncludePlanner planner;
     private final BooleanSupplier current;
     private final boolean allowPartial;
     private final SubscriptionBudget budget;
-    private final Map<String, SharedDownload> downloads = new HashMap<>();
+    private final Map<DownloadKey, SharedDownload> downloads = new HashMap<>();
 
     private final class SharedDownload {
+        final DownloadKey key;
         final SubscriptionBudget.Reservation bytes = budget.new Reservation();
         final FutureTask<Document> task;
         int users;
         boolean accepted;
-        SharedDownload(String url, boolean refresh, int depth) {
+        SharedDownload(DownloadKey key, boolean refresh) {
+            this.key = key;
             task = new FutureTask<>(() -> {
                 try {
-                    Document doc = network.download(url, refresh ? cache.cached(url) : null, current,
-                            depth == 0 ? null : planner, bytes);
+                    Document doc = network.download(key.url(), refresh ? cache.cached(key.url()) : null, current,
+                            key.restricted() ? planner : null, bytes);
                     bytes.resize(doc.bodyBytes());
                     return doc;
                 } catch (Exception failure) {
@@ -45,15 +54,15 @@ final class SubscriptionRefresh {
 
     // A branch relinquishes only its own reference. Another root may still be waiting.
     private final class Read {
-        final String url;
+        final DownloadKey key;
         final Document saved;
         final SharedDownload shared;
         boolean consumed;
         Read(String url, boolean refresh, int depth, List<Read> reads) throws Exception {
-            this.url = url;
+            this.key = new DownloadKey(url, depth > 0);
             saved = refresh ? null : cached(url);
             synchronized (downloads) {
-                shared = saved != null ? null : downloads.computeIfAbsent(url, key -> new SharedDownload(key, refresh, depth));
+                shared = saved != null ? null : downloads.computeIfAbsent(key, k -> new SharedDownload(k, refresh));
                 if (shared != null) {
                     shared.users++;
                     reads.add(this);
@@ -77,7 +86,7 @@ final class SubscriptionRefresh {
             synchronized (downloads) {
                 if (success && consumed) shared.accepted = true;
                 if (--shared.users == 0 && !shared.accepted) {
-                    downloads.remove(url, shared);
+                    downloads.remove(key, shared);
                     shared.task.cancel(true);
                     shared.bytes.release();
                 }
@@ -92,6 +101,14 @@ final class SubscriptionRefresh {
     }
 
     SubscriptionRefresh(AdBlockLists cache, SubscriptionDownload network, IncludePlanner planner,
+                        BooleanSupplier current, boolean allowPartial, SubscriptionBudget budget) {
+        this(new Cache() {
+            @Override public boolean hasCached(String url) { return cache.hasCached(url); }
+            @Override public Document cached(String url) throws Exception { return cache.cached(url); }
+        }, network, planner, current, allowPartial, budget);
+    }
+
+    SubscriptionRefresh(Cache cache, SubscriptionDownload network, IncludePlanner planner,
                         BooleanSupplier current, boolean allowPartial, SubscriptionBudget budget) {
         this.budget = budget;
         this.cache = cache;

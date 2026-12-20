@@ -41,7 +41,7 @@ Only uBlock filters is trusted by default among the built-in lists. Resetting bu
 
 ### Homepage and new tabs
 
-Set your homepage under **⋮ → Settings → Homepage**, then choose how to open it under **⋮ → Settings → chromix → Chrome settings**. Startup and the **+** button share Chrome’s homepage address.
+Set your homepage under **⋮ → Settings → Homepage**, then choose how to open it under **⋮ → Settings → chromix → Module settings → Chrome settings**. Startup and the **+** button share Chrome’s homepage address.
 
 - **Open homepage on startup** opens your homepage when you launch Chrome from its icon while the browser is closed. If Chrome’s homepage is off, the New Tab page opens instead. Links from other apps still open their target URLs.
 - **Keep previous tabs** applies when **Open homepage on startup** is on. **Previous regular tabs won’t reopen by default.** Enable this option to keep them alongside your homepage. Browsing history stays intact.
@@ -55,7 +55,7 @@ Forward web downloads to an external download manager such as ADM, 1DM or Aria2,
 
 The WebRTC setting blocks non-proxied UDP to reduce the risk of exposing your IP address. Disabling QUIC makes Chrome fall back to TCP. Both settings change native Chromium preferences and apply to regular and Incognito tabs.
 
-**Before disabling or uninstalling chromix**, turn off any WebRTC or QUIC overrides under **Settings → chromix → Chrome settings** to restore Chrome’s defaults.
+**Before disabling or uninstalling chromix**, turn off any WebRTC or QUIC overrides under **Settings → chromix → Module settings → Chrome settings** to restore Chrome’s defaults.
 
 ### Backup and restore
 
@@ -82,7 +82,7 @@ On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can
 
 ## Usage notes
 
-- **Missing controls or problems after an update.** Check your full Chrome version and LSPosed scope, then force-stop and reopen Chrome. For diagnostics, open **Settings → chromix → Debug** and check **Hook status** and **Module log**.
+- **Missing controls or problems after an update.** Check your full Chrome version and LSPosed scope, then force-stop and reopen Chrome. For diagnostics, open **Settings → chromix → Module settings → Debug** and check **Hook status** and **Module log**.
 - **Incognito mode.** Userscripts and ad blocking apply only to regular tabs by default.
 
 ## Userscript compatibility

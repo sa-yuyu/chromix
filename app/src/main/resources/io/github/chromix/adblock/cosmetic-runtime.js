@@ -83,11 +83,30 @@ class CosmeticRuntime {
         this.#observer.observe(this.#document, { subtree: true, childList: true, attributes: true, attributeFilter: ['id', 'class'] });
     }
 
+    #attr(node, name) {
+        const fn = this.#document.defaultView?.Element?.prototype?.getAttribute;
+        return typeof fn === 'function' ? fn.call(node, name) : node.getAttribute?.(name);
+    }
+
+    #shadowRoot(node) {
+        const proto = this.#document.defaultView?.Element?.prototype;
+        const getter = proto ? Object.getOwnPropertyDescriptor(proto, 'shadowRoot')?.get : null;
+        const shadow = getter ? getter.call(node) : node.shadowRoot;
+        const ShadowRootCtor = this.#document.defaultView?.ShadowRoot;
+        return ShadowRootCtor ? (shadow instanceof ShadowRootCtor ? shadow : null) : shadow;
+    }
+
+    #firstElementChild(node) {
+        const proto = this.#document.defaultView?.Element?.prototype;
+        const getter = proto ? Object.getOwnPropertyDescriptor(proto, 'firstElementChild')?.get : null;
+        return getter ? getter.call(node) : node.firstElementChild;
+    }
+
     #survey(root, subtree = true) {
         if (![1, 9, 11].includes(root.nodeType)) return false;
         let changed = false;
         const add = (tokens, text) => {
-            if (!text || text.length > 4096) return;
+            if (typeof text !== 'string' || !text || text.length > 4096) return;
             if (tokens.has(text)) return;
             const cost = JSON.stringify(text).length + 1;
             if (this.#classes.size + this.#ids.size >= 20000 || this.#surveySize + cost > 192 * 1024) {
@@ -98,25 +117,32 @@ class CosmeticRuntime {
         };
         const visit = node => {
             if (this.#styles.includes(node)) return;
-            if (node.id) add(this.#ids, node.id);
-            if (node.className) {
-                for (const token of node.classList || []) add(this.#classes, token);
+            const id = this.#attr(node, 'id');
+            if (id) add(this.#ids, id);
+            const cls = this.#attr(node, 'class');
+            if (cls) {
+                for (const token of cls.split(/[\t\n\f\r ]+/)) {
+                    if (token) add(this.#classes, token);
+                }
             }
-            if (node.shadowRoot) changed = this.#attachShadow(node.shadowRoot) || changed;
+            const shadow = this.#shadowRoot(node);
+            if (shadow) changed = this.#attachShadow(shadow) || changed;
         };
         if (root.nodeType === 1) visit(root);
-        if (!subtree || (root.nodeType === 1 && !root.firstElementChild)) return changed;
+        if (!subtree || (root.nodeType === 1 && !this.#firstElementChild(root))) return changed;
         let count = 0;
         const walker = this.#document.createTreeWalker(root, 1);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             if (++count > 100000) { this.#truncated = true; break; }
-            if (node.id || node.className || node.shadowRoot) visit(node);
+            visit(node);
         }
         return changed;
     }
 
     #attachShadow(shadow) {
-        if (!shadow?.host.isConnected || shadow.host.ownerDocument !== this.#document
+        const ShadowRootCtor = this.#document.defaultView?.ShadowRoot;
+        if ((ShadowRootCtor && !(shadow instanceof ShadowRootCtor))
+            || !shadow?.host?.isConnected || shadow.host.ownerDocument !== this.#document
             || this.#shadowRoots.has(shadow)) return false;
         if (this.#shadowRoots.size >= 128) return false;
         this.#shadowRoots.add(shadow);
@@ -154,7 +180,7 @@ class CosmeticRuntime {
         for (let i = 0; i < 2048; i++) {
             const next = this.#shadowScan.next();
             if (next.done) { this.#shadowScan = undefined; break; }
-            const shadow = next.value.shadowRoot;
+            const shadow = this.#shadowRoot(next.value);
             if (shadow) changed = this.#attachShadow(shadow) || changed;
             if (this.#shadowRoots.size >= 128) { this.#shadowScan = undefined; break; }
         }

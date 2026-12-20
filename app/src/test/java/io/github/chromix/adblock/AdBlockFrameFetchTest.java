@@ -193,4 +193,30 @@ public final class AdBlockFrameFetchTest {
             for (var owner : owners.keySet()) owner.loop.shutdownNow();
         }
     }
+
+    @Test public void newlyDiscoveredSharedWorkerOtherRequestEntersWorkerPath() {
+        var calls = new ArrayList<String>();
+        AdBlockFrameFetch.dispatchOtherAfterRefresh(
+                false, () -> calls.add("route"),
+                Set.of("sw-1"), "sw-1",
+                () -> calls.add("worker"),
+                () -> calls.add("allow"));
+        assertEquals(List.of("worker"), calls);
+
+        calls.clear();
+        AdBlockFrameFetch.dispatchOtherAfterRefresh(
+                true, () -> calls.add("route"),
+                Set.of("sw-1"), "sw-1",
+                () -> calls.add("worker"),
+                () -> calls.add("allow"));
+        assertEquals(List.of("route"), calls);
+
+        calls.clear();
+        AdBlockFrameFetch.dispatchOtherAfterRefresh(
+                false, () -> calls.add("route"),
+                Set.of("sw-2"), "sw-1",
+                () -> calls.add("worker"),
+                () -> calls.add("allow"));
+        assertEquals(List.of("allow"), calls);
+    }
 }

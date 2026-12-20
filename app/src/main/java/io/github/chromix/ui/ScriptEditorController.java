@@ -153,8 +153,9 @@ final class ScriptEditorController {
             sessions.detach(activity, true);
             scriptFailure(pending.original, string(activity, R.string.could_not_read_saved_script), failure);
             ui.confirm(activity, string(activity, R.string.could_not_save), failure.getMessage(),
-                    string(activity, R.string.keep_editing), null,
-                    () -> launchEditor(activity, pending.original, pending.draft, true));
+                    string(activity, R.string.keep_editing), string(activity, R.string.cancel),
+                    () -> launchEditor(activity, pending.original, pending.draft, true),
+                    pending.draft::delete);
             return true;
         }
         reviewResult(activity, pending);
@@ -229,10 +230,12 @@ final class ScriptEditorController {
             };
             UserScript parsed = review.parsed;
             ScriptStore.Entry duplicate = review.duplicate ? review.expected : null;
-            String warning = duplicate == null ? "" : string(activity, R.string.this_will_update) + duplicate.script.displayName(ModuleStrings.locale(activity)) + "」。\n"
+            String warning = duplicate == null ? "" : ModuleStrings.forHost(activity).getString(
+                    R.string.this_will_update_script, duplicate.script.displayName(ModuleStrings.locale(activity)))
                     + string(activity, R.string.version_label_text) + ui.version(activity, duplicate.script) + " → " + ui.version(activity, parsed) + "\n"
                     + string(activity, R.string.keeps_the_current_enabled_state_and_site_settings);
-            if (!parsed.limitations.isEmpty()) warning += string(activity, R.string.the_script_will_not_run_with_these_unsupported) + String.join("、", parsed.limitations);
+            if (!parsed.limitations.isEmpty()) warning += string(activity, R.string.the_script_will_not_run_with_these_unsupported)
+                    + String.join(string(activity, R.string.script_list_separator), parsed.limitations);
             if (!warning.isEmpty()) {
                 ui.confirm(activity, string(activity, R.string.save_script), warning,
                         string(activity, R.string.save), string(activity, R.string.cancel), save, onCancel);

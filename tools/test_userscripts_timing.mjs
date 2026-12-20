@@ -797,6 +797,66 @@ async function runChromeTests() {
         await mustReject(() => pendingPicker.preview(), 'target changed before preview acknowledgement');
         if (active || pendingPicker.state.state !== 'selected') throw Error('late preview retained');
         pendingPicker.cancel();
+        // Regression: preview() rejection while already in 'preview' state must revert state and restore box.
+        let failReplace = false;
+        let capturedBox = null;
+        const origAttachShadow = Element.prototype.attachShadow;
+        Element.prototype.attachShadow = function(init) {
+          const shadow = origAttachShadow.call(this, init);
+          if (init?.mode === 'closed' && !capturedBox) {
+            const origAppend = shadow.append;
+            shadow.append = function(...nodes) {
+              capturedBox = nodes[0];
+              return origAppend.apply(this, nodes);
+            };
+          }
+          return shadow;
+        };
+        const previewFailPicker = new ElementPicker({document, documentId:'doc', save: async () => ({saved:true}),
+          styleSink: {
+            async replace() { if (failReplace) throw Error('sink failed'); },
+            async clear() {}
+          }});
+        label.id = 'same';
+        other.id = 'other';
+        try { previewFailPicker.start(); } finally { Element.prototype.attachShadow = origAttachShadow; }
+        previewFailPicker.select(label);
+        await previewFailPicker.preview('#same');
+        if (previewFailPicker.state.state !== 'preview' || capturedBox.style.display !== 'none')
+          throw Error('preview did not hide box');
+        failReplace = true;
+        await mustReject(() => previewFailPicker.preview('#other'), 'failing preview resolved');
+        if (previewFailPicker.state.state !== 'selected' || capturedBox.style.display !== 'block')
+          throw Error('failed preview left picker stuck or box hidden');
+        // Regression: <form> DOM clobbering must not break ElementPicker or CosmeticRuntime.
+        const clobberForm = document.createElement('form');
+        clobberForm.id = 'real-form';
+        clobberForm.className = 'real-class';
+        clobberForm.innerHTML = '<input name="id"><input name="classList"><input name="className"><input name="shadowRoot"><input name="localName"><input name="parentElement">';
+        document.body.append(clobberForm);
+        const clobberNoId = document.createElement('form');
+        clobberNoId.className = 'only-cls';
+        clobberNoId.innerHTML = '<input name="id"><input name="classList"><input name="className"><input name="shadowRoot">';
+        document.body.append(clobberNoId);
+        previewFailPicker.select(clobberForm);
+        if (previewFailPicker.state.selector !== '#real-form')
+          throw Error('form clobbered picker id selector: ' + previewFailPicker.state.selector);
+        previewFailPicker.select(clobberNoId);
+        if (previewFailPicker.state.selector !== 'form.only-cls')
+          throw Error('form clobbered picker class selector: ' + previewFailPicker.state.selector);
+        previewFailPicker.cancel();
+        let surveyedIds = [], surveyedClasses = [];
+        const clobberRuntime = new CosmeticRuntime({document, documentId:'doc-clobber', query: async ({url, classes, ids}) => {
+          surveyedIds = ids; surveyedClasses = classes;
+          return {url, documentId:'doc-clobber', sessionId:'sc', revision:1, enabled:true, css:[]};
+        }});
+        const clobberOk = await clobberRuntime.start();
+        clobberRuntime.dispose();
+        if (!clobberOk || !surveyedIds.includes('real-form') || !surveyedClasses.includes('real-class')
+            || !surveyedClasses.includes('only-cls'))
+          throw Error('form clobbered cosmetic survey: ' + JSON.stringify({clobberOk, surveyedIds, surveyedClasses}));
+        clobberForm.remove();
+        clobberNoId.remove();
         const make = () => {
           const host = document.createElement('div');
           const root = host.attachShadow({mode:'open'});

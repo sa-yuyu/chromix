@@ -31,6 +31,14 @@ import java.util.concurrent.TimeUnit;
 final class ScriptCookies {
     interface Callback { void complete(JSONArray cookies, String error, boolean timedOut); }
     interface Guard { void check() throws Exception; }
+    interface MutationGuard { boolean check() throws Exception; }
+    interface MutationIo {
+        JSONArray allCookies() throws Exception;
+        void reconnectPage() throws Exception;
+        JSONArray getCookies(String url) throws Exception;
+        boolean setCookie(JSONObject params) throws Exception;
+        void deleteCookie(String name, String domain, String path) throws Exception;
+    }
     private interface Operation { JSONArray run(Pending pending, int tabId) throws Exception; }
 
     static boolean isTimeoutFailure(Throwable failure) {
@@ -161,19 +169,25 @@ final class ScriptCookies {
             if (done || Thread.currentThread().isInterrupted()) throw new IOException("Cookie 操作已取消");
         }
 
-        void authorize(Guard guard) throws Exception {
+        boolean authorize(MutationGuard guard) throws Exception {
             checkActive();
             // ScriptStore and the document lifecycle belong to the UI thread. Recheck
             // after discovery/selection so work queued earlier cannot bypass revocation.
-            FutureTask<Void> approval = new FutureTask<>(() -> { checkActive(); guard.check(); return null; });
+            FutureTask<Boolean> approval = new FutureTask<>(() -> { checkActive(); return guard.check(); });
             main.post(approval);
-            try { approval.get(5, TimeUnit.SECONDS); }
+            boolean allowed;
+            try { allowed = Boolean.TRUE.equals(approval.get(5, TimeUnit.SECONDS)); }
             catch (ExecutionException failure) {
                 Throwable cause = failure.getCause();
                 if (cause instanceof Exception) throw (Exception) cause;
                 throw new IOException("Cookie 操作授权失败");
             } finally { main.removeCallbacks(approval); approval.cancel(false); }
             checkActive();
+            return allowed;
+        }
+
+        void authorize(Guard guard) throws Exception {
+            authorize(() -> { guard.check(); return false; });
         }
 
         JSONObject command(DevToolsWire wire, String method, JSONObject params) throws Exception {
@@ -201,43 +215,77 @@ final class ScriptCookies {
     }
 
     Runnable mutate(Object contents, ScriptCookieMutation mutation, Guard guard, Callback callback) throws Exception {
-        return mutate(contents, mutation, null, null, guard, callback);
+        return mutate(contents, mutation, null, null, () -> { guard.check(); return false; }, callback);
     }
 
     Runnable mutate(Object contents, ScriptCookieMutation mutation, UserScript script,
-            java.util.function.Predicate<String> customScope, Guard guard, Callback callback) throws Exception {
+            java.util.function.Predicate<String> customScope, MutationGuard guard, Callback callback) throws Exception {
         return start(contents, callback, (pending, tabId) -> {
-            DevToolsWire page = pending.page(tabId);
-            if ("set".equals(mutation.method)) {
-                boolean insecure = "http".equalsIgnoreCase(mutation.url.getScheme());
-                if (insecure || !mutation.allowHttpOnly) {
-                    pending.authorize(guard);
-                    JSONArray existing = pending.allCookies(page);
-                    if (protectedWrite(existing, mutation.parameters, insecure, !mutation.allowHttpOnly))
-                        throw new IOException("Cookie 写入受限");
+            final DevToolsWire[] page = {pending.page(tabId)};
+            executeMutation(mutation, script, customScope, () -> pending.authorize(guard), new MutationIo() {
+                @Override public JSONArray allCookies() throws Exception {
+                    return pending.allCookies(page[0]);
+                }
+                @Override public void reconnectPage() throws Exception {
                     pending.disconnect();
-                    page = pending.upgradePage(tabId);
+                    page[0] = pending.upgradePage(tabId);
                 }
-                pending.authorize(guard);
-                JSONObject result = pending.command(page, "Network.setCookie", new JSONObject(mutation.parameters));
-                if (!result.getBoolean("success")) throw new IOException("Chrome 拒绝设置 Cookie");
-            } else {
-                JSONArray cookies = pending.command(page, "Network.getCookies", new JSONObject()
-                        .put("urls", new JSONArray().put(mutation.url.toASCIIString()))).getJSONArray("cookies");
-                JSONArray selected = deletionTargets(cookies, mutation, script, customScope, mutation.allowHttpOnly);
-                pending.authorize(guard);
-                for (int i = 0; i < selected.length(); i++) {
-                    JSONObject cookie = selected.getJSONObject(i);
-                    if (i > 0) pending.authorize(guard);
-                    // An omitted partitionKey matches only unpartitioned cookies in
-                    // Network.deleteCookies. Specify the exact path/domain, never a host sweep.
-                    pending.command(page, "Network.deleteCookies", new JSONObject()
-                            .put("name", mutation.name).put("domain", cookie.getString("domain"))
-                            .put("path", cookie.getString("path")));
+                @Override public JSONArray getCookies(String url) throws Exception {
+                    return pending.command(page[0], "Network.getCookies", new JSONObject()
+                            .put("urls", new JSONArray().put(url))).getJSONArray("cookies");
                 }
-            }
+                @Override public boolean setCookie(JSONObject params) throws Exception {
+                    return pending.command(page[0], "Network.setCookie", params).getBoolean("success");
+                }
+                @Override public void deleteCookie(String name, String domain, String path) throws Exception {
+                    pending.command(page[0], "Network.deleteCookies", new JSONObject()
+                            .put("name", name).put("domain", domain).put("path", path));
+                }
+            });
             return null;
         });
+    }
+
+    static void executeMutation(ScriptCookieMutation mutation, UserScript script,
+            java.util.function.Predicate<String> customScope, MutationGuard guard, MutationIo io) throws Exception {
+        if ("set".equals(mutation.method)) {
+            boolean insecure = "http".equalsIgnoreCase(mutation.url.getScheme());
+            boolean checkedHttpOnly = false;
+            boolean checkedInsecure = false;
+            while (true) {
+                boolean liveAllowHttpOnly = guard.check();
+                if (mutation.httpOnly && !liveAllowHttpOnly) {
+                    throw new IllegalArgumentException("请先在全局和脚本设置中允许访问 HttpOnly Cookie");
+                }
+                boolean needInsecureCheck = insecure && !checkedInsecure;
+                boolean needHttpOnlyCheck = !liveAllowHttpOnly && !checkedHttpOnly;
+                if (needInsecureCheck || needHttpOnlyCheck) {
+                    JSONArray existing = io.allCookies();
+                    if (protectedWrite(existing, mutation.parameters, insecure, !liveAllowHttpOnly)) {
+                        throw new IOException("Cookie 写入受限");
+                    }
+                    io.reconnectPage();
+                    if (insecure) checkedInsecure = true;
+                    if (!liveAllowHttpOnly) checkedHttpOnly = true;
+                    continue;
+                }
+                if (!io.setCookie(new JSONObject(mutation.parameters))) {
+                    throw new IOException("Chrome 拒绝设置 Cookie");
+                }
+                return;
+            }
+        }
+        JSONArray cookies = io.getCookies(mutation.url.toASCIIString());
+        boolean liveAllowHttpOnly = guard.check();
+        JSONArray selected = deletionTargets(cookies, mutation, script, customScope, liveAllowHttpOnly);
+        for (int i = 0; i < selected.length(); i++) {
+            JSONObject cookie = selected.getJSONObject(i);
+            if (i > 0) liveAllowHttpOnly = guard.check();
+            if (cookie.optBoolean("httpOnly") && !liveAllowHttpOnly) continue;
+            // An omitted partitionKey matches only unpartitioned cookies in
+            // Network.deleteCookies. Specify the exact path/domain, never a host sweep.
+            io.deleteCookie(mutation.name, cookie.getString("domain"), cookie.getString("path"));
+        }
     }
 
     Runnable networkRead(Object contents, String address, Guard guard, Callback callback) throws Exception {

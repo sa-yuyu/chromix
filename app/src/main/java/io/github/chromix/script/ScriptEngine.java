@@ -511,16 +511,25 @@ public final class ScriptEngine {
         instance.pendingCookieReads.clear();
     }
 
+    static JSONObject selectCookieReply(String requestId, JSONArray rawCookies, UserScript script,
+            ScriptCookieQuery query, boolean allowHttpOnly) throws Exception {
+        JSONObject reply = new JSONObject().put("id", requestId);
+        try {
+            reply.put("result", ScriptCookies.select(rawCookies, script, query, allowHttpOnly));
+        } catch (Exception failure) {
+            String message = failure.getMessage();
+            reply.put("error", message == null || message.isEmpty() ? "Cookie 操作失败" : message);
+        }
+        return reply;
+    }
+
     JSONObject materializeCookieRead(Instance instance, PendingCookieRead pending) throws Exception {
-        JSONObject reply = new JSONObject().put("id", pending.requestId);
         ScriptStore.Entry current = authorized(instance, pending.scriptId);
         if (current == null) {
-            reply.put("error", "脚本已停用、修改或删除");
-            return reply;
+            return new JSONObject().put("id", pending.requestId).put("error", "脚本已停用、修改或删除");
         }
         boolean allowHttpOnly = pending.allowHttpOnlyAtRequest && store.cookieHttpOnly(pending.scriptId);
-        reply.put("result", ScriptCookies.select(pending.rawCookies, current.script, pending.query, allowHttpOnly));
-        return reply;
+        return selectCookieReply(pending.requestId, pending.rawCookies, current.script, pending.query, allowHttpOnly);
     }
 
     void cookieRequest(Instance instance, ScriptStore.Entry entry, JSONObject data, JSONObject reply) throws Exception {
@@ -564,7 +573,9 @@ public final class ScriptEngine {
                     if (instance.epoch != epoch) throw new IllegalStateException("页面已离开，Cookie 操作已取消");
                     ScriptStore.Entry current = authorized(instance, entry.id);
                     if (current == null) throw new IllegalStateException("脚本已停用、修改或删除");
-                    mutation.authorize(current.script, scope, httpOnly && store.cookieHttpOnly(entry.id));
+                    boolean liveAllowHttpOnly = httpOnly && store.cookieHttpOnly(entry.id);
+                    mutation.authorize(current.script, scope, liveAllowHttpOnly);
+                    return liveAllowHttpOnly;
                 }, callback);
         if (!completed[0]) instance.cookieRequests.put(requestId, cancel);
     }

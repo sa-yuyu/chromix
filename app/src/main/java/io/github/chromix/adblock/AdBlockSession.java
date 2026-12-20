@@ -429,7 +429,7 @@ public final class AdBlockSession implements AutoCloseable {
             JSONObject tree = treeFuture.get().getJSONObject("frameTree");
             // Popup Fetch can precede the initial tree. Resolve its pending resources on the session loop.
             CompletableFuture<Void> seeded = new CompletableFuture<>();
-            dispatch(() -> {
+            dispatchFuture(seeded, () -> {
                 rootFrames.tree(tree);
                 syncPage();
                 try { filtering.resumeEarlyResources(); }
@@ -443,19 +443,33 @@ public final class AdBlockSession implements AutoCloseable {
                 root = new FrameTarget(client, rootFrames, anchorId);
                 rootTarget = root;
             }
-            CompletableFuture<?> cosmeticsReady = root.installStylesAsync();
+            CompletableFuture<Void> cosmeticsReady = new CompletableFuture<>();
             CompletableFuture<Void> registered = new CompletableFuture<>();
-            dispatch(() -> {
+            if (!tryDispatch(() -> {
+                if (closed) {
+                    CancellationException cancelled = new CancellationException();
+                    cosmeticsReady.completeExceptionally(cancelled);
+                    registered.completeExceptionally(cancelled);
+                    return;
+                }
+                root.installStylesAsync().whenComplete((value, error) -> {
+                    if (error == null) cosmeticsReady.complete(null);
+                    else cosmeticsReady.completeExceptionally(error);
+                });
                 String address = rootFrames.topUrl();
                 if (address.isEmpty() && initialUrl != null) address = initialUrl;
                 initialUrl = null;
                 root.scripts.refreshForUrl(address).whenComplete((value, error) -> registered.complete(null));
-            });
+            })) {
+                CancellationException cancelled = new CancellationException();
+                cosmeticsReady.completeExceptionally(cancelled);
+                registered.completeExceptionally(cancelled);
+            }
             try { registered.get(10, TimeUnit.SECONDS); }
-            catch (TimeoutException ignored) { }
+            catch (TimeoutException | ExecutionException | CancellationException ignored) { }
             if (closed) { client.close(); return; }
             CompletableFuture<Void> attached = new CompletableFuture<>();
-            dispatch(() -> {
+            dispatchFuture(attached, () -> {
                 syncNativeRoot();
                 frameTargets = new AdBlockFrameTargets(new AdBlockFrameTargets.Transport() {
                     public CompletableFuture<?> command(String session, String method, Map<String, Object> params) {
@@ -502,9 +516,11 @@ public final class AdBlockSession implements AutoCloseable {
                 frameAttachEnabled = true;
                 frameTargets.enable().whenComplete((v, e) -> attached.complete(null));
             });
-            attached.get(5, TimeUnit.SECONDS);
+            try { attached.get(5, TimeUnit.SECONDS); }
+            catch (ExecutionException | CancellationException ignored) { }
+            if (closed) { client.close(); return; }
             try { cosmeticsReady.get(10, TimeUnit.SECONDS); }
-            catch (Exception error) { root.styles.unavailable(error); }
+            catch (Exception error) { if (!closed) root.styles.unavailable(error); }
             if (closed || engine.get() == null) { close(); return; }
             AdBlockEngine initialEngine = engine.get();
             if (earlyFetch != null) earlyFetch.get(3, TimeUnit.SECONDS);
@@ -517,6 +533,7 @@ public final class AdBlockSession implements AutoCloseable {
                 if (!closed) ready = true;
             }
         } catch (Exception error) {
+            if (closed) { CdpClient c = cdp; if (c != null) c.close(); return; }
             startupServiceUnavailable = CdpErrors.isServiceUnavailable(error);
             fail("请求入口不可用：" + AdBlockService.message(error));
         }
@@ -542,8 +559,20 @@ public final class AdBlockSession implements AutoCloseable {
         close();
         if (notify != null) notify.run();
     }
+    boolean tryDispatch(Runnable action) {
+        try { loop.execute(action); return true; }
+        catch (RejectedExecutionException ignored) { return false; }
+    }
     void dispatch(Runnable action) {
-        try { loop.execute(action); } catch (RejectedExecutionException ignored) { }
+        tryDispatch(action);
+    }
+    <T> void dispatchFuture(CompletableFuture<T> future, Runnable action) {
+        if (!tryDispatch(() -> {
+            if (closed) { future.completeExceptionally(new CancellationException()); return; }
+            action.run();
+        })) {
+            future.completeExceptionally(new CancellationException());
+        }
     }
     private void event(JSONObject message) {
         if (closed && !"Target.attachedToTarget".equals(message.optString("method"))

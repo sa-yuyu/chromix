@@ -94,7 +94,8 @@ final class AdBlockFiltering {
         String frameId = params.optString("frameId");
         boolean document = "Document".equals(params.optString("resourceType"));
         String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
-        if (!document && session.isEmpty() && (context.awaitingRootCommit(frameId, networkId)
+        if (!document && !"unsupported".equals(details.optString("type")) && session.isEmpty()
+                && (context.awaitingRootCommit(frameId, networkId)
                 || (owner.initialUrl != null && context.root().isEmpty() && !frameId.isEmpty()))) {
             // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
             ScheduledFuture<?> timeout = owner.loop.schedule(() -> {
@@ -147,6 +148,12 @@ final class AdBlockFiltering {
         }
     }
 
+    static AdBlockDecision skipMatch(JSONObject details) {
+        if ("unsupported".equals(details.optString("type"))) return AdBlockDecision.allow("unsupported");
+        if (details.optString("originURL").isEmpty()) return AdBlockDecision.allow("no-origin");
+        return null;
+    }
+
     void match(RequestKey key, AdBlockFrames context, String networkId, String frameId,
                        boolean document, JSONObject details, String origin) {
         try {
@@ -165,6 +172,11 @@ final class AdBlockFiltering {
             AdBlockDecision exception = policy.exception(config, details);
             if (exception != null) {
                 decide(item, exception);
+                return;
+            }
+            AdBlockDecision skipped = skipMatch(details);
+            if (skipped != null) {
+                decide(item, skipped);
                 return;
             }
             if (selected == null || selected.failed) { decide(item, AdBlockDecision.allow("not-ready")); return; }

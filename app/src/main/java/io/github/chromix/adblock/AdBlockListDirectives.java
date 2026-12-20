@@ -17,25 +17,71 @@ import org.json.JSONObject;
 final class AdBlockListDirectives implements AdBlockLists.IncludePlanner {
     private static final Set<String> ENV = Set.of("env_chromium", "env_mobile");
 
-    private static boolean condition(String expression) throws IOException {
-        expression = expression.trim();
-        if (expression.startsWith("(") && expression.endsWith(")"))
-            expression = expression.substring(1, expression.length() - 1).trim();
-        String[] terms = expression.split("\\s+");
-        if (terms.length % 2 == 0) throw new IOException("Invalid filter condition");
-        boolean value = false;
-        for (int i = 0; i < terms.length; i += 2) {
-            String token = terms[i];
-            boolean negate = token.startsWith("!");
-            if (negate) token = token.substring(1);
-            if (!token.matches("[a-zA-Z0-9_]+")) throw new IOException("Invalid filter condition");
-            boolean term = ENV.contains(token) != negate;
-            if (i == 0) value = term;
-            else if (terms[i - 1].equals("&&")) value &= term;
-            else if (terms[i - 1].equals("||")) value |= term;
-            else throw new IOException("Invalid filter condition");
+    static boolean condition(String expression) throws IOException {
+        class Parser {
+            final String text = expression;
+            int pos, depth;
+
+            void skipSpaces() {
+                while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) pos++;
+            }
+
+            boolean match(String op) {
+                skipSpaces();
+                if (text.startsWith(op, pos)) { pos += op.length(); return true; }
+                return false;
+            }
+
+            boolean parseOr() throws IOException {
+                boolean value = parseAnd();
+                while (match("||")) {
+                    boolean rhs = parseAnd();
+                    value = value || rhs;
+                }
+                return value;
+            }
+
+            boolean parseAnd() throws IOException {
+                boolean value = parseUnary();
+                while (match("&&")) {
+                    boolean rhs = parseUnary();
+                    value = value && rhs;
+                }
+                return value;
+            }
+
+            boolean parseUnary() throws IOException {
+                if (++depth > 64) throw new IOException("Invalid filter condition");
+                try {
+                    if (match("!")) return !parseUnary();
+                    return parsePrimary();
+                } finally {
+                    depth--;
+                }
+            }
+
+            boolean parsePrimary() throws IOException {
+                if (match("(")) {
+                    boolean value = parseOr();
+                    if (!match(")")) throw new IOException("Invalid filter condition");
+                    return value;
+                }
+                skipSpaces();
+                int start = pos;
+                while (pos < text.length()) {
+                    char c = text.charAt(pos);
+                    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') pos++;
+                    else break;
+                }
+                if (pos == start) throw new IOException("Invalid filter condition");
+                return ENV.contains(text.substring(start, pos));
+            }
         }
-        return value;
+        Parser parser = new Parser();
+        boolean result = parser.parseOr();
+        parser.skipSpaces();
+        if (parser.pos != expression.length()) throw new IOException("Invalid filter condition");
+        return result;
     }
 
     // Run the compiler's parser without creating expanded text or a source map.

@@ -26,6 +26,12 @@ final class EditorToolbar {
     private Button undoBtn, redoBtn, wrapBtn;
     private TextView subtitleView;
     private EditorState state;
+    private int cleanLength = -1;
+    private boolean dirty;
+    private int lastLines = 1, lastChars;
+    private Dialog jumpDialog;
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable refreshDirty = this::recomputeDirty;
 
     EditorToolbar(Activity activity, Context strings, CodeEditor editor, EditorControls controls) {
         this.activity = activity;
@@ -34,9 +40,10 @@ final class EditorToolbar {
         this.controls = controls;
     }
 
-    void addTo(LinearLayout root, String title, EditorState state, Runnable back, Runnable save,
+    void addTo(LinearLayout root, String title, EditorState state, int cleanLength, Runnable back, Runnable save,
             Runnable search, int barBg, int fg, int fgSub, int accent) {
         this.state = state;
+        this.cleanLength = cleanLength;
         int onAccent = NativeUi.onAccent(activity);
         // Top App Bar: Back + Title/Subtitle + primary Save CTA (full width for title, 48dp+ targets)
         LinearLayout toolbar = new LinearLayout(activity);
@@ -113,16 +120,53 @@ final class EditorToolbar {
 
     void saving(boolean value) { saveButton.setEnabled(!value); }
 
+    void initializeToolbarState() {
+        updateControls();
+        recomputeDirty();
+    }
+
     void updateToolbarState() {
+        updateControls();
+        lastLines = editor.getLineCount();
+        lastChars = editor.getText().length();
+        if (cleanLength < 0 || lastChars != cleanLength) {
+            uiHandler.removeCallbacks(refreshDirty);
+            dirty = true;
+            updateSubtitle();
+        } else {
+            updateSubtitle();
+            uiHandler.removeCallbacks(refreshDirty);
+            uiHandler.postDelayed(refreshDirty, 250);
+        }
+    }
+
+    private void updateControls() {
         undoBtn.setEnabled(editor.canUndo());
         undoBtn.setAlpha(editor.canUndo() ? 1f : 0.35f);
         redoBtn.setEnabled(editor.canRedo());
         redoBtn.setAlpha(editor.canRedo() ? 1f : 0.35f);
         wrapBtn.setAlpha(state.wordWrap ? 1f : 0.45f);
-        int lines = editor.getLineCount();
-        int chars = editor.getText().length();
-        boolean dirty = state.dirty(editor.getText().toString());
-        subtitleView.setText(strings.getString(dirty ? R.string.editor_modified : R.string.editor_status, lines, formatSize(chars)));
+    }
+
+    private void recomputeDirty() {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        lastLines = editor.getLineCount();
+        lastChars = editor.getText().length();
+        dirty = cleanLength < 0 || lastChars != cleanLength || state.dirty(editor.getText().toString());
+        updateSubtitle();
+    }
+
+    private void updateSubtitle() {
+        subtitleView.setText(strings.getString(dirty ? R.string.editor_modified : R.string.editor_status,
+                lastLines, formatSize(lastChars)));
+    }
+
+    void dismissDialogs() {
+        uiHandler.removeCallbacks(refreshDirty);
+        if (jumpDialog != null) {
+            jumpDialog.dismiss();
+            jumpDialog = null;
+        }
     }
 
     private String formatSize(int chars) {
@@ -132,11 +176,16 @@ final class EditorToolbar {
     private void toggleWrap() {
         state.wordWrap = !state.wordWrap;
         editor.setWordwrap(state.wordWrap);
-        updateToolbarState();
+        updateControls();
         NativeUi.snackbar(editor, state.wordWrap ? strings.getString(R.string.wrap_on) : strings.getString(R.string.wrap_off), null, null);
     }
 
     private void promptJumpToLine() {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (jumpDialog != null) {
+            jumpDialog.dismiss();
+            jumpDialog = null;
+        }
         int lineCount = Math.max(1, editor.getLineCount());
         Dialog dialog = new Dialog(NativeUi.settingsContext(activity));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -197,6 +246,7 @@ final class EditorToolbar {
         goLp.setMarginStart(controls.dp(8));
         actions.addView(go, goLp);
 
-        NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_COMPACT);
+        dialog.setOnDismissListener(ignored -> { if (jumpDialog == dialog) jumpDialog = null; });
+        if (NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_COMPACT)) jumpDialog = dialog;
     }
 }

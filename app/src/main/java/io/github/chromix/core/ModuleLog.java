@@ -574,7 +574,7 @@ public final class ModuleLog implements AutoCloseable {
             out.append('[').append(fmt.format(new Date(e.time))).append("] ")
                     .append('[').append(e.level.name()).append("] ")
                     .append('[').append(DiagnosticMessages.display(strings, e.source.label)).append("] ")
-                    .append(e.source == Source.ADBLOCK || e.source == Source.NATIVE
+                    .append(e.source == Source.ADBLOCK || e.source == Source.NATIVE || e.source == Source.MODULE
                             ? DiagnosticMessages.display(strings, e.title) : e.title);
             if (!e.status.isEmpty()) out.append(" (").append(DiagnosticMessages.display(strings, e.status));
             if (e.count > 1) out.append(e.status.isEmpty() ? " (×" + e.count + ")" : " ×" + e.count + ")");

@@ -91,4 +91,101 @@ public class ScriptCookieQueryTest {
         row.put("partitionKeyOpaque", true);
         org.junit.Assert.assertFalse(ScriptCookies.protectedWrite(rows, update, true, true));
     }
+
+    @Test public void oversizedCookieReadReturnsErrorReplyInsteadOfThrowing() throws Exception {
+        ScriptCookieQuery q = query(Map.of());
+        org.json.JSONArray tooMany = new org.json.JSONArray();
+        for (int i = 0; i < 513; i++) {
+            tooMany.put(new org.json.JSONObject().put("name", "c" + i).put("value", "v")
+                    .put("domain", "www.example.test").put("path", "/").put("secure", true)
+                    .put("httpOnly", false).put("session", true).put("expires", -1));
+        }
+        org.json.JSONObject reply = ScriptEngine.selectCookieReply("req-1", tooMany, script, q, false);
+        assertEquals("req-1", reply.getString("id"));
+        assertFalse(reply.has("result"));
+        assertTrue(reply.getString("error").contains("Cookie"));
+
+        org.json.JSONArray oversized = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "big").put("value", "x".repeat(130 * 1024))
+                        .put("domain", "www.example.test").put("path", "/").put("secure", true)
+                        .put("httpOnly", false).put("session", true).put("expires", -1));
+        org.json.JSONObject bigReply = ScriptEngine.selectCookieReply("req-2", oversized, script, q, false);
+        assertEquals("req-2", bigReply.getString("id"));
+        assertFalse(bigReply.has("result"));
+        assertTrue(bigReply.getString("error").contains("Cookie"));
+
+        org.json.JSONArray ok = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "small").put("value", "1")
+                        .put("domain", "www.example.test").put("path", "/").put("secure", true)
+                        .put("httpOnly", false).put("session", true).put("expires", -1));
+        org.json.JSONObject okReply = ScriptEngine.selectCookieReply("req-3", ok, script, q, false);
+        assertEquals("req-3", okReply.getString("id"));
+        assertFalse(okReply.has("error"));
+        assertEquals(1, okReply.getJSONArray("result").length());
+    }
+
+    @Test public void httpOnlyRevocationBlocksDeleteBeforeSelectionAndBetweenDeletes() throws Exception {
+        var mutation = new ScriptCookieMutation("delete", script, "https://www.example.test/page",
+                Map.of("name", "sid"), ignored -> true, true);
+        var cookies = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "sid").put("domain", "www.example.test")
+                        .put("path", "/").put("secure", true).put("httpOnly", false).put("session", true).put("expires", -1))
+                .put(new org.json.JSONObject().put("name", "sid").put("domain", ".example.test")
+                        .put("path", "/").put("secure", true).put("httpOnly", true).put("session", true).put("expires", -1));
+        var deleted = new java.util.ArrayList<String>();
+        var io = new ScriptCookies.MutationIo() {
+            @Override public org.json.JSONArray allCookies() { return cookies; }
+            @Override public void reconnectPage() { }
+            @Override public org.json.JSONArray getCookies(String url) { return cookies; }
+            @Override public boolean setCookie(org.json.JSONObject params) { fail("unexpected set"); return false; }
+            @Override public void deleteCookie(String name, String domain, String path) { deleted.add(domain); }
+        };
+        // Revoked before deletionTargets runs.
+        ScriptCookies.executeMutation(mutation, script, ignored -> true, () -> false, io);
+        assertEquals(java.util.List.of("www.example.test"), deleted);
+
+        // Allowed for the first cookie, revoked before the second (HttpOnly) cookie.
+        deleted.clear();
+        int[] checks = {0};
+        ScriptCookies.executeMutation(mutation, script, ignored -> true, () -> ++checks[0] == 1, io);
+        assertEquals(java.util.List.of("www.example.test"), deleted);
+    }
+
+    @Test public void httpOnlyRevocationBlocksNonHttpOnlySetOverwritingHttpOnlyCookie() throws Exception {
+        var existing = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "sid").put("domain", "www.example.test")
+                        .put("path", "/").put("secure", true).put("httpOnly", true).put("session", true).put("expires", -1));
+        var httpsMutation = new ScriptCookieMutation("set", script, "https://www.example.test/page",
+                Map.of("name", "sid", "value", "new", "path", "/", "httpOnly", false), ignored -> true, true);
+        boolean[] wrote = {false};
+        var io = new ScriptCookies.MutationIo() {
+            @Override public org.json.JSONArray allCookies() { return existing; }
+            @Override public void reconnectPage() { }
+            @Override public org.json.JSONArray getCookies(String url) { return existing; }
+            @Override public boolean setCookie(org.json.JSONObject params) { wrote[0] = true; return true; }
+            @Override public void deleteCookie(String name, String domain, String path) { fail("unexpected delete"); }
+        };
+        assertThrows(java.io.IOException.class, () ->
+                ScriptCookies.executeMutation(httpsMutation, script, ignored -> true, () -> false, io));
+        assertFalse(wrote[0]);
+
+        // HTTP (insecure) where permission is true on the first check and revoked before the second check.
+        UserScript httpScript = UserScript.parse(script.source.replace("https://*.example", "*://*.example"));
+        var httpExisting = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("name", "sid").put("domain", "www.example.test")
+                        .put("path", "/").put("secure", false).put("httpOnly", true).put("session", true).put("expires", -1));
+        var httpMutation = new ScriptCookieMutation("set", httpScript, "http://www.example.test/page",
+                Map.of("name", "sid", "value", "new", "path", "/", "httpOnly", false), ignored -> true, true);
+        var httpIo = new ScriptCookies.MutationIo() {
+            @Override public org.json.JSONArray allCookies() { return httpExisting; }
+            @Override public void reconnectPage() { }
+            @Override public org.json.JSONArray getCookies(String url) { return httpExisting; }
+            @Override public boolean setCookie(org.json.JSONObject params) { wrote[0] = true; return true; }
+            @Override public void deleteCookie(String name, String domain, String path) { fail("unexpected delete"); }
+        };
+        int[] checks = {0};
+        assertThrows(java.io.IOException.class, () ->
+                ScriptCookies.executeMutation(httpMutation, httpScript, ignored -> true, () -> ++checks[0] == 1, httpIo));
+        assertFalse(wrote[0]);
+    }
 }

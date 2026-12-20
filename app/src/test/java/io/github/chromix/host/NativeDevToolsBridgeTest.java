@@ -99,4 +99,66 @@ public final class NativeDevToolsBridgeTest {
                 NativeDevToolsBridge.classifyNativeResult(null));
         assertEquals(NativeDevToolsBridge.DegradeReason.NONE, NativeDevToolsBridge.degradeReason());
     }
+
+    @Test public void prepareStateQueuesAndConsumesSingleRetryWithoutDroppingOrLooping() {
+        var state = new NativeDevToolsBridge.PrepareState();
+        // Cannot start before library load.
+        assertFalse(state.beginOrQueue(null, "com.android.chrome"));
+        assertFalse(state.preparing);
+        assertFalse(state.retryPending);
+
+        state.loaded = true;
+        // First call starts preparation.
+        assertTrue(state.beginOrQueue(null, "pkg.first"));
+        assertTrue(state.preparing);
+        assertFalse(state.retryPending);
+
+        // Concurrent call while preparing queues a single retry with latest arguments.
+        assertFalse(state.beginOrQueue(null, "pkg.second"));
+        assertFalse(state.beginOrQueue(null, "pkg.latest"));
+        assertTrue(state.preparing);
+        assertTrue(state.retryPending);
+
+        // Finishing attempt 1 (e.g. libchrome_not_loaded) consumes retry once and keeps preparing=true.
+        var retry = state.finishOrConsumeRetry();
+        assertNotNull(retry);
+        assertEquals("pkg.latest", retry.hostPackage);
+        assertTrue(state.preparing);
+        assertFalse(state.retryPending);
+
+        // Finishing the retry without another queued call clears preparing and does not loop.
+        assertNull(state.finishOrConsumeRetry());
+        assertFalse(state.preparing);
+        assertFalse(state.retryPending);
+    }
+
+    @Test public void prepareStateDropsRetryOnceActiveOrPreparedOnceOrAborted() {
+        var prepared = new NativeDevToolsBridge.PrepareState();
+        prepared.loaded = true;
+        assertTrue(prepared.beginOrQueue(null, "com.android.chrome"));
+        assertFalse(prepared.beginOrQueue(null, "com.android.chrome"));
+        prepared.preparedOnce = true;
+        assertNull(prepared.finishOrConsumeRetry());
+        assertFalse(prepared.preparing);
+        assertFalse(prepared.retryPending);
+        assertFalse(prepared.beginOrQueue(null, "com.android.chrome"));
+
+        var active = new NativeDevToolsBridge.PrepareState();
+        active.loaded = true;
+        assertTrue(active.beginOrQueue(null, "com.android.chrome"));
+        assertFalse(active.beginOrQueue(null, "com.android.chrome"));
+        active.active = true;
+        assertNull(active.finishOrConsumeRetry());
+        assertFalse(active.preparing);
+        assertFalse(active.retryPending);
+
+        var aborted = new NativeDevToolsBridge.PrepareState();
+        aborted.loaded = true;
+        assertTrue(aborted.beginOrQueue(null, "com.android.chrome"));
+        assertFalse(aborted.beginOrQueue(null, "com.android.chrome"));
+        aborted.abortStart();
+        assertFalse(aborted.preparing);
+        assertFalse(aborted.retryPending);
+        assertNull(aborted.pendingHostPackage);
+    }
 }

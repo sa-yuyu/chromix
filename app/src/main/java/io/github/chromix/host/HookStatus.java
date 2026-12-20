@@ -190,6 +190,10 @@ public final class HookStatus {
     public static synchronized void removed(String id) { get(id).phase = Phase.REMOVED; }
     static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
     static synchronized void restartRequired(String id) { get(id).phase = Phase.RESTART; }
+    public static synchronized void rolledBack(String id, Throwable failure) {
+        Mutable value = get(id);
+        if (value.phase == Phase.ACTIVE) { value.phase = Phase.ROLLED_BACK; record(value, failure); }
+    }
     public static synchronized void unavailable(HookStatus.Group group, Throwable failure, boolean rollback) {
         for (Mutable value : entries.values()) if (value.group == group) {
             if (rollback && value.phase == Phase.ACTIVE) { value.phase = Phase.ROLLED_BACK; record(value, failure); }
@@ -249,7 +253,9 @@ public final class HookStatus {
     public static synchronized Entry entry(String id) { return new Entry(get(id)); }
     public static synchronized String summary() {
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.FAILED || value.phase == Phase.ROLLED_BACK
-                || value.phase == Phase.BLOCKED || (value.phase == Phase.ACTIVE && (hasCallbackError(value)
+                || value.phase == Phase.BLOCKED
+                || (value.phase == Phase.REMOVED && hasCallbackError(value))
+                || (value.phase == Phase.ACTIVE && (hasCallbackError(value)
                 || value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()))))) return "存在异常 · 查看各入口状态";
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.RESTART)) return "重启 Chrome 后生效";
         if (entries.values().stream().anyMatch(value -> value.phase == Phase.WAITING || value.phase == Phase.INSTALLING))

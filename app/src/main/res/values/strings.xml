@@ -134,7 +134,6 @@
     <string name="editor_modified">Modified · Lines: %1$d · %2$s</string>
     <string name="scripts_enabled_summary">Enabled · Script settings and permissions</string>
     <string name="scripts_disabled_summary">Disabled · Script settings and permissions</string>
-    <string name="pull_updates">Pull down or tap to check for updates</string>
     <string name="update_all">Update all</string>
     <string name="updating">Updating</string>
     <string name="search_scripts">Search scripts</string>
@@ -340,7 +339,6 @@
     <string name="failed_label">" failed"</string>
     <string name="subscription_updates_failed">" subscription updates failed"</string>
     <string name="rules_not_loaded">Rules not loaded</string>
-    <string name="label_0_items">0 items</string>
     <string name="tap_to_collapse">, tap to collapse</string>
     <string name="tap_to_expand">, tap to expand</string>
     <string name="update">"Update "</string>
@@ -379,6 +377,7 @@
     <string name="site_controls_menu_shortcuts_external_downloader_webrtc_and">Site controls, menu shortcuts, external downloader, WebRTC and QUIC.</string>
     <string name="export_a_timestamped_zip_with_a_manifest_when">Export a timestamped ZIP with a manifest. When restoring, preview its contents and select the sections to replace or merge. Maximum unpacked size: 64 MiB.</string>
     <string name="userscripts_label">" userscripts"</string>
+    <string name="parenthesized_value">" (%1$s)"</string>
     <string name="custom_subscriptions_label">" custom subscriptions"</string>
     <string name="site_exceptions">" site exceptions"</string>
     <string name="restore_backup_label">Restore backup</string>
@@ -400,8 +399,8 @@
     <string name="exported">Exported</string>
     <string name="merging_backup">Merging backup…</string>
     <string name="restoring">Restoring…</string>
-    <string name="merged">Merged</string>
-    <string name="reload_pages_to_apply">. Reload pages to apply.</string>
+    <string name="merged_summary">Merged: %1$s. Reload pages to apply.</string>
+    <string name="restored_summary">Restored: %1$s. Reload pages to apply.</string>
     <string name="restore_failed">Restore failed</string>
     <string name="original_data_retained">Original data retained.\n</string>
     <string name="original_data_unchanged">Original data unchanged.\n</string>
@@ -421,7 +420,6 @@
     <string name="blocked">"Blocked: "</string>
     <string name="enabled">Enabled</string>
     <string name="system_downloader">System downloader</string>
-    <string name="external_download_app">External download app</string>
     <string name="choose_an_app_to_handle_downloads">Choose an app to handle downloads</string>
     <string name="use_chrome_downloads">Use Chrome downloads</string>
     <string name="use_the_system_download_service">Use the system download service</string>
@@ -438,6 +436,7 @@
     <string name="fallback_the_app_was_removed_or_disabled">\nFallback: The app was removed or disabled.</string>
     <string name="fallback_the_app_cannot_open_links">\nFallback: The app cannot open links.</string>
     <string name="handler">"\nHandler: "</string>
+    <string name="mime_label">"\nMIME: "</string>
     <string name="unspecified">Unspecified</string>
     <string name="fallback_the_app_is_unavailable">\nFallback: The app is unavailable.</string>
     <string name="could_not_start_downloader_using_chrome">Could not start downloader. Using Chrome.</string>
@@ -470,7 +469,6 @@
     <string name="finished">" · Finished: "</string>
     <string name="check_again">Check again</string>
     <string name="copy_report">Copy report</string>
-    <string name="needs_attention">Needs attention (</string>
     <string name="browser_and_core">Browser and core</string>
     <string name="ad_blocking_hooks">Ad blocking hooks</string>
     <string name="settings_and_system">Settings and system</string>
@@ -559,22 +557,19 @@
     <string name="update_download_url">Update download URL</string>
     <string name="embedded_image_data_url">Embedded image (data URL)</string>
     <string name="script_deleted">Script deleted</string>
-    <string name="updating_scripts">Updating scripts</string>
-    <string name="apply_all">"Apply all "</string>
-    <string name="available_updates">" available updates"</string>
     <string name="check_failed">"Check failed: "</string>
-    <string name="update_available_label">"Update available: "</string>
     <string name="enable_script">"Enable script "</string>
     <string name="disabled_label">Disabled</string>
-    <string name="reload_the_page_to_apply_label">”. Reload the page to apply.</string>
+    <string name="script_enabled_reload">Enabled “%1$s”. Reload the page to apply.</string>
+    <string name="script_disabled_reload">Disabled “%1$s”. Reload the page to apply.</string>
     <string name="unsupported_label">"Unsupported: "</string>
     <string name="update_script">Update script</string>
     <string name="reinstall_script">Reinstall script</string>
     <string name="delete_script">Delete script</string>
     <string name="delete_script_label">Delete script?</string>
     <string name="reload_open_pages_to_stop_the_running_script">\nReload open pages to stop the running script.</string>
-    <string name="deleted_label">Deleted “</string>
-    <string name="restored">Restored “</string>
+    <string name="script_deleted_name">Deleted “%1$s”</string>
+    <string name="script_restored_name">Restored “%1$s”</string>
     <string name="enter_a_direct_link_to_download_and_preview">Enter a direct link to download and preview a userscript before installation.</string>
     <string name="script_url_required">Script URL (required)</string>
     <string name="use_a_direct_https_or_http_user_js">Use a direct HTTPS or HTTP .user.js URL.</string>
@@ -607,7 +602,7 @@
     <string name="could_not_read_saved_script">Could not read saved script</string>
     <string name="could_not_save_script">Could not save script</string>
     <string name="choose_a_different_name_or_namespace_a_script">Choose a different name or namespace. A script with that name already exists.</string>
-    <string name="this_will_update">This will update “</string>
+    <string name="this_will_update_script">This will update “%1$s”.\n</string>
     <string name="version_label_text">"Version: "</string>
     <string name="keeps_the_current_enabled_state_and_site_settings">Keeps the current enabled state and site settings.\n</string>
     <string name="the_script_will_not_run_with_these_unsupported">The script will not run with these unsupported declarations:\n</string>

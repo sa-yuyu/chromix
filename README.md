@@ -41,7 +41,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ### 主页和新标签页
 
-先在 **⋮ → 设置 → 主页** 填写网址，再到 **⋮ → 设置 → chromix → Chrome 设置** 选择打开方式。启动和点按「＋」共用 Chrome 的主页地址。
+先在 **⋮ → 设置 → 主页** 填写网址，再到 **⋮ → 设置 → chromix → 模块设置 → Chrome 设置** 选择打开方式。启动和点按「＋」共用 Chrome 的主页地址。
 
 - **启动时打开主页**。Chrome 未运行时，点按桌面图标会打开主页。若已关闭 Chrome 主页，则打开新标签页。其他应用发来的链接仍会打开原网址。
 - **保留上次的标签页**。开启「启动时打开主页」后，**默认不恢复上次的普通标签页**。要同时保留这些标签页，请开启此项。浏览记录不受影响。
@@ -55,7 +55,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 「禁用 WebRTC」会限制 WebRTC 使用未经代理的 UDP，降低暴露本机 IP 的风险。「禁用 QUIC」会让 Chrome 回退到 TCP。两项设置直接写入 Chromium 原生配置，对普通和无痕标签页都生效。
 
-**停用或卸载模块前**，请先到 **设置 → chromix → Chrome 设置** 关闭已启用的「禁用 WebRTC」和「禁用 QUIC」，恢复 Chrome 默认配置。
+**停用或卸载模块前**，请先到 **设置 → chromix → 模块设置 → Chrome 设置** 关闭已启用的「禁用 WebRTC」和「禁用 QUIC」，恢复 Chrome 默认配置。
 
 ### 备份与恢复
 
@@ -82,7 +82,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 
 ## 使用提示
 
-- **找不到入口或更新后功能异常**。核对 Chrome 完整版本和 LSPosed 作用域，强行停止并重开 Chrome。可在 **设置 → chromix → 调试** 查看 **Hook 状态** 和 **模块日志**。
+- **找不到入口或更新后功能异常**。核对 Chrome 完整版本和 LSPosed 作用域，强行停止并重开 Chrome。可在 **设置 → chromix → 模块设置 → 调试** 查看 **Hook 状态** 和 **模块日志**。
 - **无痕模式**。用户脚本与广告拦截默认仅在普通标签页生效。
 
 ## 脚本兼容性

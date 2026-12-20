@@ -252,7 +252,9 @@ final class DownloadConfirmation {
         TextView name = text(file, unknown ? label(R.string.download_filename_unknown) : filename, 15, unknown);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         // The file card is already inside the bounded scroll area. Keep the suffix visible.
-        name.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            name.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
         name.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         TextView source = text(file, host, 13, true);
         source.setPadding(0, dp(4), 0, 0);

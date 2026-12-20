@@ -8,6 +8,7 @@ import io.github.chromix.R;
 
 import io.github.chromix.adblock.AdBlockLists;
 import io.github.chromix.adblock.AdBlockPresets;
+import io.github.chromix.core.DiagnosticMessages;
 
 import android.app.Activity;
 import android.app.Dialog;
@@ -353,7 +354,8 @@ final class AdBlockSubscriptionPage {
             meta.setText(string(page.activity, R.string.downloading_update));
         } else if (!note.isEmpty()) {
             meta.setTextColor(NativeUi.error(context));
-            meta.setText(string(page.activity, R.string.update_failed) + note);
+            meta.setText(string(page.activity, R.string.update_failed)
+                    + DiagnosticMessages.display(ModuleStrings.forHost(page.activity), note));
         } else if (subEnabled && ruleCount >= 0 && updatedAt > 0) {
             meta.setTextColor(defaultColor);
             meta.setText(ModuleStrings.forHost(page.activity).getString(R.string.d_rules_updated_s, ruleCount, ui.updatedDate(page.activity, updatedAt)));

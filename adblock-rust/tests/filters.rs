@@ -30,14 +30,21 @@ fn chinese_list_samples_and_modifier_boundaries() {
         .get("responseModifiers")
         .is_none());
     let css = |url| {
-        chromix_filter::cosmetic_plan(&engine, url, &["ad-banner".into()], &[])["css"][0]
-            .as_str()
+        chromix_filter::cosmetic_plan(&engine, url, &["ad-banner".into()], &[])["css"]
+            .as_array()
             .unwrap()
-            .to_owned()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     assert!(css("https://w.waipian.sbs/").contains(".popup-tips"));
     assert!(css("https://example.test/").contains(".ad-banner"));
     assert!(!css("https://plain.test/").contains(".ad-banner"));
+    assert_eq!(
+        chromix_filter::cosmetic_plan(&engine, "https://plain.test/", &["ad-banner".into()], &[])["css"],
+        serde_json::json!([])
+    );
     assert!(css("https://example.test/").contains(".promo"));
     assert!(!css("https://quiet.example.test/").contains(".promo"));
 }

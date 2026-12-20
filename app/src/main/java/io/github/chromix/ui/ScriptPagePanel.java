@@ -197,7 +197,9 @@ final class ScriptPagePanel {
                         status = privateTab ? string(activity, R.string.disabled_in_incognito) : !ui.store.allowed("global") ? string(activity, R.string.userscripts_disabled_globally)
                                 : !e.enabled ? string(activity, R.string.script_disabled) : !ui.store.allowed("site:" + site) ? string(activity, R.string.userscripts_disabled_on_this_site)
                                 : excluded ? string(activity, R.string.disabled_by_an_exclusion_rule)
-                                : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label) + String.join("、", e.script.limitations) : string(activity, R.string.disabled_label);
+                                : !e.script.limitations.isEmpty() ? string(activity, R.string.unsupported_label)
+                                        + String.join(string(activity, R.string.script_list_separator), e.script.limitations)
+                                : string(activity, R.string.disabled_label);
                         brief = privateTab ? string(activity, R.string.off_in_incognito) : !ui.store.allowed("global") || !e.enabled ? string(activity, R.string.disabled_label)
                                 : !ui.store.allowed("site:" + site) ? string(activity, R.string.off_on_this_site)
                                 : excluded ? string(activity, R.string.excluded)
