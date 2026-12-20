@@ -80,10 +80,11 @@ public final class AdBlockFilteringTest {
             assertTrue(socket2.sent.await(2, TimeUnit.SECONDS));
             assertEquals(List.of("Fetch.continueRequest"), socket2.methods);
 
-            // Confirm logs completed with expected reasons and failOpenRequests stayed 0
+            // Wait for match() to enqueue send completion callbacks, then drain those callbacks.
             CompletableFuture<Void> flushed = new CompletableFuture<>();
-            session.dispatch(() -> flushed.complete(null));
+            session.dispatch(() -> session.dispatch(() -> flushed.complete(null)));
             flushed.get(2, TimeUnit.SECONDS);
+            assertEquals(2, session.confirmedRequests);
             assertEquals(0, session.failOpenRequests);
             var entries = log.query(ModuleLog.Source.ADBLOCK, null, ModuleLog.Kind.REQUEST, "", 0, 10);
             StringBuilder allDetails = new StringBuilder();
