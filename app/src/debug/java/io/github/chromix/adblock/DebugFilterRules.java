@@ -56,6 +56,7 @@ public final class DebugFilterRules {
         rules = "! temporary subscription " + nonce;
     }
     static boolean active() { return rules != null; }
+    static boolean matchesFixture(String root) { return root.equals(fixtureRoot); }
     static boolean degraded() { return degraded; }
     static void apply(JSONObject config) throws Exception {
         if (active()) config.put("customRules", rules);

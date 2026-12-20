@@ -10,7 +10,9 @@ final class SubscriptionBudget {
 
     final class Reservation {
         private int bytes;
+        private boolean released;
         synchronized void resize(int size) throws IOException {
+            if (released) throw new IOException("订阅下载已取消");
             synchronized (SubscriptionBudget.this) {
                 long extra = (long) size - bytes;
                 if (extra > remaining) throw new IOException("广告订阅缓存超过容量限制");
@@ -18,8 +20,12 @@ final class SubscriptionBudget {
                 bytes = size;
             }
         }
-        void release() {
-            try { resize(0); } catch (IOException impossible) { throw new AssertionError(impossible); }
+        synchronized void release() {
+            synchronized (SubscriptionBudget.this) {
+                remaining += bytes;
+                bytes = 0;
+                released = true;
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ package io.github.chromix.adblock;
 import io.github.chromix.core.CdpTargets;
 import java.util.Collection;
 
-/** Read-only main-thread snapshots for one loopback fixture in this Debug process. */
+/** Main-thread checks for one loopback fixture in this Debug process. */
 public final class DebugFrames {
     private final AdBlockService service;
     private AdBlockSession observed;
@@ -16,6 +16,32 @@ public final class DebugFrames {
         var f = object.getClass().getDeclaredField(name);
         f.setAccessible(true);
         return f.get(object);
+    }
+
+    public String shared(String key, int port, boolean drop) {
+        String root = "http://127.0.0.1:" + port + "/" + key + "/";
+        if (!DebugFilterRules.matchesFixture(root)) return "invalid";
+        try {
+            AdBlockSession session = null;
+            for (Object tab : (Collection<?>) field(service, "tabs")) {
+                var log = (AdBlockPageLog) field(tab, "pageLog");
+                if (!log.matches(root + "reconnect/a") && !log.matches(root + "renew/a")) continue;
+                if (session != null) return "ambiguous";
+                session = (AdBlockSession) field(tab, "session");
+            }
+            if (session == null || session.closed || !session.ready || session.browser == null) return "absent";
+            if (!drop) {
+                if (session != observed || !root.equals(owner)) return "replaced";
+                if (!session.browser.connected()) return "pending";
+                observed = null;
+                return "restored";
+            }
+            if (owner != null || !session.browser.connected()) return "invalid";
+            observed = session;
+            owner = root;
+            ((AdBlockBrowser.Connection) field(session.browser, "current")).close();
+            return "dropped";
+        } catch (ReflectiveOperationException | RuntimeException error) { return "invalid"; }
     }
 
     public String read(String key, int port) {

@@ -5,12 +5,148 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockFrameFetchTest {
+    static class Socket implements AdBlockBrowser.Connection {
+        boolean closed;
+        @Override public boolean isClosed() { return closed; }
+        @Override public void close() { closed = true; }
+        @Override public void upgrade() { }
+        @Override public CompletableFuture<JSONObject> send(String method, JSONObject params, int timeout) {
+            throw new AssertionError("Unexpected send");
+        }
+    }
+
+    @Test public void reconnectKeepsLiveRoutesAndCoalescesAttempts() {
+        var sockets = new ArrayList<Socket>();
+        var browser = new AdBlockBrowser(true, ignored -> {
+            Socket socket = new Socket();
+            sockets.add(socket);
+            return socket;
+        });
+        var first = new AdBlockSession(1, () -> null, () -> null, null, null, null, null);
+        var other = new AdBlockSession(2, () -> null, () -> null, null, null, null, null);
+        var jobs = new ArrayList<Runnable>();
+        try {
+            browser.owners.put(first, "profile");
+            browser.owners.put(other, "profile");
+            browser.routes.put("child", (socket, message) -> {});
+            var route = browser.routes.get("child");
+            browser.connect(true, 0);
+            browser.reconnect(jobs::add, 0);
+            assertTrue(jobs.isEmpty());
+            sockets.get(0).close();
+            assertFalse(browser.owns("child", route));
+            browser.reconnect(jobs::add, 1);
+            browser.reconnect(jobs::add, 2);
+            assertEquals(1, jobs.size());
+            browser.release(first);
+            jobs.remove(0).run();
+            assertEquals(2, sockets.size());
+            assertTrue(browser.owns("child", route));
+            assertEquals(Set.of(other), browser.owners.keySet());
+            assertNotEquals(new AdBlockRequests.RequestKey("child", "1", sockets.get(0)),
+                    new AdBlockRequests.RequestKey("child", "1", sockets.get(1)));
+            sockets.get(1).close();
+            browser.reconnect(jobs::add, 3);
+            browser.release(other);
+            jobs.remove(0).run();
+            assertEquals(2, sockets.size());
+            assertTrue(browser.routes.isEmpty());
+        } finally {
+            first.loop.shutdownNow();
+            other.loop.shutdownNow();
+        }
+    }
+
+    @Test public void failedBrowserReconnectBacksOffThenRecovers() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var socket = new Socket();
+        var browser = new AdBlockBrowser(false, ignored -> switch (attempts.incrementAndGet()) {
+            case 1 -> socket;
+            case 2 -> throw new java.io.IOException("offline");
+            default -> new Socket();
+        });
+        var owner = new AdBlockSession(1, () -> null, () -> null, null, null, null, null);
+        try {
+            browser.owners.put(owner, "profile");
+            browser.connect(false, 0);
+            socket.close();
+            long now = System.nanoTime();
+            browser.reconnect(Runnable::run, now);
+            browser.reconnect(Runnable::run, now);
+            assertEquals(2, attempts.get());
+            browser.reconnect(Runnable::run, System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+            assertEquals(3, attempts.get());
+        } finally {
+            browser.release(owner);
+            owner.loop.shutdownNow();
+        }
+    }
+
+    @Test public void firstOpenAndFallbackUpgradeFailuresKeepTheOwnerForRetry() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var broken = new Socket() {
+            @Override public void upgrade() { throw new IllegalStateException("no fallback"); }
+        };
+        var good = new Socket();
+        var browser = new AdBlockBrowser(false, ignored -> switch (attempts.incrementAndGet()) {
+            case 1 -> throw new java.io.IOException("offline");
+            case 2 -> broken;
+            default -> good;
+        });
+        var owner = new AdBlockSession(1, () -> null, () -> null, null, null, null, null);
+        try {
+            browser.owners.put(owner, "profile");
+            browser.connect(false, System.nanoTime());
+            assertFalse(browser.connected());
+            browser.reconnect(Runnable::run, System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+            assertTrue(browser.connected());
+            browser.connect(true, System.nanoTime());
+            assertTrue(broken.closed);
+            assertFalse(browser.connected());
+            browser.reconnect(Runnable::run, System.nanoTime() + TimeUnit.SECONDS.toNanos(3));
+            assertTrue(browser.connected());
+            assertTrue(browser.fallback);
+        } finally {
+            browser.release(owner);
+            owner.loop.shutdownNow();
+        }
+        assertTrue(good.closed);
+    }
+
+    @Test public void lastTabCanReleaseWhileConnectionIsOpening() throws Exception {
+        var started = new CountDownLatch(1);
+        var ready = new CountDownLatch(1);
+        var socket = new Socket();
+        var browser = new AdBlockBrowser(false, ignored -> {
+            started.countDown();
+            if (!ready.await(3, TimeUnit.SECONDS)) throw new TimeoutException();
+            return socket;
+        });
+        var owner = new AdBlockSession(1, () -> null, () -> null, null, null, null, null);
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            browser.owners.put(owner, "profile");
+            var opening = worker.submit(() -> browser.connect(false, 0));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            browser.release(owner);
+            ready.countDown();
+            opening.get(2, TimeUnit.SECONDS);
+            assertTrue(socket.closed);
+            assertFalse(browser.connected());
+        } finally {
+            ready.countDown();
+            worker.shutdownNow();
+            owner.loop.shutdownNow();
+        }
+    }
+
     @Test public void onlyWorkerTargetsActivateSubresourceInterception() throws Exception {
         var ids = AdBlockFrameFetch.workerIds(new JSONArray("""
                 [{type:'page',targetId:'p'},{type:'shared_worker',targetId:''},

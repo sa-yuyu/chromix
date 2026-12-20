@@ -186,6 +186,8 @@ final class AdBlockConnections {
             }
             if (tab.session != null) {
                 if (tab.session.ready) {
+                    AdBlockBrowser browser = tab.session.browser;
+                    if (browser != null) browser.reconnect(connections, System.nanoTime());
                     if (tab.lastFailure != null) {
                         tab.lastFailure = null;
                         log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);

@@ -180,7 +180,7 @@ class ElementPicker {
         return this.select(this.#target.parentElement);
     }
 
-    #checkedSelector(selector) {
+    #checkedSelector(selector, target) {
         const targetDoc = this.#document;
         if (typeof selector !== 'string' || !selector.trim()) throw new TypeError('Empty selector');
         if (selector.length > 4096) throw new TypeError('Selector is too long');
@@ -190,6 +190,15 @@ class ElementPicker {
         let nodes;
         try { nodes = targetDoc.querySelectorAll(selector); }
         catch { throw new TypeError('Invalid selector'); }
+        // Save can echo the generated selector explicitly. Only a different, edited
+        // selector may intentionally match elements other than the original pick.
+        if (target && selector.trim() === this.#candidates[0] && !target.matches(selector)) {
+            if (this.#state === 'preview' && this.#selector === selector.trim()) {
+                this.#clearPreview();
+                this.#state = 'selected'; this.#emit();
+            }
+            throw new Error('Selected element changed');
+        }
         if (!nodes.length) throw new Error('Selector does not match any elements');
         if (Array.from(nodes).some(node => [this.#host, targetDoc.body, targetDoc.documentElement].includes(node))) {
             throw new Error('Selector would hide the document or picker');
@@ -201,13 +210,22 @@ class ElementPicker {
         if (!['selected', 'preview'].includes(this.#state)) throw new Error('Select an element first');
         this.#assertURL();
         this.#validateElement(this.#target);
-        const checked = this.#checkedSelector(selector);
+        const checked = this.#checkedSelector(selector, this.#target);
         this.#clearPreview();
         if (this.#styleSink) {
             const epoch = ++this.#epoch;
             return this.#styleSink.replace(checked.selector).then(() => {
                 if (epoch !== this.#epoch) throw new Error('Preview was cancelled');
-                this.#assertURL(); this.#previewActive = true;
+                this.#assertURL();
+                try {
+                    this.#validateElement(this.#target);
+                    checked.count = this.#checkedSelector(checked.selector, this.#target).count;
+                } catch (error) {
+                    this.#clearPreview();
+                    this.#state = 'selected'; this.#emit();
+                    throw error;
+                }
+                this.#previewActive = true;
                 this.#selector = checked.selector; this.#state = 'preview'; this.#box.style.display = 'none';
                 this.#count = checked.count;
                 this.#emit({ count: checked.count }); return checked;
@@ -242,7 +260,7 @@ class ElementPicker {
         if (!['selected', 'preview'].includes(this.#state)) throw new Error('Select an element first');
         this.#assertURL();
         this.#validateElement(this.#target);
-        const { selector } = this.#checkedSelector(this.#selector);
+        const { selector } = this.#checkedSelector(this.#selector, this.#target);
         const epoch = ++this.#epoch;
         this.#saveController = new AbortController();
         this.#state = 'saving'; this.#emit();

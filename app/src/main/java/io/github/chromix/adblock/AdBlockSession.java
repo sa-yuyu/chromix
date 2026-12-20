@@ -62,7 +62,7 @@ public final class AdBlockSession implements AutoCloseable {
     volatile String failure;
     volatile CdpClient cdp;
     private final java.util.concurrent.atomic.AtomicInteger queued = new java.util.concurrent.atomic.AtomicInteger();
-    volatile AdBlockFrameFetch browser;
+    volatile AdBlockBrowser browser;
     // Called on a setup thread. No request matching or CDP command waits on the reader.
     AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
                    ModuleLog log, AdBlockCounts.Tab counts, AdBlockPageLog pageLog, AdBlockCosmetics.RuleSaver saver) {
@@ -118,7 +118,7 @@ public final class AdBlockSession implements AutoCloseable {
         volatile String anchorRegistration;
         boolean stopping, gone, treeReady;
         final ResponseFetch responseFetch = new ResponseFetch();
-        final java.util.function.Consumer<JSONObject> route = this::browserRequest;
+        final java.util.function.BiConsumer<AdBlockBrowser.Connection, JSONObject> route = this::browserRequest;
 
         // Browser Fetch may beat this session's initial frame tree. Queue only matching
         // inputs, never complete CDP requests, until that first document is known.
@@ -132,20 +132,19 @@ public final class AdBlockSession implements AutoCloseable {
                 filtering.waitingForTree--;
                 String origin = frames.documentUrl(resource.frameId());
                 if (!attached || closed || origin.isEmpty() || frames.topUrl().isEmpty()) {
-                    browser.allow(key.id());
+                    key.browser().allow(key.id());
                     continue;
                 }
                 JSONObject details = resource.details();
                 try {
                     details.put("originURL", origin).put("topURL", frames.topUrl());
                     filtering.match(key, frames, resource.networkId(), resource.frameId(), false, details, resource.origin());
-                } catch (Exception error) { browser.allow(key.id()); }
+                } catch (Exception error) { key.browser().allow(key.id()); }
             }
             initial.clear();
         }
 
-        void browserRequest(JSONObject params) {
-            AdBlockFrameFetch bridge = browser;
+        void browserRequest(AdBlockBrowser.Connection bridge, JSONObject params) {
             String id = params.optString("requestId");
             if (queued.incrementAndGet() > 2048) {
                 queued.decrementAndGet();
@@ -155,10 +154,10 @@ public final class AdBlockSession implements AutoCloseable {
             try {
                 loop.execute(() -> {
                     queued.decrementAndGet();
-                    RequestKey key = new RequestKey(session, id, true);
+                    RequestKey key = new RequestKey(session, id, bridge);
                     if (initial.containsKey(key) || filtering.contains(key)) return;
                     if (closed || stopping || children.get(session) != this
-                            || !bridge.owns(frames.attachedRoot(), route)
+                            || bridge.isClosed() || !browser.owns(frames.attachedRoot(), route)
                             || filtering.full()) {
                         bridge.allow(id);
                         return;
@@ -229,7 +228,7 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         CompletableFuture<?> prepareChild() {
-            if (browser != null && browser.fallback) browser.register(frames.attachedRoot(), route);
+            if (browser != null && browser.fallback) browser.routes.put(frames.attachedRoot(), route);
             // Child requests can start before Page.enable or the frame tree replies.
             AdBlockEngine eng = engine.get();
             boolean initial = eng != null && eng.hasResponseModifiers();
@@ -303,7 +302,7 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         CompletableFuture<?> closeTarget(CdpClient client) {
-            if (browser != null && !isRoot()) browser.unregister(frames.attachedRoot(), route);
+            if (browser != null && !isRoot()) browser.routes.remove(frames.attachedRoot(), route);
             drainInitial(false);
             stopping = true;
             filtering.forgetRequests(session);
@@ -328,7 +327,7 @@ public final class AdBlockSession implements AutoCloseable {
         }
 
         void detached() {
-            if (browser != null) browser.unregister(frames.attachedRoot(), route);
+            if (browser != null) browser.routes.remove(frames.attachedRoot(), route);
             drainInitial(false);
             stopping = gone = true;
             filtering.forgetRequests(session);
@@ -528,7 +527,7 @@ public final class AdBlockSession implements AutoCloseable {
             try { profile = target.get(1200, TimeUnit.MILLISECONDS).getJSONObject("targetInfo").optString("browserContextId"); }
             catch (Exception ignored) { /* Remote frame fallback does not need a profile. */ }
             if (closed || (!fallback && profile.isEmpty())) return;
-            AdBlockFrameFetch bridge = AdBlockFrameFetch.acquire(this, profile, fallback);
+            AdBlockBrowser bridge = AdBlockBrowser.acquire(this, profile, fallback);
             synchronized (this) {
                 if (closed) { bridge.release(this); return; }
                 browser = bridge;

@@ -723,6 +723,42 @@ async function runChromeTests() {
         try { await picker.commit(); } catch { rejected = true; }
         if (!rejected) throw Error('detached node saved');
         picker.cancel();
+        const other = document.createElement('div');
+        other.id = 'other';
+        document.body.append(other);
+        picker.start();
+        picker.select(label);
+        label.id = 'moved';
+        other.id = 'same';
+        const mustReject = async (action, name) => {
+          try { await action(); } catch { return; }
+          throw Error(name);
+        };
+        await mustReject(() => picker.preview('#same'), 'auto preview switched elements');
+        if (getComputedStyle(other).display === 'none') throw Error('stale preview hidden');
+        other.id = 'other';
+        label.id = 'same';
+        await picker.preview();
+        label.id = 'moved';
+        other.id = 'same';
+        await mustReject(() => picker.commit(), 'auto save switched elements');
+        if (getComputedStyle(other).display === 'none') throw Error('stale preview retained after save');
+        other.id = 'other';
+        await picker.preview('#other');
+        if (getComputedStyle(other).display !== 'none' || !(await picker.commit()).saved)
+          throw Error('manual selector rejected');
+        let active;
+        const pendingPicker = new ElementPicker({document, documentId:'doc', save: async () => ({saved:true}),
+          styleSink: {
+            async replace(selector) { active = selector; label.id = 'moved'; other.id = 'same'; },
+            async clear() { active = null; }
+          }});
+        label.id = 'same';
+        pendingPicker.start();
+        pendingPicker.select(label);
+        await mustReject(() => pendingPicker.preview(), 'target changed before preview acknowledgement');
+        if (active || pendingPicker.state.state !== 'selected') throw Error('late preview retained');
+        pendingPicker.cancel();
         const make = () => {
           const host = document.createElement('div');
           const root = host.attachShadow({mode:'open'});
@@ -730,8 +766,10 @@ async function runChromeTests() {
           document.body.append(host);
           return root;
         };
-        const runtime = new CosmeticRuntime({document, documentId:'doc', query: async ({url}) =>
-          ({url,documentId:'doc',sessionId:'s',revision:1,enabled:true,css:['.ad {display:none!important}']})});
+        const runtime = new CosmeticRuntime({document, documentId:'doc', query: async ({url, classes}) =>
+          ({url, documentId:'doc', sessionId:'s', revision:1, enabled:true, css:[
+            '.ad {display:none!important}', ...(classes.includes('restored') ? ['.restored {display:none!important}'] : [])
+          ]})});
         const roots = Array.from({length:128}, make);
         const original = CSSStyleSheet.prototype.replaceSync;
         CSSStyleSheet.prototype.replaceSync = () => {throw Error('unsupported')};
@@ -739,15 +777,28 @@ async function runChromeTests() {
         finally { CSSStyleSheet.prototype.replaceSync = original; }
         if (roots[0].querySelectorAll('style').length !== 1) throw Error('missing fallback');
         for (const root of roots) root.host.remove();
+        for (let i = 0; i < 128; i++) make().host.remove();
         const current = make();
         await Promise.resolve();
         if (getComputedStyle(current.querySelector('span')).display !== 'none') throw Error('root capacity leaked');
         dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        current.querySelector('span').className = 'restored';
         dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (getComputedStyle(current.querySelector('span')).display !== 'none') throw Error('restored class missed');
+        const late = document.createElement('article');
+        document.body.append(late);
+        await Promise.resolve();
+        const lateRoot = late.attachShadow({mode:'open'});
+        lateRoot.innerHTML = '<span class="ad"></span>';
+        runtime.discoverShadows();
+        if (getComputedStyle(lateRoot.firstChild).display !== 'none') throw Error('late shadow missed');
         await runtime.refresh();
-        if (current.adoptedStyleSheets.length !== 1 || current.querySelector('style')) throw Error('duplicate styles');
+        const selectors = current.adoptedStyleSheets.flatMap(sheet => Array.from(sheet.cssRules, rule => rule.selectorText));
+        if (selectors.join(',') !== '.ad,.restored' || current.querySelector('style')) throw Error('duplicate styles');
         runtime.dispose();
-        return current.adoptedStyleSheets.length === 0;
+        runtime.discoverShadows();
+        return current.adoptedStyleSheets.length === 0 && lateRoot.adoptedStyleSheets.length === 0;
       })()`, awaitPromise: true, returnByValue: true
     }, sessionId);
     assert.equal(check.result.value, true, check.exceptionDetails?.exception?.description);

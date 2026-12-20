@@ -13,7 +13,8 @@ final class AdBlockFrames implements CdpFrameEvents {
     private final Set<String> remote = new HashSet<>();
     private final Map<String, CdpFrame> frames = new HashMap<>();
     private final Map<String, JSONObject> network = new LinkedHashMap<>();
-    private final Set<String> navigating = new HashSet<>();
+    private record Navigation(String request, String loader) {}
+    private final Map<String, Navigation> navigating = new HashMap<>();
     private String root = "", documentId = "", requestDocument = "";
     private boolean seededParent;
     private boolean historyNavigation;
@@ -112,13 +113,16 @@ final class AdBlockFrames implements CdpFrameEvents {
                 network.put(id, context); // Never retain headers, cookies or request bodies.
                 while (network.size() > 1024) network.remove(network.keySet().iterator().next());
                 CdpFrame frame = frames.get(p.optString("frameId"));
+                String loader = p.optString("loaderId");
                 if ("Document".equals(p.optString("type")) && (frame == null
-                        || !p.optString("loaderId").equals(frame.loader()))) navigating.add(p.optString("frameId"));
+                        || loader.isEmpty() || !loader.equals(frame.loader())))
+                    navigating.put(p.optString("frameId"), new Navigation(id, loader));
             }
             case "Network.loadingFinished", "Network.loadingFailed" -> {
                 JSONObject request = network.remove(p.optString("requestId"));
                 if ("Network.loadingFailed".equals(method) && request != null && "Document".equals(request.optString("type"))) {
-                    navigating.remove(request.optString("frameId"));
+                    navigating.remove(request.optString("frameId"),
+                            new Navigation(p.optString("requestId"), request.optString("loaderId")));
                 }
             }
         }
@@ -132,7 +136,7 @@ final class AdBlockFrames implements CdpFrameEvents {
         Set<String> seen = new HashSet<>();
         while (!id.isEmpty() && seen.add(id)) {
             CdpFrame frame = frames.get(id);
-            if (frame == null || remote.contains(id) || navigating.contains(id)) return false;
+            if (frame == null || remote.contains(id) || navigating.containsKey(id)) return false;
             if (parent != null && id.equals(root)) return !parent.attachmentOrigin(root).isEmpty();
             id = frame.parent();
         }
@@ -146,7 +150,7 @@ final class AdBlockFrames implements CdpFrameEvents {
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
     boolean awaitingRootCommit(String frameId, String networkId) {
         if (parent != null || networkId.isEmpty() || root.isEmpty() || !root.equals(frameId)) return false;
-        if (navigating.contains(root)) return true;
+        if (navigating.containsKey(root)) return true;
         if (!historyNavigation) return false;
         // An aborted traversal may never commit. Bound the hint without suspending the outgoing page.
         if (historyStoppedAt != 0 && System.nanoTime() - historyStoppedAt >=
@@ -208,7 +212,12 @@ final class AdBlockFrames implements CdpFrameEvents {
         }
         // Network.requestWillBeSent/networkId are optional: a document pause itself
         // is enough to stop attributing subsequent requests to the previous document.
-        if ("Document".equals(type)) navigating.add(id);
+        if ("Document".equals(type)) {
+            String networkId = paused.optString("networkId");
+            // Network may have already announced a newer request on the same frame.
+            if (sent == null && !networkId.isEmpty()) navigating.put(id, new Navigation(networkId, ""));
+            else navigating.putIfAbsent(id, new Navigation(networkId, sent == null ? "" : sent.optString("loaderId")));
+        }
         // Until a provisional document commits, do not attribute requests to the old site.
         String originFrame = "sub_frame".equals(mapped) && !remoteNavigation ? frame.parent() : id;
         if (!"main_frame".equals(mapped) && (!remoteNavigation && (!stable(root) || !stable(originFrame)) || top.isEmpty())) origin = "";

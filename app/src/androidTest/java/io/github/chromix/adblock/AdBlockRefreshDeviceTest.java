@@ -171,6 +171,34 @@ public final class AdBlockRefreshDeviceTest extends AndroidTestCase {
     public void testSharedDepthFailureIsolated() throws Exception { checkSharedDepth("a", "b"); }
     public void testSharedDepthFailureReverseOrder() throws Exception { checkSharedDepth("b", "a"); }
 
+    public void testFailedRootReturnsBudgetBeforeNextDownload() throws Exception {
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            String path = chain.request().url().encodedPath();
+            if (path.equals("/good")) {
+                try {
+                    if (!finished.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new java.io.IOException("stalled");
+                } catch (InterruptedException e) { throw new java.io.IOException(e); }
+            }
+            String body = switch (path) {
+                case "/bad" -> "!#include loaded\n!#include missing";
+                case "/loaded" -> "!".repeat(60);
+                case "/good" -> "!".repeat(70);
+                default -> "";
+            };
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .message("test").code(body.isEmpty() ? 503 : 200).body(ResponseBody.create(null, body)).build();
+        }).build();
+        try (var lists = new AdBlockLists(getContext(), client, database)) {
+            var refresh = new SubscriptionRefresh(lists, new SubscriptionDownload(client), planner, () -> true, true,
+                    new SubscriptionBudget(128));
+            var batch = refresh.prepare(config("bad", "good"), Set.of(BASE + "bad", BASE + "good"),
+                    (completed, total) -> { if (completed > 0) finished.countDown(); });
+            assertEquals(Set.of(BASE + "bad"), batch.failures.keySet());
+            assertEquals(Set.of(BASE + "good"), batch.documents.keySet());
+        }
+    }
+
     public void testConcurrentRootsShareOneLargeChild() throws Exception {
         var reads = new java.util.concurrent.atomic.AtomicInteger();
         String body = "! padded rule\n".repeat(150000) + "||ads.test^";

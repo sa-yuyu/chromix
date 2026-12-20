@@ -16,7 +16,8 @@ from regression.runner import Failure, Uncovered
 
 WORKER = """
 async function request(event) {
-  const response = await fetch('probe/rewrite?track=1&keep=2');
+  const key = [3,4].includes(event.data) ? event.data : 2;
+  const response = await fetch('probe/rewrite?track=1&keep='+key);
   const query = await response.text();
   event.ports[0].postMessage(typeof imports === 'undefined' ? query : {query, imports});
 }
@@ -24,6 +25,19 @@ async function request(event) {
 
 
 def verify(mode, rows, hits, enabled=True):
+    if mode in ('reconnect','renew'):
+        if len(rows) != 2 or rows[1].get('stage') != 'arestored' or rows[1].get('doc') != rows[0].get('doc'):
+            raise Failure('expected the original document after reconnect')
+        if rows[1].get('worker') != 'keep=4' or rows[1].get('imports') != [1,0,True]:
+            raise Failure('new Shared Worker not filtered after reconnect')
+        extra = Counter(['fresh.js','probe/control.js','probe/rewrite?keep=4'])
+        if mode == 'reconnect':
+            if rows[1].get('surviving') != 'keep=3':
+                raise Failure('surviving Shared Worker not filtered after reconnect')
+            extra['probe/rewrite?keep=3'] += 1
+        if extra - hits:
+            raise Failure('missing post-reconnect requests')
+        return verify('shared',rows[:1],hits-extra)
     stages = {'history':['afirst','bfirst','aback'], 'restart':['afirst','bfirst'],
               'popup':['afirst','bfirst']}.get(mode, ['afirst'])
     if [r.get('stage') for r in rows] != stages:
@@ -78,6 +92,7 @@ def run(ctx, mode, enabled=True):
     code = (ROOT/'tools/fixtures/filter-external.js').read_text()
     hits, rows = Counter(), []
     changed = threading.Condition()
+    resume = threading.Event()
 
     class Site(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -108,7 +123,7 @@ def run(ctx, mode, enabled=True):
             elif re.fullmatch(r'[ab](first|back)/(control|blocked)\.js',name):
                 key = name[:-3].replace('/','')
                 self.reply(f'window.{key}=(window.{key}||0)+1')
-            elif name == 'shared.js':
+            elif name in ('shared.js','fresh.js'):
                 self.reply('''
 self.control = self.blocked = 0;
 importScripts('probe/control.js');
@@ -121,7 +136,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
                 self.reply('self.'+name[6:-3]+'++')
             elif name == 'service.js':
                 self.reply(WORKER+'onmessage=e=>e.waitUntil(request(e));')
-            elif name in ('probe/rewrite?track=1&keep=2','probe/rewrite?keep=2'):
+            elif re.fullmatch(r'probe/rewrite\?(track=1&)?keep=[234]',name):
                 self.reply(name.split('?')[1], 'text/plain')
             else:
                 self.send_error(404)
@@ -134,6 +149,8 @@ onconnect = e => { e.ports[0].onmessage = request; };
             with changed:
                 rows.append(data)
                 changed.notify_all()
+            if mode in ('reconnect','renew') and data.get('stage') == 'afirst':
+                resume.wait(12)
             self.reply('ok','text/plain')
 
     server = ThreadingHTTPServer(('127.0.0.1',0),Site)
@@ -173,7 +190,7 @@ onconnect = e => { e.ports[0].onmessage = request; };
         with changed:
             changed.wait_for(lambda: len(rows) >= count or any(r.get('failed') for r in rows),35)
             ctx.event('external_filter',mode=mode,enabled=enabled,requests=dict(hits),
-                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','imports','external','failed')
+                      samples=[{k:r[k] for k in ('stage','early','runs','pair','effects','worker','surviving','imports','external','failed')
                                 if k in r} for r in rows])
             if len(rows) != count or any(r.get('failed') for r in rows):
                 raise Failure(mode+' missing or failed browser probe')
@@ -181,7 +198,18 @@ onconnect = e => { e.ports[0].onmessage = request; };
     configure()
     ctx.defer('owned tabs',retire)
     launch('a')
-    if mode in ('popup','restart'):
+    if mode in ('reconnect','renew'):
+        try:
+            wait(1)
+            verify('shared',rows,hits)
+            if script_probe(adb,CHROME,nonce,port,'shared_drop') != 'dropped':
+                raise Failure('shared connection not closed')
+            if script_probe(adb,CHROME,nonce,port,'shared_state') != 'restored':
+                raise Failure('shared connection not restored on original tab session')
+        finally:
+            resume.set()
+        wait(2)
+    elif mode in ('popup','restart'):
         wait(1)
         if len(targets()) != 1:
             raise Failure('missing initial tab')

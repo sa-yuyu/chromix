@@ -7,7 +7,6 @@ import io.github.chromix.adblock.AdBlockSession.FrameTarget;
 import io.github.chromix.adblock.AdBlockSession.WorkerChild;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.RemoteUrls;
-import io.github.chromix.core.CdpClient;
 import java.util.*;
 import java.util.concurrent.*;
 import org.json.JSONObject;
@@ -41,7 +40,7 @@ final class AdBlockFiltering {
 
     void forgetRequests(String session) {
         requests.drain(session, item -> {
-            if (item.needsRelease()) owner.browser.allow(item.id);
+            if (item.needsRelease()) item.key.browser().allow(item.id);
             AdBlockLogDetails.complete(owner.log, item.logId, item.decision, "unknown");
         });
     }
@@ -69,7 +68,7 @@ final class AdBlockFiltering {
             owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             return;
         }
-        RequestKey key = new RequestKey(session, id, false);
+        RequestKey key = new RequestKey(session, id, null);
         if (requests.contains(key) || earlyResources.containsKey(key)) return;
         // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
         if (full()) {
@@ -199,9 +198,11 @@ final class AdBlockFiltering {
             Runnable sendAction = () -> {
                 // Scriptlet registration can outlive the paused request.
                 if (owner.closed || !requests.send(item)) return;
-                CdpClient transport = item.key.browser() ? owner.browser.client : owner.cdp;
-                transport.commandAsync(item.key.browser() ? "" : item.key.session(), action.method, action.params, 3000, item.key.browser())
-                        .whenComplete((response, error) -> owner.dispatch(() -> {
+                AdBlockBrowser.Connection browser = item.key.browser();
+                var sent = browser == null
+                        ? owner.cdp.commandAsync(item.key.session(), action.method, action.params, 3000, false)
+                        : browser.send(action.method, action.params, 3000);
+                sent.whenComplete((response, error) -> owner.dispatch(() -> {
                     if (!requests.finish(item)) return;
                     String outcome = error == null ? action.outcome : "failed";
                     if (error == null) owner.confirmedRequests++;
@@ -213,8 +214,8 @@ final class AdBlockFiltering {
                                 AdBlockLogDetails.primarySource(action.decision),
                                 AdBlockLogDetails.blockedDetails(action.decision));
                     }
-                    if (error != null && item.key.browser()) {
-                        if (!CdpErrors.isStaleRequest(error)) owner.browser.allow(item.id);
+                    if (error != null && browser != null) {
+                        if (!CdpErrors.isStaleRequest(error)) browser.allow(item.id);
                     } else if (error != null) owner.releaseFailed(item.key.session(), action.method, error);
                 }));
             };

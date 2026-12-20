@@ -27,6 +27,29 @@ public final class AdBlockFramesTest {
         assertEquals("https://frame.example/", script.getString("originURL"));
         assertEquals("https://news.example/", script.getString("topURL"));
     }
+    @Test public void olderFailureCannotEndNewerNavigation() throws Exception {
+        for (String id : new String[]{"old", "new"}) {
+            frames.event("Network.requestWillBeSent", new JSONObject().put("frameId", "top")
+                    .put("type", "Document").put("loaderId", id).put("requestId", "r-" + id));
+        }
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'r-old'}"));
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        assertEquals("", request("top", "Script").getString("originURL"));
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'r-new'}"));
+        assertFalse(frames.awaitingRootCommit("top", "script"));
+        assertEquals("https://news.example/", frames.topUrl());
+    }
+
+    @Test public void fetchBeforeNetworkReplacesOlderDocumentEvenWithoutLoader() throws Exception {
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'a',frameId:'top',loaderId:'l2',type:'Document'}"));
+        frames.request(new JSONObject("{frameId:'top',networkId:'b',resourceType:'Document',request:{url:'https://new.example/'}}"));
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'a'}"));
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'b',frameId:'top',type:'Document'}"));
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'b'}"));
+        assertEquals("https://news.example/", frames.topUrl());
+    }
+
     @Test public void testNavigationDoesNotReuseOldTopSite() throws Exception {
         frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'r1',frameId:'top',loaderId:'l2',type:'Document'}"));
         assertEquals("", request("top", "Script").getString("originURL"));

@@ -20,13 +20,14 @@ final class SubscriptionRefresh {
     private final IncludePlanner planner;
     private final BooleanSupplier current;
     private final boolean allowPartial;
-    private final SubscriptionBudget budget = new SubscriptionBudget(TOTAL_BYTES);
+    private final SubscriptionBudget budget;
     private final Map<String, SharedDownload> downloads = new HashMap<>();
 
     private final class SharedDownload {
         final SubscriptionBudget.Reservation bytes = budget.new Reservation();
         final FutureTask<Document> task;
         int users;
+        boolean accepted;
         SharedDownload(String url, boolean refresh, int depth) {
             task = new FutureTask<>(() -> {
                 try {
@@ -43,16 +44,20 @@ final class SubscriptionRefresh {
     }
 
     // A branch relinquishes only its own reference. Another root may still be waiting.
-    private final class Read implements AutoCloseable {
+    private final class Read {
         final String url;
         final Document saved;
         final SharedDownload shared;
-        Read(String url, boolean refresh, int depth) throws Exception {
+        boolean consumed;
+        Read(String url, boolean refresh, int depth, List<Read> reads) throws Exception {
             this.url = url;
             saved = refresh ? null : cached(url);
             synchronized (downloads) {
                 shared = saved != null ? null : downloads.computeIfAbsent(url, key -> new SharedDownload(key, refresh, depth));
-                if (shared != null) shared.users++;
+                if (shared != null) {
+                    shared.users++;
+                    reads.add(this);
+                }
             }
         }
         void prefetch(ExecutorService pool) {
@@ -61,13 +66,19 @@ final class SubscriptionRefresh {
         Document get() throws Exception {
             if (shared == null) return saved;
             shared.task.run();
-            return await(shared.task);
+            Document doc = await(shared.task);
+            consumed = true;
+            return doc;
         }
-        @Override public void close() {
-            if (shared == null) return;
+
+        // Keep successful roots available to later readers. A failed root owns
+        // neither its completed downloads nor its speculative children.
+        void finish(boolean success) {
             synchronized (downloads) {
-                if (--shared.users == 0 && !shared.task.isDone() && shared.task.cancel(true)) {
+                if (success && consumed) shared.accepted = true;
+                if (--shared.users == 0 && !shared.accepted) {
                     downloads.remove(url, shared);
+                    shared.task.cancel(true);
                     shared.bytes.release();
                 }
             }
@@ -77,6 +88,12 @@ final class SubscriptionRefresh {
 
     SubscriptionRefresh(AdBlockLists cache, SubscriptionDownload network, IncludePlanner planner,
                         BooleanSupplier current, boolean allowPartial) {
+        this(cache, network, planner, current, allowPartial, new SubscriptionBudget(TOTAL_BYTES));
+    }
+
+    SubscriptionRefresh(AdBlockLists cache, SubscriptionDownload network, IncludePlanner planner,
+                        BooleanSupplier current, boolean allowPartial, SubscriptionBudget budget) {
+        this.budget = budget;
         this.cache = cache;
         this.network = network;
         this.planner = planner;
@@ -194,12 +211,19 @@ final class SubscriptionRefresh {
 
     private Map<String, Document> walk(Root root, Reader offline, ExecutorService prefetch) throws Exception {
         Map<String, Document> docs = new LinkedHashMap<>();
-        visit(root.url, root, offline, prefetch, docs, new HashSet<>(), 0, null);
-        return docs;
+        List<Read> reads = new ArrayList<>();
+        boolean success = false;
+        try {
+            visit(root.url, root, offline, prefetch, docs, new HashSet<>(), 0, null, reads);
+            success = true;
+            return docs;
+        } finally {
+            for (Read read : reads) read.finish(success);
+        }
     }
 
     private void visit(String url, Root root, Reader offline, ExecutorService prefetch, Map<String, Document> docs,
-                       Set<String> stack, int depth, Read prefetched) throws Exception {
+                       Set<String> stack, int depth, Read prefetched, List<Read> reads) throws Exception {
         if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
         if (depth > 8) throw new IOException("订阅子列表层级超过 8 层");
         if (stack.contains(url)) throw new IOException("订阅子列表循环引用");
@@ -208,7 +232,7 @@ final class SubscriptionRefresh {
         Document doc;
         if (offline != null) doc = offline.get(url);
         else if (prefetched != null) doc = prefetched.get();
-        else try (Read read = new Read(url, root.refresh, depth)) { doc = read.get(); }
+        else doc = new Read(url, root.refresh, depth, reads).get();
         if (doc == null) {
             if (depth == 0) return;
             throw new IOException("订阅子列表缓存不完整");
@@ -234,17 +258,14 @@ final class SubscriptionRefresh {
                     while (pending.size() < 4 && next.hasNext()) {
                         String candidate = next.next();
                         if (docs.containsKey(candidate) || stack.contains(candidate)) continue;
-                        Read read = new Read(candidate, root.refresh, depth + 1);
+                        Read read = new Read(candidate, root.refresh, depth + 1, reads);
                         pending.put(candidate, read);
                         read.prefetch(prefetch);
                     }
                 }
-                try (Read read = pending.remove(child)) {
-                    visit(child, root, offline, prefetch, docs, stack, depth + 1, read);
-                }
+                visit(child, root, offline, prefetch, docs, stack, depth + 1, pending.remove(child), reads);
             }
         } finally {
-            for (Read unused : pending.values()) unused.close();
             stack.remove(url);
             stack.remove(target);
         }

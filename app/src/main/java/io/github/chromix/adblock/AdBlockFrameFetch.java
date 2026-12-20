@@ -10,24 +10,20 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** One browser interceptor for shared workers and the remote-frame fallback. */
-final class AdBlockFrameFetch {
+final class AdBlockFrameFetch implements AdBlockBrowser.Connection {
     private static final List<String> TYPES = List.of("Script", "XHR", "Image", "Stylesheet", "Font", "Media", "Ping", "Other");
-    private static AdBlockFrameFetch shared;
-    volatile boolean fallback;
+    private final AdBlockBrowser browser;
     private volatile Set<String> workers = Set.of();
     private volatile long checkedAt;
-    private final ConcurrentMap<AdBlockSession, String> owners = new ConcurrentHashMap<>();
     record Worker(String profile, String url) {
         static Worker read(String frame, JSONObject info) {
             if (frame.isEmpty() || info == null || !frame.equals(info.optString("targetId"))
@@ -45,15 +41,20 @@ final class AdBlockFrameFetch {
 
     private final AtomicInteger lookups = new AtomicInteger();
     private final AtomicInteger matching = new AtomicInteger();
-    private final ConcurrentMap<String, Consumer<JSONObject>> routes = new ConcurrentHashMap<>();
-    final CdpClient client;
+    private final CdpClient client;
 
-    private AdBlockFrameFetch(boolean fallback) throws Exception {
-        this.fallback = fallback;
-        client = CdpClient.browser(this::event, ignored -> clear());
+    AdBlockFrameFetch(AdBlockBrowser browser) throws Exception {
+        this.browser = browser;
+        client = CdpClient.browser(this::event, ignored -> {});
         try {
-            client.command("Fetch.enable", patterns(fallback, false));
+            client.commandAsync("Fetch.enable", patterns(browser.fallback, false), 2000).get(3, TimeUnit.SECONDS);
         } catch (Exception error) { client.close(); throw error; }
+    }
+
+    @Override public boolean isClosed() { return client.isClosed(); }
+    @Override public void close() { client.close(); }
+    @Override public CompletableFuture<JSONObject> send(String method, JSONObject params, int timeout) {
+        return client.commandAsync(method, params, timeout);
     }
 
     static JSONObject patterns(boolean fallback, boolean active) {
@@ -65,51 +66,15 @@ final class AdBlockFrameFetch {
     }
 
     // Serialize this one-way upgrade with the reader's worker pattern updates.
-    private synchronized CompletableFuture<JSONObject> upgrade() {
-        fallback = true;
-        return client.commandAsync("Fetch.enable", patterns(true, false), 1500);
-    }
-
-    static synchronized AdBlockFrameFetch acquire(AdBlockSession owner, String profile, boolean fallback) throws Exception {
-        if (shared == null || shared.client.isClosed()) shared = new AdBlockFrameFetch(fallback);
-        else if (fallback && !shared.fallback) {
-            try { shared.upgrade().get(2, TimeUnit.SECONDS); }
-            catch (Exception error) { shared.client.close(); throw error; }
-        }
-        shared.owners.put(owner, profile);
-        return shared;
-    }
-
-    void release(AdBlockSession owner) {
-        synchronized (AdBlockFrameFetch.class) {
-            if (owners.remove(owner) == null || !owners.isEmpty()) return;
-            if (shared == this) shared = null;
-        }
-        client.close();
-        clear();
-    }
-
-    private void clear() {
-        workers = Set.of();
-        routes.clear();
-        owners.clear();
-    }
-
-    void register(String frame, Consumer<JSONObject> route) {
-        routes.put(frame, route);
-    }
-
-    void unregister(String frame, Consumer<JSONObject> route) {
-        routes.remove(frame, route);
+    @Override public void upgrade() throws Exception {
+        CompletableFuture<JSONObject> change;
+        synchronized (this) { change = send("Fetch.enable", patterns(true, false), 1500); }
+        change.get(2, TimeUnit.SECONDS);
     }
 
     static boolean covers(String type) {
         // Chromium maps both Fetch and XHR to Blink's kXhr.
         return TYPES.contains(type) || "Fetch".equals(type);
-    }
-
-    boolean owns(String frame, Consumer<JSONObject> route) {
-        return !client.isClosed() && routes.get(frame) == route;
     }
 
     private void event(JSONObject message) {
@@ -119,18 +84,18 @@ final class AdBlockFrameFetch {
         String frame = params.optString("frameId");
         String type = params.optString("resourceType");
         String request = params.optString("requestId");
-        Consumer<JSONObject> route = routes.get(frame);
+        BiConsumer<AdBlockBrowser.Connection, JSONObject> route = browser.routes.get(frame);
         if ("Other".equals(type) && !workers.contains(frame)) {
             // Chrome 159 reports the SharedWorker entry script on its creator as Other.
             // Install the subresource patterns before letting that script start.
             refreshWorkers(() -> {
-                if (route != null && owns(frame, route)) route.accept(params);
+                if (route != null && browser.owns(frame, route)) route.accept(this, params);
                 else allow(request);
             });
             return;
         }
         if (route != null && covers(type)) {
-            route.accept(params);
+            route.accept(this, params);
             return;
         }
         Set<String> current = workers;
@@ -193,7 +158,7 @@ final class AdBlockFrameFetch {
         workers = ids;
         checkedAt = System.nanoTime();
         boolean active = !ids.isEmpty();
-        if (fallback || active == wasActive) return;
+        if (browser.fallback || active == wasActive) return;
         client.commandAsync("Fetch.enable", patterns(false, active), 1500)
                 .whenComplete((reply, error) -> { if (error != null) client.close(); });
     }
@@ -214,7 +179,7 @@ final class AdBlockFrameFetch {
                     "method", request.optString("method", "GET"), "originURL", worker.url(),
                     "topURL", worker.url(), "type", type);
             String origin = AdBlockRequestAction.requestOrigin(request);
-            if (dispatch(owners, worker.profile(), source -> {
+            if (dispatch(browser.owners, worker.profile(), source -> {
                 JSONObject config = source.configuration.get();
                 AdBlockEngine engine = source.engine.get();
                 if (engine == null || engine.isUnavailable() || !worker.accepts(worker.profile(), config)) return false;
@@ -226,7 +191,7 @@ final class AdBlockFrameFetch {
                     matching.decrementAndGet();
                     if (client.isClosed()) return;
                     if (error != null || source.closed || engine != source.engine.get()
-                            || config != source.configuration.get() || !worker.profile().equals(owners.get(source))) {
+                            || config != source.configuration.get() || !worker.profile().equals(browser.owners.get(source))) {
                         allow(id);
                         return;
                     }
@@ -258,9 +223,5 @@ final class AdBlockFrameFetch {
             catch (RejectedExecutionException ignored) { /* Closed before the timeout could be armed. */ }
         }
         return false;
-    }
-
-    void allow(String request) {
-        client.commandAsync("Fetch.continueRequest", AdBlockCosmetics.object("requestId", request), 1500);
     }
 }

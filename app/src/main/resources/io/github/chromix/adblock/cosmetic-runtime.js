@@ -31,6 +31,7 @@ class CosmeticRuntime {
     #shadowStyles = new WeakMap();
     #shadowSheets = new WeakMap();
     #shadowFailures = 0;
+    #shadowScan;
     #lastPlanCss = [];
     #lastShadowSheets = null;
 
@@ -56,6 +57,7 @@ class CosmeticRuntime {
         });
         this.#pagehide = event => {
             if (!event.persisted) { this.dispose(); return; }
+            this.#shadowScan = undefined;
             this.#epoch++; this.#paused = true; this.#request?.abort();
             clearTimeout(this.#timer); this.#timer = undefined; this.#observer.disconnect();
             for (const shadow of this.#shadowRoots) this.#shadowObservers.get(shadow)?.disconnect();
@@ -65,7 +67,10 @@ class CosmeticRuntime {
             if (event.persisted && this.#paused && !this.#closed) {
                 this.#paused = false;
                 this.#pruneShadows();
-                for (const shadow of this.#shadowRoots) this.#observeShadow(shadow);
+                for (const shadow of [...this.#shadowRoots]) {
+                    this.#observeShadow(shadow);
+                    this.#survey(shadow);
+                }
                 this.#observe();
                 void this.refresh();
             }
@@ -111,7 +116,8 @@ class CosmeticRuntime {
     }
 
     #attachShadow(shadow) {
-        if (!shadow || this.#shadowRoots.has(shadow)) return false;
+        if (!shadow?.host.isConnected || shadow.host.ownerDocument !== this.#document
+            || this.#shadowRoots.has(shadow)) return false;
         if (this.#shadowRoots.size >= 128) return false;
         this.#shadowRoots.add(shadow);
         const obs = new this.#document.defaultView.MutationObserver(records => {
@@ -131,6 +137,30 @@ class CosmeticRuntime {
         return this.#survey(shadow, true);
     }
 
+    // Creating an open root on an existing host produces no document mutation.
+    // Advance a bounded scan on the existing heartbeat, including nested hosts.
+    *#shadowHosts() {
+        for (const root of [this.#document, ...this.#shadowRoots]) {
+            if (!root.isConnected) continue;
+            const nodes = this.#document.createNodeIterator(root, 1);
+            for (let node; (node = nodes.nextNode());) yield node;
+        }
+    }
+
+    discoverShadows() {
+        if (this.#closed || this.#paused || !this.#started || this.#shadowRoots.size >= 128) return;
+        this.#shadowScan ??= this.#shadowHosts();
+        let changed = false;
+        for (let i = 0; i < 2048; i++) {
+            const next = this.#shadowScan.next();
+            if (next.done) { this.#shadowScan = undefined; break; }
+            const shadow = next.value.shadowRoot;
+            if (shadow) changed = this.#attachShadow(shadow) || changed;
+            if (this.#shadowRoots.size >= 128) { this.#shadowScan = undefined; break; }
+        }
+        if (changed) this.#schedule();
+    }
+
     #observeShadow(shadow) {
         this.#shadowObservers.get(shadow).observe(shadow,
             { subtree: true, childList: true, attributes: true, attributeFilter: ['id', 'class'] });
@@ -143,6 +173,7 @@ class CosmeticRuntime {
             this.#shadowObservers.delete(shadow);
             this.#applyShadowStyles(shadow, [], null);
             this.#shadowRoots.delete(shadow);
+            this.#shadowScan = undefined;
         }
     }
 
@@ -292,6 +323,7 @@ class CosmeticRuntime {
             this.#applyShadowStyles(shadow, [], null);
             this.#shadowObservers.get(shadow)?.disconnect();
         }
+        this.#shadowScan = undefined;
         this.#lastShadowSheets = null;
         this.#shadowRoots.clear();
         this.#closed = true; this.#epoch++;

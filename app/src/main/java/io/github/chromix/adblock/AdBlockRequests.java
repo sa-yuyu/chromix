@@ -15,7 +15,7 @@ final class AdBlockRequests {
     private record ResponseKey(String session, String networkId) {}
     private final Map<ResponseKey, AdBlockDecision> responses = new LinkedHashMap<>();
 
-    record RequestKey(String session, String id, boolean browser) {}
+    record RequestKey(String session, String id, AdBlockBrowser.Connection browser) {}
     static final class Pending {
         final RequestKey key;
         final AdBlockFrames context;
@@ -26,7 +26,7 @@ final class AdBlockRequests {
         final String origin, document, logDocument;
         private Future<?> timeout;
         private Phase phase = Phase.MATCHING;
-        boolean needsRelease() { return key.browser() && phase != Phase.SENT; }
+        boolean needsRelease() { return key.browser() != null && phase != Phase.SENT; }
         AdBlockDecision decision = AdBlockDecision.allow("disconnected");
         Pending(RequestKey key, AdBlockFrames context, String id, String networkId, String frameId,
                 boolean isDocumentResource, long logId, JSONObject request, String origin, String document, String logDocument) {

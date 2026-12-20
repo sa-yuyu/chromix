@@ -90,6 +90,11 @@ final class DebugScriptProbe extends BroadcastReceiver {
             return;
         }
         if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
+                && ("shared_drop".equals(role) || "shared_state".equals(role))) {
+            setResult(Activity.RESULT_OK, frames.shared(key, port, "shared_drop".equals(role)), null);
+            return;
+        }
+        if (key != null && key.matches("[a-f0-9]{32}") && port > 0 && port <= 65535
                 && "frame_state".equals(role)) {
             setResult(Activity.RESULT_OK, frames.read(key, port), null);
             return;

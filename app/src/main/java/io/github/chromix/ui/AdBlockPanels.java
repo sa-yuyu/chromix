@@ -417,7 +417,7 @@ final class AdBlockPanels {
         if (message.contains("Select an element") || message.contains("Picker is not active")) return R.string.select_an_element_on_the_page_first;
         if (message.contains("Could not build a bounded selector")) return R.string.could_not_generate_a_selector_select_another_element;
         if (message.contains("Preview was cancelled")) return R.string.preview_canceled_try_again;
-        if (message.contains("Document URL changed")) return R.string.the_page_changed_select_an_element_again;
+        if (message.contains("Document URL changed") || message.contains("Selected element changed")) return R.string.the_page_changed_select_an_element_again;
         return R.string.element_action_failed_see_the_module_log_for;
     }
 

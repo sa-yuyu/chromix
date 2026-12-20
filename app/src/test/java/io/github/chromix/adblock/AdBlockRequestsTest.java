@@ -7,8 +7,10 @@ import static org.junit.Assert.*;
 import static io.github.chromix.adblock.AdBlockRequests.*;
 
 public class AdBlockRequestsTest {
+    private static final AdBlockBrowser.Connection BROWSER = new AdBlockFrameFetchTest.Socket();
+
     private static Pending request(String session, boolean browser) {
-        var key = new RequestKey(session, "id", browser);
+        var key = new RequestKey(session, "id", browser ? BROWSER : null);
         return new Pending(key, null, key.id(), "network", "", false, 0, null, "", "doc", "log");
     }
 

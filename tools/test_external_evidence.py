@@ -53,6 +53,22 @@ class ExternalEvidenceTest(unittest.TestCase):
         with self.assertRaises(Failure):
             verify('service',[page('afirst','one',worker='timeout')],hits)
 
+    def test_shared_recovery_requires_both_workers_and_single_document(self):
+        rows = [page('afirst','one',worker='keep=2',imports=[1,0,True]),
+                page('arestored','one',worker='keep=4',imports=[1,0,True],surviving='keep=3')]
+        hits = Counter(['a','afirst/control.js','shared.js','fresh.js','probe/control.js','probe/control.js',
+                        'probe/rewrite?keep=2','probe/rewrite?keep=3','probe/rewrite?keep=4'])
+        verify('reconnect',rows,hits)
+        renewed = [rows[0],page('arestored','one',worker='keep=4',imports=[1,0,True])]
+        verify('renew',renewed,hits-Counter(['probe/rewrite?keep=3']))
+        with self.assertRaises(Failure):
+            verify('renew',renewed,hits)
+        for change in [dict(doc='other'),dict(worker='timeout'),dict(surviving='track=1&keep=3')]:
+            with self.assertRaises(Failure):
+                verify('reconnect',[rows[0],dict(rows[1],**change)],hits)
+        with self.assertRaises(Failure):
+            verify('reconnect',rows,hits-Counter(['probe/rewrite?keep=4']))
+
     def test_peer_survives_revocation(self):
         hits = Counter(['revoke','peer','slow'])
         rows = [{'peer':['load','end']}]

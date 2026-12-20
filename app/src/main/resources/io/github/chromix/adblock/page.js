@@ -71,7 +71,7 @@ function install(binding, key) {
         reply(id, value, error) { pending.get(id)?.(value, error ? new Error(error) : undefined); },
         reset,
         refresh() { picker?.cancel(); return runtime?.refresh().then(report); },
-        heartbeat() { heartbeat = Date.now(); report(); return !dead; },
+        heartbeat() { heartbeat = Date.now(); runtime?.discoverShadows(); report(); return !dead; },
         async action(action, selector) {
             switch (action) {
                 case 'start': case 'reselect': picker.start(); break;

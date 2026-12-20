@@ -136,7 +136,9 @@ public final class AdBlockCapabilitiesTest {
         second.resize(12);
         org.junit.Assert.assertThrows(java.io.IOException.class, () -> second.resize(13));
         first.release();
-        second.resize(32);
+        first.release();
         org.junit.Assert.assertThrows(java.io.IOException.class, () -> first.resize(1));
+        second.resize(32);
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> second.resize(33));
     }
 }
