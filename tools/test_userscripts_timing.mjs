@@ -734,6 +734,44 @@ async function runChromeTests() {
           try { await action(); } catch { return; }
           throw Error(name);
         };
+        const group = document.createElement('section');
+        group.id = 'group';
+        group.innerHTML = '<div id="row"><span></span><span id="leaf"></span></div>';
+        document.body.append(group);
+        const leaf = group.querySelector('#leaf');
+        const pathPicker = new ElementPicker({document, documentId:'doc', save: async ({selector}) =>
+          ({saved:true,selector})});
+        pathPicker.start();
+        pathPicker.select(leaf);
+        if (pathPicker.state.canGoBack) throw Error('unexpected selection history');
+        pathPicker.selectParent();
+        pathPicker.selectParent();
+        if (!pathPicker.state.canGoBack || pathPicker.state.canSelectParent) throw Error('wrong hierarchy limits');
+        await mustReject(() => pathPicker.selectParent(), 'document body selected');
+        await pathPicker.preview();
+        if (pathPicker.selectBack().selector !== '#row' || getComputedStyle(group).display === 'none')
+          throw Error('back did not restore row and clear preview');
+        pathPicker.selectParent();
+        pathPicker.selectBack();
+        if (pathPicker.selectBack().selector !== '#leaf' || pathPicker.state.canGoBack)
+          throw Error('back missed original sibling');
+        pathPicker.selectParent();
+        pathPicker.select(other);
+        if (pathPicker.state.canGoBack) throw Error('new selection retained an old path');
+        pathPicker.select(leaf);
+        pathPicker.selectParent();
+        pathPicker.start();
+        if (pathPicker.state.canGoBack) throw Error('reselect retained an old path');
+        pathPicker.select(leaf);
+        pathPicker.selectParent();
+        leaf.replaceWith(leaf.cloneNode(true));
+        await mustReject(() => pathPicker.selectBack(), 'replacement selected as original child');
+        if (pathPicker.state.selector !== '#row' || pathPicker.state.canGoBack) throw Error('stale path retained');
+        pathPicker.select(group.querySelector('#leaf'));
+        pathPicker.selectParent();
+        pathPicker.selectBack();
+        if ((await pathPicker.commit()).selector !== '#leaf') throw Error('saved wrong level');
+        group.remove();
         await mustReject(() => picker.preview('#same'), 'auto preview switched elements');
         if (getComputedStyle(other).display === 'none') throw Error('stale preview hidden');
         other.id = 'other';

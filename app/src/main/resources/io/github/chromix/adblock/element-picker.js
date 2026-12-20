@@ -11,6 +11,7 @@ class ElementPicker {
     #badge;
     #preview;
     #target;
+    #path = [];
     #candidates = [];
     #selector = '';
     #url;
@@ -52,7 +53,8 @@ class ElementPicker {
     }
 
     get state() { return { state: this.#state, selector: this.#selector, candidates: [...this.#candidates], count: this.#count,
-        selectionId: this.#selectionId, anchorY: this.#anchorY }; }
+        selectionId: this.#selectionId, anchorY: this.#anchorY, canGoBack: this.#path.length > 0,
+        canSelectParent: this.#canPick(this.#target?.parentElement) }; }
     #emit(extra = {}) {
         // A presentation callback must not turn a completed save into a retry.
         try { this.#notify({ ...this.state, ...extra }); } catch { /* Host UI owns notification failures. */ }
@@ -83,17 +85,14 @@ class ElementPicker {
         this.#emit();
     }
 
+    #canPick(element) {
+        const doc = this.#document;
+        return element?.nodeType === 1 && element.isConnected && element.getRootNode() === doc
+            && ![this.#host, doc.documentElement, doc.body].includes(element);
+    }
+
     #validateElement(element) {
-        if (!element || element.nodeType !== 1 || !element.isConnected) {
-            throw new Error('Select an element inside the current document');
-        }
-        const doc = element.ownerDocument;
-        if (doc !== this.#document) {
-            throw new Error('Select an element inside the current document');
-        }
-        if (element.getRootNode() !== doc || [this.#host, doc.documentElement, doc.body].includes(element)) {
-            throw new Error('Select an element inside the current document');
-        }
+        if (!this.#canPick(element)) throw new Error('Select an element inside the current document');
     }
 
     #highlight(element) {
@@ -137,7 +136,7 @@ class ElementPicker {
         }
     }
 
-    select(element) {
+    select(element, history = []) {
         if (!['selecting', 'selected', 'preview'].includes(this.#state)) throw new Error('Picker is not active');
         this.#assertURL();
         this.#validateElement(element); this.#clearPreview();
@@ -159,10 +158,12 @@ class ElementPicker {
             if (matches.length === 1 && matches[0] === element) { candidates.push(selector); break; }
             node = node.parentElement;
         }
-        this.#candidates = Array.from(new Set(candidates)).filter(selector => {
+        const valid = Array.from(new Set(candidates)).filter(selector => {
             try { this.#checkedSelector(selector); return true; } catch { return false; }
         });
-        if (!this.#candidates.length) throw new Error('Could not build a bounded selector');
+        if (!valid.length) throw new Error('Could not build a bounded selector');
+        this.#candidates = valid;
+        this.#path = history;
         this.#target = element; this.#selector = this.#candidates[0]; this.#state = 'selected';
         // Snapshot before preview hides the target; native controls use it only as a docking hint.
         const bounds = element.getBoundingClientRect();
@@ -177,7 +178,19 @@ class ElementPicker {
     selectParent() {
         if (!this.#target) throw new Error('Select an element first');
         this.#validateElement(this.#target);
-        return this.select(this.#target.parentElement);
+        return this.select(this.#target.parentElement, [...this.#path, this.#target]);
+    }
+
+    selectBack() {
+        this.#assertURL();
+        const child = this.#path.at(-1);
+        // A matching selector can now belong to a different sibling after a page update.
+        if (!this.#canPick(child) || child.parentElement !== this.#target) {
+            this.#path = [];
+            this.#emit();
+            throw new Error('Selected element changed');
+        }
+        return this.select(child, this.#path.slice(0, -1));
     }
 
     #checkedSelector(selector, target) {
@@ -284,6 +297,7 @@ class ElementPicker {
         try { Promise.resolve(this.#styleSink?.clear()).catch(() => {}); } catch { }
     }
     #cleanup() {
+        this.#path = [];
         this.#clearPreview(); this.#host?.remove(); this.#host = this.#box = this.#badge = undefined;
         this.#document.removeEventListener('pointermove', this.#pointer, true);
         this.#document.removeEventListener('click', this.#click, true);

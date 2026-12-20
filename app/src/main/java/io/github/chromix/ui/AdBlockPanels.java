@@ -247,9 +247,10 @@ final class AdBlockPanels {
         selectorParams.topMargin = NativeUi.dp(context, 8); layout.addView(selector, selectorParams);
         class PickerControls {
             boolean busy, selected, updating, edited, previewing;
+            boolean canSelectParent, canGoBack;
             String lastSelector = "";
             long notifications;
-            Button reselect, parent, preview, save, unfold, undo, quickSave;
+            Button reselect, parent, back, preview, save, unfold, undo, quickSave;
 
             void presentation(boolean newSelection) {
                 if (!presentation.expanded) ui.hideKeyboard(selector);
@@ -264,7 +265,8 @@ final class AdBlockPanels {
 
             void enabled() {
                 reselect.setEnabled(!busy);
-                parent.setEnabled(!busy && selected);
+                parent.setEnabled(!busy && selected && canSelectParent);
+                back.setEnabled(!busy && selected && canGoBack);
                 preview.setEnabled(!busy && selected);
                 preview.setText(previewing ? string(activity, R.string.cancel_preview) : string(activity, R.string.preview));
                 save.setEnabled(!busy && selected);
@@ -281,9 +283,13 @@ final class AdBlockPanels {
                 }
                 selected = "selected".equals(name) || "preview".equals(name) || "saving".equals(name);
                 previewing = "preview".equals(name) || "saving".equals(name);
+                canSelectParent = state.optBoolean("canSelectParent");
+                canGoBack = state.optBoolean("canGoBack");
+                boolean newSelection = presentation.accept(name, state.optLong("selectionId", 0),
+                        state.optDouble("anchorY", Double.NaN), state.has("error"));
                 if (!state.has("error") && state.has("selector")) {
                     String value = state.optString("selector");
-                    if (!edited || !value.equals(lastSelector)) {
+                    if (newSelection || !edited || !value.equals(lastSelector)) {
                         updating = true;
                         if (!value.equals(selector.getText().toString())) selector.setText(value);
                         updating = false; edited = false; selector.setError(null);
@@ -302,8 +308,6 @@ final class AdBlockPanels {
                     case "saving" -> string(activity, R.string.saving);
                     default -> string(activity, R.string.pick_an_element_label);
                 });
-                boolean newSelection = presentation.accept(name, state.optLong("selectionId", 0),
-                        state.optDouble("anchorY", Double.NaN), state.has("error"));
                 presentation(newSelection); enabled();
             }
             void action(String operation) {
@@ -358,9 +362,14 @@ final class AdBlockPanels {
         ((LinearLayout.LayoutParams) adjust.getLayoutParams()).topMargin = NativeUi.dp(context, 12);
         controls.reselect = ui.button(adjust, string(activity, R.string.reselect), () -> controls.action("reselect"));
         controls.parent = ui.button(adjust, string(activity, R.string.parent), () -> controls.action("parent"));
-        controls.preview = ui.button(adjust, string(activity, R.string.preview), () -> controls.action(controls.previewing ? "unpreview" : "preview"));
+        controls.back = ui.button(adjust, string(activity, R.string.back), () -> controls.action("back"));
+        controls.back.setContentDescription(string(activity, R.string.back_to_previous_element));
+        for (Button button : new Button[]{controls.reselect, controls.parent, controls.back}) {
+            button.setPaddingRelative(NativeUi.dp(context, 8), 0, NativeUi.dp(context, 8), 0);
+        }
         LinearLayout finish = ui.actions(layout);
         ((LinearLayout.LayoutParams) finish.getLayoutParams()).topMargin = NativeUi.dp(context, 12);
+        controls.preview = ui.button(finish, string(activity, R.string.preview), () -> controls.action(controls.previewing ? "unpreview" : "preview"));
         controls.save = ui.button(finish, string(activity, R.string.save_rule), true, () -> controls.action("save"));
         controls.enabled();
         Runnable watch = new Runnable() {

@@ -75,7 +75,12 @@ function install(binding, key) {
         async action(action, selector) {
             switch (action) {
                 case 'start': case 'reselect': picker.start(); break;
-                case 'parent': picker.selectParent(); break;
+                case 'parent': case 'back':
+                    // Wait for the host to unhide the element before measuring the next highlight.
+                    if (picker.state.state === 'preview') await picker.cancelPreview();
+                    if (action === 'parent') picker.selectParent();
+                    else picker.selectBack();
+                    break;
                 case 'preview': await picker.preview(selector); break;
                 case 'unpreview': await picker.cancelPreview(); break;
                 case 'save': await picker.preview(selector); await picker.commit(); break;

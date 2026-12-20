@@ -280,7 +280,7 @@
     <string name="cancel_preview">Cancel preview</string>
     <string name="preview">Preview</string>
     <string name="saved_to_custom_rules_loading_rules">Saved to custom rules. Loading rules…</string>
-    <string name="element_selected_choose_its_parent_or_edit_the">Element selected. Choose its parent or edit the selector.</string>
+    <string name="element_selected_choose_its_parent_or_edit_the">Use Parent or Back to adjust the selection, or edit the selector.</string>
     <string name="preview_matches">"Preview · Matches: "</string>
     <string name="elements">" elements"</string>
     <string name="saving_rule">Saving rule…</string>
@@ -296,6 +296,7 @@
     <string name="cancel_selection">Cancel selection</string>
     <string name="reselect">Reselect</string>
     <string name="parent">Parent</string>
+    <string name="back_to_previous_element">Back to the previously selected element</string>
     <string name="element_action_failed_try_again">Element action failed. Try again.</string>
     <string name="empty_selector_select_an_element_again">Empty selector. Select an element again.</string>
     <string name="invalid_css_selector_edit_it_or_select_another">Invalid CSS selector. Edit it or select another element.</string>
