@@ -61,11 +61,13 @@ public class ChromeDexIndexTest {
         assertFalse(ambiguous.members().containsKey("homepage_url"));
     }
 
-    private static ChromeDexIndex.Result inlineTitle(String allocated, boolean hasConstructor) {
+    private static ChromeDexIndex.Result inlineTitle(String allocated, List<String> ctorParams) {
         String supplier = "LSupplier;";
         var setter = new ImmutableMethod(supplier, "set", List.of(
                 new ImmutableMethodParameter("Ljava/lang/Object;", Set.of(), null)), "V", 1, Set.of(), Set.of(), null);
-        var constructor = new ImmutableMethod(supplier, "<init>", List.of(), "V", 0x10001, Set.of(), Set.of(), null);
+        var params = ctorParams == null ? List.<ImmutableMethodParameter>of()
+                : ctorParams.stream().map(t -> new ImmutableMethodParameter(t, Set.of(), null)).toList();
+        var constructor = new ImmutableMethod(supplier, "<init>", params, "V", 0x10001, Set.of(), Set.of(), null);
         var code = new ImmutableMethodImplementation(3, List.of(
                 new ImmutableInstruction21c(Opcode.NEW_INSTANCE, 0,
                         new org.jf.dexlib2.immutable.reference.ImmutableTypeReference(allocated)),
@@ -75,14 +77,16 @@ public class ChromeDexIndexTest {
                 new ImmutableInstruction11x(Opcode.RETURN_OBJECT, 0)), List.of(), List.of());
         var title = new ImmutableMethod(ChromeDexIndex.EMPTY, "c", List.of(), supplier, 1, Set.of(), Set.of(), code);
         return ChromeDexIndex.scanClasses(List.of(definition(ChromeDexIndex.EMPTY, "Ljava/lang/Object;", title),
-                hasConstructor ? definition(supplier, "Ljava/lang/Object;", setter, constructor)
+                ctorParams != null ? definition(supplier, "Ljava/lang/Object;", setter, constructor)
                         : definition(supplier, "Ljava/lang/Object;", setter)));
     }
 
     @Test public void inlineTitleRequiresMatchingAllocationAndConstructor() {
-        assertTrue(inlineTitle("LSupplier;", true).members().containsKey("settings_title_inline"));
-        assertFalse(inlineTitle("LDecoy;", true).members().containsKey("settings_title_inline"));
-        assertFalse(inlineTitle("LSupplier;", false).members().containsKey("settings_title_inline"));
+        assertTrue(inlineTitle("LSupplier;", List.of()).members().containsKey("settings_title_inline"));
+        assertTrue(inlineTitle("LSupplier;", List.of("Ljava/lang/Object;")).members().containsKey("settings_title_inline"));
+        assertFalse(inlineTitle("LDecoy;", List.of()).members().containsKey("settings_title_inline"));
+        assertFalse(inlineTitle("LSupplier;", null).members().containsKey("settings_title_inline"));
+        assertFalse(inlineTitle("LSupplier;", List.of("I")).members().containsKey("settings_title_inline"));
     }
 
     private static ImmutableMethod tabGetter(String owner, String name) {

@@ -161,4 +161,26 @@ public final class NativeDevToolsBridgeTest {
         assertFalse(aborted.retryPending);
         assertNull(aborted.pendingHostPackage);
     }
+
+    @Test public void parseChromeMajorExtractsVerifiedPrefixSafely() {
+        assertEquals(159, NativeDevToolsBridge.parseChromeMajor("159.0.8154.112"));
+        assertEquals(158, NativeDevToolsBridge.parseChromeMajor("158.0.8127.125"));
+        assertEquals(160, NativeDevToolsBridge.parseChromeMajor("160"));
+        assertEquals(0, NativeDevToolsBridge.parseChromeMajor(null));
+        assertEquals(0, NativeDevToolsBridge.parseChromeMajor(""));
+        assertEquals(0, NativeDevToolsBridge.parseChromeMajor(".159"));
+        assertEquals(0, NativeDevToolsBridge.parseChromeMajor("159a.0"));
+        assertEquals(0, NativeDevToolsBridge.parseChromeMajor("12345.0"));
+    }
+
+    @Test public void prepareStatePreservesMajorAndCachePathAcrossQueuedRetry() {
+        var state = new NativeDevToolsBridge.PrepareState();
+        state.loaded = true;
+        assertTrue(state.beginOrQueue(null, "com.android.chrome", 159, "/cache/a"));
+        assertFalse(state.beginOrQueue(null, "com.android.chrome", 159, "/cache/b"));
+        var retry = state.finishOrConsumeRetry();
+        assertNotNull(retry);
+        assertEquals(159, retry.chromeMajor);
+        assertEquals("/cache/b", retry.cachePath);
+    }
 }

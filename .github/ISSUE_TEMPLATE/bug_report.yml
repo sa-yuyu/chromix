@@ -13,6 +13,6 @@ body:
     id: environment
     attributes:
       label: 环境信息 / Environment
-      description: 在 chromix 应用首页点「复制环境信息」，然后粘贴到这里。无法复制时请说明原因。 / On the chromix app home screen, tap “Copy environment info”, then paste it here. If you can’t copy it, tell us why.
+      description: 在 chromix 应用首页点「打开模块设置」（或在 Chrome 设置 → chromix → 模块设置），进入「调试 → Hook 状态」点「复制报告」，然后粘贴到这里。无法复制时请说明 Chrome、chromix、Android 版本及原因。 / Open Module settings from the chromix app home screen (or Chrome Settings → chromix → Module settings), go to Debug → Hook status, tap “Copy report”, and paste it here. If you can’t copy it, note your Chrome, chromix, and Android versions and tell us why.
     validations:
       required: true

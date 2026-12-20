@@ -15,8 +15,10 @@ import io.github.chromix.host.NativeDevToolsBridge;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -391,21 +393,78 @@ public final class HookStatusPage {
 
     private void copyFullReport() {
         ChromeCompatibility snapshot = refresh(false);
-        StringBuilder report = new StringBuilder(string(context, R.string.chromix_hook_status)).append(diagnostic(HookStatus.runtime()));
-        String version = ChromeCompatibility.version(activity);
-        if (!version.equals(string(context, R.string.unknown))) report.append("\nChrome：").append(version);
-        report.append("\n").append(string(context, snapshot.status().label));
+        List<Item> items = new ArrayList<>();
+        if (snapshot.bridge() != HookStatus.Health.OFF) items.add(nativeBridgeItem(snapshot.bridge()));
         for (var capability : snapshot.capabilities()) {
-            report.append("\n\n").append(string(context, capability.title())).append("\n").append(string(context, capability.summary()));
+            String summary = string(context, capability.summary());
+            items.add(new Item(string(context, capability.title()), summary, summary, capability.health(),
+                    string(context, badgeFor(capability.health()))));
         }
         for (HookStatus.Entry entry : snapshot.hooks()) {
-            report.append("\n\n").append(string(context, entry.titleResource)).append("\n").append(diagnostic(entry.details()));
+            boolean off = entry.health == HookStatus.Health.OFF;
+            items.add(new Item(string(context, entry.titleResource),
+                    off ? string(context, R.string.disabled) : diagnostic(entry.summary()),
+                    off ? string(context, R.string.disabled) : diagnostic(entry.details()),
+                    entry.health, string(context, badgeFor(entry.health))));
         }
         for (AdBlockHookStatus.Entry entry : snapshot.ads()) {
-            report.append("\n\n").append(adTitle(entry)).append("\n")
-                    .append(diagnostic(entry.summary())).append("\n").append(diagnostic(entry.details()));
+            items.add(new Item(adTitle(entry), diagnostic(entry.summary()),
+                    diagnostic(entry.summary()) + "\n" + diagnostic(entry.details()),
+                    entry.health(), string(context, badgeFor(entry.health()))));
         }
-        copyText(string(context, R.string.hooks), report.toString(), string(context, R.string.hook_report_copied));
+        int ok = 0, pending = 0, degraded = 0, errors = 0;
+        for (Item item : items) {
+            switch (item.health) {
+                case OK -> ok++;
+                case PENDING -> pending++;
+                case DEGRADED -> degraded++;
+                case ERROR -> errors++;
+                default -> { }
+            }
+        }
+        StringBuilder header = new StringBuilder(string(context, R.string.chromix_hook_status))
+                .append(diagnostic(HookStatus.runtime()));
+        String chromeVersion = chromeVersionWithCode(activity);
+        if (!chromeVersion.isEmpty()) header.append("\nChrome：").append(chromeVersion);
+        header.append("\nAndroid：").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(')')
+                .append("\nDevice：").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append("\nABI：").append(String.join(", ", Build.SUPPORTED_ABIS))
+                .append('\n').append(string(context, snapshot.status().label))
+                .append('\n').append(String.format(string(context, R.string.hook_report_summary_format),
+                        ok, pending, degraded, errors));
+        String report = formatReport(header.toString(), items, string(context, R.string.no_hook_issues_detected));
+        copyText(string(context, R.string.hooks), report, string(context, R.string.hook_report_copied));
+    }
+
+    static boolean isReportableIssue(HookStatus.Health health) {
+        return health == HookStatus.Health.ERROR || health == HookStatus.Health.DEGRADED;
+    }
+
+    static String formatReport(String header, List<Item> items, String noIssuesLabel) {
+        StringBuilder report = new StringBuilder(header);
+        int issues = 0;
+        for (Item item : items) {
+            if (!isReportableIssue(item.health)) continue;
+            issues++;
+            report.append("\n\n");
+            if (item.badge != null && !item.badge.isEmpty()) report.append('[').append(item.badge).append("] ");
+            report.append(item.title).append('\n').append(item.details);
+        }
+        if (issues == 0 && noIssuesLabel != null && !noIssuesLabel.isEmpty()) {
+            report.append("\n\n").append(noIssuesLabel);
+        }
+        return report.toString();
+    }
+
+    private String chromeVersionWithCode(Context host) {
+        try {
+            PackageInfo info = host.getPackageManager().getPackageInfo(host.getPackageName(), 0);
+            if (info.versionName != null && !info.versionName.isEmpty()) {
+                return info.versionName + " (" + info.getLongVersionCode() + ")";
+            }
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) { }
+        String version = ChromeCompatibility.version(host);
+        return version.equals(string(context, R.string.unknown)) ? "" : version;
     }
 
     private void copyText(String label, String text, String message) {

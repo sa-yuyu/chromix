@@ -40,4 +40,27 @@ struct Build {
     PageRestore page{};
 };
 
+// Verified major-version policy for dynamic resolution across minor Chrome updates.
+// Unknown major versions stay disabled and never guess ABI layouts.
+struct MajorPolicy {
+    int major = 0;
+    bool download = false;
+    bool frame_port = false;
+    bool inheritance = false;
+    std::string_view page_enabled_key{};
+};
+
+inline constexpr MajorPolicy verifiedMajors[] = {
+    {158, true, false, true, {}},
+    {159, true, true,  true, "Page.2/"},
+};
+
+inline const MajorPolicy* findMajor(int major) {
+    if (major <= 0) return nullptr;
+    for (const auto& policy : verifiedMajors) {
+        if (policy.major == major) return &policy;
+    }
+    return nullptr;
+}
+
 }  // namespace chromix::verified

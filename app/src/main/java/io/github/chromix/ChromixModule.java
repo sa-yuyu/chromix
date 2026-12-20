@@ -111,17 +111,21 @@ public final class ChromixModule extends XposedModule {
                 });
     }
 
+    private int chromeMajor;
+    private String nativeCachePath;
+
     private void initializeHost(Application app) throws Exception {
         application = app;
         moduleLog.attach(new ModuleLogStore(app), failure -> error("MODULE_LOG_STORE", failure));
         NativeDevToolsBridge.attachLog(moduleLog);
-        logVersion(app);
+        chromeMajor = logVersion(app);
+        nativeCachePath = nativeCacheFile(app);
         if (store == null) store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         userscripts.prepareStartupScripts();
         var moduleInfo = getModuleApplicationInfo();
         ModuleStrings.initialize(moduleInfo);
-        NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName());
+        NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName(), chromeMajor, nativeCachePath);
         adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
         startupReload = new StartupRestoreReload(userscripts, adblock);
         startupNavigation = new StartupScriptNavigation(new StartupScriptNavigation.Delegate() {
@@ -159,6 +163,15 @@ public final class ChromixModule extends XposedModule {
         adblock.setSessionReadyListener(channelReady);
         try { startupNavigation.watchLaunch(app); }
         catch (RuntimeException failure) { error("STARTUP_INTENT", failure); }
+        // Register lifecycle/intent callbacks immediately so external module-settings launch works
+        // even if Chrome split loading or DEX discovery fails.
+        try {
+            ui = new NativeScriptUi(null, store, userscripts, adblock, moduleLog);
+            application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
+        } catch (Throwable failure) {
+            HookStatus.unavailable(HookStatus.Group.SYSTEM, failure, false);
+            error("UI_LIFECYCLE", failure);
+        }
         if (BuildConfig.DEBUG) {
             new DebugSettingsReceiver(app, adblock, store);
             try { DebugScriptProbe.install(app, userscripts, engines, moduleLog, adblock, moduleInfo); }
@@ -167,19 +180,31 @@ public final class ChromixModule extends XposedModule {
         SplitStartup.resolve(app, OBSERVER, this::install);
     }
 
-    private static void logVersion(Context context) {
-        // Version information is diagnostic only; loading depends on available host entry points.
+    private static int logVersion(Context context) {
+        // Version information is diagnostic and scopes verified major-version dynamic native locators.
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             log("VERSION version=" + info.versionName + " code=" + info.getLongVersionCode() + " gate=disabled");
+            return NativeDevToolsBridge.parseChromeMajor(info.versionName);
         } catch (Exception failure) {
             log("VERSION unavailable gate=disabled");
+            return 0;
+        }
+    }
+
+    private static String nativeCacheFile(Context context) {
+        try {
+            java.io.File dir = context.getCacheDir();
+            return dir == null ? null : new java.io.File(dir, "chromix_native_locator_v1.bin").getAbsolutePath();
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 
     private synchronized void install(Class<?> type) {
         if (!hookAttempted.compareAndSet(false, true)) return;
-        NativeDevToolsBridge.prepareAndActivate(getModuleApplicationInfo(), application.getPackageName());
+        NativeDevToolsBridge.prepareAndActivate(
+                getModuleApplicationInfo(), application.getPackageName(), chromeMajor, nativeCachePath);
         List<HookHandle> added = new ArrayList<>();
         List<String> addedIds = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
@@ -252,11 +277,15 @@ public final class ChromixModule extends XposedModule {
             HookStatus.unavailable(HookStatus.Group.PAGE, failure, false);
             error("HOOK_INSTALL", failure);
         }
-        // System callbacks must not wait for DEX discovery or any optional UI mapping.
+        // System callbacks were registered in initializeHost; attach the split ClassLoader now.
         try {
-            ui = new NativeScriptUi(loader, store, userscripts, adblock, moduleLog);
+            if (ui == null) {
+                ui = new NativeScriptUi(loader, store, userscripts, adblock, moduleLog);
+                application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
+            } else {
+                ui.attachLoader(loader);
+            }
             ChromeUiHooks.installDownload(loader, ui, startupReload::downloadAllowed);
-            application.registerActivityLifecycleCallbacks(ChromeUiHooks.installLifecycle(ui, userscripts, adblock));
         } catch (Throwable failure) {
             HookStatus.unavailable(HookStatus.Group.SYSTEM, failure, false);
             error("UI_LIFECYCLE", failure);

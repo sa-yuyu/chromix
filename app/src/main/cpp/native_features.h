@@ -8,6 +8,7 @@
 namespace chromix {
 using NativeHook = int (*)(void*, void*, void**);
 namespace devtools { class Image; }
+namespace verified { struct LocatorCache; }
 
 namespace download {
 void prepare(uintptr_t entry, uintptr_t release);
@@ -25,7 +26,9 @@ bool held(bool release);
 namespace inheritance {
 bool prepared();
 std::string unavailable(const std::string& build_id, const std::string& reason);
-std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable);
+std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable,
+                    int chrome_major = 0, const verified::LocatorCache* cached = nullptr,
+                    verified::LocatorCache* updated = nullptr, bool* cache_hit = nullptr);
 std::string activateOnUiThread();
 void updateRoot(JNIEnv* env, jstring secret, jobjectArray keys, jobjectArray sources, jobjectArray worlds, jint flags);
 void removeRoot(JNIEnv* env, jstring secret);

@@ -46,7 +46,9 @@ final class ChromeDexSettings {
             List<MethodReference> calls = references(getter);
             if (allocations != 1 || calls.stream().anyMatch(ref -> signature(ref, type)))
                 throw new IllegalStateException("Ambiguous title supplier");
-            unique(index.methods(type), m -> instance(m) && m.getName().equals("<init>") && signature(m, "V"));
+            boolean hasNoArg = index.methods(type).stream().anyMatch(m -> instance(m) && m.getName().equals("<init>") && signature(m, "V"));
+            boolean hasInitialValue = index.methods(type).stream().anyMatch(m -> instance(m) && m.getName().equals("<init>") && signature(m, "V", "Ljava/lang/Object;"));
+            if (!hasNoArg && !hasInitialValue) throw new IllegalStateException("Unsupported title supplier constructor");
             return unique(index.methods(type), m -> instance(m) && m.getName().equals("set")
                     && signature(m, "V", "Ljava/lang/Object;") && calls.contains(m));
         });

@@ -40,6 +40,7 @@ public final class AboutPage {
     public static final int GLYPH_EYE_OFF = 7;
     public static final int GLYPH_COPY = 8;
     public static final int GLYPH_INFO = 9;
+    public static final int GLYPH_SETTINGS = 10;
 
     private AboutPage() { }
 
@@ -574,6 +575,28 @@ public final class AboutPage {
                     stroke.setStyle(Paint.Style.FILL);
                     canvas.drawCircle(w * 0.50f, h * 0.32f, s * 0.045f, stroke);
                     stroke.setStyle(Paint.Style.STROKE);
+                }
+                case GLYPH_SETTINGS -> {
+                    float r = s * 0.09f;
+                    // Top slider
+                    path.moveTo(w * 0.16f, h * 0.28f);
+                    path.lineTo(w * 0.36f - r, h * 0.28f);
+                    path.moveTo(w * 0.36f + r, h * 0.28f);
+                    path.lineTo(w * 0.84f, h * 0.28f);
+                    // Middle slider
+                    path.moveTo(w * 0.16f, h * 0.50f);
+                    path.lineTo(w * 0.64f - r, h * 0.50f);
+                    path.moveTo(w * 0.64f + r, h * 0.50f);
+                    path.lineTo(w * 0.84f, h * 0.50f);
+                    // Bottom slider
+                    path.moveTo(w * 0.16f, h * 0.72f);
+                    path.lineTo(w * 0.42f - r, h * 0.72f);
+                    path.moveTo(w * 0.42f + r, h * 0.72f);
+                    path.lineTo(w * 0.84f, h * 0.72f);
+                    canvas.drawPath(path, stroke);
+                    canvas.drawCircle(w * 0.36f, h * 0.28f, r, stroke);
+                    canvas.drawCircle(w * 0.64f, h * 0.50f, r, stroke);
+                    canvas.drawCircle(w * 0.42f, h * 0.72f, r, stroke);
                 }
                 default -> { }
             }

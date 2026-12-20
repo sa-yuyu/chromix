@@ -3,9 +3,11 @@ package io.github.chromix;
 
 
 import io.github.chromix.ui.AboutPage;
+import io.github.chromix.ui.ModuleSettingsLaunch;
 import io.github.chromix.ui.NativeUi;
 import io.github.chromix.core.ChromixPolicy;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -21,6 +23,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
@@ -29,6 +32,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,6 +55,7 @@ public final class MainActivity extends Activity {
     private CompoundButton hideIconToggle;
     private boolean bindingHideIcon;
     private HeroAction heroAction = HeroAction.NONE;
+    private Dialog browserPickerDialog;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -179,9 +184,10 @@ public final class MainActivity extends Activity {
                 getString(R.string.hide_launcher_icon), getString(R.string.hide_launcher_icon_summary),
                 textPrimary, textSecondary, hideIconToggle), matchWrap());
         AboutPage.addDivider(settings, this, dividerColor);
-        settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_COPY,
-                getString(R.string.copy_environment), getString(R.string.copy_environment_summary),
-                textPrimary, textSecondary, null, this::copyEnvironment), matchWrap());
+        settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_SETTINGS,
+                getString(R.string.open_module_settings), getString(R.string.open_module_settings_summary),
+                textPrimary, textSecondary, AboutPage.chevronView(this, textSecondary),
+                this::openModuleSettings), matchWrap());
         AboutPage.addDivider(settings, this, dividerColor);
         settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_INFO,
                 getString(R.string.about_chromix), getString(R.string.about_chromix_summary),
@@ -207,58 +213,127 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        dismissBrowserPicker();
         reader.shutdownNow();
         super.onDestroy();
     }
 
-    private void copyEnvironment() {
+    private void dismissBrowserPicker() {
+        if (browserPickerDialog != null && browserPickerDialog.isShowing()) browserPickerDialog.dismiss();
+        browserPickerDialog = null;
+    }
+
+    private record BrowserTarget(String packageName, String label, String version, Boolean scoped) { }
+
+    private void openModuleSettings() {
         XposedService service = app.framework;
         reader.execute(() -> {
-            String report = environmentReport(service);
+            List<String> scope = null;
+            if (service != null) {
+                try { scope = service.getScope(); } catch (RuntimeException ignored) { }
+            }
+            PackageManager pm = getPackageManager();
+            List<BrowserTarget> installed = new ArrayList<>();
+            for (String browser : ChromixPolicy.BROWSERS) {
+                if (pm.getLaunchIntentForPackage(browser) == null) continue;
+                try {
+                    PackageInfo info = pm.getPackageInfo(browser, 0);
+                    String label = info.applicationInfo == null
+                            ? browser : String.valueOf(pm.getApplicationLabel(info.applicationInfo));
+                    String version = info.versionName == null ? "" : info.versionName;
+                    Boolean scoped = scope == null ? null : scope.contains(browser);
+                    installed.add(new BrowserTarget(browser, label, version, scoped));
+                } catch (PackageManager.NameNotFoundException ignored) { }
+            }
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                try {
-                    NativeUi.copyText(this, status, "chromix", report,
-                            Build.VERSION.SDK_INT < 33 ? getString(R.string.copied) : null);
-                } catch (RuntimeException unavailable) {
-                    NativeUi.snackbar(status, getString(R.string.clipboard_unavailable), null, null);
+                if (installed.isEmpty()) {
+                    NativeUi.snackbar(status, getString(R.string.no_supported_browser_installed), null, null);
+                } else if (installed.size() == 1) {
+                    launchBrowserModuleSettings(installed.get(0).packageName());
+                } else {
+                    showBrowserPicker(installed);
                 }
             });
         });
     }
 
-    private String environmentReport(XposedService service) {
-        StringBuilder report = new StringBuilder("chromix ").append(BuildConfig.VERSION_NAME)
-                .append(" (").append(BuildConfig.VERSION_CODE).append(") ").append(BuildConfig.BUILD_TYPE)
-                .append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
-                .append(")\nDevice: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append("\nDevice ABI: ").append(String.join(", ", Build.SUPPORTED_ABIS)).append('\n');
-        String framework = getString(R.string.disconnected_label);
-        List<String> scope = null;
-        if (service != null) {
-            try {
-                framework = service.getFrameworkName() + " " + service.getFrameworkVersion()
-                        + " (" + service.getFrameworkVersionCode() + ") · API " + service.getApiVersion();
-                scope = service.getScope();
-            } catch (RuntimeException unavailable) {
-                report.append(getString(R.string.xposed_service_unavailable)).append('\n');
+    private void showBrowserPicker(List<BrowserTarget> targets) {
+        dismissBrowserPicker();
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setTitle(getString(R.string.choose_browser));
+        LinearLayout layout = NativeUi.dialogContainer(this);
+        layout.addView(NativeUi.dialogTitle(this, getString(R.string.choose_browser), false), matchWrap());
+
+        int textPrimary = NativeUi.color(this, android.R.attr.textColorPrimary);
+        int textSecondary = NativeUi.color(this, android.R.attr.textColorSecondary);
+        int dividerColor = NativeUi.divider(this);
+
+        LinearLayout list = column();
+        list.setBackground(NativeUi.shape(this, getColor(R.color.home_panel), 16));
+        list.setClipToOutline(true);
+        for (int i = 0; i < targets.size(); i++) {
+            BrowserTarget target = targets.get(i);
+            if (i > 0) AboutPage.addDivider(list, this, dividerColor);
+            StringBuilder summary = new StringBuilder();
+            if (!target.version().isEmpty()) summary.append(target.version());
+            if (target.scoped() != null) {
+                if (summary.length() > 0) summary.append(" · ");
+                summary.append(getString(target.scoped() ? R.string.scope_enabled_short : R.string.scope_disabled_short));
             }
-        }
-        report.append("Xposed: ").append(framework).append('\n');
-        for (String browser : ChromixPolicy.BROWSERS) {
-            boolean scoped = scope != null && scope.contains(browser);
-            String version;
-            try {
-                PackageInfo info = getPackageManager().getPackageInfo(browser, 0);
-                version = info.versionName + " (" + info.getLongVersionCode() + ")";
-            } catch (PackageManager.NameNotFoundException missing) {
-                if (!browser.equals(ChromixPolicy.PACKAGE) && !scoped) continue;
-                version = getString(R.string.not_installed);
+            LinearLayout row = column();
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+            row.setMinimumHeight(dp(48));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            NativeUi.selectable(row);
+            TextView titleView = text(target.label(), 15, false);
+            titleView.setTextColor(textPrimary);
+            titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.addView(titleView, matchWrap());
+            if (summary.length() > 0) {
+                TextView subView = text(summary.toString(), 13, false);
+                subView.setTextColor(textSecondary);
+                row.addView(subView, below(2));
             }
-            int scopeLabel = scope == null ? R.string.unknown : scoped ? R.string.enabled : R.string.disabled;
-            report.append(browser).append(": ").append(version).append(" · scope: ").append(getString(scopeLabel)).append('\n');
+            row.setOnClickListener(v -> {
+                dismissBrowserPicker();
+                launchBrowserModuleSettings(target.packageName());
+            });
+            list.addView(row, matchWrap());
         }
-        return report.toString();
+        layout.addView(list, below(14));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        Button cancel = new NativeUi().tonalButton(this);
+        cancel.setText(getString(R.string.cancel));
+        cancel.setOnClickListener(v -> dismissBrowserPicker());
+        actions.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        layout.addView(actions, below(18));
+
+        dialog.setOnDismissListener(ignored -> {
+            if (browserPickerDialog == dialog) browserPickerDialog = null;
+        });
+        if (NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT)) {
+            browserPickerDialog = dialog;
+        }
+    }
+
+    private void launchBrowserModuleSettings(String packageName) {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
+        if (launch == null) {
+            NativeUi.snackbar(status, getString(R.string.chrome_launcher_unavailable), null, null);
+            return;
+        }
+        ModuleSettingsLaunch.prepareIntent(this, launch, ModuleSettingsLaunch.DEFAULT_ROUTE);
+        try {
+            startActivity(launch);
+        } catch (RuntimeException failure) {
+            NativeUi.snackbar(status, getString(R.string.could_not_open_chrome), null, null);
+        }
     }
 
     private void refresh() {

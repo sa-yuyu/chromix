@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "chrome_build.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+
+namespace chromix::verified {
+
+struct LocatorCache {
+    static constexpr uint32_t kMagic = 0x43584E43u;  // "CXNC"
+    static constexpr uint32_t kVersion = 1u;
+
+    static constexpr uint32_t kHasRestore = 1u << 0;
+    static constexpr uint32_t kHasDownload = 1u << 1;
+    static constexpr uint32_t kHasFramePort = 1u << 2;
+    static constexpr uint32_t kHasInheritance = 1u << 3;
+    static constexpr uint32_t kHasPage = 1u << 4;
+
+    uint32_t magic = kMagic;
+    uint32_t version = kVersion;
+    uint32_t chrome_major = 0;
+    uint32_t build_id_len = 0;
+    char build_id[64]{};
+    uint32_t flags = 0;
+    uint32_t reserved = 0;
+
+    // Inline hooks (offsets relative to libchrome base)
+    uint64_t restore_off = 0;
+    uint64_t download_off = 0;
+    uint64_t release_off = 0;
+    uint64_t frame_port_dispatch_off = 0;
+    uint64_t frame_port_caller_off = 0;
+
+    // Inheritance (offsets relative to libchrome base + struct field offsets)
+    uint64_t handle_command_off = 0;
+    uint64_t add_observer_off = 0;
+    uint64_t rfh_attach_session_off = 0;
+    uint64_t rfh_vtable_off = 0;
+    uint64_t attach_client_off = 0;
+    uint64_t last_slot_off = 0;
+    uint32_t rfh_vtable_slots = 0;
+    uint32_t attach_session_offset = 0;
+    uint32_t root_session_offset = 0;
+    uint32_t session_id_offset = 0;
+    uint32_t session_state_cookie_offset = 0;
+    uint32_t script_entry_stride = 0;
+
+    // Page restore (offsets relative to libchrome base)
+    uint64_t page_anchor_off = 0;
+    uint64_t page_allocate_off = 0;
+    uint64_t page_copy_off = 0;
+    uint64_t page_allocation_tag = 0;
+    uint32_t page_allocator = 0;
+    uint32_t page_state_cookie = 0;
+
+    uint64_t checksum = 0;
+
+    static uint64_t fnv1a(const void* data, size_t len) {
+        uint64_t h = 14695981039346656037ULL;
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < len; ++i) {
+            h ^= bytes[i];
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+
+    uint64_t computeChecksum() const {
+        return fnv1a(this, offsetof(LocatorCache, checksum));
+    }
+
+    bool matches(std::string_view id, int major) const {
+        if (magic != kMagic || version != kVersion) return false;
+        if (major <= 0 || chrome_major != static_cast<uint32_t>(major)) return false;
+        if (id.empty() || id.size() > sizeof(build_id) || build_id_len != id.size()) return false;
+        if (std::memcmp(build_id, id.data(), id.size()) != 0) return false;
+        return checksum == computeChecksum();
+    }
+
+    void resetFor(std::string_view id, int major) {
+        *this = LocatorCache{};
+        chrome_major = major > 0 ? static_cast<uint32_t>(major) : 0u;
+        const size_t n = id.size() <= sizeof(build_id) ? id.size() : 0u;
+        build_id_len = static_cast<uint32_t>(n);
+        if (n) std::memcpy(build_id, id.data(), n);
+    }
+
+    void seal() {
+        magic = kMagic;
+        version = kVersion;
+        checksum = computeChecksum();
+    }
+};
+
+static_assert(std::is_trivially_copyable_v<LocatorCache>);
+
+inline bool loadLocatorCache(const std::string& path, std::string_view build_id, int major, LocatorCache& out) {
+    if (path.empty() || build_id.empty() || major <= 0) return false;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    LocatorCache rec{};
+    const size_t n = std::fread(&rec, 1, sizeof(rec), f);
+    const int extra = std::fgetc(f);
+    std::fclose(f);
+    if (n != sizeof(rec) || extra != EOF || !rec.matches(build_id, major)) return false;
+    out = rec;
+    return true;
+}
+
+inline bool saveLocatorCache(const std::string& path, LocatorCache rec) {
+    if (path.empty() || !rec.build_id_len || !rec.chrome_major) return false;
+    rec.seal();
+    const std::string tmp = path + ".tmp." + std::to_string(static_cast<long>(getpid()));
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(&rec, 1, sizeof(rec), f) == sizeof(rec) && std::fflush(f) == 0;
+    const bool closed = std::fclose(f) == 0;
+    if (!ok || !closed) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace chromix::verified

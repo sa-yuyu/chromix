@@ -45,12 +45,14 @@ public final class ChromeUiHooks {
             public void onActivityCreated(Activity a, Bundle b) {
                 safely(() -> ui.restoreHostState(a, b));
                 safely(() -> ui.notificationIntent(a.getIntent()));
+                safely(() -> ui.externalLaunchIntent(a.getIntent()));
             }
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
+                safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) { safely(() -> NtpShortcutsPolicy.paused(a)); }
             public void onActivityStopped(Activity a) {}
@@ -67,14 +69,22 @@ public final class ChromeUiHooks {
                     else intentDepth.set(depth);
                 };
                 if (depth > 0) return;
-                for (Object argument : hook.args) if (argument instanceof Intent) {
-                    safely(() -> ui.notificationIntent((Intent) argument)); break;
+                for (Object argument : hook.args) if (argument instanceof Intent intent) {
+                    safely(() -> ui.notificationIntent(intent));
+                    safely(() -> ui.externalLaunchIntent(intent));
+                    break;
                 }
             }
             @Override protected void afterCall(HookInstaller.Call hook) {
                 if (intentDepth.get() > 1 || hook.hasThrowable() || hook.args.length == 0
                         || !(hook.args[0] instanceof Activity target)) return;
                 java.lang.ref.WeakReference<Activity> ref = new java.lang.ref.WeakReference<>(target);
+                main.post(() -> {
+                    Activity live = ref.get();
+                    if (live != null && !live.isFinishing() && !live.isDestroyed()) {
+                        safely(() -> ui.consumeExternalLaunch(live));
+                    }
+                });
                 main.postDelayed(() -> {
                     Activity live = ref.get();
                     if (live == null || live.isFinishing() || live.isDestroyed()) return;
@@ -91,6 +101,7 @@ public final class ChromeUiHooks {
         installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
         installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));
         installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));
+        ui.pages.markSettingsAttempted();
         installGroup(HookStatus.Group.INSTALL, () -> {
             try { ChromeScriptInstallHooks.install(loader, ui); }
             catch (Exception failure) { throw new IllegalStateException("Script install hook unavailable", failure); }

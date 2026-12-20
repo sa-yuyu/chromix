@@ -772,8 +772,14 @@
     <string name="item_added">Added %1$s</string>
     <string name="item_saved">Saved %1$s</string>
     <string name="item_enter">Enter %1$s</string>
-    <string name="copy_environment">Copy environment info</string>
-    <string name="copy_environment_summary">Module version, Chrome build, and scope</string>
+    <string name="open_module_settings">Open module settings</string>
+    <string name="open_module_settings_summary">Launch chromix settings inside Chrome</string>
+    <string name="choose_browser">Choose browser</string>
+    <string name="no_supported_browser_installed">No supported Chrome browser is installed.</string>
+    <string name="scope_enabled_short">Scoped</string>
+    <string name="scope_disabled_short">Not scoped</string>
+    <string name="no_hook_issues_detected">No errors or degraded items</string>
+    <string name="hook_report_summary_format">OK %1$d · Pending %2$d · Degraded %3$d · Errors %4$d</string>
     <string name="default_downloader">Default downloader</string>
     <string name="confirm_before_download">Confirm before downloading</string>
     <string name="confirm_download_summary">Choose a downloader for each download</string>

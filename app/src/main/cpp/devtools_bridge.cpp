@@ -54,7 +54,7 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     return 1;
 }
 
-std::string prepare(bool stable) {
+std::string prepare(bool stable, int chrome_major, const std::string& cache_path) {
     std::lock_guard<std::mutex> lock(prepare_mutex);
     if (inline_resolved && inheritance_resolved) {
         return inheritance::prepared() ? "prepared" : inheritance_result;
@@ -71,9 +71,21 @@ std::string prepare(bool stable) {
         return inheritance_resolved ? inheritance_result : inheritance::unavailable(search.build_id, "invalid_elf_image");
     }
     search.build_id = extractBuildId(search.base, search.phdr, search.phnum);
+
+    verified::LocatorCache loaded{};
+    const bool has_cache = verified::loadLocatorCache(cache_path, search.build_id, chrome_major, loaded);
+    verified::LocatorCache updated{};
+    updated.resetFor(search.build_id, chrome_major);
+    const verified::LocatorCache* cached_ptr = has_cache ? &loaded : nullptr;
+    verified::LocatorCache* updated_ptr = !cache_path.empty() && chrome_major > 0 ? &updated : nullptr;
+    bool dl_hit = false;
+    bool inh_hit = false;
+
     if (!inline_resolved) {
         inline_resolved = true;
-        const auto targets = verified::resolve(image, search.base, search.build_id, stable, native_hook != nullptr);
+        const auto targets = verified::resolve(
+                image, search.base, search.build_id, stable, native_hook != nullptr,
+                chrome_major, cached_ptr, updated_ptr, &dl_hit);
         ports::prepare(targets.frame_port);
         if (std::string_view(restore_status.load()) != "installed_dynamic") {
             restore::prepare(targets.restore);
@@ -86,20 +98,36 @@ std::string prepare(bool stable) {
                     : (targets.download_error ? targets.download_error : "download_signature_mismatch");
         }
         __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools",
-                            "inline prepared restore=%s download=%s build=%s",
-                            restore_status.load(), download_status.load(), search.build_id.c_str());
+                            "inline prepared restore=%s download=%s build=%s major=%d cache=%s",
+                            restore_status.load(), download_status.load(), search.build_id.c_str(),
+                            chrome_major, dl_hit ? "hit" : (has_cache ? "stale" : "miss"));
     }
     if (!inheritance_resolved) {
-        inheritance_result = inheritance::prepare(image, search.base, search.build_id, stable);
+        inheritance_result = inheritance::prepare(
+                image, search.base, search.build_id, stable, chrome_major, cached_ptr, updated_ptr, &inh_hit);
         inheritance_resolved = true;
+    }
+    if (updated_ptr && updated.flags != 0 && (!has_cache || updated.computeChecksum() != loaded.checksum)) {
+        verified::saveLocatorCache(cache_path, updated);
     }
     return inheritance_result;
 }
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(JNIEnv* env, jclass, jboolean stable) {
-    return env->NewStringUTF(prepare(stable).c_str());
+Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(
+        JNIEnv* env, jclass, jboolean stable, jint chrome_major, jstring jcache_path) {
+    std::string cache_path;
+    if (jcache_path) {
+        const char* chars = env->GetStringUTFChars(jcache_path, nullptr);
+        if (chars) {
+            cache_path.assign(chars);
+            env->ReleaseStringUTFChars(jcache_path, chars);
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+    return env->NewStringUTF(prepare(stable, chrome_major, cache_path).c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

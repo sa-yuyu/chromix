@@ -33,9 +33,13 @@ public final class NativeDevToolsBridge {
     static final class RetryRequest {
         final ApplicationInfo moduleInfo;
         final String hostPackage;
-        RetryRequest(ApplicationInfo moduleInfo, String hostPackage) {
+        final int chromeMajor;
+        final String cachePath;
+        RetryRequest(ApplicationInfo moduleInfo, String hostPackage, int chromeMajor, String cachePath) {
             this.moduleInfo = moduleInfo;
             this.hostPackage = hostPackage;
+            this.chromeMajor = chromeMajor;
+            this.cachePath = cachePath;
         }
     }
 
@@ -47,35 +51,51 @@ public final class NativeDevToolsBridge {
         boolean retryPending;
         ApplicationInfo pendingModuleInfo;
         String pendingHostPackage;
+        int pendingChromeMajor;
+        String pendingCachePath;
 
-        synchronized boolean beginOrQueue(ApplicationInfo moduleInfo, String hostPackage) {
+        boolean beginOrQueue(ApplicationInfo moduleInfo, String hostPackage) {
+            return beginOrQueue(moduleInfo, hostPackage, 0, null);
+        }
+
+        synchronized boolean beginOrQueue(ApplicationInfo moduleInfo, String hostPackage,
+                                          int chromeMajor, String cachePath) {
             // Once libchrome.so has been resolved, avoid re-scanning or rechecking patched inline entries.
             if (!loaded || active || preparedOnce) return false;
             if (preparing) {
                 retryPending = true;
                 pendingModuleInfo = moduleInfo;
                 pendingHostPackage = hostPackage;
+                pendingChromeMajor = chromeMajor;
+                pendingCachePath = cachePath;
                 return false;
             }
             retryPending = false;
             pendingModuleInfo = null;
             pendingHostPackage = null;
+            pendingChromeMajor = 0;
+            pendingCachePath = null;
             preparing = true;
             return true;
         }
 
         synchronized RetryRequest finishOrConsumeRetry() {
             if (retryPending && loaded && !active && !preparedOnce) {
-                RetryRequest retry = new RetryRequest(pendingModuleInfo, pendingHostPackage);
+                RetryRequest retry = new RetryRequest(
+                        pendingModuleInfo, pendingHostPackage, pendingChromeMajor, pendingCachePath);
                 retryPending = false;
                 pendingModuleInfo = null;
                 pendingHostPackage = null;
+                pendingChromeMajor = 0;
+                pendingCachePath = null;
                 // Keep preparing = true across the handoff so waiters observe a single cycle.
                 return retry;
             }
             retryPending = false;
             pendingModuleInfo = null;
             pendingHostPackage = null;
+            pendingChromeMajor = 0;
+            pendingCachePath = null;
             preparing = false;
             return null;
         }
@@ -84,8 +104,24 @@ public final class NativeDevToolsBridge {
             retryPending = false;
             pendingModuleInfo = null;
             pendingHostPackage = null;
+            pendingChromeMajor = 0;
+            pendingCachePath = null;
             preparing = false;
         }
+    }
+
+    public static int parseChromeMajor(String versionName) {
+        if (versionName == null || versionName.isEmpty()) return 0;
+        int dot = versionName.indexOf('.');
+        String head = dot >= 0 ? versionName.substring(0, dot) : versionName;
+        if (head.isEmpty() || head.length() > 4) return 0;
+        int value = 0;
+        for (int i = 0; i < head.length(); i++) {
+            char c = head.charAt(i);
+            if (c < '0' || c > '9') return 0;
+            value = value * 10 + (c - '0');
+        }
+        return value;
     }
 
     private static final PrepareState prepareState = new PrepareState();
@@ -149,7 +185,7 @@ public final class NativeDevToolsBridge {
             }
         }
         if (retry != null) {
-            startPrepareWorker(retry.hostPackage);
+            startPrepareWorker(retry.hostPackage, retry.chromeMajor, retry.cachePath);
             return;
         }
         Runnable listener = preparedListener;
@@ -238,19 +274,24 @@ public final class NativeDevToolsBridge {
     }
 
     public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage) {
+        prepareAndActivate(moduleInfo, hostPackage, 0, null);
+    }
+
+    public static void prepareAndActivate(ApplicationInfo moduleInfo, String hostPackage,
+                                          int chromeMajor, String cachePath) {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
-            if (!prepareState.beginOrQueue(moduleInfo, hostPackage)) return;
+            if (!prepareState.beginOrQueue(moduleInfo, hostPackage, chromeMajor, cachePath)) return;
             if (!downloadInstalled()) downloadState = "preparing";
             if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
         }
-        startPrepareWorker(hostPackage);
+        startPrepareWorker(hostPackage, chromeMajor, cachePath);
     }
 
-    private static void startPrepareWorker(String hostPackage) {
+    private static void startPrepareWorker(String hostPackage, int chromeMajor, String cachePath) {
         Thread worker = ReloadWorkers.thread(() -> {
             try {
-                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage));
+                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage), chromeMajor, cachePath);
                 state = result;
                 restoreState = nativeInlineStatus(false);
                 downloadState = nativeInlineStatus(true);
@@ -412,7 +453,7 @@ public final class NativeDevToolsBridge {
     private static native boolean nativeRestoreHeld(boolean release);
     private static native String nativeInlineStatus(boolean download);
     private static native String nativeActivateDownload();
-    private static native String nativePrepare(boolean stable);
+    private static native String nativePrepare(boolean stable, int chromeMajor, String cachePath);
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);

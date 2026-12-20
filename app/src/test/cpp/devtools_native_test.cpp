@@ -353,7 +353,88 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         assert(unaffected.restore && unaffected.download && unaffected.release);
         *byte ^= 1;
     }
-    std::puts("PASS verified Chrome hooks: build, channel, ABI, framework and independent fallback");
+
+    // Major-version dynamic fallback + per-Build-ID cache (simulates an unlisted minor update).
+    const int major = build->frame_port ? 159 : 158;
+    const std::string fakeId = "0123456789abcdef0123456789abcdef01234567";
+    chromix::verified::LocatorCache cacheOut{};
+    cacheOut.resetFor(fakeId, major);
+    bool dlHit = true, inhHit = true, pageHit = true;
+
+    const auto dynTargets = resolve(image, base, fakeId, true, true, major, nullptr, &cacheOut, &dlHit);
+    assert(!dlHit);
+    assert(!dynTargets.restore_error && dynTargets.restore == ok.restore);
+    assert(!dynTargets.download_error && dynTargets.download == ok.download && dynTargets.release == ok.release);
+    assert(dynTargets.frame_port.dispatch == port.dispatch && dynTargets.frame_port.caller == port.caller);
+
+    Located dynLoc{};
+    assert(!resolveInheritance(image, base, fakeId, true, dynLoc, major, nullptr, &cacheOut, &inhHit));
+    assert(!inhHit);
+    assert(dynLoc.handle_command == loc.handle_command && dynLoc.add_observer == loc.add_observer);
+    assert(dynLoc.rfh_attach_session == loc.rfh_attach_session && dynLoc.rfh_vtable == loc.rfh_vtable);
+    assert(dynLoc.rfh_vtable_slots == loc.rfh_vtable_slots
+           && dynLoc.attach_session_offset == loc.attach_session_offset);
+    assert(dynLoc.root_session_offset == loc.root_session_offset
+           && dynLoc.session_id_offset == loc.session_id_offset
+           && dynLoc.session_state_cookie_offset == loc.session_state_cookie_offset
+           && dynLoc.script_entry_stride == loc.script_entry_stride);
+
+    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true, major, nullptr, &cacheOut, &pageHit);
+    assert(!pageHit);
+    if (major == 159) {
+        assert(!dynPage.error && dynPage.allocate == capability.allocate && dynPage.copy == capability.copy);
+        assert(dynPage.allocator == capability.allocator && dynPage.allocation_tag == capability.allocation_tag);
+        assert(dynPage.enabled_key == capability.enabled_key);
+    } else {
+        assert(dynPage.error && !dynPage.allocate && !dynPage.copy);
+    }
+
+    // Round-trip via disk cache and confirm fast verified cache hits.
+    const std::string cacheFile = "/tmp/chromix_locator_cache_test_" + std::to_string(static_cast<long>(getpid())) + ".bin";
+    assert(chromix::verified::saveLocatorCache(cacheFile, cacheOut));
+    chromix::verified::LocatorCache cacheIn{};
+    assert(chromix::verified::loadLocatorCache(cacheFile, fakeId, major, cacheIn));
+    std::remove(cacheFile.c_str());
+
+    const auto cachedTargets = resolve(image, base, fakeId, true, true, major, &cacheIn, nullptr, &dlHit);
+    assert(dlHit && cachedTargets.download == ok.download && cachedTargets.release == ok.release);
+    Located cachedLoc{};
+    assert(!resolveInheritance(image, base, fakeId, true, cachedLoc, major, &cacheIn, nullptr, &inhHit));
+    assert(inhHit && cachedLoc.handle_command == loc.handle_command && cachedLoc.rfh_vtable == loc.rfh_vtable);
+    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true, major, &cacheIn, nullptr, &pageHit);
+    if (major == 159) {
+        assert(pageHit && !cachedPage.error && cachedPage.allocate == capability.allocate
+               && cachedPage.copy == capability.copy);
+    } else {
+        assert(!pageHit && cachedPage.error);
+    }
+
+    // Corrupt cached offsets must be rejected cleanly and fall back to live dynamic scan.
+    auto badCache = cacheIn;
+    badCache.download_off += 4;
+    badCache.rfh_vtable_off += 4;
+    badCache.page_anchor_off += 4;
+    badCache.seal();
+    const auto recoveredTargets = resolve(image, base, fakeId, true, true, major, &badCache, nullptr, &dlHit);
+    assert(!dlHit && recoveredTargets.download == ok.download && recoveredTargets.release == ok.release);
+    Located recoveredLoc{};
+    assert(!resolveInheritance(image, base, fakeId, true, recoveredLoc, major, &badCache, nullptr, &inhHit));
+    assert(!inhHit && recoveredLoc.rfh_vtable == loc.rfh_vtable);
+    if (major == 159) {
+        const auto recoveredPage = resolvePage(image, base, fakeId, true, recoveredLoc, true, major, &badCache, nullptr, &pageHit);
+        assert(!pageHit && !recoveredPage.error && recoveredPage.allocate == capability.allocate);
+    }
+
+    // Unverified future major (160) must never dynamically enable download/frame_port/inheritance/page.
+    const auto futureTargets = resolve(image, base, fakeId, true, true, 160);
+    assert(!futureTargets.restore_error && futureTargets.restore == ok.restore);
+    assert(futureTargets.download_error && std::string_view(futureTargets.download_error) == "unverified_build");
+    assert(!futureTargets.download && !futureTargets.frame_port.dispatch);
+    Located futureLoc{};
+    assert(resolveInheritance(image, base, fakeId, true, futureLoc, 160) != nullptr);
+    assert(resolvePage(image, base, fakeId, true, loc, true, 160).error != nullptr);
+
+    std::puts("PASS verified Chrome hooks: build, channel, ABI, framework, major-dynamic cache and fallback");
 }
 
 static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::UnverifiedWithLocate) {
@@ -875,8 +956,49 @@ static void testNoteBounds() {
     assert(extractBuildId(base, headers, 2).empty());
 }
 
+static void testLocatorCache() {
+    using namespace chromix::verified;
+    assert(findMajor(0) == nullptr);
+    assert(findMajor(160) == nullptr);
+    const auto* m158 = findMajor(158);
+    assert(m158 && m158->download && !m158->frame_port && m158->inheritance && m158->page_enabled_key.empty());
+    const auto* m159 = findMajor(159);
+    assert(m159 && m159->download && m159->frame_port && m159->inheritance && m159->page_enabled_key == "Page.2/");
+
+    const std::string path = "/tmp/chromix_unit_cache_" + std::to_string(static_cast<long>(getpid())) + ".bin";
+    const std::string id = "0e8506b0ec015d70284040f1052f2ab5248d4541";
+    LocatorCache rec{};
+    rec.resetFor(id, 159);
+    rec.flags = LocatorCache::kHasDownload | LocatorCache::kHasInheritance;
+    rec.download_off = 0x1234;
+    rec.release_off = 0x5678;
+    assert(saveLocatorCache(path, rec));
+
+    LocatorCache loaded{};
+    assert(loadLocatorCache(path, id, 159, loaded));
+    assert(loaded.download_off == 0x1234 && loaded.release_off == 0x5678);
+    assert(!loadLocatorCache(path, id, 158, loaded));
+    assert(!loadLocatorCache(path, "0000000000000000000000000000000000000000", 159, loaded));
+
+    // Corrupt a single byte and verify checksum rejection.
+    {
+        std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+        assert(f.is_open());
+        char b = 0;
+        f.seekg(32);
+        f.read(&b, 1);
+        b ^= 0x5a;
+        f.seekp(32);
+        f.write(&b, 1);
+    }
+    assert(!loadLocatorCache(path, id, 159, loaded));
+    std::remove(path.c_str());
+    std::puts("PASS testLocatorCache");
+}
+
 int main() {
     testNoteBounds();
+    testLocatorCache();
     using chromix::verified::detail::writesArgReg1to7;
     assert(writesArgReg1to7(0xf8200001u));  // ldadd x0, x1, [x0]
     assert(writesArgReg1to7(0xf8208002u));  // swp x0, x2, [x0]

@@ -3,6 +3,7 @@
 
 #include "chrome_158.h"
 #include "chrome_159.h"
+#include "chrome_cache.h"
 #include "chrome_dynamic.h"
 
 namespace chromix::verified {
@@ -212,20 +213,147 @@ inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t&
     return nullptr;
 }
 
+inline bool validInheritanceLayout(const devtools::Image& image, const devtools::Located& loc) {
+    if (!loc.handle_command || !loc.add_observer || !loc.rfh_attach_session || !loc.rfh_vtable) return false;
+    devtools::Function cmd{}, obs{}, att{};
+    if (!image.function(loc.handle_command, cmd, true) || !image.function(loc.add_observer, obs, true)
+            || !image.function(loc.rfh_attach_session, att, true)) return false;
+    if (loc.rfh_vtable_slots < 38u || loc.rfh_vtable_slots > 128u || (loc.attach_session_offset & 3u)
+            || loc.attach_session_offset / 4u >= loc.rfh_vtable_slots
+            || !image.contains(loc.rfh_vtable, loc.rfh_vtable_slots * 4u)
+            || image.entry(loc.rfh_vtable, loc.attach_session_offset / 4u) != loc.rfh_attach_session) {
+        return false;
+    }
+    for (uint32_t slot = 0; slot < loc.rfh_vtable_slots; ++slot) {
+        const uintptr_t target = image.entry(loc.rfh_vtable, slot);
+        if ((target & 3u) || !image.contains(target, 4, PF_R | PF_X)) return false;
+    }
+    if (loc.root_session_offset == 0 || loc.root_session_offset > 0x100u || (loc.root_session_offset & 7u)
+            || loc.session_id_offset != loc.root_session_offset + 8u
+            || loc.session_state_cookie_offset < 0x80u || loc.session_state_cookie_offset > 0x400u
+            || (loc.session_state_cookie_offset & 7u)
+            || loc.script_entry_stride < 0x40u || loc.script_entry_stride > 0x80u
+            || (loc.script_entry_stride & 7u)
+            || loc.script_entry_id_offset + 24u > loc.script_entry_stride
+            || loc.script_entry_source_offset + 24u > loc.script_entry_stride
+            || loc.script_entry_is_set_offset + 4u > loc.script_entry_stride
+            || loc.script_entry_id_offset + 24u > loc.script_entry_source_offset
+            || (loc.cookie_renderer_state_offset & 7u) != 0
+            || loc.observer_force_slot_offset != 0x08u
+            || loc.observer_attached_slot_offset != 0x18u) {
+        return false;
+    }
+    return true;
+}
+
+inline uintptr_t checkedOffset(uintptr_t base, uint64_t off) {
+    if (!off || off > UINTPTR_MAX - base) return 0;
+    return base + static_cast<uintptr_t>(off);
+}
+
+inline bool verifyCachedDownload(const devtools::Image& image, uintptr_t base,
+                                 const LocatorCache& cache, DownloadPair& out) {
+    if (!(cache.flags & LocatorCache::kHasDownload)) return false;
+    const uintptr_t entry = checkedOffset(base, cache.download_off);
+    const uintptr_t release = checkedOffset(base, cache.release_off);
+    if (!entry || !release || !detail::downloadBody(image, entry)
+            || detail::directCall(image, entry + 0xe8) != release
+            || !detail::releasesState(image, entry, release)) return false;
+    out = {entry, release};
+    return true;
+}
+
+inline bool verifyCachedInheritance(const devtools::Image& image, uintptr_t base,
+                                    const LocatorCache& cache, devtools::Located& out) {
+    if (!(cache.flags & LocatorCache::kHasInheritance)) return false;
+    devtools::Located loc{};
+    loc.handle_command = checkedOffset(base, cache.handle_command_off);
+    loc.add_observer = checkedOffset(base, cache.add_observer_off);
+    loc.rfh_attach_session = checkedOffset(base, cache.rfh_attach_session_off);
+    loc.rfh_vtable = checkedOffset(base, cache.rfh_vtable_off);
+    loc.attach_client = checkedOffset(base, cache.attach_client_off);
+    const uintptr_t last_slot = checkedOffset(base, cache.last_slot_off);
+    loc.rfh_vtable_slots = cache.rfh_vtable_slots;
+    loc.attach_session_offset = cache.attach_session_offset;
+    loc.root_session_offset = cache.root_session_offset;
+    loc.session_id_offset = cache.session_id_offset;
+    loc.session_state_cookie_offset = cache.session_state_cookie_offset;
+    loc.script_entry_stride = cache.script_entry_stride;
+    loc.script_entry_id_offset = 0x00u;
+    loc.script_entry_source_offset = 0x18u;
+    loc.script_entry_is_set_offset = 0x50u;
+    loc.cookie_renderer_state_offset = 0x08u;
+    loc.observer_force_slot_offset = 0x08u;
+    loc.observer_attached_slot_offset = 0x18u;
+    if (!loc.rfh_vtable || loc.rfh_vtable < 8u || !image.contains(loc.rfh_vtable - 8u, 8u)
+            || image.word(loc.rfh_vtable - 8u) != 0 || image.word(loc.rfh_vtable - 4u) != 0) {
+        return false;
+    }
+    if (!validInheritanceLayout(image, loc)) return false;
+    if (!loc.attach_client || !last_slot) return false;
+    bool has_attach_client = false;
+    for (uint32_t s = 0; s <= 4 && s < loc.rfh_vtable_slots; ++s) {
+        if (image.entry(loc.rfh_vtable, s) == loc.attach_client) { has_attach_client = true; break; }
+    }
+    if (!has_attach_client || image.entry(loc.rfh_vtable, loc.rfh_vtable_slots - 1) != last_slot) return false;
+    out = loc;
+    return true;
+}
+
+inline void storeInheritanceCache(uintptr_t base, const devtools::Located& loc, const devtools::Image& image,
+                                  LocatorCache& cache) {
+    if (!loc.handle_command || !loc.add_observer || !loc.rfh_attach_session || !loc.rfh_vtable
+            || loc.handle_command < base || loc.add_observer < base
+            || loc.rfh_attach_session < base || loc.rfh_vtable < base) return;
+    const uintptr_t last_slot = image.entry(loc.rfh_vtable, loc.rfh_vtable_slots - 1);
+    const uintptr_t attach_client = loc.attach_client ? loc.attach_client : image.entry(loc.rfh_vtable, 1);
+    if (!attach_client || !last_slot || attach_client < base || last_slot < base) return;
+    cache.handle_command_off = loc.handle_command - base;
+    cache.add_observer_off = loc.add_observer - base;
+    cache.rfh_attach_session_off = loc.rfh_attach_session - base;
+    cache.rfh_vtable_off = loc.rfh_vtable - base;
+    cache.attach_client_off = attach_client - base;
+    cache.last_slot_off = last_slot - base;
+    cache.rfh_vtable_slots = loc.rfh_vtable_slots;
+    cache.attach_session_offset = loc.attach_session_offset;
+    cache.root_session_offset = loc.root_session_offset;
+    cache.session_id_offset = loc.session_id_offset;
+    cache.session_state_cookie_offset = loc.session_state_cookie_offset;
+    cache.script_entry_stride = loc.script_entry_stride;
+    cache.flags |= LocatorCache::kHasInheritance;
+}
+
 inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string_view id,
-                       bool stable, bool hookAvailable) {
+                       bool stable, bool hookAvailable, int major = 0,
+                       const LocatorCache* cached = nullptr, LocatorCache* updated = nullptr,
+                       bool* downloadCacheHit = nullptr) {
+    if (downloadCacheHit) *downloadCacheHit = false;
     if (!stable) return {"non_stable", "non_stable"};
     if (!hookAvailable) return {"hook_unavailable", "hook_unavailable"};
     if (const char* error = checkAbi(image, base)) return {error, error};
     Targets targets;
     targets.restore_error = locateRestoreDynamic(image, targets.restore);
     const auto* build = findBuild(id);
-    if (build && build->frame_port) targets.frame_port = detail::locateFramePort(image);
-    if (build && build->download) {
-        const auto pair = detail::locateDownload(image);
+    const auto* policy = build ? nullptr : findMajor(major);
+    const bool allowFramePort = build ? build->frame_port : (policy && policy->frame_port);
+    const bool allowDownload = build ? build->download : (policy && policy->download);
+    if (allowFramePort) targets.frame_port = detail::locateFramePort(image);
+    if (allowDownload) {
+        DownloadPair pair{};
+        if (cached && verifyCachedDownload(image, base, *cached, pair)) {
+            if (downloadCacheHit) *downloadCacheHit = true;
+        } else {
+            pair = detail::locateDownload(image);
+        }
         targets.download = pair.entry;
         targets.release = pair.release;
-        if (!pair.entry) targets.download_error = "download_signature_mismatch";
+        if (!pair.entry) {
+            targets.download_error = "download_signature_mismatch";
+        } else if (updated && pair.entry >= base && pair.release >= base) {
+            updated->download_off = pair.entry - base;
+            updated->release_off = pair.release - base;
+            updated->flags |= LocatorCache::kHasDownload;
+        }
     } else {
         targets.download_error = "unverified_build";
     }
@@ -234,55 +362,82 @@ inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string
 
 // Observer ABI and session layout are verified independently of the inline hooks.
 inline const char* resolveInheritance(const devtools::Image& image, uintptr_t base,
-                                      std::string_view id, bool stable, devtools::Located& out) {
-    const auto* build = stable ? findBuild(id) : nullptr;
-    if (!build || !build->inheritance.vtable) return "inheritance_unverified";
+                                      std::string_view id, bool stable, devtools::Located& out,
+                                      int major = 0, const LocatorCache* cached = nullptr,
+                                      LocatorCache* updated = nullptr, bool* cacheHit = nullptr) {
+    if (cacheHit) *cacheHit = false;
+    if (!stable) return "inheritance_unverified";
     if (const char* error = checkAbi(image, base)) return error;
-    const auto& spec = build->inheritance;
-    devtools::Located loc{};
-    loc.handle_command = match(image, base, spec.command);
-    loc.add_observer = match(image, base, spec.observer);
-    loc.rfh_attach_session = match(image, base, spec.attach);
-    if (!loc.handle_command || !loc.add_observer || !loc.rfh_attach_session) {
-        return "locate_failed:inheritance_signature";
+    const auto* build = findBuild(id);
+    if (build) {
+        if (!build->inheritance.vtable) return "inheritance_unverified";
+        const auto& spec = build->inheritance;
+        devtools::Located loc{};
+        loc.handle_command = match(image, base, spec.command);
+        loc.add_observer = match(image, base, spec.observer);
+        loc.rfh_attach_session = match(image, base, spec.attach);
+        if (!loc.handle_command || !loc.add_observer || !loc.rfh_attach_session) {
+            return "locate_failed:inheritance_signature";
+        }
+
+        loc.rfh_vtable = devtools::addSigned(base, spec.vtable);
+        loc.rfh_vtable_slots = spec.slots;
+        loc.attach_session_offset = spec.attach_offset;
+        if (spec.slots < 38 || spec.slots > 128 || (spec.attach_offset & 3u)
+                || spec.attach_offset / 4u >= spec.slots
+                || !image.contains(loc.rfh_vtable, spec.slots * 4u)
+                || image.entry(loc.rfh_vtable, 1) != devtools::addSigned(base, spec.attach_client)
+                || image.entry(loc.rfh_vtable, spec.attach_offset / 4u) != loc.rfh_attach_session
+                || image.entry(loc.rfh_vtable, spec.slots - 1) != devtools::addSigned(base, spec.last_slot)) {
+            return "locate_failed:inheritance_vtable";
+        }
+        for (uint32_t slot = 0; slot < spec.slots; ++slot) {
+            const uintptr_t target = image.entry(loc.rfh_vtable, slot);
+            if ((target & 3u) || !image.contains(target, 4, PF_R | PF_X)) {
+                return "locate_failed:inheritance_slot";
+            }
+        }
+        if (spec.script_stride < 0x40 || spec.script_id + 24u > spec.script_stride
+                || spec.script_source + 24u > spec.script_stride
+                || spec.script_is_set + 4u > spec.script_stride
+                || spec.script_id + 24u > spec.script_source
+                || (spec.cookie_renderer_state & 7u) != 0
+                || spec.observer_force_slot != 0x08u || spec.observer_attached_slot != 0x18u) {
+            return "locate_failed:inheritance_layout";
+        }
+        loc.attach_client = devtools::addSigned(base, spec.attach_client);
+        loc.root_session_offset = spec.root_session;
+        loc.session_id_offset = spec.session_id;
+        loc.session_state_cookie_offset = spec.state_cookie;
+        loc.script_entry_stride = spec.script_stride;
+        loc.script_entry_id_offset = spec.script_id;
+        loc.script_entry_source_offset = spec.script_source;
+        loc.script_entry_is_set_offset = spec.script_is_set;
+        loc.cookie_renderer_state_offset = spec.cookie_renderer_state;
+        loc.observer_force_slot_offset = spec.observer_force_slot;
+        loc.observer_attached_slot_offset = spec.observer_attached_slot;
+        out = loc;
+        return nullptr;
     }
 
-    loc.rfh_vtable = devtools::addSigned(base, spec.vtable);
-    loc.rfh_vtable_slots = spec.slots;
-    loc.attach_session_offset = spec.attach_offset;
-    if (spec.slots < 38 || spec.slots > 128 || (spec.attach_offset & 3u)
-            || spec.attach_offset / 4u >= spec.slots
-            || !image.contains(loc.rfh_vtable, spec.slots * 4u)
-            || image.entry(loc.rfh_vtable, 1) != devtools::addSigned(base, spec.attach_client)
-            || image.entry(loc.rfh_vtable, spec.attach_offset / 4u) != loc.rfh_attach_session
-            || image.entry(loc.rfh_vtable, spec.slots - 1) != devtools::addSigned(base, spec.last_slot)) {
-        return "locate_failed:inheritance_vtable";
+    const auto* policy = findMajor(major);
+    if (!policy || !policy->inheritance) return "inheritance_unverified";
+    devtools::Located loc{};
+    if (cached && verifyCachedInheritance(image, base, *cached, loc)) {
+        if (cacheHit) *cacheHit = true;
+        out = loc;
+        if (updated) storeInheritanceCache(base, loc, image, *updated);
+        return nullptr;
     }
-    for (uint32_t slot = 0; slot < spec.slots; ++slot) {
-        const uintptr_t target = image.entry(loc.rfh_vtable, slot);
-        if ((target & 3u) || !image.contains(target, 4, PF_R | PF_X)) {
-            return "locate_failed:inheritance_slot";
-        }
+    const auto status = image.locate(loc);
+    if (status != devtools::LocateStatus::Found) {
+        return "locate_failed:inheritance_dynamic";
     }
-    if (spec.script_stride < 0x40 || spec.script_id + 24u > spec.script_stride
-            || spec.script_source + 24u > spec.script_stride
-            || spec.script_is_set + 4u > spec.script_stride
-            || spec.script_id + 24u > spec.script_source
-            || (spec.cookie_renderer_state & 7u) != 0
-            || spec.observer_force_slot != 0x08u || spec.observer_attached_slot != 0x18u) {
+    if (!validInheritanceLayout(image, loc)) {
         return "locate_failed:inheritance_layout";
     }
-    loc.root_session_offset = spec.root_session;
-    loc.session_id_offset = spec.session_id;
-    loc.session_state_cookie_offset = spec.state_cookie;
-    loc.script_entry_stride = spec.script_stride;
-    loc.script_entry_id_offset = spec.script_id;
-    loc.script_entry_source_offset = spec.script_source;
-    loc.script_entry_is_set_offset = spec.script_is_set;
-    loc.cookie_renderer_state_offset = spec.cookie_renderer_state;
-    loc.observer_force_slot_offset = spec.observer_force_slot;
-    loc.observer_attached_slot_offset = spec.observer_attached_slot;
     out = loc;
+    if (updated) storeInheritanceCache(base, loc, image, *updated);
     return nullptr;
 }
 
@@ -304,22 +459,72 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
         || (p.allocator == PageAllocator::Tagged && p.allocation_tag);
 }
 
-// Optional extension of a verified session layout. Never scan for a substitute.
+inline bool verifyCachedPage(const devtools::Image& image, uintptr_t base, const LocatorCache& cache,
+                             const devtools::Located& loc, PageMatch& out) {
+    if (!(cache.flags & LocatorCache::kHasPage)) return false;
+    const uintptr_t anchor = checkedOffset(base, cache.page_anchor_off);
+    const uintptr_t alloc = checkedOffset(base, cache.page_allocate_off);
+    const uintptr_t copy = checkedOffset(base, cache.page_copy_off);
+    if (!anchor || !alloc || !copy) return false;
+    PageMatch matched{};
+    if (!detail::matchPageAnchor(image, anchor, loc.session_state_cookie_offset,
+                                 loc.cookie_renderer_state_offset, matched)) return false;
+    if (matched.allocate != alloc || matched.copy != copy
+            || static_cast<uint32_t>(matched.allocator) != cache.page_allocator
+            || matched.allocation_tag != cache.page_allocation_tag
+            || matched.state_cookie != cache.page_state_cookie) return false;
+    out = matched;
+    return true;
+}
+
+// Optional extension of a verified session layout. Never scan for a substitute on unverified majors.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
-                                  bool stable, const devtools::Located& loc, bool enabled) {
+                                  bool stable, const devtools::Located& loc, bool enabled,
+                                  int major = 0, const LocatorCache* cached = nullptr,
+                                  LocatorCache* updated = nullptr, bool* cacheHit = nullptr) {
+    if (cacheHit) *cacheHit = false;
     if (!enabled) return {"disabled"};
     if (!stable) return {"non_stable"};
-    const auto* build = findBuild(id);
-    if (!build || !build->page.allocate.offset) return {};
     if (const char* error = checkAbi(image, base)) return {error};
-    const auto& p = build->page;
-    if (!validPageLayout(p, loc)) return {"layout_mismatch"};
-    const auto allocate = match(image, base, p.allocate);
-    const auto copy = match(image, base, p.copy);
-    if (!allocate || !copy || !match(image, base, p.cookie) || !match(image, base, p.allocation_site)
-            || !match(image, base, p.copy_site) || !match(image, base, p.copy_entry))
-        return {"signature_mismatch"};
-    return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key, p.allocator};
+    const auto* build = findBuild(id);
+    if (build) {
+        if (!build->page.allocate.offset) return {};
+        const auto& p = build->page;
+        if (!validPageLayout(p, loc)) return {"layout_mismatch"};
+        const auto allocate = match(image, base, p.allocate);
+        const auto copy = match(image, base, p.copy);
+        if (!allocate || !copy || !match(image, base, p.cookie) || !match(image, base, p.allocation_site)
+                || !match(image, base, p.copy_site) || !match(image, base, p.copy_entry))
+            return {"signature_mismatch"};
+        return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key, p.allocator};
+    }
+
+    const auto* policy = findMajor(major);
+    if (!policy || policy->page_enabled_key.empty()) return {};
+    PageMatch matched{};
+    if (cached && verifyCachedPage(image, base, *cached, loc, matched)) {
+        if (cacheHit) *cacheHit = true;
+    } else {
+        matched = detail::locatePage(image, loc.session_state_cookie_offset, loc.cookie_renderer_state_offset);
+    }
+    if (!matched.allocate || !matched.copy) return {"signature_mismatch"};
+    PageRestore check{};
+    check.state_cookie = matched.state_cookie;
+    check.cookie_renderer_state = matched.cookie_renderer_state;
+    check.allocator = matched.allocator;
+    check.allocation_tag = matched.allocation_tag;
+    check.enabled_key = policy->page_enabled_key;
+    if (!validPageLayout(check, loc)) return {"layout_mismatch"};
+    if (updated && matched.copy_site + 4 >= base && matched.allocate >= base && matched.copy >= base) {
+        updated->page_anchor_off = (matched.copy_site + 4) - base;
+        updated->page_allocate_off = matched.allocate - base;
+        updated->page_copy_off = matched.copy - base;
+        updated->page_allocation_tag = matched.allocation_tag;
+        updated->page_allocator = static_cast<uint32_t>(matched.allocator);
+        updated->page_state_cookie = matched.state_cookie;
+        updated->flags |= LocatorCache::kHasPage;
+    }
+    return {nullptr, matched.allocate, matched.copy, matched.allocation_tag, policy->page_enabled_key, matched.allocator};
 }
 
 }  // namespace chromix::verified

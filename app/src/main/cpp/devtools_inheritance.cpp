@@ -225,13 +225,20 @@ std::string unavailable(const std::string& build_id, const std::string& reason) 
     return reason;
 }
 
-std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable) {
+std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable,
+                    int chrome_major, const verified::LocatorCache* cached,
+                    verified::LocatorCache* updated, bool* cache_hit) {
     Located loc{};
-    if (const char* error = verified::resolveInheritance(image, base, build_id, stable, loc)) {
+    bool inh_hit = false;
+    if (const char* error = verified::resolveInheritance(
+            image, base, build_id, stable, loc, chrome_major, cached, updated, &inh_hit)) {
         return unavailable(build_id, error);
     }
 
-    const auto page = verified::resolvePage(image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE);
+    bool page_hit = false;
+    const auto page = verified::resolvePage(
+            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major, cached, updated, &page_hit);
+    if (cache_hit) *cache_hit = inh_hit || page_hit;
     ShadowCallbacks cbs{};
     cbs.attach_session_hook = reinterpret_cast<uintptr_t>(&attachSessionHook);
     cbs.observer_seen = reinterpret_cast<uintptr_t>(&observerHostSeen);
