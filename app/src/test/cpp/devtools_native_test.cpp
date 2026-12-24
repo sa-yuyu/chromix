@@ -361,14 +361,17 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
             assert(bad.download == ok.download && bad.release == ok.release && bad.restore == ok.restore);
         }
     }
-    if (!build->inheritance.vtable) {
-        assert(resolveInheritance(image, base, id, true, loc) && !loc.rfh_vtable);
-        assert(chromix::verified::resolvePage(image, base, id, true, loc, true).error);
-        std::puts("PASS independently verified capabilities without inheritance");
-        return;
-    }
     Located scan{};
-    assert(!resolveInheritance(image, base, id, true, loc));
+    chromix::verified::LocatorCache known{};
+    known.resetFor(id, major);
+    assert(!resolveInheritance(image, base, id, true, loc, major, nullptr, &known));
+    known.seal();
+    const auto& expected = build->inheritance;
+    assert(loc.handle_command == base + expected.command.offset && loc.add_observer == base + expected.observer.offset);
+    assert(loc.rfh_attach_session == base + expected.attach.offset && loc.rfh_vtable == base + expected.vtable);
+    assert(loc.rfh_vtable_slots == expected.slots && loc.attach_session_offset == expected.attach_offset);
+    assert(loc.session_state_cookie_offset == expected.state_cookie && loc.script_entry_stride == expected.script_stride);
+    assert(loc.root_session_offset == expected.root_session && loc.session_id_offset == expected.session_id);
     using chromix::verified::resolvePage;
     const auto& page = build->page;
     assert(resolvePage(image, base, id, false, loc, true).error);
@@ -389,7 +392,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
                 const auto failed = resolvePage(image, base, id, true, loc, true);
                 assert(failed.error && !failed.allocate && !failed.copy);
                 Located unaffected{};
-                assert(!resolveInheritance(image, base, id, true, unaffected));
+                assert(!resolveInheritance(image, base, id, true, unaffected, major, &known));
                 *byte ^= 1;
             }
         }
@@ -421,14 +424,30 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         auto* byte = reinterpret_cast<uint8_t*>(address);
         *byte ^= 1;
         Located rejectedLoc{};
-        assert(resolveInheritance(image, base, id, true, rejectedLoc));
+        assert(resolveInheritance(image, base, id, true, rejectedLoc, major, &known));
         assert(!rejectedLoc.rfh_vtable && !rejectedLoc.add_observer);
         const auto unaffected = check();
         assert(unaffected.restore && unaffected.download && unaffected.release);
         *byte ^= 1;
     }
 
-    // Major-version dynamic fallback + per-Build-ID cache (simulates an unlisted minor update).
+    // The clone loop must agree with the script fields read by the bridge.
+    Function clone{};
+    assert(image.function(loc.attach_to_agent, clone, true));
+    bool checked = false;
+    for (uint32_t off = 0; off + 4 <= clone.size; off += 4) {
+        if (image.word(clone.start + off) != 0xb94052e8u) continue;
+        auto* byte = reinterpret_cast<uint8_t*>(clone.start + off + 1);
+        *byte ^= 4;
+        Located rejected{};
+        assert(!chromix::verified::verifyCachedInheritance(image, base, known, rejected));
+        assert(!chromix::verified::validInheritanceLayout(image, loc));
+        *byte ^= 4;
+        checked = true;
+    }
+    assert(checked);
+
+    // Simulate an unlisted minor update.
     const std::string fakeId = "0123456789abcdef0123456789abcdef01234567";
     chromix::verified::LocatorCache cacheOut{};
     cacheOut.resetFor(fakeId, major);
@@ -507,7 +526,19 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(!futureTargets.download_error && futureTargets.download == ok.download && futureTargets.release == ok.release);
     assert(futureTargets.frame_port.dispatch == port.dispatch && futureTargets.frame_port.caller == port.caller);
     Located futureLoc{};
-    assert(resolveInheritance(image, base, fakeId, true, futureLoc, 160) != nullptr);
+    assert(!resolveInheritance(image, base, fakeId, true, futureLoc, 160, &cacheIn, nullptr, &inhHit));
+    assert(!inhHit && futureLoc.rfh_vtable == loc.rfh_vtable);
+    assert(!resolveInheritance(image, base, id, true, futureLoc, major, &cacheIn, nullptr, &inhHit));
+    assert(!inhHit && futureLoc.rfh_vtable == loc.rfh_vtable);
+    auto wrong = cacheIn;
+    wrong.script_entry_stride += 8;
+    wrong.seal();
+    assert(!chromix::verified::verifyCachedInheritance(image, base, wrong, futureLoc));
+    wrong = cacheIn;
+    wrong.session_state_cookie_offset += 8;
+    wrong.seal();
+    assert(!chromix::verified::verifyCachedInheritance(image, base, wrong, futureLoc));
+    assert(resolveInheritance(image, base, "abcdX0", true, futureLoc, major, &cacheIn));
     assert(resolvePage(image, base, fakeId, true, loc, true, 160).error != nullptr);
 
     std::puts("PASS verified Chrome hooks: build, channel, ABI, framework, major-dynamic cache and fallback");
@@ -566,6 +597,15 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
         assert(!noHook.restore && noHook.restore_error
                && std::string_view(noHook.restore_error) == "hook_unavailable");
         assertDynamicRestoreRejections(img, unknown.restore);
+        Located dynamic{};
+        const auto failure = chromix::verified::resolveInheritance(img, base, id, true, dynamic);
+        // These fixtures have different vtable lengths, including a changed session ABI.
+        if (id == "903d202eed48e29c900a170faceab6cf56e4524e")
+            assert(!failure && dynamic.rfh_vtable_slots == 53 && dynamic.attach_session_offset == 0x9c);
+        if (id == "60e2ef5b29e482a2fcce5992acd336ee8c924ac3")
+            assert(!failure && dynamic.rfh_vtable_slots == 54 && dynamic.attach_session_offset == 0xa0);
+        if (id == "470236095ecd1985cce69518f99046026d482998")
+            assert(failure && !dynamic.rfh_vtable && !dynamic.handle_command);
         std::printf("PASS dynamic restore on %s (restore=%#lx)\n",
                     path, static_cast<unsigned long>(unknown.restore - base));
         munmap(mem, map_size);
@@ -1038,12 +1078,8 @@ static void testNoteBounds() {
 
 static void testLocatorCache() {
     using namespace chromix::verified;
-    assert(findMajor(0) == nullptr);
-    assert(findMajor(160) == nullptr);
-    const auto* m158 = findMajor(158);
-    assert(m158 && m158->inheritance && m158->page_enabled_key.empty());
-    const auto* m159 = findMajor(159);
-    assert(m159 && m159->inheritance && m159->page_enabled_key == "Page.2/");
+    assert(pageEnabledKey(0).empty() && pageEnabledKey(158).empty() && pageEnabledKey(160).empty());
+    assert(pageEnabledKey(159) == "Page.2/");
 
     const std::string path = "/tmp/chromix_unit_cache_" + std::to_string(static_cast<long>(getpid())) + ".bin";
     const std::string id = "0e8506b0ec015d70284040f1052f2ab5248d4541";

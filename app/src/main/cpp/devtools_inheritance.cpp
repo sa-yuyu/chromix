@@ -234,6 +234,8 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
             image, base, build_id, stable, loc, chrome_major, cached, updated, &inh_hit)) {
         return unavailable(build_id, error);
     }
+    __android_log_print(ANDROID_LOG_INFO, kTag, "inheritance locator=%s slots=%u",
+                        inh_hit ? "cache" : "dynamic", loc.rfh_vtable_slots);
 
     bool page_hit = false;
     const auto page = verified::resolvePage(

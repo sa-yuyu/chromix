@@ -39,25 +39,9 @@ struct Build {
     PageRestore page{};
 };
 
-// Only session inheritance and Page restoration use a major-specific layout policy.
-// Unknown major versions stay disabled and never guess ABI layouts.
-struct MajorPolicy {
-    int major = 0;
-    bool inheritance = false;
-    std::string_view page_enabled_key{};
-};
-
-inline constexpr MajorPolicy verifiedMajors[] = {
-    {158, true, {}},
-    {159, true, "Page.2/"},
-};
-
-inline const MajorPolicy* findMajor(int major) {
-    if (major <= 0) return nullptr;
-    for (const auto& policy : verifiedMajors) {
-        if (policy.major == major) return &policy;
-    }
-    return nullptr;
+// Only Blink Page field semantics still depend on the Chrome major.
+inline constexpr std::string_view pageEnabledKey(int major) {
+    return major == 159 ? "Page.2/" : std::string_view{};
 }
 
 }  // namespace chromix::verified

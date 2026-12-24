@@ -14,7 +14,7 @@ namespace chromix::verified {
 
 struct LocatorCache {
     static constexpr uint32_t kMagic = 0x43584E43u;  // "CXNC"
-    static constexpr uint32_t kVersion = 1u;
+    static constexpr uint32_t kVersion = 2u;
 
     static constexpr uint32_t kHasRestore = 1u << 0;
     static constexpr uint32_t kHasDownload = 1u << 1;
@@ -39,6 +39,7 @@ struct LocatorCache {
     uint64_t frame_port_caller_off = 0;
 
     // Inheritance (offsets relative to libchrome base + struct field offsets)
+    uint64_t attach_to_agent_off = 0;
     uint64_t handle_command_off = 0;
     uint64_t add_observer_off = 0;
     uint64_t rfh_attach_session_off = 0;

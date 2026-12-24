@@ -40,6 +40,7 @@ struct Located {
     uintptr_t client_attached = 0;
     uintptr_t allow_inspecting_target = 0;
     uintptr_t attach_internal = 0;
+    uintptr_t attach_to_agent = 0;
     uintptr_t attach_client = 0;
     uintptr_t attach_child_session = 0;
     uintptr_t handle_command_internal = 0;
@@ -814,6 +815,11 @@ public:
         Function attach_client{}, attach_child{};
         size_t small_hits = 0, large_hits = 0;
         size_t add_hits = 0, rem_hits = 0;
+        // The shadow Observer implements ten slots. Check the notifications
+        // reached from GetDevtoolsObservers in the existing caller pass.
+        uint32_t notifications = 0;
+        constexpr uint32_t required = (1u << 3) | (1u << 4) | (1u << 5)
+                | (1u << 6) | (1u << 8) | (1u << 9);
         codeRegions([&](uintptr_t begin, uintptr_t end) {
             begin = (begin + 3u) & ~uintptr_t(3);
             for (uintptr_t pc = begin; pc + 4 <= end; pc += 4) {
@@ -835,7 +841,14 @@ public:
                     }
                 } else if (dst == get_observers && is_bl) {
                     Function fn{};
-                    if (!function(pc, fn) || fn.size < 160 || fn.size > 700) continue;
+                    if (!function(pc, fn)) continue;
+                    for (uintptr_t at = pc + 4; at <= pc + 512 && at + 20 <= fn.start + fn.size; at += 4) {
+                        uint32_t slot = 0;
+                        if (!matchRelVcallAt(at, slot)) continue;
+                        if (slot >= 40) notifications |= 1u << 31;
+                        else notifications |= 1u << (slot / 4);
+                    }
+                    if (fn.size < 160 || fn.size > 700) continue;
                     bool calls_slot8 = false;
                     bool has_sub1 = false;
                     for (uint32_t off = 0; off < 96 && off + 16 <= fn.size; off += 4) {
@@ -861,7 +874,8 @@ public:
             }
         });
         if (small_hits != 1 || large_hits != 1) return LocateStatus::AttachCallersMissing;
-        if (add_hits != 1 || rem_hits != 1) return LocateStatus::ObserversMissing;
+        if (add_hits != 1 || rem_hits != 1 || (notifications & ~(1u << 7)) != required)
+            return LocateStatus::ObserversMissing;
         out.attach_client = attach_client.start;
         out.attach_child_session = attach_child.start;
 
@@ -893,6 +907,7 @@ public:
         if (!out.root_session_offset) return LocateStatus::SessionOffsetsMissing;
 
         // Cross-check session_state_cookie_offset and extract session_id_offset from AttachToAgent.
+        out.attach_to_agent = attach_to_agent.start;
         bool cookie_confirmed = false;
         for (uint32_t off = 0; off + 4 <= attach_to_agent.size; off += 4) {
             const uint32_t w = word(attach_to_agent.start + off);
