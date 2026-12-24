@@ -51,9 +51,7 @@ struct ServiceCallback {
 inline ServiceCallback serviceCallback(const devtools::Image& image, uintptr_t base,
         std::string_view build, int major, const LocatorCache* cache) {
     if (const char* error = checkAbi(image, base)) return {0, error};
-    if (build.empty() || build.size() > sizeof(LocatorCache::build_id)
-            || (build.size() & 1) || build.find_first_not_of("0123456789abcdef") != std::string_view::npos)
-        return {0, "invalid_build_id"};
+    if (!validBuildId(build)) return {0, "invalid_build_id"};
     if (cache && cache->matches(build, major) && (cache->flags & LocatorCache::kHasService)) {
         const auto candidate = checkedOffset(base, cache->service_off);
         if (candidate && serviceSignature(image, candidate)) return {candidate, "cached"};

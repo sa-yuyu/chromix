@@ -115,9 +115,10 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
                     : (targets.download_error ? targets.download_error : "download_signature_mismatch");
         }
         __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools",
-                            "inline prepared restore=%s download=%s build=%s major=%d cache=%s",
+                            "inline prepared restore=%s download=%s build=%s major=%d cache=%s framePort=%s",
                             restore_status.load(), download_status.load(), search.build_id.c_str(),
-                            chrome_major, dl_hit ? "hit" : (has_cache ? "stale" : "miss"));
+                            chrome_major, dl_hit ? "hit" : (has_cache ? "stale" : "miss"),
+                            targets.frame_port.dispatch ? "located" : "unavailable");
     }
     if (!inheritance_resolved) {
         inheritance_result = inheritance::prepare(

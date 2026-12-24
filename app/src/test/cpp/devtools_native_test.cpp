@@ -72,7 +72,7 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
     *prologue = savedPrologue;
     assert(!badPrologue.restore
            && badPrologue.restore_error && std::string_view(badPrologue.restore_error) == "restore_not_found");
-    assert(badPrologue.download_error && std::string_view(badPrologue.download_error) == "unverified_build");
+
 
     const uintptr_t metricStr = image.findUniqueString("Navigation.LoadIfNecessaryType");
     assert(metricStr);
@@ -267,11 +267,15 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     rejectedAll(resolve(image, base, id, false, true), "non_stable");
     rejectedAll(resolve(image, base, id, true, false), "hook_unavailable");
 
-    const auto dynamicOnly = resolve(image, base, "unknown", true, true);
+    for (const auto invalid : {"", "unknown"}) {
+        const auto badId = resolve(image, base, invalid, true, true, 159);
+        assert(badId.restore == ok.restore && std::string_view(badId.download_error) == "invalid_build_id");
+        assert(!badId.download && !badId.release && !badId.frame_port.dispatch && !badId.frame_port.caller);
+    }
+    const auto dynamicOnly = resolve(image, base, "0123456789abcdef0123456789abcdef01234567", true, true);
     assert(!dynamicOnly.restore_error && dynamicOnly.restore == ok.restore);
-    assert(dynamicOnly.download_error && std::string_view(dynamicOnly.download_error) == "unverified_build");
-    assert(!dynamicOnly.download && !dynamicOnly.release);
-    assert(!dynamicOnly.frame_port.dispatch && !dynamicOnly.frame_port.caller);
+    assert(dynamicOnly.download == ok.download && dynamicOnly.release == ok.release);
+    assert(dynamicOnly.frame_port.dispatch == ok.frame_port.dispatch && dynamicOnly.frame_port.caller == ok.frame_port.caller);
 
     using chromix::verified::resolveInheritance;
     Located loc{};
@@ -287,7 +291,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         return result;
     };
     rejectedAll(corrupt(base + offsetof(Elf64_Ehdr, e_machine)), "unsupported_abi");
-    // A verified download record must never bypass the dynamic restore checks.
+    // A matching download pair must never bypass the dynamic restore checks.
     const auto metric = image.findUniqueString("Navigation.LoadIfNecessaryType");
     assert(metric);
     const auto noRestore = corrupt(metric);
@@ -296,9 +300,14 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(!noRestore.download_error && noRestore.download == ok.download && noRestore.release == ok.release);
     assertDynamicRestoreRejections(image, ok.restore);
     const auto* build = chromix::verified::findBuild(id);
-    assert(build && build->download);
+    assert(build);
+    int major = 0;
+    for (const auto& record : chromix::verified::chrome159) if (id == record.id) major = 159;
+    for (const auto& record : chromix::verified::chrome158) if (id == record.id) major = 158;
+    assert(major);
     const auto port = ok.frame_port;
-    assert(bool(port.dispatch) == build->frame_port && bool(port.caller) == build->frame_port);
+    // Fixture expectations only. Production discovers routes from the executable.
+    assert(bool(port.dispatch) == (major == 159) && bool(port.caller) == bool(port.dispatch));
     std::printf("download=%#lx release=%#lx frame=%#lx caller=%#lx\n", ok.download - base, ok.release - base,
                 port.dispatch ? port.dispatch - base : 0, port.caller ? port.caller - base : 0);
     for (const auto address : {ok.download + 0xe8, ok.download + 0x118, ok.release + 0x10}) {
@@ -420,7 +429,6 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     }
 
     // Major-version dynamic fallback + per-Build-ID cache (simulates an unlisted minor update).
-    const int major = build->frame_port ? 159 : 158;
     const std::string fakeId = "0123456789abcdef0123456789abcdef01234567";
     chromix::verified::LocatorCache cacheOut{};
     cacheOut.resetFor(fakeId, major);
@@ -490,11 +498,14 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         assert(!pageHit && !recoveredPage.error && recoveredPage.allocate == capability.allocate);
     }
 
-    // Unverified future major (160) must never dynamically enable download/frame_port/inheritance/page.
-    const auto futureTargets = resolve(image, base, fakeId, true, true, 160);
+    // Identical code on a new major or Build ID must resolve without reusing stale offsets.
+    const auto futureTargets = resolve(image, base, fakeId, true, true, 160, &cacheIn, nullptr, &dlHit);
+    assert(!dlHit);
+    const auto changedId = resolve(image, base, id, true, true, major, &cacheIn, nullptr, &dlHit);
+    assert(!dlHit && changedId.download == ok.download && changedId.release == ok.release);
     assert(!futureTargets.restore_error && futureTargets.restore == ok.restore);
-    assert(futureTargets.download_error && std::string_view(futureTargets.download_error) == "unverified_build");
-    assert(!futureTargets.download && !futureTargets.frame_port.dispatch);
+    assert(!futureTargets.download_error && futureTargets.download == ok.download && futureTargets.release == ok.release);
+    assert(futureTargets.frame_port.dispatch == port.dispatch && futureTargets.frame_port.caller == port.caller);
     Located futureLoc{};
     assert(resolveInheritance(image, base, fakeId, true, futureLoc, 160) != nullptr);
     assert(resolvePage(image, base, fakeId, true, loc, true, 160).error != nullptr);
@@ -542,8 +553,11 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
     }
     const auto unknown = chromix::verified::resolve(img, base, id, true, true);
     assert(!unknown.restore_error && unknown.restore);
-    assert(unknown.download_error && std::string_view(unknown.download_error) == "unverified_build");
-    assert(!unknown.download && !unknown.release);
+    assert(bool(unknown.download) == bool(unknown.release));
+    assert(bool(unknown.frame_port.dispatch) == bool(unknown.frame_port.caller));
+    if (unknown.download) assert(!unknown.download_error);
+    else assert(unknown.download_error && std::string_view(unknown.download_error) == "download_signature_mismatch");
+    std::printf("dynamic download=%d frame=%d\n", !!unknown.download, !!unknown.frame_port.dispatch);
     if (mode == LibraryMode::DynamicRestoreOnly) {
         const auto nonStable = chromix::verified::resolve(img, base, id, false, true);
         assert(!nonStable.restore && nonStable.restore_error
@@ -1027,9 +1041,9 @@ static void testLocatorCache() {
     assert(findMajor(0) == nullptr);
     assert(findMajor(160) == nullptr);
     const auto* m158 = findMajor(158);
-    assert(m158 && m158->download && !m158->frame_port && m158->inheritance && m158->page_enabled_key.empty());
+    assert(m158 && m158->inheritance && m158->page_enabled_key.empty());
     const auto* m159 = findMajor(159);
-    assert(m159 && m159->download && m159->frame_port && m159->inheritance && m159->page_enabled_key == "Page.2/");
+    assert(m159 && m159->inheritance && m159->page_enabled_key == "Page.2/");
 
     const std::string path = "/tmp/chromix_unit_cache_" + std::to_string(static_cast<long>(getpid())) + ".bin";
     const std::string id = "0e8506b0ec015d70284040f1052f2ab5248d4541";

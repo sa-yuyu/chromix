@@ -74,7 +74,7 @@ Download confirmation passed device tests on every build below. Main-frame Messa
 | `158.0.8127.125` | Disabled | Supported | Supported |
 | `158.0.8127.107` | Disabled | Supported | Disabled |
 
-**Compatibility is not guaranteed for unlisted builds, even if only the patch number differs.** chromix automatically locates Java entry points, cold-start tab restoration, download confirmation and iframe MessagePort delivery. Download confirmation and direct iframe delivery each require a verified Build ID and matching native structures. If a check fails, the affected feature falls back or is disabled. Without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page’s first script.
+**Compatibility is not guaranteed for unlisted builds, even if only the patch number differs.** chromix automatically locates Java entry points, cold-start tab restoration, download confirmation and iframe MessagePort delivery. Download confirmation and direct iframe delivery each check the native library structure at runtime. Neither requires a prelisted Chrome major version or Build ID. Download locator caches are isolated by build. If a check fails, the affected feature falls back or is disabled. Without Page state restoration, ad-blocking scriptlets in cross-process iframes may run after the page’s first script.
 
 On Android arm64, query parameter removal for HTTP requests was verified with dedicated Workers in Chrome `158.0.8127.107` and with both dedicated and shared Workers in `159.0.8154.112`. Neither build reports a CDP Fetch pause for WebSocket handshakes, so `$websocket` rules cannot apply during the handshake.
 

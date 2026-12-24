@@ -18,6 +18,11 @@ inline const Build* findBuild(std::string_view id) {
     return nullptr;
 }
 
+inline bool validBuildId(std::string_view id) {
+    return !id.empty() && id.size() <= sizeof(LocatorCache::build_id) && !(id.size() & 1)
+        && id.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
+
 inline const char* checkAbi(const devtools::Image& image, uintptr_t base) {
     Elf64_Ehdr header{};
     if (!image.read(base, header)) return "missing_elf_header";
@@ -333,29 +338,26 @@ inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string
     if (const char* error = checkAbi(image, base)) return {error, error};
     Targets targets;
     targets.restore_error = locateRestoreDynamic(image, targets.restore);
-    const auto* build = findBuild(id);
-    const auto* policy = build ? nullptr : findMajor(major);
-    const bool allowFramePort = build ? build->frame_port : (policy && policy->frame_port);
-    const bool allowDownload = build ? build->download : (policy && policy->download);
-    if (allowFramePort) targets.frame_port = detail::locateFramePort(image);
-    if (allowDownload) {
-        DownloadPair pair{};
-        if (cached && verifyCachedDownload(image, base, *cached, pair)) {
-            if (downloadCacheHit) *downloadCacheHit = true;
-        } else {
-            pair = detail::locateDownload(image);
-        }
-        targets.download = pair.entry;
-        targets.release = pair.release;
-        if (!pair.entry) {
-            targets.download_error = "download_signature_mismatch";
-        } else if (updated && pair.entry >= base && pair.release >= base) {
-            updated->download_off = pair.entry - base;
-            updated->release_off = pair.release - base;
-            updated->flags |= LocatorCache::kHasDownload;
-        }
+    if (!validBuildId(id)) {
+        targets.download_error = "invalid_build_id";
+        return targets;
+    }
+    // These locators verify their own ABI independently of the session layout tables.
+    targets.frame_port = detail::locateFramePort(image);
+    DownloadPair pair{};
+    if (cached && cached->matches(id, major) && verifyCachedDownload(image, base, *cached, pair)) {
+        if (downloadCacheHit) *downloadCacheHit = true;
     } else {
-        targets.download_error = "unverified_build";
+        pair = detail::locateDownload(image);
+    }
+    targets.download = pair.entry;
+    targets.release = pair.release;
+    if (!pair.entry) {
+        targets.download_error = "download_signature_mismatch";
+    } else if (updated && pair.entry >= base && pair.release >= base) {
+        updated->download_off = pair.entry - base;
+        updated->release_off = pair.release - base;
+        updated->flags |= LocatorCache::kHasDownload;
     }
     return targets;
 }

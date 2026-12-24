@@ -74,7 +74,7 @@ chromix 是为 Android 版 Google Chrome 开发的 LSPosed 模块。你可以直
 | `158.0.8127.125` | 未启用 | 支持 | 支持 |
 | `158.0.8127.107` | 未启用 | 支持 | 未启用 |
 
-**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动定位 Java 入口、冷启动恢复、下载确认和 iframe MessagePort 投递入口。下载确认和 iframe 直投还需分别通过 Build ID 和结构校验。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
+**未列出的版本不保证兼容，即使只有末位版本号不同。** chromix 自动定位 Java 入口、冷启动恢复、下载确认和 iframe MessagePort 投递入口。下载确认和 iframe 直投分别校验当前原生库的结构，无需预先登记 Chrome 主版本或 Build ID。下载定位缓存按构建隔离。校验失败时，对应功能会回退或停用。例如，未启用 Page 状态恢复时，跨进程 iframe 中的广告脚本可能晚于网页首段脚本执行。
 
 在 Android arm64 真机上，Chrome `158.0.8127.107` 的专用 Worker 和 `159.0.8154.112` 的专用及共享 Worker 均能按规则清理 HTTP 请求的查询参数。两个版本的 WebSocket 握手都不会触发 CDP Fetch 暂停事件，握手阶段无法执行 `$websocket` 规则。
 

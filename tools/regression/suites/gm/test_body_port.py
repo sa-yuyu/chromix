@@ -27,7 +27,7 @@ NATIVE_FRAME_BUILDS = {
 @case(id='gm.network.body_port', name='Document MessagePort reuse, concurrent bodies and fallback',
       tags=['network','body_port'], requires=['device','chrome','debug'], timeout=140,
       paths=['tools/watch_oopif.mjs','tools/fixtures/userscripts/body-port.user.js','app/src/main/cpp/message_port.h',
-             'app/src/main/cpp/compat/chrome_dynamic.h','app/src/main/cpp/compat/chrome_159.h',
+             'app/src/main/cpp/compat/chrome_dynamic.h','app/src/main/cpp/compat/chrome_resolver.h',
              'app/src/main/resources/io/github/chromix/script-port.js',
              'app/src/main/java/io/github/chromix/host/ChromeDexPorts.java',
              'app/src/main/java/io/github/chromix/host/ChromeMessagePort.java',
@@ -104,7 +104,12 @@ def test_body_port(ctx):
     if len(builds) != 1:
         raise Failure('cannot determine native iframe expectation from Chrome build ID')
     build = builds.pop()
-    child_port = int(build in NATIVE_FRAME_BUILDS)
+    routes = set(re.findall(r'inline prepared .* framePort=(located|unavailable)\b', native))
+    if len(routes) != 1:
+        raise Failure('missing or ambiguous native iframe locator result')
+    child_port = int(routes.pop() == 'located')
+    if build in NATIVE_FRAME_BUILDS and not child_port:
+        raise Failure('native iframe delivery regressed on a verified build')
     def close():
         for tab in json.loads(query('list')):
             if tab.get('url') in (root+'top',root+'fallback') and re.fullmatch('[a-zA-Z0-9_-]+', tab['id']):

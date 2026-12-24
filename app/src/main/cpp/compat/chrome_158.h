@@ -8,7 +8,6 @@ namespace chromix::verified {
 inline constexpr Build chrome158[] = {
     { // 158.0.8127.125
         .id = "b744f8836986c002349fa5a6df0f17b55351b7f6",
-        .download = true,
         .inheritance = {
             .command = {0x756246c, 0x30, {{0, 0xd503233f}, {4, 0xd10483ff},
                                          {0x24, 0xaa0203f4}, {0x2c, 0xf9401728}}},
@@ -35,7 +34,6 @@ inline constexpr Build chrome158[] = {
     },
     { // 158.0.8127.107
         .id = "12bc2fc5eb8176410e9dff1799a0dc9304705c30",
-        .download = true,
         .inheritance = {
             .command = {0x756246c, 0x30, {{0, 0xd503233f}, {4, 0xd10483ff},
                                          {0x24, 0xaa0203f4}, {0x2c, 0xf9401728}}},
