@@ -34,6 +34,32 @@ public final class ModuleLog implements AutoCloseable {
 
     public enum Kind { EVENT, ERROR, REQUEST, OUTPUT }
 
+    public enum Scope { MODULE, NETWORK, SCRIPT }
+
+    public record Filter(Scope scope, String scriptId, Source source, Level level, Kind kind,
+                         String keyword, RequestStatus status, String resourceType) {
+        public Filter(Scope scope, String scriptId, Source source, Level level, Kind kind, String keyword) {
+            this(scope, scriptId, source, level, kind, keyword, null, null);
+        }
+        public Filter(Scope scope, String scriptId, Source source, Level level, Kind kind,
+                      String keyword, RequestStatus status) {
+            this(scope, scriptId, source, level, kind, keyword, status, null);
+        }
+        public Filter {
+            Objects.requireNonNull(scope);
+            scriptId = scriptId == null ? "" : scriptId;
+            if (scope != Scope.SCRIPT && !scriptId.isEmpty()) throw new IllegalArgumentException("Unexpected script ID");
+            keyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        }
+
+        private boolean matches(Entry entry) {
+            return entry.scope() == scope && (scriptId.isEmpty() || scriptId.equals(entry.scriptId))
+                    && (status == null || status == entry.requestStatus())
+                    && (resourceType == null || resourceType.isEmpty() || resourceType.equalsIgnoreCase(entry.resourceType()))
+                    && ModuleLog.matches(entry, source, level, kind, keyword);
+        }
+    }
+
     /** The stored values are part of the existing log format, independent of UI locale. */
     public enum RequestStatus {
         PENDING("处理中"), INTERRUPTED("已中断"), ALLOWED("已放行"), BLOCKED("已拦截"),
@@ -50,9 +76,36 @@ public final class ModuleLog implements AutoCloseable {
 
     public record Entry(long id, long order, long time, Level level, Kind kind, Source source,
                         String title, String status, String context, String targetUrl, String rule,
-                        String details, long count) {
+                        String details, long count, String scriptId) {
+        public Entry(long id, long order, long time, Level level, Kind kind, Source source,
+                     String title, String status, String context, String targetUrl, String rule, String details, long count) {
+            this(id, order, time, level, kind, source, title, status, context, targetUrl, rule, details, count, "");
+        }
+
+        public Scope scope() {
+            if (kind == Kind.REQUEST) return Scope.NETWORK;
+            return kind == Kind.OUTPUT || !scriptId.isEmpty() ? Scope.SCRIPT : Scope.MODULE;
+        }
+
         public RequestStatus requestStatus() {
-            return kind == Kind.REQUEST ? RequestStatus.decode(status) : RequestStatus.OTHER;
+            if (kind != Kind.REQUEST) return RequestStatus.OTHER;
+            if (source == Source.SCRIPT && status.startsWith("HTTP "))
+                return level == Level.ERROR || level == Level.WARN ? RequestStatus.FAILED : RequestStatus.ALLOWED;
+            return RequestStatus.decode(status);
+        }
+
+        public String resourceType() {
+            if (kind != Kind.REQUEST) return "";
+            if (source == Source.SCRIPT) return "XHR";
+            int separator = context.indexOf(" · ");
+            return separator < 0 ? context : context.substring(0, separator);
+        }
+
+        public String scriptText() {
+            if (kind != Kind.OUTPUT) return "";
+            if (targetUrl.isEmpty()) return details;
+            String prefix = "页面　" + targetUrl + "\n\n";
+            return details.startsWith(prefix) ? details.substring(prefix.length()) : details;
         }
 
         public String displayDetails(android.content.res.Resources strings) {
@@ -61,6 +114,7 @@ public final class ModuleLog implements AutoCloseable {
         }
 
         public Entry {
+            scriptId = scriptId == null ? "" : scriptId;
             level = level == null ? Level.INFO : level;
             kind = kind == null ? Kind.EVENT : kind;
             source = source == null ? Source.MODULE : source;
@@ -75,7 +129,9 @@ public final class ModuleLog implements AutoCloseable {
 
     public record Counts(int total, int errors, int warnings, int outputs, int requests) {}
     public record Saved(Kind kind, String subject, Entry entry) {}
-    public record History(boolean recording, List<Saved> rows) {}
+    public record History(boolean recording, boolean diagnostic, boolean retainScripts, List<Saved> rows) {
+        public History(boolean recording, List<Saved> rows) { this(recording, false, false, rows); }
+    }
 
     public interface Store extends AutoCloseable {
         History read();
@@ -86,15 +142,21 @@ public final class ModuleLog implements AutoCloseable {
     private record EventKey(long occurrence, Source source, String subject, String title, String fingerprint) {}
 
     private final LinkedHashMap<EventKey, Entry> events = new LinkedHashMap<>();
+    private final DiagnosticTimeline timeline = new DiagnosticTimeline();
     private final LinkedHashMap<Long, Entry> requests = new LinkedHashMap<>();
     // Script output must not evict module errors or request diagnostics.
-    private final LinkedHashMap<Long, Entry> scriptOutputs = new LinkedHashMap<>();
-    private int scriptOutputChars;
+    private final LinkedHashMap<Long, Entry> scriptEntries = new LinkedHashMap<>();
+    // Preserve previously retained entries when the script switch is turned off.
+    private final Set<Long> retainedScriptRows = new HashSet<>();
+    private final Set<Scope> editedSettings = EnumSet.noneOf(Scope.class);
+    private final Set<Scope> clearedScopes = EnumSet.noneOf(Scope.class);
+    private final Set<String> clearedScriptIds = new HashSet<>();
     private final Set<Runnable> listeners = new HashSet<>();
     private long revision;
     private boolean recording;
-    private boolean recordingEdited, clearedBeforeLoad, loaded, queued, closing;
-    private long persistedRevision = -1;
+    private boolean diagnostic, retainScripts, loaded, queued, closing;
+    private long requestGeneration;
+    private long storageRevision, persistedRevision = -1;
     private Store store;
     private ScheduledThreadPoolExecutor writer;
     private ScheduledFuture<?> pendingTask;
@@ -123,7 +185,7 @@ public final class ModuleLog implements AutoCloseable {
             finally {
                 synchronized (this) {
                     queued = false;
-                    if (failed || persistedRevision != revision) schedule(failed ? 5000 : 250);
+                    if (failed || persistedRevision != storageRevision) schedule(failed ? 5000 : 250);
                 }
             }
         }, delay, TimeUnit.MILLISECONDS);
@@ -136,7 +198,7 @@ public final class ModuleLog implements AutoCloseable {
         }
         History snapshot;
         long saving;
-        synchronized (this) { snapshot = history(); saving = revision; }
+        synchronized (this) { snapshot = history(); saving = storageRevision; }
         store.write(snapshot);
         synchronized (this) { persistedRevision = saving; storageProblem(""); }
     }
@@ -151,36 +213,51 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public synchronized History history() {
-        List<Saved> rows = new ArrayList<>(events.size() + requests.size() + scriptOutputs.size());
+        List<Saved> rows = new ArrayList<>(events.size() + retainedScriptRows.size());
         events.forEach((key, entry) -> rows.add(new Saved(entry.kind, key.subject, entry)));
-        requests.values().forEach(entry -> rows.add(new Saved(Kind.REQUEST, "", entry)));
-        scriptOutputs.values().forEach(entry -> rows.add(new Saved(Kind.OUTPUT, "", entry)));
+        // Only legacy network rows restored with negative IDs remain on disk.
+        for (Entry entry : requests.values()) {
+            if (entry.id >= 0) break;
+            rows.add(new Saved(Kind.REQUEST, "", entry));
+        }
+        for (Entry entry : scriptEntries.values()) {
+            if (retainedScriptRows.contains(entry.id)) rows.add(new Saved(entry.kind, entry.scriptId, entry));
+        }
         rows.sort(Comparator.comparingLong(row -> row.entry.order));
-        return new History(recording, List.copyOf(rows));
+        return new History(recording, diagnostic, retainScripts, List.copyOf(rows));
     }
 
     public synchronized void restore(History previous) {
-        if (!recordingEdited) recording = previous.recording;
-        if (!clearedBeforeLoad) {
+        if (!editedSettings.contains(Scope.NETWORK)) recording = previous.recording;
+        if (!editedSettings.contains(Scope.MODULE)) diagnostic = previous.diagnostic;
+        if (!editedSettings.contains(Scope.SCRIPT)) {
+            retainScripts = previous.retainScripts;
+            if (retainScripts) retainedScriptRows.addAll(scriptEntries.keySet());
+        }
+        if (clearedScopes.size() < Scope.values().length) {
             long cutoff = System.currentTimeMillis() - MAX_AGE_MS;
             var liveEvents = new LinkedHashMap<>(events);
             var liveRequests = new LinkedHashMap<>(requests);
-            var liveOutputs = new LinkedHashMap<>(scriptOutputs);
-            events.clear(); requests.clear(); scriptOutputs.clear();
+            var liveOutputs = new LinkedHashMap<>(scriptEntries);
+            events.clear(); requests.clear(); scriptEntries.clear();
             long order = -previous.rows.size();
             for (Saved saved : previous.rows) {
                 Entry old = saved.entry;
                 if (old.time > 0 && old.time < cutoff) continue;
+                if (clearedScopes.contains(old.scope()) || clearedScriptIds.contains(old.scriptId)) continue;
                 String status = old.requestStatus() == RequestStatus.PENDING ? RequestStatus.INTERRUPTED.stored : old.status;
                 Entry entry = new Entry(order, order, old.time, old.level, saved.kind, old.source,
-                        old.title, status, old.context, old.targetUrl, old.rule, old.details, old.count);
-                switch (saved.kind) {
-                    case EVENT, ERROR -> events.put(new EventKey(
+                        old.title, status, old.context, old.targetUrl, old.rule, old.details, old.count, old.scriptId);
+                switch (entry.scope()) {
+                    case MODULE -> events.put(new EventKey(
                             saved.kind == Kind.ERROR ? 0 : (saved.subject.isEmpty() ? order : -1),
                             old.source, saved.subject, old.title,
                             saved.subject.isEmpty() ? "" : fingerprint(old.details)), entry);
-                    case REQUEST -> requests.put(order, entry);
-                    case OUTPUT -> scriptOutputs.put(order, entry);
+                    case NETWORK -> requests.put(order, entry);
+                    case SCRIPT -> {
+                        scriptEntries.put(order, entry);
+                        retainedScriptRows.add(order);
+                    }
                 }
                 order++;
             }
@@ -191,9 +268,11 @@ public final class ModuleLog implements AutoCloseable {
                         entry.details, old.count + entry.count);
                 events.put(key, entry);
             });
-            requests.putAll(liveRequests); scriptOutputs.putAll(liveOutputs);
-            trim(events, LIMIT_EVENTS); trim(requests, LIMIT_REQUESTS); trimOutputs();
+            requests.putAll(liveRequests); scriptEntries.putAll(liveOutputs);
+            trimEvents(); trim(requests, LIMIT_REQUESTS); trimOutputs();
         }
+        clearedScopes.clear();
+        clearedScriptIds.clear();
         changed();
     }
 
@@ -227,9 +306,25 @@ public final class ModuleLog implements AutoCloseable {
     public synchronized void observe(Runnable listener) { listeners.add(listener); }
     public synchronized void removeObserver(Runnable listener) { listeners.remove(listener); }
     public synchronized boolean recording() { return recording; }
-    public synchronized void recording(boolean value) {
-        recordingEdited = true;
-        if (recording != value) { recording = value; changed(); }
+    public void recording(boolean value) { enabled(Scope.NETWORK, value); }
+
+    public synchronized boolean enabled(Scope scope) {
+        return switch (scope) {
+            case MODULE -> diagnostic;
+            case NETWORK -> recording;
+            case SCRIPT -> retainScripts;
+        };
+    }
+
+    public synchronized void enabled(Scope scope, boolean value) {
+        editedSettings.add(scope);
+        if (enabled(scope) == value) return;
+        switch (scope) {
+            case MODULE -> diagnostic = value;
+            case NETWORK -> recording = value;
+            case SCRIPT -> retainScripts = value;
+        }
+        changed();
     }
 
     public synchronized void event(Source source, String title, String details) {
@@ -259,6 +354,7 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public synchronized void nativeEvent(Level level, String title, String status, String details) {
+        if (level == Level.DEBUG && !diagnostic) return;
         Kind kind = level == Level.ERROR ? Kind.ERROR : Kind.EVENT;
         long occ = level == Level.ERROR ? 0 : -1;
         addEvent(new EventKey(occ, Source.NATIVE, "native", clip(title, 512), fingerprint(details)),
@@ -266,9 +362,40 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public synchronized void diagnostic(Source source, String title, String status, String details) {
-        if (!recording) return;
+        if (!diagnostic) return;
         addEvent(new EventKey(revision + 1, source, "", clip(title, 512), ""),
                 Level.DEBUG, Kind.EVENT, 1, status, "", "", details);
+    }
+
+    public synchronized long nextTrace() { return timeline.next(); }
+
+    /** Fixed event codes and non-personal machine fields only. Never supply URLs or message text. */
+    public synchronized void mark(int tab, String code, String fields) {
+        timeline.mark(System.nanoTime(), tab, code, fields);
+    }
+
+    public synchronized void trace(Source source, Level level, String code, long trace, int tab,
+                                   String title, String status, String fields) {
+        if (level == Level.DEBUG && !diagnostic) return;
+        long id = trace > 0 ? trace : timeline.next();
+        Kind kind = level == Level.ERROR ? Kind.ERROR : Kind.EVENT;
+        String subject = DiagnosticTimeline.code(code) + ":" + id + ":" + tab;
+        EventKey key = new EventKey(level == Level.DEBUG ? revision + 1 : kind == Kind.ERROR ? 0 : -1,
+                source, level == Level.DEBUG ? "" : subject, title, level.name());
+        recordEvent(key, level, kind, 1, status, "", "", "", code, id, tab, fields);
+    }
+
+    public String diagnosticReport(boolean network, boolean scripts) {
+        String settings;
+        List<Entry> moduleRows, networkRows, scriptRows;
+        synchronized (this) {
+            settings = timeline.status() + " detailed=" + diagnostic + " networkRecording=" + recording
+                    + " retainScripts=" + retainScripts + " historyLoaded=" + loaded + " storageError=" + !storageProblem.isEmpty();
+            moduleRows = List.copyOf(events.values());
+            networkRows = network ? List.copyOf(requests.values()) : null;
+            scriptRows = scripts ? List.copyOf(scriptEntries.values()) : null;
+        }
+        return DiagnosticTimeline.report(settings, moduleRows, networkRows, scriptRows);
     }
 
     public synchronized void error(Source source, String subject, String title, String category, long count) {
@@ -276,48 +403,83 @@ public final class ModuleLog implements AutoCloseable {
                 Level.ERROR, Kind.ERROR, count, "异常", "", "", category);
     }
 
+    /** Capture the recording state at dispatch so a clear cannot resurrect an old GM request. */
+    public synchronized long networkTicket() { return recording ? requestGeneration + 1 : 0; }
+
     public synchronized void networkResult(String title, int status, String details) {
-        if (status >= 400) {
-            addEvent(new EventKey(revision + 1, Source.SCRIPT, "", clip(title, 512), ""),
-                    status >= 500 ? Level.ERROR : Level.WARN, Kind.EVENT, 1, "HTTP " + status, "", "", details);
-            return;
-        }
-        if (!recording) return;
+        networkResult(networkTicket(), title, status, "", details);
+    }
+
+    public synchronized void networkResult(long ticket, String title, int status, String address, String details) {
+        if (ticket == 0 || ticket != requestGeneration + 1) return;
         long id = revision + 1;
-        requests.put(id, new Entry(id, id, System.currentTimeMillis(), Level.INFO, Kind.REQUEST, Source.SCRIPT,
-                title, "HTTP " + status, "GM 请求", "", "", details, 1));
+        Level level = status >= 500 || status <= 0 ? Level.ERROR : status >= 400 ? Level.WARN : Level.INFO;
+        requests.put(id, new Entry(id, id, System.currentTimeMillis(), level, Kind.REQUEST, Source.SCRIPT,
+                title, status <= 0 ? RequestStatus.FAILED.stored : "HTTP " + status, "GM 请求",
+                safeOrigin(address), "", details, 1));
+        boolean evictsStoredRow = requests.size() > LIMIT_REQUESTS && requests.keySet().iterator().next() < 0;
         trim(requests, LIMIT_REQUESTS);
-        changed();
+        changed(evictsStoredRow);
     }
 
-    public synchronized void scriptOutput(String name, String address, String text) {
-        String suffix = "… [truncated]";
-        if (text.length() > 8192) text = text.substring(0, 8192 - suffix.length()) + suffix;
-        addScriptOutput(name, address, text, "输出", Level.INFO);
+    public void scriptOutput(String name, String address, String text) {
+        scriptOutput("", name, address, text);
     }
 
-    public synchronized void scriptOutputDropped(String name, String address, long count) {
-        if (count > 0) addScriptOutput(name, address, "日志过多，已省略 " + count + " 条输出。", "省略", Level.WARN);
+    public synchronized void scriptOutput(String scriptId, String name, String address, String text) {
+        addScriptOutput(scriptId, name, address, clip(text, 8192), "输出", Level.INFO);
     }
 
-    private void addScriptOutput(String name, String address, String text, String status, Level level) {
+    public void scriptOutputDropped(String name, String address, long count) {
+        scriptOutputDropped("", name, address, count);
+    }
+
+    public synchronized void scriptOutputDropped(String scriptId, String name, String address, long count) {
+        if (count > 0) addScriptOutput(scriptId, name, address, "日志过多，已省略 " + count + " 条输出。", "省略", Level.WARN);
+    }
+
+    private void addScriptOutput(String scriptId, String name, String address, String text, String status, Level level) {
         long id = revision + 1;
-        String page = safeUrl(address);
-        Entry entry = new Entry(id, id, System.currentTimeMillis(), level, Kind.OUTPUT, Source.SCRIPT,
+        String page = safeOrigin(address);
+        addScriptEntry(new Entry(id, id, System.currentTimeMillis(), level, Kind.OUTPUT, Source.SCRIPT,
                 scriptName(name), status, "GM_log", page, "",
-                (page.isEmpty() ? "" : "页面　" + page + "\n\n") + text, 1);
-        scriptOutputs.put(id, entry);
-        trimOutputs();
-        changed();
+                (page.isEmpty() ? "" : "页面　" + page + "\n\n") + text, 1, scriptId));
     }
 
-    private void trimOutputs() {
-        scriptOutputChars = 0;
-        for (Entry entry : scriptOutputs.values()) scriptOutputChars += entry.title.length() + entry.details.length();
-        while (scriptOutputs.size() > LIMIT_OUTPUTS || scriptOutputChars > LIMIT_OUTPUT_CHARS) {
-            Entry removed = scriptOutputs.remove(scriptOutputs.keySet().iterator().next());
+    public synchronized void scriptError(String scriptId, String name, String category, long count) {
+        if (scriptId == null || scriptId.isEmpty() || count <= 0) return;
+        long id = revision + 1;
+        String title = scriptName(name);
+        for (Entry old : scriptEntries.values()) {
+            if (old.kind == Kind.ERROR && old.scriptId.equals(scriptId) && old.title.equals(title)
+                    && old.details.equals(category) && retainedScriptRows.contains(old.id) == retainScripts) {
+                id = old.id;
+                count += old.count;
+                break;
+            }
+        }
+        addScriptEntry(new Entry(id, revision + 1, System.currentTimeMillis(), Level.ERROR, Kind.ERROR, Source.SCRIPT,
+                title, "异常", "", "", "", category, count, scriptId));
+    }
+
+    private void addScriptEntry(Entry entry) {
+        scriptEntries.remove(entry.id);
+        scriptEntries.put(entry.id, entry);
+        if (retainScripts) retainedScriptRows.add(entry.id);
+        boolean evictsStoredRow = trimOutputs();
+        changed(retainScripts || evictsStoredRow);
+    }
+
+    private boolean trimOutputs() {
+        int retained = retainedScriptRows.size();
+        int scriptOutputChars = 0;
+        for (Entry entry : scriptEntries.values()) scriptOutputChars += entry.title.length() + entry.details.length();
+        while (scriptEntries.size() > LIMIT_OUTPUTS || scriptOutputChars > LIMIT_OUTPUT_CHARS) {
+            Entry removed = scriptEntries.remove(scriptEntries.keySet().iterator().next());
+            retainedScriptRows.remove(removed.id);
             scriptOutputChars -= removed.title.length() + removed.details.length();
         }
+        return retained != retainedScriptRows.size();
     }
 
     public void failure(Source source, String subject, String stage, String safeLabel, Throwable failure) {
@@ -365,7 +527,7 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public void remoteFailure(Source source, String stage, String address, Throwable failure) {
-        String label = safeUrl(address);
+        String label = safeOrigin(address);
         failure(source, label, stage, label, failure);
     }
 
@@ -389,20 +551,47 @@ public final class ModuleLog implements AutoCloseable {
 
     private void addEvent(EventKey key, Level level, Kind kind, long count, String status,
                           String targetUrl, String rule, String details) {
+        String code = switch (key.subject) {
+            case "download_apps", "download_home", "external_download", "system_download" ->
+                    key.subject.toUpperCase(Locale.ROOT);
+            default -> key.source == Source.MODULE && key.subject.matches("[A-Z][A-Z0-9_]{2,47}")
+                    ? key.subject : key.source.name() + "-" + level.name();
+        };
+        recordEvent(key, level, kind, count, status, targetUrl, rule, details, code, 0, -1,
+                level == Level.ERROR || level == Level.WARN ? DiagnosticTimeline.exception(details) : "");
+    }
+
+    private void recordEvent(EventKey key, Level level, Kind kind, long count, String status, String targetUrl,
+                             String rule, String details, String code, long trace, int tab, String fields) {
         Entry previous = events.remove(key);
         long order = revision + 1;
-        events.put(key, new Entry(previous == null ? order : previous.id, order, System.currentTimeMillis(),
-                level, kind, key.source, key.title, status, "", targetUrl, rule, details,
+        long now = System.currentTimeMillis();
+        String context = timeline.context(System.nanoTime(), code, trace == 0 ? timeline.next() : trace, tab,
+                DiagnosticTimeline.first(previous, now),
+                fields, level == Level.ERROR || level == Level.WARN);
+        events.put(key, new Entry(previous == null ? order : previous.id, order, now,
+                level, kind, key.source, key.title, status, context, targetUrl, rule, details,
                 (previous == null ? 0 : previous.count) + count));
-        trim(events, LIMIT_EVENTS);
+        trimEvents();
         changed();
+    }
+
+    private void trimEvents() {
+        while (events.size() > LIMIT_EVENTS) {
+            EventKey oldest = events.keySet().iterator().next();
+            for (var row : events.entrySet()) {
+                if (row.getValue().level == Level.DEBUG) { oldest = row.getKey(); break; }
+            }
+            events.remove(oldest);
+            timeline.evicted();
+        }
     }
 
     public synchronized long begin(int tab, String address, String origin, String page, String type) {
         if (!recording) return 0;
         URI uri = webAddress(address);
-        String url = safeUrl(address, uri);
-        String frame = safeUrl(origin), top = safeUrl(page);
+        String url = safeOrigin(address, uri);
+        String frame = safeOrigin(origin), top = safeOrigin(page);
         String details = "请求地址　" + url;
         if (!top.isEmpty() && !top.equals(url)) details += "\n所在页面　" + top;
         if (!frame.isEmpty() && !frame.equals(top) && !frame.equals(url)) details += "\n发起页面　" + frame;
@@ -410,8 +599,9 @@ public final class ModuleLog implements AutoCloseable {
         long id = revision + 1;
         requests.put(id, new Entry(id, id, System.currentTimeMillis(), Level.DEBUG, Kind.REQUEST, Source.ADBLOCK,
                 host == null ? "网络请求" : host, RequestStatus.PENDING.stored, type + " · 标签页 " + tab, url, "", details, 1));
+        boolean evictsStoredRow = requests.size() > LIMIT_REQUESTS && requests.keySet().iterator().next() < 0;
         trim(requests, LIMIT_REQUESTS);
-        changed();
+        changed(evictsStoredRow);
         return id;
     }
 
@@ -431,16 +621,21 @@ public final class ModuleLog implements AutoCloseable {
                 Source.ADBLOCK, previous.title, status, previous.context, previous.targetUrl,
                 rule == null ? "" : rule,
                 previous.details + (safeDetails.isEmpty() ? "" : "\n" + safeDetails), 1));
-        changed();
+        changed(false);
     }
 
     private static void trim(Map<?, ?> rows, int limit) {
         while (rows.size() > limit) rows.remove(rows.keySet().iterator().next());
     }
 
-    private void changed() {
+    private void changed() { changed(true); }
+
+    private void changed(boolean persist) {
         revision++;
-        schedule(250);
+        if (persist) {
+            storageRevision++;
+            schedule(250);
+        }
         if (listeners.isEmpty() || refreshQueued) return;
         refreshQueued = true;
         java.util.concurrent.ForkJoinPool.commonPool().execute(this::notifyChanges);
@@ -467,18 +662,39 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public synchronized void clear() {
-        clearedBeforeLoad = true;
-        events.clear(); requests.clear(); scriptOutputs.clear(); scriptOutputChars = 0; changed();
-    }
-
-    public synchronized void clearRequests() {
-        if (requests.isEmpty()) return;
-        requests.clear();
+        for (Scope scope : Scope.values()) clearScope(scope, "");
         changed();
     }
 
+    public synchronized void clearRequests() {
+        clearScope(Scope.NETWORK, "");
+        changed();
+    }
+
+    /** The caller confirms the entire page or the script, irrespective of search and chip filters. */
+    public synchronized void clear(Filter filter) {
+        clearScope(filter.scope, filter.scriptId);
+        changed();
+    }
+
+    private void clearScope(Scope scope, String scriptId) {
+        if (!loaded) {
+            if (scriptId.isEmpty()) clearedScopes.add(scope);
+            else clearedScriptIds.add(scriptId);
+        }
+        switch (scope) {
+            case MODULE -> { events.clear(); timeline.clear(); }
+            case NETWORK -> { requestGeneration++; requests.clear(); }
+            case SCRIPT -> {
+                scriptEntries.values().removeIf(e -> scriptId.isEmpty() || e.scriptId.equals(scriptId));
+                retainedScriptRows.retainAll(scriptEntries.keySet());
+                trimOutputs();
+            }
+        }
+    }
+
     public synchronized long revision() { return revision; }
-    public synchronized boolean isEmpty() { return events.isEmpty() && requests.isEmpty() && scriptOutputs.isEmpty(); }
+    public synchronized boolean isEmpty() { return events.isEmpty() && requests.isEmpty() && scriptEntries.isEmpty(); }
     public synchronized boolean hasRequests() { return !requests.isEmpty(); }
 
     public synchronized Counts counts() {
@@ -493,10 +709,12 @@ public final class ModuleLog implements AutoCloseable {
             if (e.level == Level.ERROR) errors++;
             else if (e.level == Level.WARN) warnings++;
         }
-        for (Entry e : scriptOutputs.values()) {
+        for (Entry e : scriptEntries.values()) {
             if (filter != null && e.source != filter) continue;
             total++;
-            outputs++;
+            if (e.kind == Kind.OUTPUT) outputs++;
+            if (e.level == Level.ERROR) errors++;
+            else if (e.level == Level.WARN) warnings++;
         }
         for (Entry e : requests.values()) {
             if (filter != null && e.source != filter) continue;
@@ -513,27 +731,42 @@ public final class ModuleLog implements AutoCloseable {
     }
 
     public synchronized List<Entry> query(Source source, Level level, Kind kind, String keyword, int offset, int limit) {
-        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<Entry> rows = new ArrayList<>();
-        if (kind == null || kind == Kind.EVENT || kind == Kind.ERROR) {
-            for (Entry entry : events.values()) {
-                if (matches(entry, source, level, kind, q)) rows.add(entry);
+        for (Scope scope : Scope.values())
+            collect(new Filter(scope, "", source, level, kind, keyword), rows);
+        return page(rows, offset, limit);
+    }
+
+    public synchronized List<Entry> query(Filter filter, int offset, int limit) {
+        List<Entry> rows = new ArrayList<>();
+        collect(filter, rows);
+        return page(rows, offset, limit);
+    }
+
+    public synchronized int count(Filter filter) { return collect(filter, null); }
+
+    private int collect(Filter filter, List<Entry> rows) {
+        Collection<Entry> entries = switch (filter.scope) {
+            case MODULE -> events.values();
+            case NETWORK -> requests.values();
+            case SCRIPT -> scriptEntries.values();
+        };
+        int count = 0;
+        for (Entry entry : entries) {
+            if (filter.matches(entry)) {
+                if (rows != null) rows.add(entry);
+                count++;
             }
         }
-        if (kind == null || kind == Kind.OUTPUT) {
-            for (Entry entry : scriptOutputs.values()) {
-                if (matches(entry, source, level, kind, q)) rows.add(entry);
-            }
-        }
-        if (kind == null || kind == Kind.REQUEST) {
-            for (Entry entry : requests.values()) {
-                if (matches(entry, source, level, kind, q)) rows.add(entry);
-            }
-        }
+        return count;
+    }
+
+    private static List<Entry> page(List<Entry> rows, int offset, int limit) {
+        offset = Math.max(0, offset);
+        if (offset >= rows.size() || limit <= 0) return Collections.emptyList();
         rows.sort(Comparator.comparingLong(Entry::order).reversed());
-        if (offset <= 0 && rows.size() <= limit) return rows;
-        if (offset >= rows.size()) return Collections.emptyList();
-        return new ArrayList<>(rows.subList(offset, Math.min(rows.size(), offset + Math.max(0, limit))));
+        if (offset == 0 && rows.size() <= limit) return rows;
+        return new ArrayList<>(rows.subList(offset, offset + Math.min(rows.size() - offset, limit)));
     }
 
     private static boolean matches(Entry entry, Source source, Level level, Kind kind, String q) {
@@ -551,13 +784,32 @@ public final class ModuleLog implements AutoCloseable {
 
     public String exportLog(String environmentHeader) { return exportLog(environmentHeader, null); }
 
-    public synchronized String exportLog(String environmentHeader, android.content.res.Resources strings) {
+    public String exportLog(String environmentHeader, android.content.res.Resources strings) {
+        return exportLog(environmentHeader, strings, null);
+    }
+
+    public String exportLog(String environmentHeader, android.content.res.Resources strings, Filter filter) {
+        // Snapshot immutable entries under the lock. Formatting must not block CDP producers.
+        List<Entry> all;
+        boolean active;
+        synchronized (this) {
+            all = filter == null ? recent(null) : query(filter, 0, Integer.MAX_VALUE);
+            active = filter == null ? recording : enabled(filter.scope);
+        }
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT);
-        Counts c = counts();
+        int errors = 0, warnings = 0, outputs = 0, reqs = 0;
+        for (Entry entry : all) {
+            if (entry.level == Level.ERROR) errors++;
+            if (entry.level == Level.WARN) warnings++;
+            if (entry.kind == Kind.OUTPUT) outputs++;
+            if (entry.kind == Kind.REQUEST) reqs++;
+        }
+        Counts c = new Counts(all.size(), errors, warnings, outputs, reqs);
         StringBuilder out = new StringBuilder();
         out.append("# chromix Diagnostic Log\n");
         out.append("# Exported: ").append(fmt.format(new Date())).append('\n');
-        if (environmentHeader != null && !environmentHeader.isEmpty()) {
+        if (filter != null) out.append("# Scope: ").append(filter.scope).append('\n');
+        if ((filter == null || filter.scope == Scope.MODULE) && environmentHeader != null && !environmentHeader.isEmpty()) {
             for (String line : environmentHeader.split("\\R")) {
                 if (!line.isEmpty()) out.append("# ").append(line).append('\n');
             }
@@ -567,14 +819,13 @@ public final class ModuleLog implements AutoCloseable {
                 .append(" warnings=").append(c.warnings)
                 .append(" script_outputs=").append(c.outputs)
                 .append(" requests=").append(c.requests)
-                .append(" recording=").append(recording).append('\n');
+                .append(" recording=").append(active).append('\n');
         out.append("========================================================================\n");
-        List<Entry> all = recent(null);
         for (Entry e : all) {
             out.append('[').append(fmt.format(new Date(e.time))).append("] ")
                     .append('[').append(e.level.name()).append("] ")
                     .append('[').append(DiagnosticMessages.display(strings, e.source.label)).append("] ")
-                    .append(e.source == Source.ADBLOCK || e.source == Source.NATIVE || e.source == Source.MODULE
+                    .append(e.scope() == Scope.MODULE || e.source == Source.ADBLOCK || e.source == Source.NATIVE || e.source == Source.MODULE
                             ? DiagnosticMessages.display(strings, e.title) : e.title);
             if (!e.status.isEmpty()) out.append(" (").append(DiagnosticMessages.display(strings, e.status));
             if (e.count > 1) out.append(e.status.isEmpty() ? " (×" + e.count + ")" : " ×" + e.count + ")");
@@ -591,6 +842,13 @@ public final class ModuleLog implements AutoCloseable {
             out.append('\n');
         }
         return out.toString();
+    }
+
+    public static String safeOrigin(String address) { return safeOrigin(address, webAddress(address)); }
+
+    private static String safeOrigin(String address, URI uri) {
+        if (uri == null) return address == null || address.isEmpty() ? "" : "（地址已隐藏）";
+        return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
     }
 
     public static String safeUrl(String address) {

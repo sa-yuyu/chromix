@@ -92,7 +92,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                 case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
                 case "ntp_grid", "ntp_limit" -> on.test(ChromeFlag.NTP_GRID);
                 case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
-                case "script_port", "created_window", "created_window_resume" -> scripts;
+                case "script_port", "script_visibility", "created_window", "created_window_resume" -> scripts;
                 default -> group != HookStatus.Group.PAGE || scripts || filter;
             };
         };

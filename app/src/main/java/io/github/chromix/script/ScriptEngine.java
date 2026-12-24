@@ -102,6 +102,7 @@ public final class ScriptEngine {
         long batch, navigation, wireSequence;
         boolean stopped, suspended, exchanging, wakePending;
         int epoch, missedCallbacks;
+        long bridgeIncident;
         Runnable scheduledPump;
         String failure;
         Instance(Session parent, ScriptEarlyRuntime.Handle earlyHandle, String url, boolean bridge) {
@@ -124,6 +125,13 @@ public final class ScriptEngine {
             return true;
         }
 
+        ScriptTrace trace() {
+            if (stopped || suspended || earlyHandle == null || earlyHandle.connection.trace == null
+                    || earlyHandle.connection.disposed || !earlyHandle.live()) return null;
+            Object owner = contents();
+            return owner != null && owner == earlyHandle.connection.contents.get() ? earlyHandle.connection.trace : null;
+        }
+
         boolean incognito() { return earlyHandle != null && earlyHandle.connection.incognito; }
 
         Object contents() { return parent == null ? null : parent.contents.get(); }
@@ -140,6 +148,7 @@ public final class ScriptEngine {
     private final Context context;
     private final ScriptRequests requests;
     private final ScriptBridgePump bridgePump;
+    final ModuleLog moduleLog;
     private final ScriptCookies cookies;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScriptPages pages = new ScriptPages(this);
@@ -153,9 +162,10 @@ public final class ScriptEngine {
     public ScriptEngine(Application application, ScriptStore store, ModuleLog log) throws Exception {
         // Application.attach runs before LoadedApk publishes getApplicationContext().
         this.context = application; this.store = store;
+        moduleLog = log;
         this.cookies = new ScriptCookies(store::incognitoScripts);
         transfers = new ScriptTransfers(this, main, context, log, cookies);
-        requests = new ScriptRequests(this, store, transfers, context, log);
+        requests = new ScriptRequests(this, store, transfers, context);
         bridgePump = new ScriptBridgePump(this, main, store, requests, new ScriptDiagnostics(this, log));
         JSONObject platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
         String[] abis = android.os.Process.is64Bit() ? android.os.Build.SUPPORTED_64_BIT_ABIS : android.os.Build.SUPPORTED_32_BIT_ABIS;
@@ -178,8 +188,13 @@ public final class ScriptEngine {
 
     /** Called at every main-page activation, including BFCache restores without DOMContentLoaded. */
     public void primaryPage(Object contents, Object page) {
+        selectPage(contents, page, ScriptTrace.Lifecycle.PAGE);
+    }
+
+    private void selectPage(Object contents, Object page, ScriptTrace.Lifecycle step) {
         if (closed) return;
         early.observe(contents);
+        early.lifecycle(contents, step);
         pages.select(contents, page, store.allowed("global")
                 && (!ChromeHost.incognito(contents) || store.incognitoScripts()));
     }
@@ -203,7 +218,7 @@ public final class ScriptEngine {
     public void document(Object contents, Object page, Object frame, String url) throws Exception {
         if (closed || RemoteUrls.webUri(url) == null) return;
         boolean incognito = ChromeHost.incognito(contents);
-        primaryPage(contents, page);
+        selectPage(contents, page, ScriptTrace.Lifecycle.DOM);
         if ((!incognito || store.incognitoDownloader())
                 && !pages.hasUserAgent(page) && (store.externalDownloaderEnabled() || store.chrome(ChromeFlag.CONFIRM_DOWNLOAD))) {
             evaluate(frame, "navigator.userAgent", value -> {
@@ -426,6 +441,7 @@ public final class ScriptEngine {
     /** NavigationHandle fields discovered from the installed APK native callback contracts. */
     public void navigation(Object contents, Object handle) throws Exception {
         if (!ChromeHost.committedNavigation(handle)) return;
+        early.lifecycle(contents, ScriptTrace.Lifecycle.COMMIT);
         Session session = pages.active(contents);
         if (session == null || ChromeHost.committedPage(handle) != session.page.get()) return;
         // currentPage verifies the Page, frame, lifecycle and origin before accepting the new URL.
@@ -488,6 +504,7 @@ public final class ScriptEngine {
     }
 
     void stopInstance(Instance instance) {
+        ScriptDiagnostics.end(instance);
         instance.stopped = true; instance.epoch++;
         instance.earlyHandle.connection.cancelValues(instance);
         bridgePump.clearPump(instance);
@@ -694,6 +711,10 @@ public final class ScriptEngine {
             catch (Throwable failure) { android.util.Log.w("Chromix", "Script cleanup: " + failure.getClass().getSimpleName()); }
         }, "userscript-engine-cleanup");
         cleanup.setDaemon(true); cleanup.start();
+    }
+
+    public void onContentsVisible(Object contents) {
+        if (!closed && store.allowed("global")) early.reconnectVisible(contents);
     }
 
     public void observeActivity(android.app.Activity activity) {

@@ -2,6 +2,7 @@
 package io.github.chromix.host;
 
 import io.github.chromix.core.ChromixPolicy;
+import io.github.chromix.core.CdpServiceCoordinator;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import android.annotation.SuppressLint;
@@ -15,10 +16,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * Browser-process native bridge for synchronous OOPIF DevToolsSession preload inheritance.
- * Uses only anonymous shadow relative vtables + heap vptr swap (zero writes to libchrome.so).
+ * Inheritance uses shadow relative vtables. Optional inline hooks are validated independently.
  * Fails closed and degrades cleanly to pure-CDP behavior on unsupported Chrome builds or JVM tests.
  */
 public final class NativeDevToolsBridge {
@@ -127,11 +129,23 @@ public final class NativeDevToolsBridge {
     private static final PrepareState prepareState = new PrepareState();
     private static volatile String downloadState = "not_prepared";
     private static volatile String restoreState = "not_prepared";
+    private static volatile String serviceState = "not_prepared";
     private static volatile Runnable preparedListener;
     private static volatile boolean degraded;
     private static volatile DegradeReason degradeReason = DegradeReason.NONE;
     private static volatile String state = "未初始化";
     private static volatile ModuleLog moduleLog;
+    private static volatile BooleanSupplier serviceNeeded = () -> false;
+
+    public static void watchServiceAtStartup(BooleanSupplier needed) { serviceNeeded = needed; }
+
+    // JNI on Chrome's UI thread. Only signal existing retries. Never open a socket here.
+    private static void onServiceStarted() {
+        CdpServiceCoordinator.signal();
+        Log.i(TAG, "service startup signal");
+        ModuleLog log = moduleLog;
+        if (log != null) log.mark(-1, "CDP-STARTED", "");
+    }
 
     public static void attachLog(ModuleLog log) { moduleLog = log; }
 
@@ -158,6 +172,8 @@ public final class NativeDevToolsBridge {
     public static String downloadStatus() { return prepareState.loaded ? downloadState : state; }
 
     public static String restoreStatus() { return prepareState.loaded ? restoreState : state; }
+
+    public static String serviceStatus() { return serviceState; }
 
     public static boolean restoreAvailable() {
         return prepareState.loaded && (isRestorePrepared(restoreState) || isRestoreInstalled(restoreState));
@@ -291,7 +307,9 @@ public final class NativeDevToolsBridge {
     private static void startPrepareWorker(String hostPackage, int chromeMajor, String cachePath) {
         Thread worker = ReloadWorkers.thread(() -> {
             try {
-                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage), chromeMajor, cachePath);
+                boolean watchService = serviceNeeded.getAsBoolean();
+                serviceState = watchService ? "preparing" : "disabled";
+                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage), chromeMajor, cachePath, watchService);
                 state = result;
                 restoreState = nativeInlineStatus(false);
                 downloadState = nativeInlineStatus(true);
@@ -299,6 +317,11 @@ public final class NativeDevToolsBridge {
                     if (new Handler(Looper.getMainLooper()).post(() -> {
                         prepareState.preparedOnce = true;
                         try {
+                            if (watchService) {
+                                try { serviceState = nativeWatchService(); }
+                                catch (LinkageError missing) { serviceState = "jni_unavailable"; }
+                                Log.i(TAG, "service watch=" + serviceState);
+                            }
                             if ("prepared".equals(downloadState)) {
                                 try { downloadState = nativeActivateDownload(); }
                                 catch (LinkageError missing) { downloadState = "jni_unavailable"; }
@@ -328,6 +351,7 @@ public final class NativeDevToolsBridge {
                     })) return;
                     throw new IllegalStateException("UI queue closed");
                 }
+                if (watchService) serviceState = result;
                 degradeReason = classifyNativeResult(result);
                 degraded = true;
                 Log.w(TAG, "prepare=" + result);
@@ -336,6 +360,7 @@ public final class NativeDevToolsBridge {
             } catch (Throwable error) {
                 if ("preparing".equals(downloadState)) downloadState = "prepare_failed";
                 if ("preparing".equals(restoreState)) restoreState = "prepare_failed";
+                if ("preparing".equals(serviceState)) serviceState = "prepare_failed";
                 state = "定位异常：" + error.getClass().getSimpleName();
                 degradeReason = DegradeReason.FAILURE;
                 degraded = true;
@@ -453,7 +478,8 @@ public final class NativeDevToolsBridge {
     private static native boolean nativeRestoreHeld(boolean release);
     private static native String nativeInlineStatus(boolean download);
     private static native String nativeActivateDownload();
-    private static native String nativePrepare(boolean stable, int chromeMajor, String cachePath);
+    private static native String nativePrepare(boolean stable, int chromeMajor, String cachePath, boolean watchService);
+    private static native String nativeWatchService();
     private static native String nativeActivateOnUiThread();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);

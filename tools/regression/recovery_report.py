@@ -52,7 +52,8 @@ def summarize(key, events, result, cleanup):
                             control=resources['control'] == [1,1,'load'],
                             blocked=resources['admanager'] == [0,0,'error'],
                             ad_get=resources['admanager'][0],
-                            gm=row['xhr'] is True and row['echo'] == 1,
+                            gm=row['xhr'] is True and row['echo'] == 1 and row.get('xhr_outcome','load') == 'load',
+                            xhr_outcome=row.get('xhr_outcome'), xhr_ms=row.get('xhr_ms'), echo=row['echo'],
                             returned=outcomes[0]['status'] == 'pass'))
     ends = [e['status'] for e in events if e['action'] == 'end']
     valid = len(samples) == len(SAMPLES) and len(grouped) == 2*len(SAMPLES)

@@ -6,6 +6,21 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class DiagnosticMessagesTest {
+    @Test public void connectionFailuresTranslateWithSafeEvidence() throws Exception {
+        try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
+            var messages = new DiagnosticMessages.Catalog(reader);
+            String evidence = "标签页 765：请求入口不可用：打开标签页调试连接\n进程入口　建立本地连接 · ECONNREFUSED"
+                    + "\n默认入口　校验服务归属 · 未知\n重连次数　3\n中断时长　900 ms";
+            String expected = "Tab 765: Request interception unavailable: Opening the tab debugging connection"
+                    + "\nProcess endpoint: Connecting to the local socket · ECONNREFUSED"
+                    + "\nDefault endpoint: Checking service ownership · Unknown\nReconnect attempts: 3\nOutage duration: 900 ms";
+            assertEquals(expected, messages.render(evidence, true));
+            assertEquals(evidence, messages.render(evidence, false));
+            assertEquals("Tab 773: CSS.setStyleSheetText write failed\nSystem error code: EPIPE",
+                    messages.render("标签页 773：CSS.setStyleSheetText 写入失败\n系统错误码　EPIPE", true));
+        }
+    }
+
     @Test public void homepageBackupErrorsUseTheSelectedLanguage() throws Exception {
         try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
             var messages = new DiagnosticMessages.Catalog(reader);

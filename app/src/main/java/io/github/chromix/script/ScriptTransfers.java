@@ -29,6 +29,40 @@ final class ScriptTransfers {
         private final Map<String, Waiting> waiting = new LinkedHashMap<>();
         private final Map<String, ScriptNetwork.Cancellation> requests = new HashMap<>();
         private final Map<String, NetworkResponse> responses = new HashMap<>();
+        // Renderer IDs are strictly increasing within an instance and never leave this map.
+        private final Map<String, ScriptTrace.Transfer> traces = new HashMap<>();
+
+        void begin(String id, ScriptTrace trace, boolean download) {
+            if (trace != null) traces.put(id, new ScriptTrace.Transfer(trace, download));
+        }
+
+        void reply(String id, Throwable failure, boolean timeout) {
+            ScriptTrace.Transfer trace = traces.get(id);
+            if (trace == null) return;
+            if (failure != null || timeout) trace.failure(timeout, failure);
+            trace.reply();
+        }
+
+        void stalled() {
+            for (ScriptTrace.Transfer trace : traces.values()) trace.stalled();
+        }
+
+        void acknowledge(java.util.List<JSONObject> delivered) {
+            if (traces.isEmpty()) return;
+            for (JSONObject item : delivered) {
+                if (!item.optBoolean("more")) finish(item.optString("id"), "ack");
+            }
+        }
+
+        void finish(String id, String reason) {
+            ScriptTrace.Transfer trace = traces.remove(id);
+            if (trace != null) trace.finish(reason);
+        }
+
+        void cancelAll(String reason) {
+            for (ScriptTrace.Transfer trace : traces.values()) trace.finish(reason);
+            traces.clear();
+        }
 
         boolean busy() { return !requests.isEmpty() || !waiting.isEmpty(); }
         boolean ready() { return responses.values().stream().anyMatch(NetworkResponse::ready); }
@@ -152,6 +186,7 @@ final class ScriptTransfers {
     // Reserve an active slot before allocating the decoded body, response stream or file.
     // The owning instance's normal bridge pump drains its FIFO and checks deadlines.
     void submit(Instance instance, ScriptStore.Entry entry, String id, JSONObject data, boolean download) throws Exception {
+        instance.transfers.begin(id, instance.trace(), download);
         if (instance.transfers.waiting.isEmpty() && available(instance) > 0) {
             start(instance, entry, id, data, download);
             return;
@@ -163,6 +198,8 @@ final class ScriptTransfers {
             throw new IllegalArgumentException("等待中的请求数据过大");
         int timeout = requestTimeout(data);
         long deadline = timeout > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout) : 0;
+        ScriptTrace.Transfer trace = instance.transfers.traces.get(id);
+        if (trace != null) trace.queued();
         instance.transfers.waiting.put(entry.id + ":" + id, new Waiting(entry.id, id, data, download, deadline, chars));
     }
 
@@ -210,6 +247,8 @@ final class ScriptTransfers {
             if (entry != null && !expired && slots <= 0) continue;
             iterator.remove();
             if (entry == null || expired) {
+                if (expired) instance.transfers.reply(item.id, null, true);
+                else instance.transfers.finish(item.id, "revoked");
                 instance.replies.add(new JSONObject().put("id", item.id).put("timeout", expired)
                         .put("error", expired ? "请求超时" : "脚本已停用、修改或删除"));
                 continue;
@@ -219,7 +258,7 @@ final class ScriptTransfers {
                 start(instance, entry, item.id, item.data, item.download);
                 slots--;
             } catch (Exception failure) {
-                failed(instance, item.script, item.id);
+                failed(instance, item.script, item.id, failure);
                 instance.replies.add(new JSONObject().put("id", item.id).put("error",
                         failure.getMessage() == null ? "请求失败" : failure.getMessage()));
             }
@@ -260,6 +299,7 @@ final class ScriptTransfers {
         NetworkResponse transfer = new NetworkResponse(scriptId, id, overrideMime, cancel, timeout, streamWaker(session));
         session.transfers.responses.put(scriptId + ":" + id, transfer);
         boolean local = ScriptDataUrl.isData(address);
+        long logTicket = local || !session.transfers.traces.containsKey(id) ? 0 : log.networkTicket();
         ScriptNetwork.CookieAccess cookieAccess = networkCookies(session, scriptId, cancel, local || data.optBoolean("anonymous"));
         long started = android.os.SystemClock.elapsedRealtime();
         submitNetwork(session, scriptId, id, cancel, timeout, () -> {
@@ -296,14 +336,17 @@ final class ScriptTransfers {
                         url -> ScriptNetwork.allowed(entry.script, session.url, url), cancel, transfer.stream,
                         64L * 1024 * 1024, observer, authentication, cookieAccess);
                 transfer.stream.complete(result);
-                if (!session.incognito() && !local && (log.recording() || result.status >= 400)) log.networkResult(
-                        "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status,
-                        "请求地址　" + ModuleLog.safeUrl(address) + "\n最终地址　" + ModuleLog.safeUrl(result.url)
+                if (logTicket != 0 && !cancel.cancelled) log.networkResult(logTicket,
+                        "GM 请求 · " + ModuleLog.scriptName(entry.script.name), result.status, address,
+                        "请求地址　" + ModuleLog.safeOrigin(address) + "\n最终地址　" + ModuleLog.safeOrigin(result.url)
                                 + "\n方法　" + method + "\n接收　" + result.loaded + " bytes\n耗时　"
                                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
             } catch (Exception failure) {
-                if (!cancel.cancelled && !session.incognito()) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":xhr", "GM 请求失败",
-                        ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (local ? "本地数据" : ModuleLog.safeUrl(address)), failure);
+                if (!cancel.cancelled && logTicket != 0) {
+                    String script = ModuleLog.scriptName(entry.script.name);
+                    log.networkResult(logTicket, "GM 请求 · " + script, 0, address,
+                            ModuleLog.failureDetails(failure));
+                }
                 transfer.stream.fail(failure instanceof java.io.UncheckedIOException io ? io.getCause() : failure);
             }
         });
@@ -382,6 +425,8 @@ final class ScriptTransfers {
                     boolean handedToPicker = false;
                     try {
                         if (cancel.cancelled || session.transfers.requests.get(scriptId + ":" + id) != cancel) return;
+                        ScriptTrace.Transfer trace = session.transfers.traces.get(id);
+                        if (trace != null) trace.saving();
                         if (!engine.currentInstance(session)) throw new IllegalStateException("页面已离开，请求已取消");
                         if (engine.authorized(session, scriptId) == null) throw new IllegalStateException("脚本已停用、修改或删除");
                         if (saveAs) {
@@ -395,14 +440,11 @@ final class ScriptTransfers {
                                         try {
                                             if (error != null) {
                                                 reply.put("error", error).put("aborted", aborted).put("timeout", timedOut);
-                                                if (!session.incognito()) {
-                                                    if (aborted) log.diagnostic(ModuleLog.Source.SCRIPT,
-                                                            "GM 下载 · " + ModuleLog.scriptName(entry.script.name), "保存已取消", "阶段　选择位置或写入目标文件");
-                                                    else log.event(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(entry.script.name),
-                                                            timedOut ? "保存超时" : "保存失败", "阶段　选择位置或写入目标文件");
-                                                }
-                                            } else downloadResult(reply, outcome, entry.script.name, name, uri, session.incognito());
+                                                if (aborted) session.transfers.finish(id, "picker");
+                                                else if (trace != null) trace.failure(timedOut, null);
+                                            } else downloadResult(reply, outcome, uri);
                                         } catch (Exception failure) {
+                                            if (trace != null) trace.failure(false, failure);
                                             try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
                                         }
                                         finishDownload(session, scriptId, id, reply);
@@ -411,12 +453,9 @@ final class ScriptTransfers {
                             engine.enqueueReply(session, new JSONObject().put("id", id).put("event", "downloadSaving").put("more", true));
                             return;
                         }
-                        downloadResult(reply, outcome, entry.script.name, name, completed.publish(contentType), session.incognito());
+                        downloadResult(reply, outcome, completed.publish(contentType));
                     } catch (Exception failure) {
-                        if (!session.incognito()) {
-                            log.failure(ModuleLog.Source.SCRIPT, scriptId + ":save", "GM 下载保存失败",
-                                    ModuleLog.scriptName(entry.script.name) + "\n阶段　发布文件或打开保存位置选择器", failure);
-                        }
+                        session.transfers.reply(id, failure, false);
                         try { reply.put("error", String.valueOf(failure.getMessage())); } catch (Exception ignored) { }
                     } finally {
                         if (!handedToPicker) {
@@ -427,19 +466,19 @@ final class ScriptTransfers {
                 });
             } catch (Exception failure) {
                 if (download != null) download.close();
-                if (!cancel.cancelled && !session.incognito()) log.failure(ModuleLog.Source.SCRIPT, scriptId + ":download", "GM 下载传输失败",
-                        ModuleLog.scriptName(entry.script.name) + "\n请求地址　" + (blob ? "本地数据" : ModuleLog.safeUrl(address)), failure);
                 try { reply.put("error", String.valueOf(failure.getMessage()))
                         .put("timeout", failure instanceof java.net.SocketTimeoutException); } catch (Exception ignored) { }
                 main.post(() -> {
                     if (session.transfers.requests.get(scriptId + ":" + id) != cancel || cancel.cancelled) return;
+                    session.transfers.reply(id, failure, failure instanceof java.net.SocketTimeoutException);
                     finishDownload(session, scriptId, id, reply);
                 });
             }
         });
     }
 
-    void failed(Instance session, String scriptId, String id) {
+    void failed(Instance session, String scriptId, String id, Exception failure) {
+        session.transfers.reply(id, failure, false);
         String key = scriptId + ":" + id;
         ScriptNetwork.Cancellation cancel = session.transfers.requests.remove(key);
         if (cancel != null) cancel.abort();
@@ -447,13 +486,21 @@ final class ScriptTransfers {
     }
 
     void abort(Instance session, String scriptId, JSONObject data) throws Exception {
-        String target = scriptId + ":" + data.getString("id");
-        if (session.transfers.waiting.remove(target) != null) return;
+        String id = data.getString("id");
+        String target = scriptId + ":" + id;
+        if (session.transfers.waiting.remove(target) != null) {
+            session.transfers.finish(id, "abort");
+            return;
+        }
         ScriptNetwork.Cancellation cancel = session.transfers.requests.remove(target);
-        if (cancel != null) cancel.abort();
+        if (cancel != null) {
+            session.transfers.finish(id, "abort");
+            cancel.abort();
+        }
     }
 
     void suspend(Instance instance) {
+        instance.transfers.cancelAll("suspended");
         ScriptBodyPort.retire(instance);
         instance.transfers.useCdp = false;
         for (Waiting item : instance.transfers.waiting.values()) {
@@ -470,6 +517,7 @@ final class ScriptTransfers {
     }
 
     void stop(Instance instance) {
+        instance.transfers.cancelAll("stopped");
         ScriptBodyPort.retire(instance);
         instance.transfers.waiting.clear();
         for (ScriptNetwork.Cancellation request : instance.transfers.requests.values()) request.abort();
@@ -478,9 +526,11 @@ final class ScriptTransfers {
 
     void drain(Instance instance) throws Exception {
         instance.transfers.requests.entrySet().removeIf(item -> {
-            if (engine.authorized(instance, item.getKey().split(":", 2)[0]) != null) return false;
+            String[] key = item.getKey().split(":", 2);
+            if (engine.authorized(instance, key[0]) != null) return false;
+            instance.transfers.finish(key[1], "revoked");
             item.getValue().abort();
-            try { instance.replies.add(new JSONObject().put("id", item.getKey().split(":", 2)[1])
+            try { instance.replies.add(new JSONObject().put("id", key[1])
                     .put("error", "脚本已停用、修改或删除")); } catch (Exception ignored) { }
             return true;
         });
@@ -512,10 +562,16 @@ final class ScriptTransfers {
     private void submitNetwork(Instance session, String script, String id, ScriptNetwork.Cancellation cancel,
                                int timeout, Runnable transfer) {
         String key = script + ":" + id;
+        ScriptTrace.Transfer trace = session.transfers.traces.get(id);
+        if (trace != null) {
+            cancel.timing = trace.timing;
+            trace.worker();
+        }
         if (timeout > 0) cancel.deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
         Runnable expired = () -> {
             if (!session.transfers.requests.remove(key, cancel)) return;
             session.transfers.responses.remove(key);
+            session.transfers.reply(id, null, true);
             cancel.abort();
             try { engine.enqueueReply(session, new JSONObject().put("id", id).put("timeout", true).put("error", "请求超时")); }
             catch (org.json.JSONException ignored) { }
@@ -527,7 +583,10 @@ final class ScriptTransfers {
                 if (timeout > 0) main.removeCallbacks(expire);
                 if (cancel.cancelled) return;
                 if (timeout > 0 && System.nanoTime() >= cancel.deadline) main.post(expired);
-                else transfer.run();
+                else {
+                    if (trace != null) trace.transfer();
+                    transfer.run();
+                }
             }
         }
         Queued queued = new Queued();
@@ -565,6 +624,7 @@ final class ScriptTransfers {
                 if (work.stream.failure != null) reply.put("error", String.valueOf(work.stream.failure.getMessage()))
                         .put("timeout", work.stream.failure instanceof java.net.SocketTimeoutException);
                 else reply.put("result", xhrResponse(work.stream.result, work.mime)).put("streamed", true);
+                session.transfers.reply(work.id, work.stream.failure, work.stream.failure instanceof java.net.SocketTimeoutException);
                 session.transfers.requests.remove(item.getKey()); iterator.remove(); session.replies.add(reply);
             }
         }
@@ -573,15 +633,12 @@ final class ScriptTransfers {
     private void finishDownload(Instance session, String script, String id, JSONObject reply) {
         String key = script + ":" + id;
         session.transfers.requests.remove(key);
+        session.transfers.reply(id, null, false);
         engine.enqueueReply(session, reply);
     }
 
-    private void downloadResult(JSONObject reply, JSONObject outcome, String script, String name, String uri, boolean incognito) throws Exception {
+    private static void downloadResult(JSONObject reply, JSONObject outcome, String uri) throws Exception {
         if (!outcome.has("finalUrl")) outcome.put("url", uri);
         reply.put("result", outcome);
-        if (!incognito) {
-            log.diagnostic(ModuleLog.Source.SCRIPT, "GM 下载 · " + ModuleLog.scriptName(script), "已保存",
-                    "文件　" + ModuleLog.scriptName(name) + "\n大小　" + outcome.optLong("loaded") + " bytes");
-        }
     }
 }

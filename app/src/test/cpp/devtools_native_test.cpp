@@ -5,6 +5,7 @@
 #include "../../main/cpp/download_decision.h"
 #include "../../main/cpp/inheritance_jni.h"
 #include "../../main/cpp/compat/chrome_resolver.h"
+#include "../../main/cpp/compat/service_callback.h"
 #include "../../main/cpp/page_restore.h"
 
 #include <cassert>
@@ -185,6 +186,70 @@ static void testPageRestore() {
     delete item;
     delete copied;
     std::puts("PASS Page restore: selection, bounds, ownership and fallback");
+}
+
+static void testServiceCallback(const Image& image, uintptr_t base, std::string_view id, bool knownShape) {
+    using namespace chromix::verified;
+    const auto initial = serviceCallback(image, base, id, 159, nullptr);
+    if (!initial.entry) {
+        assert(!knownShape && std::string_view(initial.status) == "signature_mismatch");
+        std::puts("PASS service callback: incompatible structure rejected");
+        return;
+    }
+    const auto entry = initial.entry;
+    assert(std::string_view(initial.status) == "located");
+    if (id == "0e8506b0ec015d70284040f1052f2ab5248d4541") assert(entry == base + 0x7302d90);
+    assert(!serviceCallback(image, base, "", 159, nullptr).entry);
+    assert(!serviceCallback(image, base, "unknown", 159, nullptr).entry);
+    LocatorCache cache{};
+    cache.resetFor(id, 159);
+    cache.service_off = entry - base;
+    auto expect = [&](std::string_view build, int major, std::string_view status) {
+        const auto result = serviceCallback(image, base, build, major, &cache);
+        assert(result.entry == entry && std::string_view(result.status) == status);
+    };
+    cache.seal();
+    expect(id, 159, "located"); // Legacy offset without the new verification flag.
+    cache.flags |= LocatorCache::kHasService;
+    cache.seal();
+    expect(id, 159, "cached");
+    expect(id, 170, "located");
+    expect("ab0123456789abcdef0123456789abcdef012345", 159, "located");
+    cache.service_off += 4;
+    cache.seal();
+    expect(id, 159, "located");
+    cache.service_off -= 4;
+    cache.seal();
+    // Only mutate the private ELF mapping. A valid cache must not hide ABI or call changes.
+    for (unsigned index : {7u, 17u, 21u, 35u, 53u, 73u}) {
+        auto* word = reinterpret_cast<uint32_t*>(entry + 4 * index);
+        const uint32_t saved = *word;
+        *word = index == 73 ? 0xd503201f : saved ^ 1u;
+        assert(!serviceCallback(image, base, id, 159, &cache).entry);
+        *word = saved;
+    }
+    // Duplicate the candidate in another equal-sized function in the private mapping.
+    uintptr_t duplicate = 0;
+    image.visitFunctionSpans(kServiceSpan, [&](uintptr_t p) {
+        Function fn{};
+        if (p == entry || !image.function(p, fn, true) || fn.size != kServiceSpan) return true;
+        if (p > entry ? p - entry > 0x100000 : entry - p > 0x100000) return true;
+        duplicate = p;
+        return false;
+    });
+    assert(duplicate);
+    uint8_t backup[kServiceSpan];
+    auto* copy = reinterpret_cast<uint32_t*>(duplicate);
+    std::memcpy(backup, copy, kServiceSpan);
+    std::memcpy(copy, reinterpret_cast<const void*>(entry), kServiceSpan);
+    for (unsigned i = 0; i < kServiceSpan / 4; ++i) {
+        if ((copy[i] >> 26) == 0x25)
+            copy[i] = 0x94000000u | ((copy[i] + static_cast<uint32_t>((entry - duplicate) / 4)) & 0x03ffffffu);
+    }
+    const auto ambiguous = serviceCallback(image, base, id, 159, nullptr);
+    std::memcpy(copy, backup, kServiceSpan);
+    assert(!ambiguous.entry && std::string_view(ambiguous.status) == "ambiguous");
+    std::puts("PASS service callback: dynamic location, cache isolation, corruption and ambiguity");
 }
 
 static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
@@ -469,6 +534,7 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
     assert(img.init(base, phdrs.data(), phdrs.size()));
     const auto id = extractBuildId(base, phdrs.data(), phdrs.size());
     assert(!id.empty());
+    testServiceCallback(img, base, id, mode == LibraryMode::Verified);
     if (mode == LibraryMode::Verified) {
         testVerifiedHooks(img, base, id);
         munmap(mem, map_size);

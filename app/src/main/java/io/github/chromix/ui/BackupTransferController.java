@@ -61,13 +61,14 @@ final class BackupTransferController {
     }
 
     private static final class ExportPayload {
-        final byte[] bytes;
+        String text;
+        String logFileName;
         volatile File tempFile;
-        boolean prepared;
-        Exception failure;
+        volatile boolean prepared;
+        volatile Exception failure;
         boolean launched;
 
-        ExportPayload(byte[] bytes) { this.bytes = bytes; }
+        ExportPayload(String text) { this.text = text; }
 
         void cleanup() { discardExport(tempFile); }
     }
@@ -118,7 +119,7 @@ final class BackupTransferController {
         String importId = state.getString(IMPORT_SESSION);
         exports.attach(activity, exportId);
         imports.attach(activity, importId);
-        if (exportId != null) ui.post(() -> deliverBackup(exportId));
+        if (exportId != null) ui.post(() -> deliverExport(exportId));
         if (importId != null) ui.post(() -> deliverImport(importId));
     }
 
@@ -155,13 +156,13 @@ final class BackupTransferController {
                     ui.main.post(() -> {
                         if (!exports.contains(token)) { pending.cleanup(); return; }
                         pending.prepared = true;
-                        deliverBackup(token);
+                        deliverExport(token);
                     });
                 } catch (Exception failure) {
                     discardExport(file);
                     ui.main.post(() -> {
                         pending.failure = failure;
-                        deliverBackup(token);
+                        deliverExport(token);
                     });
                 }
             });
@@ -171,7 +172,7 @@ final class BackupTransferController {
         }
     }
 
-    private void deliverBackup(String token) {
+    private void deliverExport(String token) {
         Activity target = exports.owner(token);
         if (target == null || !ui.alive(target)) return;
         ExportPayload pending = exports.get(target);
@@ -180,31 +181,53 @@ final class BackupTransferController {
             exports.take(target, token);
             ui.fileError(target, string(target, R.string.export_failed), pending.failure.getMessage());
         } else if (pending.prepared) {
-            ui.attempt(target, () -> launch(target, pending, BackupPage.exportFileName(), "application/zip"));
+            ui.attempt(target, () -> {
+                if (pending.logFileName != null) launch(target, pending, pending.logFileName, "text/plain");
+                else launch(target, pending, BackupPage.exportFileName(), "application/zip");
+            });
         }
     }
 
-    void exportModuleLog(Activity activity) {
+    void exportLog(Activity activity, ModuleLog.Filter filter) {
+        ExportPayload pending = new ExportPayload(null);
+        if (!reserve(activity, pending)) return;
+        String token = exports.token(activity);
         try {
-            String chromeVersion = string(activity, R.string.unknown);
-            try { chromeVersion = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName; }
-            catch (Exception ignored) { }
-            String header = "Module: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
-                    + " | Chrome: " + chromeVersion
-                    + " | Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")\n"
-                    + "Runtime: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), HookStatus.runtime()) + "\n"
-                    + "Native DevTools: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), NativeDevToolsBridge.status());
-            String content = log.exportLog(header, ModuleStrings.forHost(activity));
-            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new java.util.Date());
-            export(activity, content, "chrome-userscripts-" + stamp + ".log", "text/plain");
-        } catch (Exception failure) {
+            var strings = ModuleStrings.forHost(activity);
+            String header = filter.scope() == ModuleLog.Scope.MODULE ? logEnvironment(activity) : "";
+            runFile(() -> {
+                try {
+                    String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new java.util.Date());
+                    pending.logFileName = "chromix-" + filter.scope().name().toLowerCase(Locale.ROOT) + "-" + stamp + ".log";
+                    pending.text = log.exportLog(header, strings, filter);
+                    pending.prepared = true;
+                } catch (RuntimeException failure) {
+                    pending.failure = failure;
+                }
+                ui.post(() -> deliverExport(token));
+            });
+        } catch (RuntimeException failure) {
+            exports.take(activity, token);
             ui.fileError(activity, string(activity, R.string.could_not_export_log), failure.getMessage());
         }
     }
 
-    void export(Activity activity, String text, String name, String mime) {
-        ExportPayload pending = new ExportPayload(text.getBytes(StandardCharsets.UTF_8));
-        if (reserve(activity, pending)) launch(activity, pending, name, mime);
+    private static String logEnvironment(Activity activity) {
+        String chromeVersion = string(activity, R.string.unknown);
+        try { chromeVersion = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName; }
+        catch (Exception ignored) { }
+        return "Module: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
+                + " | Chrome: " + chromeVersion
+                + " | Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")\n"
+                + "Runtime: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), HookStatus.runtime()) + "\n"
+                + "Native DevTools: " + DiagnosticMessages.display(ModuleStrings.forHost(activity), NativeDevToolsBridge.status());
+    }
+
+    boolean export(Activity activity, String text, String name, String mime) {
+        ExportPayload pending = new ExportPayload(text);
+        if (!reserve(activity, pending)) return false;
+        launch(activity, pending, name, mime);
+        return true;
     }
 
     private void launch(Activity activity, ExportPayload pending, String name, String mime) {
@@ -282,7 +305,7 @@ final class BackupTransferController {
                             while ((read = in.read(buf)) != -1) stream.write(buf, 0, read);
                         }
                     } else {
-                        stream.write(output.bytes);
+                        stream.write(output.text.getBytes(StandardCharsets.UTF_8));
                     }
                 }
                 ui.post(() -> ui.toast(context, string(context, R.string.exported)));

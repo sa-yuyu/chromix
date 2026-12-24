@@ -21,8 +21,10 @@ public final class ModuleLogStoreDeviceTest extends AndroidTestCase {
     public void testReopenPreservesDataTimestampsAndRecordingAndClearIsDurable() {
         ModuleLog log = new ModuleLog();
         log.recording(true); log.event(MODULE, "loaded", "version");
+        log.enabled(ModuleLog.Scope.MODULE, true);
+        log.enabled(ModuleLog.Scope.SCRIPT, true);
         log.error(SCRIPT, "id", "script", "TypeError", 3);
-        log.scriptOutput("script", "https://example.test/?secret=hidden", "hello");
+        log.scriptOutput("id", "script", "https://example.test/?secret=hidden", "hello");
         long request = log.begin(1, "https://example.test/ad?secret=hidden", "", "", "script");
         log.complete(request, "已拦截", "rule");
         ModuleLog.History history = log.history();
@@ -33,6 +35,56 @@ public final class ModuleLogStoreDeviceTest extends AndroidTestCase {
         log.clear(); store.write(log.history());
         store.close(); store = new ModuleLogStore(getContext(), NAME);
         assertTrue(store.read().rows().isEmpty()); assertTrue(store.read().recording());
+    }
+
+    public void testReportAfterReopenIncludesTraceButExcludesRawOutput() {
+        ModuleLog log = new ModuleLog();
+        log.enabled(ModuleLog.Scope.SCRIPT, true);
+        log.scriptOutput("id", "private-name", "https://example.invalid", "private-body");
+        log.mark(765, "AD-CONNECT", "generation=2");
+        log.trace(ADBLOCK, ModuleLog.Level.WARN, "AD-DISCONNECT", log.nextTrace(), 765,
+                "private-title", "", "stage=connect status=ECONNREFUSED");
+        store.write(log.history());
+        store.close();
+        store = new ModuleLogStore(getContext(), NAME);
+        ModuleLog restored = new ModuleLog();
+        restored.restore(store.read());
+        String report = restored.diagnosticReport(true, true);
+        assertTrue(report.contains("tab=765"));
+        assertTrue(report.contains("status=ECONNREFUSED"));
+        assertTrue(report.contains("event=AD-CONNECT"));
+        assertFalse(report.contains("private-"));
+        assertFalse(report.contains("example.invalid"));
+    }
+
+    public void testV2MigrationPreservesRowsWithoutAssigningOldOutputByName() {
+        try (var db = getContext().openOrCreateDatabase(NAME, 0, null)) {
+            db.execSQL("CREATE TABLE settings (id INTEGER PRIMARY KEY, recording INTEGER NOT NULL)");
+            db.execSQL("INSERT INTO settings VALUES (1,1)");
+            db.execSQL("CREATE TABLE history (id INTEGER PRIMARY KEY, ordering INTEGER, time INTEGER, "
+                    + "level TEXT, kind TEXT, source TEXT, title TEXT, status TEXT, context TEXT, "
+                    + "target_url TEXT, rule TEXT, details TEXT, count INTEGER, subject TEXT)");
+            db.execSQL("INSERT INTO history VALUES "
+                    + "(1,1,0,'INFO','OUTPUT','SCRIPT','same','输出','GM_log','','','old',1,''),"
+                    + "(2,2,0,'ERROR','ERROR','SCRIPT','same','异常','','','','TypeError',1,'script-id'),"
+                    + "(3,3,0,'WARN','EVENT','SCRIPT','GM','HTTP 404','','','','missing',1,''),"
+                    + "(4,4,0,'ERROR','ERROR','SCRIPT','host','异常','','','','io',1,'runtime')");
+            db.setVersion(2);
+        }
+        ModuleLog log = new ModuleLog();
+        log.restore(store.read());
+        assertTrue(log.recording());
+        assertFalse(log.enabled(ModuleLog.Scope.MODULE));
+        assertFalse(log.enabled(ModuleLog.Scope.SCRIPT));
+        assertEquals(4, log.history().rows().size());
+        assertEquals(1, log.count(new ModuleLog.Filter(ModuleLog.Scope.NETWORK, "", null, null, null, "")));
+        assertEquals(1, log.count(new ModuleLog.Filter(ModuleLog.Scope.MODULE, "", null, null, null, "")));
+        log.clear(new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "script-id", null, null, null, ""));
+        store.write(log.history());
+        store.close();
+        store = new ModuleLogStore(getContext(), NAME);
+        assertEquals(log.history(), store.read());
+        assertEquals("old", log.history().rows().get(0).entry().details());
     }
 
     public void testFailedTransactionKeepsRowsSettingsAndRetryCacheConsistent() {

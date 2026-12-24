@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="network_log">网络请求日志</string>
+    <string name="network_log_summary">记录广告过滤结果和 GM 请求</string>
+    <string name="script_log">脚本日志</string>
+    <string name="script_log_summary">查看此脚本的输出和异常</string>
+</resources>

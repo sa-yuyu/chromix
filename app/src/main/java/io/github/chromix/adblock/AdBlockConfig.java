@@ -17,6 +17,7 @@ public final class AdBlockConfig {
     public static final int MAX_BYTES = 2 * 1024 * 1024;
     private static final int MAX_TITLE_LENGTH = 200;
     private final String json;
+    public final boolean enabled;
     public final int subscriptionCount;
     public final int customSubscriptionCount;
     public final int strippedTrustedSubscriptions;
@@ -29,7 +30,7 @@ public final class AdBlockConfig {
         if (!Integer.valueOf(2).equals(object.get("version"))) {
             throw new IllegalArgumentException("不支持的广告拦截配置版本");
         }
-        boolean enabled = requireBoolean(object, "enabled");
+        enabled = requireBoolean(object, "enabled");
         String rules = requireString(object, "customRules");
         if (rules.getBytes(StandardCharsets.UTF_8).length > 1024 * 1024) {
             throw new IllegalArgumentException("自定义广告规则超过 1 MiB");

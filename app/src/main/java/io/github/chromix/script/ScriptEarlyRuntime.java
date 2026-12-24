@@ -14,6 +14,7 @@ import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpServiceCoordinator;
 import io.github.chromix.core.CdpScriptRegistry;
 import io.github.chromix.core.ScriptSource;
 import android.os.Handler;
@@ -272,6 +273,14 @@ public final class ScriptEarlyRuntime {
         engine.stopContents(contents);
     }
 
+    void lifecycle(Object contents, ScriptTrace.Lifecycle step) {
+        Connection c = connection(contents);
+        if (c != null && c.trace != null && !c.disposed) {
+            c.observeTrace();
+            c.trace.lifecycle(step);
+        }
+    }
+
     void observe(Object contents) {
         if (closed) return;
         try {
@@ -286,6 +295,7 @@ public final class ScriptEarlyRuntime {
                 Object tab = ScriptBrowser.findTab(contents);
                 connection = new Connection(contents, ChromeHost.tabId(tab), incognito);
                 connections.add(connection);
+                lifecycle(contents, ScriptTrace.Lifecycle.START);
             }
             connection.refresh();
         } catch (Throwable ignored) { /* The owner can be absent while a tab is being created. Retry at page activation. */ }
@@ -302,6 +312,7 @@ public final class ScriptEarlyRuntime {
         if (c == null) {
             c = new Connection(contents, tabId, incognito);
             connections.add(c);
+            lifecycle(contents, ScriptTrace.Lifecycle.START);
         }
         if (c.startupDeadline == 0) {
             c.startupDeadline = deadline;
@@ -367,11 +378,43 @@ public final class ScriptEarlyRuntime {
         return 5000L;
     }
 
+    // The socket may appear before Chrome publishes a restored tab. Keep the
+    // tab's two discovery retries independent of any wait for the service.
+    static final class FirstTargetRetry {
+        private static final long[] SERVICE_WAITS_MS = {40, 80, 160, 160};
+        private int serviceRetries, targetRetries;
+
+        long nextWaitMs(boolean serviceUnavailable, long runtimeAgeMs, long now, long navigationDeadline) {
+            long remaining = 4000L - runtimeAgeMs;
+            if (navigationDeadline > 0) remaining = Math.min(remaining, navigationDeadline - now);
+            if (remaining <= 0) return 0;
+            if (!serviceUnavailable) return targetRetries++ < 2 ? Math.min(40L, remaining) : 0;
+            if (serviceRetries >= SERVICE_WAITS_MS.length) return 0;
+            return Math.min(SERVICE_WAITS_MS[serviceRetries++], remaining);
+        }
+    }
+
     static final long VALUES_REFRESH_DEBOUNCE_MS = 1500L;
     private static final long VALUE_CONFIRMATION_TIMEOUT_MS = 5000L;
 
     static boolean shouldDeferValuesRefresh(boolean configChanged, boolean valuesChanged, long dirtyAgeMs) {
         return !configChanged && valuesChanged && dirtyAgeMs >= 0 && dirtyAgeMs < VALUES_REFRESH_DEBOUNCE_MS;
+    }
+
+    // Visibility can precede navigation. Only resume an already managed connection.
+    void reconnectVisible(Object contents) {
+        if (closed || contents == null) return;
+        Connection c = connection(contents);
+        if (c == null || c.disposed) return;
+        if (c.trace != null && c.connectionGeneration != 0 && c.needed()) {
+            c.observeTrace();
+            c.trace.visibility(false);
+        }
+        if (c.busy || c.connectionGeneration == 0) return;
+        CdpClient client = c.client;
+        if (client != null && !client.isClosed()) return;
+        if (ChromeHost.destroyed(contents) || !c.needed()) return;
+        c.refresh();
     }
 
     void retrySoon(Object contents) {
@@ -475,6 +518,7 @@ public final class ScriptEarlyRuntime {
         final WeakReference<Object> contents;
         final int tabId;
         final boolean incognito;
+        final ScriptTrace trace;
         final String wakeBinding = "__userscript_wake_" + UUID.randomUUID().toString().replace("-", "");
         final String anchor = UUID.randomUUID().toString();
         final String pagePrimKey = "__cp_prim_" + UUID.randomUUID().toString().replace("-", "");
@@ -501,11 +545,39 @@ public final class ScriptEarlyRuntime {
         volatile int disconnectStreak;
         volatile long startupDeadline;
         final long createdAt = android.os.SystemClock.uptimeMillis();
-        Connection(Object contents, int tabId) { this(contents, tabId, false); }
-        Connection(Object contents, int tabId, boolean incognito) {
+        Connection(Object contents, int tabId) { this(contents, tabId, null); }
+        Connection(Object contents, int tabId, Boolean incognito) {
             this.contents = new WeakReference<>(contents);
             this.tabId = tabId;
-            this.incognito = incognito;
+            this.incognito = Boolean.TRUE.equals(incognito);
+            trace = contents == null || engine == null ? null : ScriptTrace.create(engine.moduleLog, tabId, incognito);
+        }
+
+        // Only the main thread owns connections. Exclude private tabs from reported counts.
+        private void observeTrace() {
+            if (trace == null) return;
+            int managed = 0;
+            for (Connection c : connections) if (c.trace != null && !c.disposed) managed++;
+            trace.observe(connectionGeneration, managed);
+        }
+
+        private void traceReady(Object owner) {
+            if (trace != null && needed() && ready(owner)) {
+                observeTrace();
+                trace.ready();
+            }
+        }
+
+        private void traceFailure(String stage, int attempts, long delay, Throwable failure) {
+            if (trace == null) return;
+            String evidence = CdpErrors.fields(failure);
+            int generation = connectionGeneration;
+            main.post(() -> {
+                if (!disposed && generation == connectionGeneration && contents.get() != null && needed()) {
+                    observeTrace();
+                    trace.failed(stage, attempts, delay, evidence);
+                }
+            });
         }
 
         private String diagnosticFailure() {
@@ -547,6 +619,13 @@ public final class ScriptEarlyRuntime {
             }, reason -> main.post(() -> {
                 if (!disposed && connectionGeneration == generation) {
                     failure = "早期脚本连接已断开，请刷新页面";
+                    if (trace != null && contents.get() != null && needed()) {
+                        CdpClient current = client;
+                        if (current != null && current.isClosed() && generation == connectionGeneration) {
+                            observeTrace();
+                            trace.lost(current);
+                        }
+                    }
                     revision = -1; appliedConfigRevision = -1;
                 }
             }));
@@ -558,29 +637,37 @@ public final class ScriptEarlyRuntime {
             }, 10_000L);
             main.post(() -> {
                 Object owner = contents.get();
-                if (owner != null && !disposed && connectionGeneration == generation) engine.onEarlyConnected(owner);
+                if (owner != null && !disposed && connectionGeneration == generation) {
+                    observeTrace();
+                    engine.onEarlyConnected(owner);
+                }
             });
         }
 
-        private static final long[] STARTUP_RETRY_MS = {40, 40};
-
         private Future<Integer> openFirstTarget(int generation) {
             return transport.submit(() -> {
+                FirstTargetRetry retry = new FirstTargetRetry();
                 int current = generation;
                 for (int attempt = 0; ; attempt++) {
+                    boolean serviceUnavailable;
+                    long waitMs;
                     synchronized (registrationLock) {
-                        if (disposed || connectionGeneration != current || !needed()) return current;
+                        if (disposed || connectionGeneration != current || contents.get() == null || !needed()) return current;
                         if (attempt > 0) current = ++connectionGeneration;
                         try {
                             openRoot(current);
                             return current;
                         } catch (java.io.IOException error) {
-                            // The socket and restored tab can appear at different points during startup.
-                            if (client != null || disposed || attempt == STARTUP_RETRY_MS.length
-                                    || android.os.SystemClock.uptimeMillis() - startedAt >= 4000L) throw error;
+                            if (client != null || disposed) throw error;
+                            serviceUnavailable = CdpErrors.isServiceUnavailable(error);
+                            long now = android.os.SystemClock.uptimeMillis();
+                            waitMs = retry.nextWaitMs(serviceUnavailable, now - startedAt, now, startupDeadline);
+                            if (waitMs == 0) throw error;
                         }
                     }
-                    Thread.sleep(STARTUP_RETRY_MS[attempt]);
+                    // Never hold the registration lock across the shared wakeup.
+                    if (serviceUnavailable) CdpServiceCoordinator.awaitRetry(waitMs);
+                    else Thread.sleep(waitMs);
                 }
             });
         }
@@ -627,6 +714,7 @@ public final class ScriptEarlyRuntime {
             if (disposed) return;
             boolean scriptsNeeded = needed();
             if (!scriptsNeeded) {
+                if (trace != null) trace.finish(false);
                 scripts.cancel();
             }
             if (busy) return;
@@ -648,7 +736,14 @@ public final class ScriptEarlyRuntime {
                 });
                 return;
             }
-            boolean connected = client != null && !client.isClosed();
+            CdpClient current = client;
+            boolean connected = current != null && !current.isClosed();
+            // A visible callback can start a new generation before the reader's close notification.
+            if (!connected && current != null && trace != null && !trace.observedLoss(connectionGeneration)) {
+                observeTrace();
+                trace.lost(current);
+            }
+            if (!connected && trace != null) trace.needsReconnect();
             long nowMs = System.currentTimeMillis();
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
             PreparationFailure previous = configChanged ? null : preparationFailure;
@@ -657,23 +752,39 @@ public final class ScriptEarlyRuntime {
                 valuesDirtySince = 0;
                 return;
             }
-            if (nowMs < retryAfter) return;
+            if (nowMs < retryAfter) {
+                if (trace != null) trace.skip("backoff");
+                return;
+            }
             if (!connected && connectionGeneration != 0 && connections.size() >= 32
                     && android.os.SystemClock.uptimeMillis() >= startupDeadline
-                    && ScriptBrowser.hiddenTab(contents.get())) return;
+                    && ScriptBrowser.hiddenTab(contents.get())) {
+                if (trace != null) {
+                    observeTrace();
+                    trace.visibility(true);
+                    trace.skip("hidden_limit");
+                }
+                return;
+            }
             boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
             boolean deferFailed = previous != null && (!retryScripts || valuesChanged && !writers.isEmpty());
             if (connected && !configChanged && !retryScripts && valuesChanged && writers.isEmpty()) {
                 if (valuesDirtySince == 0) valuesDirtySince = nowMs;
                 if (shouldDeferValuesRefresh(false, true, nowMs - valuesDirtySince)) return;
             }
+            if (trace != null && trace.recovering()) {
+                observeTrace();
+                trace.retry();
+            }
             busy = true;
             preparation.execute(() -> {
                 Future<Integer> opening = null;
+                String stage = "templates";
                 try {
                     // Also covers enabling scripts after launch and a failed prewarm.
                     if (disposed || !needed()) return;
                     loadTemplates();
+                    stage = "connect";
                     // Phase 1 (short lock): establish/verify CDP connection and initialize targets.
                     Map<String, Prepared> existingById = new HashMap<>();
                     int generation;
@@ -691,6 +802,7 @@ public final class ScriptEarlyRuntime {
                         if (opening == null) for (Prepared old : announcements.active()) existingById.put(old.entry.id, old);
                     }
 
+                    stage = "prepare";
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
                     Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
                     if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
@@ -705,7 +817,9 @@ public final class ScriptEarlyRuntime {
                     }
                     String preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
                     String lastFailure = null;
+                    stage = "connect";
                     if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
+                    stage = "register";
 
                     // Phase 3 (short lock): include targets attached during preparation.
                     synchronized (registrationLock) {
@@ -809,6 +923,7 @@ public final class ScriptEarlyRuntime {
                             if (preparationError != null) {
                                 int attempts = previous == null ? 1 : previous.attempts + 1;
                                 long delay = reconnectBackoffMs(false, false, attempts);
+                                traceFailure("prepare", attempts, delay, null);
                                 preparationFailure = new PreparationFailure(Set.copyOf(failedIds), preparationError,
                                         attempts, System.currentTimeMillis() + delay);
                                 if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
@@ -826,6 +941,7 @@ public final class ScriptEarlyRuntime {
                             failure = lastFailure;
                             disconnectStreak++;
                             long delay = reconnectBackoffMs(false, false, disconnectStreak);
+                            traceFailure("register", disconnectStreak, delay, null);
                             retryAfter = System.currentTimeMillis() + delay;
                             if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
                         }
@@ -846,6 +962,7 @@ public final class ScriptEarlyRuntime {
                         boolean starting = nowUptime <= startupDeadline;
                         boolean warmingUp = (nowUptime - startedAt) < 15_000L || (nowUptime - createdAt) < 8_000L;
                         long delay = reconnectBackoffMs(starting, warmingUp, disconnectStreak);
+                        traceFailure(stage, disconnectStreak, delay, error);
                         retryAfter = System.currentTimeMillis() + delay;
                         if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
                     }
@@ -862,7 +979,10 @@ public final class ScriptEarlyRuntime {
                             main.post(() -> {
                                 publishValues();
                                 Object owner = contents.get();
-                                if (owner != null && !disposed) engine.onEarlyConnected(owner);
+                                if (owner != null && !disposed) {
+                                    traceReady(owner);
+                                    engine.onEarlyConnected(owner);
+                                }
                             });
                         }
                     }
@@ -1129,7 +1249,10 @@ public final class ScriptEarlyRuntime {
 
         void notifyIfReady(CdpClient cdp) {
             Object owner = contents.get();
-            if (!disposed && client == cdp && owner != null && ready(owner)) engine.onEarlyConnected(owner);
+            if (!disposed && client == cdp && owner != null && ready(owner)) {
+                traceReady(owner);
+                engine.onEarlyConnected(owner);
+            }
         }
 
         boolean stillRunnable(ScriptStore.Entry entry, String url) {
@@ -1286,6 +1409,11 @@ public final class ScriptEarlyRuntime {
         }
 
         void dispose() {
+            if (trace != null) {
+                observeTrace();
+                trace.lifecycle(ScriptTrace.Lifecycle.DISPOSE);
+                trace.finish(true);
+            }
             disposed = true; connectionGeneration++;
             for (var writer : new ArrayList<>(writers)) cancelValues(writer);
             recovery.clear();

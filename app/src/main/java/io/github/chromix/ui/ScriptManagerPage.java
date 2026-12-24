@@ -106,8 +106,12 @@ final class ScriptManagerPage {
             ui.iconAction(searchRow, Icon.ADD, strings.getString(R.string.add_script), () -> addScriptOptions(activity));
             menuButton(searchRow, Icon.MORE, R.string.script_list_actions, anchor -> {
                 AnchoredMenu menu = new AnchoredMenu(anchor);
+                menu.add(Icon.FILE, strings.getString(R.string.script_log), false,
+                        () -> ui.pages.open(activity, "script_log"));
                 if (updater.isBatchRunning()) {
-                    NativeUi.snackbar(anchor, DiagnosticMessages.display(strings, updater.statusText()), null, null);
+                    menu.add(Icon.CHECK_UPDATES, strings.getString(R.string.script_update_check), false,
+                            () -> NativeUi.snackbar(anchor, DiagnosticMessages.display(strings, updater.statusText()), null, null));
+                    menu.show();
                     return;
                 }
                 boolean checking = updater.isChecking();

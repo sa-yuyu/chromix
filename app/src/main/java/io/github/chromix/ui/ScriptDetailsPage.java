@@ -72,6 +72,13 @@ final class ScriptDetailsPage {
         updated.setTextSize(12);
         updated.setPadding(0, NativeUi.dp(context, 2), 0, 0);
         TextView size = detailRow(info, string(page.activity, R.string.size), null);
+        detailRow(info, string(activity, R.string.script_log), () -> {
+            ScriptStore.Entry entry = detailEntry(page);
+            var args = ChromeSettingsPages.args("script_log");
+            args.putString("script_id", entry.id);
+            args.putString("script_name", entry.script.displayName(ModuleStrings.locale(activity)));
+            ui.pages.open(activity, args);
+        }).setText(string(activity, R.string.script_log_summary));
 
         // 3. Related Links
         LinearLayout related = ui.detailGroup(contents);

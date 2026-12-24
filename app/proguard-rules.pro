@@ -15,6 +15,7 @@
 -keep class io.github.chromix.host.ChromeMessagePort { native <methods>; }
 -keep class io.github.chromix.host.NativeDevToolsBridge {
     native <methods>;
+    private static void onServiceStarted();
 }
 
 # Preserve module package name and line numbers so diagnostic stack filtering

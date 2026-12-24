@@ -104,17 +104,18 @@ final class ScriptBridgePump {
                 instance.values.reset();
                 // Hidden/frozen renderers may not answer in five seconds. Retain replies and
                 // the last batch acknowledgement so requests can be replayed on recovery.
-                if (++instance.missedCallbacks >= 3) instance.failure = "等待页面恢复响应";
+                ScriptDiagnostics.missed(instance);
                 schedulePump(instance, epoch, 1000);
                 return;
             }
             try {
                 JSONObject result = value instanceof String ? new JSONObject((String) value) : null;
                 if (result == null || !instance.token.equals(result.optString("token"))) { engine.stopInstance(instance); return; }
+                instance.transfers.acknowledge(delivered);
                 instance.replies.removeAll(delivered);
                 instance.pendingCookieReads.removeAll(deliveredCookies);
                 instance.values.acknowledge(revision, snapshots);
-                instance.missedCallbacks = 0; instance.failure = null;
+                ScriptDiagnostics.acknowledged(instance, result);
                 JSONArray incoming = result.getJSONArray("requests");
                 if (incoming.length() > 16) throw new IllegalArgumentException("Too many bridge operations");
                 if (instance.bridge) for (int i = 0; i < incoming.length(); i++) requests.handle(instance, incoming.getJSONObject(i));

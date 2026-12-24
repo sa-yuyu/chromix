@@ -96,6 +96,24 @@ public final class ScriptNetworkTest {
             assertFalse(destination.requests.get(0).contains("secret"));
         }
     }
+    @Test public void slowResponseKeepsLastPhaseAndRedirectHistory() throws Exception {
+        try (Server server = new Server(line -> {
+            if (line.contains("/start")) return response(302, "Location: /private\r\n", "");
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
+            return response(200, "", "ok");
+        })) {
+            var cancel = new ScriptNetwork.Cancellation();
+            cancel.timing = new ScriptNetwork.Timing();
+            assertThrows(SocketTimeoutException.class, () -> ScriptNetwork.fetch(server.url("/start"), "GET",
+                    Map.of(), null, 600, url -> true, cancel));
+            String fields = cancel.timing.fields();
+            assertTrue(fields, fields.contains("phase=waitHeaders calls=2 connects=2 reused=false"));
+            assertTrue(fields.contains("tcpMs="));
+            assertTrue(fields.contains("waitHeadersMs="));
+            assertFalse(fields.contains("private"));
+        }
+    }
+
     @Test public void timeoutCancellationAndSizeLimitsAreEnforced() throws Exception {
         try (Server slow = new Server(line -> {
             try { Thread.sleep(200); } catch (InterruptedException ignored) { }

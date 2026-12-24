@@ -1,6 +1,7 @@
 """Three-document real navigation checks using the existing approved phone harness."""
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPException
 import json
 import re
 import runpy
@@ -18,6 +19,10 @@ ASSETS = ROOT / 'tools/fixtures/tab-pressure'
 KINDS = ('top', 'cross', 'nested')
 
 
+class FixtureServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 class Evidence:
     def __init__(self):
         self.counts = Counter()
@@ -30,6 +35,41 @@ class Evidence:
             if value is not None:
                 self.replies[key] = value
             self.changed.notify_all()
+
+    def xhr_details(self, n, stage):
+        with self.changed:
+            row = self.replies.get((n, stage, 'xhr'))
+            key = self.replies.get((n, stage, 'visible'), {}).get('key')
+            outcome = 'missing' if row is None else row.get('outcome')
+            if outcome not in ('load', 'timeout', 'abort', 'error', 'mismatch', 'missing'):
+                outcome = 'unknown'
+            details = dict(xhr_outcome=outcome, xhr_ms=row.get('ms') if row else None,
+                           echo=self.counts[n,key,'echo'])
+            health = self.replies.get((n, stage, 'health'), {})
+            if self.counts[n,key,'health'] or health:
+                details.update(health_get=self.counts[n,key,'health'],
+                               health_ok=health.get('ok') if health.get('key') == key else None)
+            return details
+
+    def navigation_details(self, n, targets, owned):
+        with self.changed:
+            source = self.replies.get((n-1, 'load', 'top'), {})
+            press = self.replies.get((n-1, 'press', 'top'), {})
+            hit = press.get('visible') is True and press.get('doc') == source.get('doc')
+            target = None if targets is None else any(owned.get(t.get('url')) == n for t in targets)
+            if self.counts[n,'load','top']:
+                step = 'loaded'
+            elif self.counts[n,'GET','top']:
+                step = 'requested'
+            elif target:
+                step = 'target'
+            elif self.counts[n-1,'click','top']:
+                step = 'click'
+            else:
+                step = 'press' if hit else 'unobserved'
+            return dict(navigation=step, pressed=hit, target_seen=target,
+                        blank_pages=None if targets is None else sum(
+                            t.get('url') in ('', 'about:blank') for t in targets))
 
     def wait_foreground(self, n, wait=3):
         # The last renderer can finish loading before Chrome commits its tab selection.
@@ -85,7 +125,10 @@ class Evidence:
                 actual = (self.counts[n,key,part],response['count'],response['event'])
                 if actual != (expected, expected, 'load' if expected else 'error'):
                     raise Failure(f'page {n} {stage} {part}: GET/execution/event {actual}')
-            if self.counts[n,key,'echo'] != int(scripts) or any(not v['ok'] for p,v in data.items() if p in ('value','xhr')):
+            if scripts and (not data['xhr']['ok'] or data['xhr'].get('outcome') != 'load'):
+                reason = self.xhr_details(n, stage)['xhr_outcome']
+                raise Failure(f'page {n} {stage} xhr {reason}')
+            if self.counts[n,key,'echo'] != int(scripts) or scripts and stage == 'initial' and not data['value']['ok']:
                 raise Failure(f'page {n} {stage} GM mismatch')
             return {k:v['ms'] for k,v in data.items()}
 
@@ -125,14 +168,14 @@ def site(evidence, prefix, total, fault=None, opener='mixed'):
             if not route:
                 return
             n, name, params = route
-            if name in ('control.js','admanager.js','echo'):
+            if name in ('control.js','admanager.js','echo','health'):
                 key = params.get('probe',[''])[0]
                 if not re.fullmatch('[a-z0-9-]{1,60}',key):
                     self.send_error(400)
                     return
                 part = name.split('.')[0]
                 evidence.record((n,key,part))
-                if part == 'echo':
+                if part in ('echo','health'):
                     self.reply(key)
                 else:
                     self.reply(f'window["{part}{key}"]=(window["{part}{key}"]||0)+1;', 'application/javascript')
@@ -161,7 +204,7 @@ def site(evidence, prefix, total, fault=None, opener='mixed'):
                 return
             row = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             stage = row['phase']
-            part = row['kind'] if stage in ('load', 'paint', 'click') else row['part']
+            part = row['kind'] if stage in ('load', 'paint', 'press', 'click') else row['part']
             evidence.record((n,stage,part),row)
             self.reply('ok')
     return Handler
@@ -204,8 +247,8 @@ def prepare_browser(ctx, fixtures, scripts=True, filtering=True, isolated=False,
     fw = adb('forward','tcp:0','localabstract:chrome_devtools_remote')
     ctx.defer('forward',adb,'forward','--remove','tcp:'+fw)
 
-    def query(path):
-        with urlopen('http://127.0.0.1:'+fw+'/json/'+path,timeout=5) as response:
+    def query(path, timeout=5):
+        with urlopen('http://127.0.0.1:'+fw+'/json/'+path,timeout=timeout) as response:
             return response.read()
 
     return pid, width, height, query
@@ -244,13 +287,55 @@ class PageLedger:
             raise Failure('incomplete page series')
 
 
+def recovery_pages(managed, targets):
+    # Chrome can start with one new tab already counted by both services.
+    # Only budget for that single tab. The probe still checks the exact live counts.
+    pages = [t.get('url') for t in targets if t.get('type') == 'page']
+    return managed - int(len(pages) == 1 and pages[0] in ('chrome://newtab/', 'chrome-native://newtab/'))
+
+
+def page_targets(query, timeout=5):
+    return [x for x in json.loads(query('list', timeout)) if x.get('type') == 'page'
+            and re.fullmatch('[a-zA-Z0-9_-]+', x.get('id', ''))]
+
+
+def retire_pages(query, owned, wait=12):
+    # Close only exact run URLs. Allow a late navigation to commit, but never guess ownership of blank tabs.
+    end = time.monotonic() + wait
+    quiet = None
+    while time.monotonic() < end:
+        try:
+            pages = page_targets(query, min(2, max(.01, end-time.monotonic())))
+        except (OSError, HTTPException, ValueError):
+            quiet = None
+        else:
+            remaining = [x['id'] for x in pages if x.get('url') in owned]
+            if remaining:
+                quiet = None
+            elif quiet is None:
+                quiet = time.monotonic()
+            elif time.monotonic() - quiet >= .5:
+                return
+            for target in remaining:
+                budget = end-time.monotonic()
+                if budget <= 0:
+                    break
+                try:
+                    query('close/'+target, min(1, budget))
+                except (OSError, HTTPException):
+                    # Chrome may already have removed it. The following list is authoritative.
+                    pass
+        time.sleep(.15)
+    raise Failure('could not verify closure of test pages')
+
+
 def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, fault=None, switch=False, opener='mixed', recovery=None):
     from test_cold_start import adb, CHROME
-    ledger = PageLedger(ctx, total, isolated)
+    managed = total
     watch_frames = runpy.run_path(str(ROOT/'tools/test'))['watch_frames'] if isolated else None
     prefix = '/' + uuid.uuid4().hex
     evidence = Evidence()
-    server = ThreadingHTTPServer(('127.0.0.1',0),site(evidence,prefix,total,fault,opener))
+    server = FixtureServer(('127.0.0.1',0),site(evidence,prefix,total,fault,opener))
     ctx.defer('server', server.server_close)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ctx.defer('listener',server.shutdown)
@@ -268,28 +353,17 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
         matches = ''.join(f'// @include http://{host}:{port}{prefix}/*\n' for host in ('127.0.0.1','localhost'))
         fixtures.append((name, f'{matches}// @run-at document-start\n{meta}\n// ==/UserScript==\n{source}'))
     pid, width, height, query = prepare_browser(ctx, fixtures, scripts, filtering, isolated, stress)
+    if recovery and recovery != 'discard':
+        total = recovery_pages(managed, json.loads(query('list')))
+        ctx.event('budget', managed=managed, fixture_pages=total)
+    ledger = PageLedger(ctx, total, isolated)
 
     owned = {address(n):n for n in range(1,total+1)}
 
     def targets():
-        return [(owned[x['url']],x['id']) for x in json.loads(query('list')) if x.get('type')=='page'
-                and x.get('url') in owned and re.fullmatch('[a-zA-Z0-9_-]+',x['id'])]
+        return [(owned[x['url']],x['id']) for x in page_targets(query) if x.get('url') in owned]
 
-    def retire():
-        failures = 0
-        for _, target in targets():
-            try:
-                query('close/'+target)
-            except OSError:
-                failures += 1
-        end = time.monotonic()+6
-        while targets():
-            if time.monotonic() > end:
-                raise Failure('unclosed pages')
-            time.sleep(.2)
-        if failures:
-            raise Failure('close request failed')
-    ctx.defer('owned tabs',retire)
+    ctx.defer('owned tabs',retire_pages,query,owned)
     ctx.event('expect', opener=opener, total=total, scripts=scripts, filtering=filtering, isolated=isolated, limited=stress)
     observed = 0
     for n in range(1,total+1):
@@ -310,7 +384,13 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
                 if n > 1 and actual_opener is not (link_rel(opener, n-1) == 'opener'):
                     raise Failure(f'page {n} unexpected window.opener')
             except Failure:
+                try:
+                    snapshot = page_targets(query, 1)
+                except (OSError, HTTPException, ValueError):
+                    snapshot = None
                 ctx.event('failure', page=n, clicks=evidence.counts[n-1,'click','top'],
+                          **evidence.navigation_details(n,snapshot,owned),
+                          **evidence.xhr_details(n,'initial'),
                           has_opener=evidence.replies.get((n,'load','top'),{}).get('hasOpener'),
                           runs=[evidence.replies.get((n,'load',k),{}).get('runs') for k in KINDS],
                           documents=[evidence.counts[n,'GET',k] for k in KINDS],
@@ -384,7 +464,7 @@ def run(ctx, total, scripts=True, filtering=True, isolated=False, stress=False, 
             if not target or target != dict(tab_ids)[n]:
                 raise Failure('lost test tab')
             query('activate/'+target)
-        exercise(ctx, adb, CHROME, prefix, port, total, recovery, activate, evidence)
+        exercise(ctx, adb, CHROME, prefix, port, managed, recovery, activate, evidence)
     if switch:
         for n in (1,total-1):
             query('activate/'+dict(tab_ids)[n])

@@ -2,6 +2,8 @@
 #include "native_features.h"
 #include "devtools_locator.h"
 #include "compat/chrome_resolver.h"
+#include "compat/service_callback.h"
+#include "service_hook.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -54,7 +56,7 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     return 1;
 }
 
-std::string prepare(bool stable, int chrome_major, const std::string& cache_path) {
+std::string prepare(bool stable, int chrome_major, const std::string& cache_path, bool watch_service) {
     std::lock_guard<std::mutex> lock(prepare_mutex);
     if (inline_resolved && inheritance_resolved) {
         return inheritance::prepared() ? "prepared" : inheritance_result;
@@ -83,6 +85,21 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
 
     if (!inline_resolved) {
         inline_resolved = true;
+        if (watch_service) {
+            const auto callback = !stable ? verified::ServiceCallback{0, "non_stable"}
+                    : !native_hook ? verified::ServiceCallback{0, "hook_unavailable"}
+                    : verified::serviceCallback(image, search.base, search.build_id, chrome_major, cached_ptr);
+            service::entry = callback.entry;
+            service::status = callback.status;
+            if (callback.entry && callback.entry - search.base <= UINT32_MAX) {
+                updated.service_off = static_cast<uint32_t>(callback.entry - search.base);
+                updated.flags |= verified::LocatorCache::kHasService;
+            }
+            __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools", "service callback=%s", callback.status);
+        } else if (has_cache && (loaded.flags & verified::LocatorCache::kHasService)) {
+            updated.service_off = loaded.service_off;
+            updated.flags |= verified::LocatorCache::kHasService;
+        }
         const auto targets = verified::resolve(
                 image, search.base, search.build_id, stable, native_hook != nullptr,
                 chrome_major, cached_ptr, updated_ptr, &dl_hit);
@@ -116,7 +133,7 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(
-        JNIEnv* env, jclass, jboolean stable, jint chrome_major, jstring jcache_path) {
+        JNIEnv* env, jclass, jboolean stable, jint chrome_major, jstring jcache_path, jboolean watch_service) {
     std::string cache_path;
     if (jcache_path) {
         const char* chars = env->GetStringUTFChars(jcache_path, nullptr);
@@ -127,7 +144,17 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(
             env->ExceptionClear();
         }
     }
-    return env->NewStringUTF(prepare(stable, chrome_major, cache_path).c_str());
+    return env->NewStringUTF(prepare(stable, chrome_major, cache_path, watch_service).c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeWatchService(JNIEnv* env, jclass cls) {
+    if (service::entry.load()) {
+        service::status = service::install(env, cls, native_hook)
+                ? (std::string_view(service::status.load()) == "cached" ? "installed_cached" : "installed_dynamic")
+                : "install_failed";
+    }
+    return env->NewStringUTF(service::status.load());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_diagnostic_report">导出诊断报告</string>
+    <string name="diagnostic_report_title">诊断报告</string>
+    <string name="diagnostic_report_summary">报告包含设备型号、版本、Hook 和功能状态、日志设置及完整的模块时间线，不受当前筛选影响。分享前请核对脱敏后的内容。</string>
+    <string name="diagnostic_network_counts">按状态汇总网络请求数量</string>
+    <string name="diagnostic_script_counts">按级别汇总脚本日志数量</string>
+    <string name="diagnostic_report_preview">报告预览</string>
+    <string name="diagnostic_report_failed">无法生成报告，请重试。</string>
+</resources>

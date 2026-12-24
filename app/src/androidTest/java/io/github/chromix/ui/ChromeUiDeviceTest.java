@@ -15,6 +15,7 @@ import android.widget.CompoundButton;
 import android.widget.ListView;
 import android.widget.TextView;
 import io.github.chromix.R;
+import io.github.chromix.core.ModuleLog;
 import io.github.chromix.script.ScriptStore;
 import java.util.Locale;
 import java.util.function.Predicate;
@@ -74,6 +75,73 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                     assertEquals(revision + 1, store.adBlockRevision());
                 } finally { ui.close(); service.close(); }
             });
+        }
+    }
+
+    public void testDiagnosticSummariesAreOptionalAndFitAtLargeFontScale() throws Throwable {
+        runTestOnUiThread(() -> {
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                    for (boolean dark : new boolean[]{true, false}) {
+                        Context theme = narrowTheme(locale, dark);
+                        var host = new Host(theme);
+                        var material = new NativeUi();
+                        for (int label : new int[]{R.string.diagnostic_network_counts, R.string.diagnostic_script_counts}) {
+                            CompoundButton toggle = DiagnosticReportDialog.summarySwitch(host, material, label);
+                            assertEquals(theme.getString(label), toggle.getText().toString());
+                            assertFalse(toggle.isChecked());
+                            int width = NativeUi.dp(theme, 232);
+                            toggle.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                            toggle.layout(0, 0, width, toggle.getMeasuredHeight());
+                            assertTrue(toggle.getHeight() >= NativeUi.dp(theme, 48));
+                            int last = toggle.getLineCount() - 1;
+                            assertTrue(last >= 0);
+                            assertEquals(0, toggle.getLayout().getEllipsisCount(last));
+                            assertEquals(toggle.getText().length(), toggle.getLayout().getLineEnd(last));
+                            toggle.performClick();
+                            assertTrue(toggle.isChecked());
+                        }
+                    }
+                }
+            } finally { ModuleStrings.initialize(null); }
+        });
+    }
+
+    public void testLogRoutesOnlyChangeTheirOwnSwitch() throws Throwable {
+        runTestOnUiThread(() -> {
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                    for (boolean dark : new boolean[]{true, false}) checkLogRoutes(narrowTheme(locale, dark));
+                }
+            } finally { ModuleStrings.initialize(null); }
+        });
+    }
+
+    private void checkLogRoutes(Context context) {
+        try (var store = new ScriptStore(context, null); var log = new ModuleLog()) {
+            var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, log);
+            try {
+                String[] routes = {"module_log", "request_log", "script_log"};
+                int[] labels = {R.string.log_detailed_diagnostics, R.string.record_network_requests, R.string.log_retain_scripts};
+                var scopes = new ModuleLog.Scope[]{ModuleLog.Scope.MODULE, ModuleLog.Scope.NETWORK, ModuleLog.Scope.SCRIPT};
+                for (int i = 0; i < routes.length; i++) {
+                    var args = ChromeSettingsPages.args(routes[i]);
+                    var page = ui.pages.new Page(null, new Host(context), args);
+                    page.active = true;
+                    View root = ui.page(page);
+                    CompoundButton toggle = find(root, CompoundButton.class, view -> true);
+                    assertNotNull(routes[i], toggle);
+                    assertEquals(context.getString(labels[i]), toggle.getContentDescription().toString());
+                    toggle.performClick();
+                    for (int j = 0; j < scopes.length; j++) assertEquals(routes[i], i == j, log.enabled(scopes[j]));
+                    toggle.performClick();
+                    assertFalse(log.enabled(scopes[i]));
+                    page.active = false;
+                }
+            } finally { ui.close(); }
         }
     }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export_diagnostic_report">Export diagnostic report</string>
+    <string name="diagnostic_report_title">Diagnostic report</string>
+    <string name="diagnostic_report_summary">Includes your device model, versions, Hook and feature status, log settings and the full module timeline, regardless of filters. Review the redacted text before sharing.</string>
+    <string name="diagnostic_network_counts">Include network request counts by status</string>
+    <string name="diagnostic_script_counts">Include script log counts by level</string>
+    <string name="diagnostic_report_preview">Report preview</string>
+    <string name="diagnostic_report_failed">Could not prepare the report. Try again.</string>
+</resources>

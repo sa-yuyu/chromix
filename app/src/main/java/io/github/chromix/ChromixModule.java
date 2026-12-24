@@ -46,6 +46,8 @@ public final class ChromixModule extends XposedModule {
             "org.chromium.content.browser.webcontents.WebContentsObserverProxy";
     // Public RenderFrameHost::LifecycleState, not the internal C++ lifecycle enum.
     private static final int ACTIVE = 1;
+    // content::Visibility in content/public/browser/visibility.h.
+    private static final int VISIBLE = 2;
     private final AtomicBoolean hookAttempted = new AtomicBoolean();
     private final AtomicInteger events = new AtomicInteger();
     private final java.util.Map<Object, ScriptEngine> engines = new WeakHashMap<>();
@@ -115,6 +117,8 @@ public final class ChromixModule extends XposedModule {
     private String nativeCachePath;
 
     private void initializeHost(Application app) throws Exception {
+        long starting = android.os.SystemClock.elapsedRealtime();
+        moduleLog.mark(-1, "HOST-START", "");
         application = app;
         moduleLog.attach(new ModuleLogStore(app), failure -> error("MODULE_LOG_STORE", failure));
         NativeDevToolsBridge.attachLog(moduleLog);
@@ -125,6 +129,14 @@ public final class ChromixModule extends XposedModule {
         userscripts.prepareStartupScripts();
         var moduleInfo = getModuleApplicationInfo();
         ModuleStrings.initialize(moduleInfo);
+        NativeDevToolsBridge.watchServiceAtStartup(() -> {
+            try {
+                return store.allowed("global") || store.adBlockConfig().enabled;
+            } catch (Exception failure) {
+                error("CDP_STARTUP_CONFIG", failure);
+                return false;
+            }
+        });
         NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName(), chromeMajor, nativeCachePath);
         adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
         startupReload = new StartupRestoreReload(userscripts, adblock, store::incognitoScripts, store::incognitoAdBlock);
@@ -180,6 +192,8 @@ public final class ChromixModule extends XposedModule {
             catch (RuntimeException failure) { error("DEBUG_SCRIPT_PROBE", failure); }
         }
         SplitStartup.resolve(app, OBSERVER, this::install);
+        moduleLog.trace(ModuleLog.Source.MODULE, ModuleLog.Level.INFO, "HOST-INIT", 0, -1,
+                "模块初始化", "", "elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - starting));
     }
 
     private static int logVersion(Context context) {
@@ -279,6 +293,19 @@ public final class ChromixModule extends XposedModule {
             HookStatus.unavailable(HookStatus.Group.PAGE, failure, false);
             error("HOOK_INSTALL", failure);
         }
+        // Optional fast path. The periodic refresh remains available on incompatible hosts.
+        try {
+            HookInstaller.find(type, "onVisibilityChanged", int.class, new HookInstaller.Callback("script_visibility") {
+                @Override protected void afterCall(HookInstaller.Call hook) {
+                    if (hook.hasThrowable() || (Integer) hook.args[0] != VISIBLE
+                            || Looper.myLooper() != Looper.getMainLooper()) return;
+                    Object contents = owner(hook.thisObject);
+                    if (contents != null) userscripts.onContentsVisible(contents);
+                }
+            });
+        } catch (RuntimeException | LinkageError unavailable) {
+            error("SCRIPT_VISIBILITY", unavailable);
+        }
         // System callbacks were registered in initializeHost; attach the split ClassLoader now.
         try {
             if (ui == null) {
@@ -362,7 +389,14 @@ public final class ChromixModule extends XposedModule {
         return userscripts;
     }
 
-    private static void error(String stage, Throwable failure) {
+    private void error(String stage, Throwable failure) {
+        // Only process-wide initialization failures belong in persistent history.
+        // Page callbacks may be incognito. Never feed storage errors back into the same writer.
+        switch (stage) {
+            case "ATTACH", "HOOK_INSTALL", "HOOK_ROLLBACK", "UI_LIFECYCLE", "UI_INSTALL",
+                    "STARTUP_READY", "NETWORK_POLICY", "NTP_GRID", "NTP_SHORTCUTS", "PLUS_HOMEPAGE" ->
+                    moduleLog.failure(ModuleLog.Source.MODULE, stage, stage, "", failure);
+        }
         HookInstaller.error(failure);
         log("ERROR stage=" + stage + " type=" + failure.getClass().getName());
         // Stack frames aid mapping failures without exposing URLs or page content.

@@ -49,6 +49,36 @@ public final class AdBlockScriptletsTest {
         assertFalse(pending.finish().canWait(false, 1100L));
     }
 
+    @Test public void delayedStartupWakeCannotResumeAStoppedOrReplacedTab() {
+        var wake = new AdBlockConnections.StartupWake();
+        var resumed = new java.util.ArrayList<String>();
+        Runnable old = wake.arm(() -> resumed.add("stopped"));
+        wake.cancel();
+        old.run();
+        Runnable first = wake.arm(() -> resumed.add("replaced"));
+        Runnable second = wake.arm(() -> resumed.add("current"));
+        old.run();
+        first.run();
+        assertTrue(resumed.isEmpty());
+        second.run();
+        second.run();
+        assertEquals(List.of("current"), resumed);
+    }
+
+    @Test public void startupWakeCanScheduleNextAttemptWithoutLosingItsTimeout() {
+        var wake = new AdBlockConnections.StartupWake();
+        var resumed = new java.util.ArrayList<String>();
+        var delayed = new java.util.ArrayList<Runnable>();
+        Runnable signal = wake.arm(() -> {
+            resumed.add("signal");
+            delayed.add(wake.arm(() -> resumed.add("timeout")));
+        });
+        signal.run();
+        signal.run();
+        delayed.get(0).run();
+        assertEquals(List.of("signal", "timeout"), resumed);
+    }
+
     @Test public void startupUnavailableGetsBoundedQuietRetriesOnlyBeforeConnection() {
         assertEquals(100L, AdBlockService.quietStartupRetryMs(true, false, false, 900L));
         assertEquals(500L, AdBlockService.quietStartupRetryMs(true, false, true, 1_999L));

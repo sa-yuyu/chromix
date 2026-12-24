@@ -21,6 +21,7 @@ struct LocatorCache {
     static constexpr uint32_t kHasFramePort = 1u << 2;
     static constexpr uint32_t kHasInheritance = 1u << 3;
     static constexpr uint32_t kHasPage = 1u << 4;
+    static constexpr uint32_t kHasService = 1u << 5;
 
     uint32_t magic = kMagic;
     uint32_t version = kVersion;
@@ -28,7 +29,7 @@ struct LocatorCache {
     uint32_t build_id_len = 0;
     char build_id[64]{};
     uint32_t flags = 0;
-    uint32_t reserved = 0;
+    uint32_t service_off = 0;  // Previously zero. Validated again against the mapped function.
 
     // Inline hooks (offsets relative to libchrome base)
     uint64_t restore_off = 0;

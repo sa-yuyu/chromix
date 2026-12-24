@@ -209,7 +209,7 @@ final class ExternalDownloaderController {
 
     private String downloadDetail(Activity activity, String target, String address, String method) {
         return string(activity, R.string.target_app) + (target.isEmpty() ? string(activity, R.string.system_downloader) : target)
-                + string(activity, R.string.request_url) + ModuleLog.safeUrl(address)
+                + string(activity, R.string.request_url) + ModuleLog.safeOrigin(address)
                 + string(activity, R.string.method) + method + string(activity, R.string.sent_the_original_encoded_url_and_query_without);
     }
 

@@ -11,6 +11,43 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class CdpClientTest {
+    @Test public void failedCssWriteReportsStageAndCauseWithoutPayload() throws Exception {
+        var output = new java.io.OutputStream() {
+            @Override public void write(int value) throws java.io.IOException {
+                throw new java.io.IOException("sensitive target", new java.net.SocketException("private path"));
+            }
+        };
+        try (CdpClient client = new CdpClient(new DevToolsWire(null, output))) {
+            var result = client.commandAsync("CSS.setStyleSheetText", new JSONObject(), 5000);
+            String reason = result.handle((value, failure) -> failure.getMessage()).get(2, TimeUnit.SECONDS);
+            assertTrue(reason, reason.contains("CSS.setStyleSheetText"));
+            assertTrue(client.closeFields().contains("cause=write"));
+            assertFalse(client.closeFields().contains("private"));
+            assertTrue(reason, reason.contains("IOException → SocketException"));
+            assertTrue(reason, reason.contains("位置　"));
+            assertFalse(reason.contains("sensitive"));
+            assertFalse(reason.contains("private"));
+        }
+    }
+
+    @Test public void readErrorsKeepEvidenceAndDropRawMessages() throws Exception {
+        var input = new java.io.InputStream() {
+            @Override public int read() throws java.io.IOException {
+                throw new java.io.IOException("private address");
+            }
+        };
+        try (CdpClient client = new CdpClient(new DevToolsWire(input, null))) {
+            client.read();
+            String reason = client.commandAsync("Page.enable", new JSONObject(), 5000)
+                    .handle((value, failure) -> failure.getMessage()).get(2, TimeUnit.SECONDS);
+            assertTrue(reason, reason.contains("读取调试连接失败"));
+            assertTrue(client.closeFields().contains("cause=read"));
+            assertFalse(client.closeFields().contains("private"));
+            assertTrue(reason, reason.contains("IOException"));
+            assertFalse(reason.contains("private"));
+        }
+    }
+
     @Test public void onlyRootTargetOrRendererExitRequiresCheckingWebContents() throws Exception {
         Set<String> recheck = Set.of("target_closed", "Render process gone.");
         for (String reason : new String[]{"target_closed", "Render process gone.", "Render process gone",
@@ -29,6 +66,13 @@ public final class CdpClientTest {
                 try (CdpClient client = new CdpClient(wire)) {
                     client.read();
                     client.close("target_closed");
+                    String expected = child ? "eof" : switch (reason) {
+                        case "target_closed" -> "target_closed";
+                        case "Render process gone." -> "renderer_gone";
+                        case "replaced_with_devtools" -> "replaced";
+                        default -> "detached";
+                    };
+                    assertEquals("cause=" + expected, client.closeFields());
                     assertEquals(reason, !child && recheck.contains(reason), client.needsTargetRecheck());
                 }
             }

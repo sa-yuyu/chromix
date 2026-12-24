@@ -83,6 +83,10 @@ On Chrome `159.0.8154.112`, a same-origin popup that retains `window.opener` can
 ## Usage notes
 
 - **Missing controls or problems after an update.** Check your full Chrome version and LSPosed scope, then force-stop and reopen Chrome. Open **Module settings** from the **chromix** app home screen (falls back to a built-in settings sheet if Chrome’s settings entry is unavailable) or go to **Settings → chromix → Module settings → Debug** to check **Hook status** and **Module log**. When reporting an issue, tap **Copy report** on the Hook status page.
+- **Module and network request logs.** Open either page under **Module settings → Debugging**. Errors, warnings and important state changes appear by default. Turn on **Detailed diagnostics** for retry details. Network recording has its own switch. New request records last for the current Chrome process.
+- **Reporting runtime issues.** Go to **Module log → ⋮ → Export diagnostic report**, preview and save the report, and include the time and steps when reporting the issue. The report covers the environment, hook status and module events. Network and script summaries are optional and off by default. For reproducible issues, enable detailed diagnostics before repeating the steps and export promptly.
+- **Script log.** Choose **⋮ → Script log** in the userscript manager to view output and exceptions. Open it from a script’s details to see only that script. New records stay in memory by default. Check script output for private information before sharing.
+- **Copy, export and clear.** Expand an entry to copy details or use **⋮** for bulk actions. You can export just the matching entries. Clearing includes entries hidden by filters. When opened from script details, clearing affects only that script.
 - **Incognito mode.** Off by default. Enable ad blocking, userscripts, and external downloader in **Module settings → Incognito mode**; incognito block counts and module logs are not persisted.
 
 ## Userscript compatibility

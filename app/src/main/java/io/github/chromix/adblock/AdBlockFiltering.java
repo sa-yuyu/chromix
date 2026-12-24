@@ -72,7 +72,7 @@ final class AdBlockFiltering {
         if (requests.contains(key) || earlyResources.containsKey(key)) return;
         // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
         if (full()) {
-            owner.failOpenRequests++;
+            owner.failOpen("queue_full");
             owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             return;
         }
@@ -100,7 +100,7 @@ final class AdBlockFiltering {
             // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
             ScheduledFuture<?> timeout = owner.loop.schedule(() -> {
                 if (earlyResources.remove(key) == null || owner.closed) return;
-                owner.failOpenRequests++;
+                owner.failOpen("document_timeout");
                 owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             }, AdBlockFrames.EARLY_RESOURCE_MS, TimeUnit.MILLISECONDS);
             earlyResources.put(key, new EarlyResource(frameId, networkId, details, origin, timeout));
@@ -187,7 +187,8 @@ final class AdBlockFiltering {
             }));
         } catch (Exception error) {
             // A malformed pause still must be released. Detach is the bounded fallback.
-            owner.fail("请求上下文异常，已关闭拦截连接");
+            owner.fail("请求上下文异常，已关闭拦截连接\n" + CdpErrors.diagnostic(error),
+                    "cause=context " + CdpErrors.fields(error));
         }
     }
     private void decide(Pending item, AdBlockDecision decision) {
@@ -195,7 +196,9 @@ final class AdBlockFiltering {
         boolean mainFrame = "main_frame".equals(item.request.optString("type"));
         if (!item.document.equals(owner.rootFrames.requestDocument()) || (!mainFrame && item.context.topUrl().isEmpty())) decision = AdBlockDecision.allow("document-changed");
         item.decision = decision;
-        if (Set.of("match-timeout", "match-failed", "not-ready").contains(decision.reason())) owner.failOpenRequests++;
+        if (Set.of("match-timeout", "match-failed", "not-ready").contains(decision.reason())) {
+            owner.failOpen(decision.reason());
+        }
         try {
             AdBlockRequestAction action = mainFrame && decision.action() == AdBlockDecision.Action.BLOCK
                     ? AdBlockRequestAction.strictBlock(item.id, item.request.optString("url"),
@@ -256,7 +259,9 @@ final class AdBlockFiltering {
                 }
             }
             sendAction.run();
-        } catch (Exception error) { owner.fail("请求动作失败：" + AdBlockService.message(error)); }
+        } catch (Exception error) {
+            owner.fail("请求动作失败：" + CdpErrors.diagnostic(error), "cause=action " + CdpErrors.fields(error));
+        }
     }
 
     private boolean needsSubframePrep(FrameTarget root, FrameTarget local, String frameId, String reqHost) {

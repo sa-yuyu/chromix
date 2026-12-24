@@ -14,6 +14,8 @@ import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
+import static io.github.chromix.core.ModuleLog.Source.ADBLOCK;
+import static io.github.chromix.core.ModuleLog.Level.*;
 import io.github.chromix.core.ReloadWorkers;
 import android.app.Activity;
 import android.content.Context;
@@ -64,6 +66,19 @@ public final class AdBlockService {
     private long lastStoreAdBlockRevision = -1;
     private int autoRecoveryAttempts;
     private long nextAutoRecoveryAt;
+    private long engineTrace;
+    private long tickTrace;
+    private long registrationTrace;
+    private final AdBlockDiagnostics.Registrations registrations = new AdBlockDiagnostics.Registrations();
+
+    // Only called from the main thread. The tab list also contains private sessions.
+    String diagnosticState() {
+        int managed = 0;
+        for (Tab tab : tabs) if (!tab.incognito) managed++;
+        String state = !enabled() ? "disabled" : engine == null ? "absent"
+                : engine.failed ? "failed" : ruleCount() == 0 ? "empty" : "ready";
+        return "engine=" + state + " managed=" + managed + " revision=" + revision + " pending=" + preparing;
+    }
 
     public boolean preparing() { return preparing; }
     public String preparingLabel(Resources strings) {
@@ -132,7 +147,7 @@ public final class AdBlockService {
         loader = new AdBlockPreparation(module, lists, snapshot, snapshotWriter, log);
         this.log = log;
         counts = new AdBlockCounts(new AdBlockStatsStore(context), error ->
-                log.failure(ModuleLog.Source.ADBLOCK, "statistics", "累计拦截统计读写失败", "", error));
+                log.trace(ADBLOCK, ERROR, "AD-STATS", 0, -1, "累计拦截统计读写失败", "处理失败", CdpErrors.fields(error)));
         connections = new AdBlockConnections(this, main, log, startedAt, counts);
         tabs = connections.tabs();
         report = new AdBlockStatus(this, tabs);
@@ -154,7 +169,8 @@ public final class AdBlockService {
                     subscriptionsChanged();
                 });
             } catch (RuntimeException failure) {
-                log.failure(ModuleLog.Source.ADBLOCK, "cache", "读取订阅更新日期失败", "", failure);
+                if (!closed) log.trace(ADBLOCK, ERROR, "AD-DATES", 0, -1,
+                        "读取订阅更新日期失败", "处理失败", CdpErrors.fields(failure));
             }
         });
         main.post(this::tick);
@@ -173,39 +189,49 @@ public final class AdBlockService {
     }
 
     public boolean observe(Object contents, int tabId, String url) {
-        boolean incognito = false;
+        boolean incognito = true;
+        int resolvedId = tabId;
+        AdBlockDiagnostics.Registration stage = AdBlockDiagnostics.Registration.CHECK;
         try {
             if (contents == null || ChromeHost.destroyed(contents)) return false;
             incognito = ChromeHost.incognito(contents);
             if (incognito && !store.incognitoAdBlock()) return false;
             for (Tab tab : tabs) {
                 if (tab.contents.get() == contents) {
+                    resolvedId = tab.id;
+                    stage = AdBlockDiagnostics.Registration.REUSE;
                     if (tab.session == null && url != null && ScriptBrowser.openedWithOpener(contents))
                         tab.initialUrl = url;
                     connections.connectIfReady(tab);
+                    if (!incognito && !tab.incognito) registrations.registered(log, resolvedId);
                     return tab.session != null || engine == null;
                 }
             }
-            int resolvedId = tabId > 0 ? tabId
+            stage = AdBlockDiagnostics.Registration.LOOKUP;
+            resolvedId = tabId > 0 ? tabId
                     : (hasTabLookupBindings() ? ChromeHost.tabId(ScriptBrowser.findTab(contents)) : 0);
             if (resolvedId <= 0) {
-                if (ChromeHostResolver.ready() && !hasTabLookupBindings() && !tabBindingWarned) {
+                if (!incognito && ChromeHostResolver.ready() && !hasTabLookupBindings() && !tabBindingWarned) {
                     tabBindingWarned = true;
-                    log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_binding_missing",
-                            "广告标签页绑定缺失", "已降级", "missing=tab_lookup");
+                    log.trace(ADBLOCK, WARN, "AD-BINDING", 0, -1,
+                            "广告标签页绑定缺失", "已降级", "stage=LOOKUP reason=binding_missing " + diagnosticState());
+                } else if (!incognito && hasTabLookupBindings() && enabled()) {
+                    if (registrationTrace == 0) registrationTrace = log.nextTrace();
+                    log.trace(ADBLOCK, DEBUG, "AD-LOOKUP", registrationTrace, -1, "广告会话登记失败", "未确认",
+                            "stage=LOOKUP reason=unknown");
                 }
                 return false;
             }
+            stage = AdBlockDiagnostics.Registration.REGISTER;
             Tab tab = connections.new Tab(contents, resolvedId, incognito);
             tab.initialUrl = ScriptBrowser.openedWithOpener(contents) ? url : null;
             tabs.add(tab);
+            if (!incognito) log.mark(resolvedId, "AD-REGISTER", "stage=REGISTER revision=" + revision);
             connections.connectIfReady(tab);
+            if (!incognito) registrations.registered(log, resolvedId);
             return tab.session != null || engine == null;
         } catch (Exception failure) {
-            if (!incognito) {
-                log.foldedWarn(ModuleLog.Source.ADBLOCK, "observe_failed",
-                        "广告会话登记失败", "已放行", failure.getClass().getSimpleName());
-            }
+            if (!incognito) registrations.failed(log, resolvedId, stage, failure, diagnosticState());
             return false;
         }
     }
@@ -335,7 +361,8 @@ public final class AdBlockService {
             applyConfig(config(), force);
         } catch (Exception error) {
             prepareError = message(error);
-            log.failure(ModuleLog.Source.ADBLOCK, "config", "广告配置加载失败", "", error);
+            log.trace(ADBLOCK, ERROR, "AD-CONFIG", engineTrace, -1,
+                    "广告配置加载失败", "处理失败", diagnosticState() + " " + CdpErrors.fields(error));
             status = "广告配置读取失败：" + message(error); changed();
         }
     }
@@ -350,7 +377,8 @@ public final class AdBlockService {
             subscriptions.changed();
         }
         if (!next.getBoolean("enabled")) {
-            for (Tab tab : tabs) connections.stop(tab);
+            for (Tab tab : tabs) connections.stop(tab, AdBlockDiagnostics.End.DISABLED);
+            engineTrace = 0;
             AdBlockEngine old = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = ""; if (old != null) preparation.execute(old::close);
             appliedRevision = revision; prepareError = "";
             status = "已关闭"; changed(); return;
@@ -384,6 +412,8 @@ public final class AdBlockService {
     private void prepare(JSONObject next, Set<String> refresh) {
         long generation = revision; preparing = true; prepareError = "";
         subscriptions.begin(refresh);
+        log.mark(-1, "AD-PREPARE", "revision=" + generation + " count=" + refresh.size()
+                + " attempt=" + autoRecoveryAttempts);
         progress = new Progress(engine == null ? R.string.progress_prepare
                 : refresh.isEmpty() ? R.string.progress_compile : R.string.progress_check);
         status = engine == null ? "正在准备规则引擎…" : "正在更新规则，继续使用上一版规则";
@@ -393,7 +423,13 @@ public final class AdBlockService {
                 configKey.equals(loadedConfigKey), rulesKey.equals(loadedRulesKey));
         preparation.execute(() -> {
             Result result = loader.run(request, () -> generation == revision, label -> updateProgress(generation, label));
-            publication.submit(result, action -> !closed && main.post(action), ready -> publish(request, ready));
+            publication.submit(result, action -> {
+                if (closed) return false;
+                boolean posted = main.post(action);
+                if (!posted && !closed) log.trace(ADBLOCK, ERROR, "AD-PUBLISH", 0, -1,
+                        "规则发布失败", "处理失败", "revision=" + generation + " reason=post_rejected");
+                return posted;
+            }, ready -> publish(request, ready));
         });
         subscriptionsChanged();
     }
@@ -412,12 +448,15 @@ public final class AdBlockService {
         clearPreparation();
         boolean reusable = engine != null && engine == request.previous() && !engine.isUnavailable();
         if (!AdBlockPublication.accepts(request.generation(), revision, result.kind(), reusable)) {
+            log.trace(ADBLOCK, DEBUG, "AD-DISCARD", engineTrace, -1, "规则发布已取消", "已中断",
+                    "revision=" + revision + " generation=" + request.generation()
+                            + " reason=" + (request.generation() != revision ? "stale" : "engine_unavailable"));
             if (result.candidate() != null) preparation.execute(result::discard);
             reload(true);
             return;
         }
         if (result.kind() == Kind.FAILED) {
-            preparationFailed(result.failure());
+            preparationFailed(result.failure(), result.stage());
             return;
         }
         AdBlockLists.Batch batch = result.batch();
@@ -425,7 +464,7 @@ public final class AdBlockService {
         subscriptions.publish(result);
         switch (result.kind()) {
             case CACHE_ONLY -> {
-                if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, "广告拦截已关闭");
+                if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, Kind.CACHE_ONLY);
                 subscriptionsChanged();
                 notifyPendingTabs();
                 return;
@@ -438,7 +477,7 @@ public final class AdBlockService {
             case UNCHANGED -> {
                 status = batch.failures.isEmpty() ? "规则已是最新"
                         : "继续使用已加载规则（" + batch.failures.size() + " 个订阅检查失败）";
-                if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, status);
+                if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, Kind.UNCHANGED);
             }
             case REPLACE -> replaceEngine(result.candidate(), batch);
             default -> throw new AssertionError(result.kind());
@@ -447,6 +486,8 @@ public final class AdBlockService {
         loadedRulesKey = request.rulesKey();
         loadedListVersion = result.version();
         appliedRevision = request.generation();
+        log.mark(-1, "AD-PUBLISHED", "result=" + result.kind() + " revision=" + appliedRevision);
+        engineTrace = 0;
         autoRecoveryAttempts = 0;
         nextAutoRecoveryAt = 0;
         subscriptionsChanged();
@@ -459,21 +500,28 @@ public final class AdBlockService {
         engine = prepared;
         engineReadyAt = android.os.SystemClock.elapsedRealtime();
         if (previous != null) preparation.execute(previous::close);
-        String detail = "规则总数　" + ruleCount() + "\n加载耗时　" + prepared.lastPrepareMs + " ms";
-        if (batch.failures.isEmpty()) {
-            log.foldedInfo(ModuleLog.Source.ADBLOCK, "engine_ready", "广告规则已就绪", "运行中", detail);
-        } else logSubscriptionFailures(batch, detail);
+        if (batch.failures.isEmpty() || engineTrace != 0) {
+            log.trace(ADBLOCK, INFO, "AD-ENGINE-READY", engineTrace, -1, "广告规则已就绪", "运行中",
+                    diagnosticState() + " rules=" + ruleCount() + " durationMs=" + prepared.lastPrepareMs
+                            + " attempts=" + autoRecoveryAttempts);
+        }
+        if (!batch.failures.isEmpty()) logSubscriptionFailures(batch, Kind.REPLACE);
         status = batch.failures.isEmpty() ? "规则已加载，刷新网页后完整生效"
                 : "已加载可用规则（" + batch.failures.size() + " 个订阅更新失败），刷新网页后生效";
     }
 
-    private void preparationFailed(Throwable failure) {
+    private void preparationFailed(Throwable failure, AdBlockPreparation.Stage stage) {
+        if (engine == null && enabled() && engineTrace == 0) engineTrace = log.nextTrace();
+        String fields = "stage=" + stage + " " + diagnosticState() + " attempt=" + autoRecoveryAttempts
+                + " action=" + (!enabled() ? "disabled" : engine == null || engine.failed ? "allow" : "retain");
         String reason = message(failure);
         prepareError = reason;
         if (failure instanceof AdBlockLists.UpdateFailure update) {
             subscriptions.failed(update.url, reason);
-            log.remoteFailure(ModuleLog.Source.ADBLOCK, "订阅更新失败", update.url, update.getCause());
-        } else log.failure(ModuleLog.Source.ADBLOCK, "engine", "规则加载失败", "", failure);
+            log.trace(ADBLOCK, ERROR, "AD-SUBSCRIPTION", engineTrace, -1, "订阅更新失败", "处理失败",
+                    fields + " " + CdpErrors.fields(update.getCause()));
+        } else log.trace(ADBLOCK, ERROR, "AD-PREPARE-FAILED", engineTrace, -1, "规则加载失败", "处理失败",
+                fields + " " + CdpErrors.fields(failure));
         status = (engine == null ? "尚未启用过滤：" : "更新失败，保留上一版规则：") + reason;
         subscriptionsChanged();
         notifyPendingTabs();
@@ -494,10 +542,10 @@ public final class AdBlockService {
         return (subs == null ? "[]" : subs.toString()) + '\n' + config.optString("customRules", "");
     }
 
-    private void logSubscriptionFailures(AdBlockLists.Batch batch, String statusDetail) {
-        log.foldedWarn(ModuleLog.Source.ADBLOCK, "partial_sub_fail", "部分订阅更新失败", "已降级",
-                "失败订阅数　" + batch.failures.size() + "\n" + String.join("\n", batch.failureDetails)
-                        + "\n" + statusDetail);
+    private void logSubscriptionFailures(AdBlockLists.Batch batch, Kind kind) {
+        log.trace(ADBLOCK, WARN, "AD-SUB-PARTIAL", 0, -1, "部分订阅更新失败", "已降级",
+                "result=" + kind + " failed=" + batch.failures.size() + " " + diagnosticState()
+                        + " " + batch.failureFields);
     }
 
     static String message(Throwable failure) {
@@ -537,13 +585,16 @@ public final class AdBlockService {
                 lastStoreAdBlockRevision = storeRev;
             }
             if (engine != null && engine.failed) {
-                log.error(ModuleLog.Source.ADBLOCK, "engine", "规则引擎已断开", "请求已放行", 1);
+                if (engineTrace == 0) engineTrace = log.nextTrace();
+                long delayMs = autoRecoveryAttempts < 3 ? 15_000L << autoRecoveryAttempts : -1;
+                log.trace(ADBLOCK, ERROR, "AD-ENGINE-LOST", engineTrace, -1, "规则引擎已断开", "请求已放行",
+                        diagnosticState() + " attempt=" + autoRecoveryAttempts + " retryMs=" + delayMs
+                                + " retry=" + (delayMs < 0 ? "manual" : "auto") + " action=allow");
                 AdBlockEngine broken = engine; engine = null; loadedConfigKey = ""; loadedRulesKey = "";
                 prepareError = "规则引擎已断开";
-                for (Tab tab : tabs) connections.stop(tab);
+                for (Tab tab : tabs) connections.stop(tab, AdBlockDiagnostics.End.ENGINE_FAILED);
                 preparation.execute(broken::close);
-                if (autoRecoveryAttempts < 3) {
-                    long delayMs = 15_000L << Math.min(autoRecoveryAttempts, 2);
+                if (delayMs >= 0) {
                     nextAutoRecoveryAt = android.os.SystemClock.elapsedRealtime() + delayMs;
                     status = "规则引擎异常，将在 " + (delayMs / 1000) + " 秒后自动恢复";
                 } else {
@@ -561,8 +612,11 @@ public final class AdBlockService {
             boolean enabled = config != null && config.optBoolean("enabled") && engine != null && ruleCount() > 0;
             connections.tick(enabled);
             if (!observers.isEmpty()) changed();
+            tickTrace = 0;
         } catch (Exception failure) {
-            log.failure(ModuleLog.Source.ADBLOCK, "tick", "广告过滤后台巡检失败", "", failure);
+            if (tickTrace == 0) tickTrace = log.nextTrace();
+            log.trace(ADBLOCK, ERROR, "AD-TICK", tickTrace, -1, "广告过滤后台巡检失败", "处理失败",
+                    "revision=" + revision + " " + CdpErrors.fields(failure));
         }
         main.postDelayed(this::tick, 1000);
     }

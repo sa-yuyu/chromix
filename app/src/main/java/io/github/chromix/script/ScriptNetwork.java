@@ -67,6 +67,7 @@ public final class ScriptNetwork {
         }
     }
     static final class Cancellation {
+        Timing timing;
         volatile boolean cancelled;
         ScriptPortTransfer binary;
         long deadline = Long.MAX_VALUE;
@@ -243,17 +244,86 @@ public final class ScriptNetwork {
                 maxBytes, null, observer, authentication, cookies, TransferKind.XHR);
     }
 
+    /** Durations across calls, including redirects. Never retain a Call or its parameters. */
+    static final class Timing {
+        enum Phase { acquire, dns, tcp, tls, send, waitHeaders, body, done }
+        private final long[] nanos = new long[Phase.values().length];
+        private Phase current;
+        private long since;
+        private int calls, connects;
+        private Boolean reused;
+
+        synchronized void enter(Phase next) {
+            long now = System.nanoTime();
+            if (since != 0) nanos[current.ordinal()] += now - since;
+            if (next == Phase.acquire) {
+                calls++;
+                reused = null;
+            }
+            if (next == Phase.tcp) connects++;
+            current = next;
+            since = now;
+        }
+
+        synchronized void acquired(boolean pooled) {
+            reused = pooled;
+            enter(Phase.send);
+        }
+
+        synchronized void stop() {
+            if (since != 0) nanos[current.ordinal()] += System.nanoTime() - since;
+            since = 0;
+        }
+
+        synchronized String fields() {
+            if (current == null) return "";
+            StringBuilder out = new StringBuilder(" phase=").append(current)
+                    .append(" calls=").append(calls).append(" connects=").append(connects);
+            if (reused != null) out.append(" reused=").append(reused);
+            for (Phase phase : Phase.values()) {
+                if (phase == Phase.done) continue;
+                long duration = nanos[phase.ordinal()];
+                if (current == phase && since != 0) duration += System.nanoTime() - since;
+                if (duration > 0 || current == phase)
+                    out.append(' ').append(phase).append("Ms=").append(duration / 1_000_000);
+            }
+            return out.toString();
+        }
+    }
+
     private static final class ConnectionAttempt extends EventListener {
+        private final Timing timing;
+        ConnectionAttempt(Timing timing) { this.timing = timing; }
         private boolean connecting, pooledHttp1, headersReceived;
         private Connection connection;
         private boolean closeAfterBody;
 
-        @Override public void connectStart(Call call, InetSocketAddress address, Proxy proxy) { connecting = true; }
+        @Override public void callStart(Call call) {
+            if (timing != null) timing.enter(Timing.Phase.acquire);
+        }
+        @Override public void dnsStart(Call call, String domain) {
+            if (timing != null) timing.enter(Timing.Phase.dns);
+        }
+        @Override public void connectStart(Call call, InetSocketAddress address, Proxy proxy) {
+            connecting = true;
+            if (timing != null) timing.enter(Timing.Phase.tcp);
+        }
+        @Override public void secureConnectStart(Call call) {
+            if (timing != null) timing.enter(Timing.Phase.tls);
+        }
         @Override public void connectionAcquired(Call call, Connection connection) {
+            if (timing != null) timing.acquired(!connecting);
             this.connection = connection;
             pooledHttp1 = !connecting && connection.protocol() == Protocol.HTTP_1_1;
         }
+        @Override public void requestHeadersEnd(Call call, Request request) {
+            if (timing != null && request.body() == null) timing.enter(Timing.Phase.waitHeaders);
+        }
+        @Override public void requestBodyEnd(Call call, long byteCount) {
+            if (timing != null) timing.enter(Timing.Phase.waitHeaders);
+        }
         @Override public void responseHeadersEnd(Call call, okhttp3.Response response) {
+            if (timing != null) timing.enter(Timing.Phase.body);
             headersReceived = true;
             // OkHttp 4.12 handles explicit Connection: close but pools length-delimited
             // HTTP/1.0 responses even when the peer never opted into keep-alive.
@@ -327,7 +397,7 @@ public final class ScriptNetwork {
             OkHttpClient.Builder builder = client.newBuilder().callTimeout(remaining, TimeUnit.MILLISECONDS)
                     .connectTimeout(remaining, TimeUnit.MILLISECONDS).readTimeout(remaining, TimeUnit.MILLISECONDS)
                     .writeTimeout(remaining, TimeUnit.MILLISECONDS);
-            ConnectionAttempt attempt = new ConnectionAttempt();
+            ConnectionAttempt attempt = new ConnectionAttempt(cancel.timing);
             builder.eventListener(attempt);
             if (freshConnection) {
                 // Bypass only this request's pool; other tabs may have healthy connections.
@@ -407,7 +477,10 @@ public final class ScriptNetwork {
                     }
                     result.headers = responseHeaders.toString();
                     if (observer != null) observer.headers(result);
-                    if (!hasBody) return result;
+                    if (!hasBody) {
+                        if (cancel.timing != null) cancel.timing.enter(Timing.Phase.done);
+                        return result;
+                    }
                     InputStream stream = response.body() == null ? null : response.body().byteStream();
                     byte[] buffer = new byte[8192];
                     long loaded = 0, lastProgress = 0;
@@ -427,6 +500,7 @@ public final class ScriptNetwork {
                     cancel.check();
                     if (progress != null) progress.update(loaded, total);
                     if (observer != null && loaded > 0) observer.progress(result, loaded, total);
+                    if (cancel.timing != null) cancel.timing.enter(Timing.Phase.done);
                     return result;
                 }
             } catch (InterruptedIOException failure) {
@@ -434,7 +508,11 @@ public final class ScriptNetwork {
                     SocketTimeoutException timedOut = new SocketTimeoutException("请求超时"); timedOut.initCause(failure); throw timedOut;
                 }
                 throw failure;
-            } finally { call.cancel(); cancel.connection = null; }
+            } finally {
+                if (cancel.timing != null) cancel.timing.stop();
+                call.cancel();
+                cancel.connection = null;
+            }
         }
     }
 

@@ -27,6 +27,8 @@ public final class ChromeCompatibilityTest {
 
     @Test public void disabledFeaturesDoNotReportStaleErrorsAndSharedHooksStayInScope() {
         assertFalse(enabled("script_port", HookStatus.Group.PAGE, false, true, flag -> false));
+        assertFalse(enabled("script_visibility", HookStatus.Group.PAGE, false, true, flag -> false));
+        assertTrue(enabled("script_visibility", HookStatus.Group.PAGE, true, false, flag -> false));
         assertTrue(enabled("document_dom", HookStatus.Group.PAGE, false, true, flag -> false));
         assertFalse(enabled("document_dom", HookStatus.Group.PAGE, false, false, flag -> false));
         assertFalse(enabled("download_delegate", HookStatus.Group.DOWNLOAD, true, true, flag -> false));

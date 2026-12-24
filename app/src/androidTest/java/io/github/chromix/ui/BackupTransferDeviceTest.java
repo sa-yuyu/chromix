@@ -88,15 +88,15 @@ public final class BackupTransferDeviceTest extends InstrumentationTestCase {
             var ui = new NativeScriptUi(context.getClassLoader(), null, null, null, null);
             var transfers = new BackupTransferController(ui, null, null, null);
             try {
-                transfers.export(host, "first", "a.txt", "text/plain");
-                transfers.export(host, "second", "b.txt", "text/plain");
+                assertTrue(transfers.export(host, "first", "a.txt", "text/plain"));
+                assertFalse(transfers.export(host, "second", "b.txt", "text/plain"));
                 assertEquals(1, host.launches);
                 assertTrue(transfers.handleActivityResult(host, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));
                 host.failLaunch = true;
                 try { transfers.export(host, "fail", "c.txt", "text/plain"); fail(); }
                 catch (android.content.ActivityNotFoundException expected) { }
                 host.failLaunch = false;
-                transfers.export(host, "retry", "d.txt", "text/plain");
+                assertTrue(transfers.export(host, "retry", "d.txt", "text/plain"));
                 assertEquals(2, host.launches);
                 transfers.destroy(host);
                 assertFalse(transfers.handleActivityResult(host, BackupTransferController.EXPORT, Activity.RESULT_CANCELED, null));

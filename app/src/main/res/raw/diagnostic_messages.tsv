@@ -1,3 +1,35 @@
+过滤连接已就绪	Filter connection ready
+过滤连接重试结束	Filter connection retries ended
+广告会话登记已恢复	Filter session registration restored
+规则发布失败	Could not publish filter rules
+规则发布已取消	Filter rule publication cancelled
+规则快照写入失败	Could not save the filter rule snapshot
+广告标签页绑定缺失	Ad filtering tab binding unavailable
+早期脚本连接	Early script connection
+开始管理标签页	Started managing tab
+主页面已切换	Primary page changed
+主导航已提交	Primary navigation committed
+主文档已加载	Main document loaded
+已停止管理标签页	Stopped managing tab
+脚本通信	Script communication
+切到后台	Moved to background
+回到前台	Returned to foreground
+暂缓重试	Retry deferred
+正在重试	Retrying
+已就绪	Ready
+已恢复	Recovered
+停止重试	Retries stopped
+GM 操作失败	GM operation failed
+GM 请求	GM request
+GM 下载	GM download
+等待名额	Waiting for a slot
+等待网络线程	Waiting for a network thread
+正在传输	Transferring
+请求超时	Request timed out
+等待交付	Waiting for delivery
+已交付	Delivered
+等待页面恢复响应	Waiting for page response
+模块初始化	Module initialization
 通过	Passed
 备份中的启动时打开主页设置无效	Invalid startup homepage setting in backup
 备份中的点按加号打开主页设置无效	Invalid plus button homepage setting in backup
@@ -321,6 +353,7 @@ Hook ID：{0}	Hook ID: {0}
 已加载模块：{0}	Loaded module: {0}
 进程：{0}	Process: {0}
 原生子框架继承：{0:m}	Native child frame inheritance: {0}
+原生服务就绪回调：{0:m}	Native service readiness callback: {0}
 原生网络策略：{0:m}	Native network policy: {0}
 等待初始化	Waiting for initialization
 正在初始化	Initializing
@@ -386,7 +419,7 @@ Fetch 已获确认	Fetch acknowledged
 已观察 {0:n} 个文档执行	Execution observed in {0} documents
 Scriptlet 同步调用有异常	Synchronous scriptlet call failed
 正在注册 Scriptlet	Registering scriptlets
-Scriptlet 注册失败：{0}	Scriptlet registration failed: {0}
+Scriptlet 注册失败：{0:m}	Scriptlet registration failed: {0}
 Scriptlet 尚未注册	Scriptlets not registered yet
 尚未注册	Not yet registered
 尚未连接	Not yet connected
@@ -405,8 +438,8 @@ Scriptlet 尚未注册	Scriptlets not registered yet
 子框架状态异常，已重置连接	Invalid child frame state. Connection reset.
 请求入口不可用：{0:m}	Request interception unavailable: {0}
 请求上下文异常，已关闭拦截连接	Invalid request context. Interception connection closed.
-{0} 未获确认：{1}	No acknowledgement for {0}: {1}
-请求动作失败：{0}	Request action failed: {0}
+{0} 未获确认：{1:m}	No acknowledgement for {0}: {1}
+请求动作失败：{0:m}	Request action failed: {0}
 测试网页连接尚未就绪	Test page connection not ready
 广告连接已关闭	Ad filtering connection closed
 元素隐藏入口尚未就绪	Element hiding not ready
@@ -574,3 +607,38 @@ iframe 已分离	iframe detached
 阶段　发布文件或打开保存位置选择器	Stage: publishing file or opening the save picker
 下载转交失败，保留 Chrome 下载	Download handoff failed. Keeping Chrome download.
 日志存储失败 · 新记录暂存内存，稍后重试	Could not save the log. New entries stay in memory until retry.
+Chrome 本地脚本预注册服务不可用	Chrome local script preregistration service is unavailable
+进程入口　{0:m} · {1:m}	Process endpoint: {0} · {1}
+默认入口　{0:m} · {1:m}	Default endpoint: {0} · {1}
+系统错误码　{0:m}	System error code: {0}
+建立本地连接	Connecting to the local socket
+配置本地连接	Configuring the local socket
+校验服务归属	Checking service ownership
+调试服务不属于当前 Chrome	Debugging service does not belong to this Chrome process
+打开调试数据流	Opening debugging streams
+打开标签页调试连接	Opening the tab debugging connection
+创建过滤会话失败	Could not create the filtering session
+{0} 写入失败	{0} write failed
+读取调试连接失败	Could not read from the debugging connection
+调试消息处理失败	Could not process a debugging message
+Chrome 调试连接已关闭	Chrome debugging connection closed
+Chrome 已结束此标签页的调试连接	Chrome ended this tab’s debugging connection
+Chrome 已分离此标签页的调试连接	Chrome detached this tab’s debugging connection
+Chrome 已分离此标签页的调试连接（{0}）	Chrome detached this tab’s debugging connection ({0})
+{0} 等待 Chrome 确认超时	Timed out waiting for Chrome to acknowledge {0}
+过滤连接重试计划	Filter connection retry scheduled
+重试等待　{0:n} ms	Retry delay: {0} ms
+重连次数　{0:n}	Reconnect attempts: {0}
+中断时长　{0:n} ms	Outage duration: {0} ms
+请求连接已释放	Request connection released
+请求过滤降级	Request filtering degraded
+广告会话登记失败	Could not register the filtering session
+标签页编号未知	Tab ID unknown
+阶段　{0:m}	Stage: {0}
+检查标签页状态	Checking tab state
+复用过滤会话	Reusing the filtering session
+查找来源标签页	Finding the source tab
+登记过滤会话	Registering the filtering session
+响应过滤配置同步失败	Could not synchronize response filtering settings
+已暂停重试	Retries paused
+Scriptlet 清理失败：{0:m}	Scriptlet cleanup failed: {0}

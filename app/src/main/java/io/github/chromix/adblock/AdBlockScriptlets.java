@@ -312,12 +312,12 @@ final class AdBlockScriptlets {
             registeredIsolated = "";
             registeredConfigKey = "";
             activeSpecs.clear();
-            failure = AdBlockService.message(error); status = "Scriptlet 注册失败：" + failure;
+            failure = CdpErrors.diagnostic(error); status = "Scriptlet 注册失败：" + failure;
             // Partial registration must not keep executing after reporting a failure.
             // Never close the shared tab DevTools connection from a child OOPIF session.
             return removeRegistrations().handle((value, cleanupError) -> {
                 if (cleanupError != null && !detached && session.isEmpty() && !CdpErrors.isAlreadyRemoved(cleanupError)) {
-                    cdp.close("Scriptlet 清理失败：" + AdBlockService.message(cleanupError));
+                    cdp.close("Scriptlet 清理失败：" + CdpErrors.diagnostic(cleanupError));
                 }
                 return (Void) null;
             });

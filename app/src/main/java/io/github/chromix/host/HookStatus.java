@@ -69,6 +69,7 @@ public final class HookStatus {
     public static synchronized String runtime() {
         return runtime
                 + "\n原生子框架继承：" + NativeDevToolsBridge.status()
+                + "\n原生服务就绪回调：" + NativeDevToolsBridge.serviceStatus()
                 + "\n原生网络策略：" + ChromeNetworkPolicy.runtimeStatus();
     }
     public static synchronized String runtimeCore() {
@@ -80,6 +81,7 @@ public final class HookStatus {
         define("webrtc_profile", HookStatus.Group.STARTUP, "Chrome 配置文件就绪", io.github.chromix.R.string.hook_webrtc_profile);
         define("document_dom", HookStatus.Group.PAGE, "主文档加载完成", io.github.chromix.R.string.hook_document_dom); define("document_page", HookStatus.Group.PAGE, "主页面切换与恢复", io.github.chromix.R.string.hook_document_page);
         define("document_navigation", HookStatus.Group.PAGE, "主框架导航完成", io.github.chromix.R.string.hook_document_navigation);
+        define("script_visibility", HookStatus.Group.PAGE, "切回标签页时恢复脚本连接", io.github.chromix.R.string.hook_script_visibility);
         define("script_port", HookStatus.Group.PAGE, "用户脚本二进制传输", io.github.chromix.R.string.hook_script_port);
         define("ui_intent", HookStatus.Group.SYSTEM, "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
         define("startup_view", HookStatus.Group.PAGE, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);

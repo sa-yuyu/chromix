@@ -16,7 +16,7 @@ final class ScriptDiagnostics {
     }
 
     void record(Instance instance, JSONObject result) {
-        if (instance.incognito()) return;
+        if (instance.trace() == null) return;
         recordErrors(instance, result.optJSONArray("errors"));
         recordLogs(instance, result.optJSONArray("logs"), false);
         recordLogs(instance, result.optJSONArray("logDrops"), true);
@@ -52,21 +52,53 @@ final class ScriptDiagnostics {
             if (entry == null || !ScriptEngine.grant(entry.script, "GM_log", "GM.log")) continue;
             if (dropped) {
                 long count = output.optLong("count");
-                if (count > 0) log.scriptOutputDropped(entry.script.name, instance.url, Math.min(count, Integer.MAX_VALUE));
+                if (count > 0) log.scriptOutputDropped(entry.id, entry.script.name, instance.url, Math.min(count, Integer.MAX_VALUE));
             } else if (output.opt("text") instanceof String text) {
                 if (text.length() > 8192 || (bytes += (id.length() + text.length()) * 2) > 32000) break;
-                log.scriptOutput(entry.script.name, instance.url, text);
+                log.scriptOutput(entry.id, entry.script.name, instance.url, text);
             }
         }
     }
 
     private void scriptError(ScriptStore.Entry entry, String category, int count) {
-        log.error(ModuleLog.Source.SCRIPT, entry.id, ModuleLog.scriptName(entry.script.name), category, count);
+        log.scriptError(entry.id, entry.script.name, category, count);
     }
+
+    private static void bridge(Instance instance, ModuleLog.Level level, String code, String status) {
+        ScriptTrace trace = instance.trace();
+        if (trace != null) instance.bridgeIncident = trace.bridge(instance.bridgeIncident, level, code, status,
+                instance.missedCallbacks, instance.replies.size() + instance.pendingCookieReads.size());
+    }
+
+    static void missed(Instance instance) {
+        if (++instance.missedCallbacks < 3) return;
+        instance.failure = "等待页面恢复响应";
+        if (instance.missedCallbacks == 3) {
+            bridge(instance, ModuleLog.Level.WARN, "SM-BRIDGE-LOST", "等待页面恢复响应");
+            if (instance.bridgeIncident != 0) instance.transfers.stalled();
+        }
+    }
+
+    static void acknowledged(Instance instance, JSONObject result) {
+        ScriptTrace trace = instance.trace();
+        if (trace != null && instance.earlyHandle.mainFrame() && result.opt("hidden") instanceof Boolean hidden)
+            trace.visibility(hidden);
+        if (instance.bridgeIncident != 0)
+            bridge(instance, ModuleLog.Level.INFO, "SM-BRIDGE-RESTORED", "已恢复");
+        instance.bridgeIncident = 0;
+        instance.missedCallbacks = 0;
+        instance.failure = null;
+    }
+
+    static void end(Instance instance) {
+        if (instance.bridgeIncident == 0) return;
+        bridge(instance, ModuleLog.Level.INFO, "SM-BRIDGE-END", "停止重试");
+        instance.bridgeIncident = 0;
+    }
+
     void instanceError(Instance instance, String reason) {
         instance.failure = reason;
-        if (!instance.incognito()) {
-            log.error(ModuleLog.Source.SCRIPT, "runtime", "脚本运行环境", reason, 1);
-        }
+        bridge(instance, ModuleLog.Level.ERROR, "SM-BRIDGE-FAILED", "处理失败");
+        instance.bridgeIncident = 0;
     }
 }

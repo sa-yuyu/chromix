@@ -52,9 +52,9 @@ public final class AdBlockLogDetails {
         });
         field(details, "命中规则", safeRule(decision.rule()));
         sources(details, decision.origins());
-        field(details, "改写地址", ModuleLog.safeUrl(decision.rewriteUrl()));
+        field(details, "改写地址", ModuleLog.safeOrigin(decision.rewriteUrl()));
         String evaluated = decision.evaluatedUrl();
-        if (!evaluated.equals(decision.rewriteUrl())) field(details, "匹配地址", ModuleLog.safeUrl(evaluated));
+        if (!evaluated.equals(decision.rewriteUrl())) field(details, "匹配地址", ModuleLog.safeOrigin(evaluated));
         String resource = decision.redirectResource();
         if ("substituted".equals(outcome)) field(details, "替代资源", resource);
         if (!decision.modifierStatus().isEmpty()) field(details, "修饰状态", "未应用修饰规则");
@@ -131,9 +131,9 @@ public final class AdBlockLogDetails {
         for (int i = 0; i < origins.size() && details.length() < 4096; i++) {
             Origin origin = origins.get(i);
             String source = origin.source();
-            String resource = ModuleLog.safeUrl(origin.resource());
+            String resource = ModuleLog.safeOrigin(origin.resource());
             if (!resource.isEmpty()) field(details, "子列表", resource);
-            field(details, "规则来源", ("user-rules".equals(source) ? "自定义规则" : ModuleLog.safeUrl(source))
+            field(details, "规则来源", ("user-rules".equals(source) ? "自定义规则" : ModuleLog.safeOrigin(source))
                     + " · 第 " + origin.line() + " 行");
         }
     }

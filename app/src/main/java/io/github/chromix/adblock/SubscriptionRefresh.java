@@ -2,7 +2,7 @@
 package io.github.chromix.adblock;
 
 import io.github.chromix.adblock.AdBlockLists.*;
-import io.github.chromix.core.ModuleLog;
+import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ReloadWorkers;
 import java.io.IOException;
 import java.util.*;
@@ -354,7 +354,7 @@ final class SubscriptionRefresh {
             Root root = res.root;
             if (res.failure != null) {
                 batch.failures.put(root.url, AdBlockService.message(res.failure));
-                batch.failureDetails.add(ModuleLog.safeUrl(root.url) + "　" + ModuleLog.failureDetails(res.failure));
+                if (batch.failureFields.isEmpty()) batch.failureFields = CdpErrors.fields(res.failure);
             }
             Document parent = res.documents.get(root.url);
             if (!root.enabled || parent == null) continue;

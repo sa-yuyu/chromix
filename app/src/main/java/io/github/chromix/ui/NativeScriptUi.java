@@ -345,11 +345,20 @@ public final class NativeScriptUi {
                 case "adblock_subscriptions" -> new AdBlockSubscriptionPage(this, page).root;
                 case "adblock_rules" -> new AdBlockListPage(this, page, false).layout;
                 case "adblock_sites" -> new AdBlockListPage(this, page, true).layout;
-                case "module_log", "request_log" -> {
+                case "module_log", "request_log", "script_log" -> {
+                    ModuleLog.Scope scope = switch (page.args.getString(ChromeSettingsPages.ROUTE, "")) {
+                        case "request_log" -> ModuleLog.Scope.NETWORK;
+                        case "script_log" -> ModuleLog.Scope.SCRIPT;
+                        default -> ModuleLog.Scope.MODULE;
+                    };
+                    page.args.putString("scope", scope.name());
                     final View[] holder = new View[1];
                     holder[0] = new ModuleLogPage(page, material, log,
-                            () -> transfers.exportModuleLog(page.activity),
-                            rule -> AdBlockSettingsPage.appendAllowRule(this, page.activity, holder[0], rule)).root;
+                            filter -> transfers.exportLog(page.activity, filter),
+                            () -> new DiagnosticReportDialog(this, page).show(),
+                            scope == ModuleLog.Scope.NETWORK
+                                    ? rule -> AdBlockSettingsPage.appendAllowRule(this, page.activity, holder[0], rule)
+                                    : null).root;
                     yield holder[0];
                 }
                 case "adblock_requests" -> {
@@ -479,6 +488,7 @@ public final class NativeScriptUi {
                 prefs.link(data, strings.getString(R.string.backups), strings.getString(R.string.backup_summary), "backups");
                 Object debug = prefs.category(strings.getString(R.string.debug));
                 prefs.link(debug, strings.getString(R.string.module_log), strings.getString(R.string.log_summary), "module_log");
+                prefs.link(debug, strings.getString(R.string.network_log), strings.getString(R.string.network_log_summary), "request_log");
                 prefs.link(debug, strings.getString(R.string.hooks), strings.getString(R.string.hook_summary), "hooks");
                 Object about = prefs.category(strings.getString(R.string.about));
                 prefs.row(about, strings.getString(R.string.module_version), BuildConfig.VERSION_NAME,
@@ -664,8 +674,8 @@ public final class NativeScriptUi {
         } catch (Throwable ignored) { return false; }
     }
 
-    void export(Activity activity, String text, String name, String mime) {
-        transfers.export(activity, text, name, mime);
+    boolean export(Activity activity, String text, String name, String mime) {
+        return transfers.export(activity, text, name, mime);
     }
 
     public boolean activityResult(Activity activity, int request, int result, Intent data) {

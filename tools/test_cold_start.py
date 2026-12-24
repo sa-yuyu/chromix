@@ -38,22 +38,32 @@ def stop():
     adb("shell", "am", "force-stop", CHROME)
 
 
-def handler(path, events, document_gets):
+def handler(path, events, document_gets, resources=None):
     class Site(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
             url = urlsplit(self.path)
+            mime = "text/html"
             if url.path == path:
                 document_gets.append(time.monotonic_ns())
                 body = b"""<!doctype html><script>
 const first = window.chromixStart === 1;
 setTimeout(() => fetch(location.pathname + '/report?' + new URLSearchParams({
     doc: performance.timeOrigin, first, count: document.documentElement.dataset.runs || 0,
-    nav: performance.getEntriesByType('navigation')[0].type
+    nav: performance.getEntriesByType('navigation')[0].type, starts: window.chromixStart || 0,
+    control: window.control || 0, ad: window.admanager || 0, blocked: !!window.adError
 })), 1500);
 </script><body>Chromix cold start test</body>"""
+                if resources is not None:
+                    body += (f'<script src="{path}/control.js"></script>'
+                             f'<script src="{path}/admanager.js" onerror="window.adError=true"></script>').encode()
+            elif resources is not None and url.path in (path + "/control.js", path + "/admanager.js"):
+                name = url.path.rsplit("/", 1)[1][:-3]
+                resources.append(name)
+                mime = "application/javascript"
+                body = f"window.{name}=(window.{name}||0)+1;".encode()
             elif url.path == path + "/report":
                 events.put(dict((k, v[0]) for k, v in parse_qs(url.query).items()))
                 body = b"ok"
@@ -61,7 +71,7 @@ setTimeout(() => fetch(location.pathname + '/report?' + new URLSearchParams({
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", mime)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
@@ -69,13 +79,15 @@ setTimeout(() => fetch(location.pathname + '/report?' + new URLSearchParams({
     return Site
 
 
-def run_case(phase, helper, report, require_no_reload=False):
+def run_case(phase, helper, report, require_no_reload=False, check_filter=False):
     key = "chromix-cold-" + uuid.uuid4().hex
     path = "/" + key
     events = queue.Queue()
     with ExitStack() as cleanup:
         document_gets = []
-        server = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler(path, events, document_gets)))
+        resources = []
+        site = handler(path, events, document_gets, resources if check_filter else None)
+        server = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), site))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cleanup.callback(server.shutdown)
         port = adb("reverse", "tcp:0", f"tcp:{server.server_port}")
@@ -91,6 +103,8 @@ def run_case(phase, helper, report, require_no_reload=False):
         cleanup.callback(helper, "remove", key)
         cleanup.callback(stop)
         helper("install", key, source)
+        from test_warm_navigation import close_pages
+        cleanup.callback(close_pages, {url})
         for restore in (False, True):
             if restore:
                 adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -99,8 +113,9 @@ def run_case(phase, helper, report, require_no_reload=False):
             intent = (["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"]
                       if restore else ["-a", "android.intent.action.VIEW", "-d", url])
             baseline = len(document_gets)
+            resources.clear()
             launch = adb("shell", "am", "start", "-W", *intent, "-p", CHROME)
-            row = {"phase": phase, "restore": restore, "launch": launch}
+            row = {"phase": phase, "restore": restore, "cold": bool(re.search(r"LaunchState:\s+COLD", launch))}
             report.append(row)
             pages = []
             until = time.monotonic() + (7 if restore else 12)
@@ -119,11 +134,16 @@ def run_case(phase, helper, report, require_no_reload=False):
             ack = sum("STARTUP_RELOAD_ACK " in line and "ok=true" in line for line in timing)
             row.update(pid=pid, pages=pages, timing=timing, documentGets=len(document_gets) - baseline)
             expected_nav = ("reload" if sent else "back_forward") if restore else "navigate"
-            passed = (re.search(r"LaunchState:\s+COLD", launch)
+            passed = (row["cold"]
                       and sent == ack and sent <= int(restore)
                       and len({page["doc"] for page in pages}) == len(pages)
                       and len(pages) <= 1 + sent and event.get("nav") == expected_nav
-                      and (event.get("first") == "true" if early else event.get("count") == "1"))
+                      and (event.get("first") == "true" and event.get("starts") == "1"
+                           if early else event.get("count") == "1"))
+            if check_filter:
+                row.update(controlGets=resources.count("control"), adGets=resources.count("admanager"))
+                passed = (passed and resources == ["control"] and event.get("control") == "1"
+                          and event.get("blocked") == "true" and event.get("ad") == "0")
             if require_no_reload:
                 passed = passed and not sent and row["documentGets"] == 1 and len(pages) == 1
                 if restore:
@@ -193,6 +213,8 @@ def restore_previous_tab(helper):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--check-filter", action="store_true",
+                        help="Require active filtering of admanager.js and one successful control.js")
     parser.add_argument("--require-no-reload", action="store_true",
                         help="Require one document GET, one page report and no startup reload")
     args = parser.parse_args()
@@ -206,7 +228,7 @@ def main():
         with restore_previous_tab(helper):
             for _ in range(args.rounds):
                 for phase in ("document-start", "document-idle"):
-                    run_case(phase, helper, results, args.require_no_reload)
+                    run_case(phase, helper, results, args.require_no_reload, args.check_filter)
     finally:
         output.write_text(json.dumps(results, indent=2) + "\n")
         print(output)

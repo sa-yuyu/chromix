@@ -271,7 +271,9 @@ final class ChromeSettingsPages {
             case "adblock_subscriptions" -> R.string.subscriptions;
             case "adblock_rules" -> R.string.rules;
             case "adblock_sites" -> R.string.sites;
-            case "module_log", "request_log" -> R.string.module_log;
+            case "module_log" -> R.string.module_log;
+            case "request_log" -> R.string.network_log;
+            case "script_log" -> R.string.script_log;
             case "module" -> R.string.module_settings;
             case "chrome_settings" -> R.string.chrome_settings;
             case "downloader_settings" -> R.string.chrome_settings;

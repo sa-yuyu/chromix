@@ -3,6 +3,8 @@ package io.github.chromix.adblock;
 
 import android.os.Handler;
 import io.github.chromix.adblock.AdBlockService.StartupRetry;
+import io.github.chromix.core.CdpErrors;
+import io.github.chromix.core.CdpServiceCoordinator;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.host.ChromeHost;
@@ -34,7 +36,7 @@ final class AdBlockConnections {
     List<Tab> tabs() { return tabs; }
 
     List<AdBlockSession> retire() {
-        for (Tab tab : tabs) stop(tab);
+        for (Tab tab : tabs) stop(tab, AdBlockDiagnostics.End.SHUTDOWN);
         tabs.clear();
         List<AdBlockSession> retiring = new ArrayList<>(sessions);
         sessions.clear();
@@ -43,12 +45,33 @@ final class AdBlockConnections {
 
     void shutdown() { connections.shutdownNow(); }
 
+    // Main thread only. A watchdog tick can already have started a newer session
+    // by the time the coordinator delivers its signal or timeout.
+    static final class StartupWake {
+        private Runnable pending;
+        private long generation;
+
+        Runnable arm(Runnable retry) {
+            pending = retry;
+            long expected = ++generation;
+            return () -> {
+                if (generation != expected || pending == null) return;
+                Runnable current = pending;
+                pending = null;
+                current.run();
+            };
+        }
+
+        void cancel() { pending = null; }
+    }
+
     final class Tab {
         String initialUrl;
         final WeakReference<Object> contents;
         final boolean incognito;
         final AdBlockCounts.Tab counts;
         final ModuleLog sessionLog;
+        final AdBlockDiagnostics diagnostics;
         final AdBlockPageLog pageLog = new AdBlockPageLog();
         final int id;
         AdBlockSession session;
@@ -59,6 +82,7 @@ final class AdBlockConnections {
             if (!service.closed && tabs.contains(this) && session == null) reconnectWhenDue(this);
         };
         StartupRetry startupRetry = StartupRetry.AVAILABLE;
+        final StartupWake startupWake = new StartupWake();
         String lastFailure;
         Tab(Object contents, int id) { this(contents, id, false); }
         Tab(Object contents, int id, boolean incognito) {
@@ -68,11 +92,13 @@ final class AdBlockConnections {
             this.counts = AdBlockConnections.this.counts.new Tab(!incognito);
             // Keep incognito session diagnostics in memory only (no attached ModuleLogStore).
             this.sessionLog = incognito ? new ModuleLog() : AdBlockConnections.this.log;
+            this.diagnostics = incognito ? null : new AdBlockDiagnostics(sessionLog, id);
         }
     }
 
-    void stop(Tab tab) {
+    void stop(Tab tab, AdBlockDiagnostics.End reason) {
         main.removeCallbacks(tab.reconnect);
+        tab.startupWake.cancel();
         tab.startupRetry = tab.startupRetry.finish();
         if (tab.pendingCloseCheck != null) {
             main.removeCallbacks(tab.pendingCloseCheck);
@@ -80,6 +106,7 @@ final class AdBlockConnections {
         }
         if (tab.session != null) { tab.session.close(); tab.session = null; }
         tab.lastFailure = null;
+        if (!tab.incognito) tab.diagnostics.end(reason, android.os.SystemClock.elapsedRealtime());
         tab.retryAfter = 0;
         tab.disconnectStreak = 0;
     }
@@ -92,6 +119,7 @@ final class AdBlockConnections {
     void connectIfReady(Tab tab) {
         if (service.closed || tab.session != null || service.config == null || !service.config.optBoolean("enabled") || service.engine == null
                 || service.ruleCount() == 0 || service.engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
+        tab.startupWake.cancel();
         tab.startupRetry = tab.startupRetry.finish();
         try {
             Object contents = tab.contents.get();
@@ -99,9 +127,14 @@ final class AdBlockConnections {
             if ((tab.incognito || ChromeHost.incognito(contents)) && !service.incognitoEnabled()) return;
             // A single lost session must be ready before visibilitychange issues requests.
             // Keep backing off repeated failures on hidden tabs under load.
-            if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) return;
+            if (tab.disconnectStreak > 1 && tabs.size() >= 32 && ScriptBrowser.hiddenTab(contents)) {
+                if (!tab.incognito) tab.diagnostics.hidden();
+                return;
+            }
+            long generation = tab.incognito ? 0 : tab.diagnostics.connecting();
             AdBlockSession session = new AdBlockSession(tab.id, () -> service.engine, () -> service.config,
                     tab.sessionLog, tab.counts, tab.pageLog, service::saveElement);
+            session.generation = generation;
             session.initialUrl = tab.initialUrl;
             tab.initialUrl = null;
             sessions.add(session);
@@ -109,17 +142,22 @@ final class AdBlockConnections {
             connections.execute(() -> {
                 session.connect(() -> main.post(() -> disconnected(tab, session)));
                 if (session.ready || session.closed) main.post(() -> {
-                    if (tab.session == session && sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
+                    if (service.closed || tab.session != session) return;
+                    if (!tab.incognito && session.ready && !session.closed) tab.diagnostics.ready(session.connectedAt());
+                    if (sessionReadyListener != null) sessionReadyListener.accept(tab.contents.get());
                 });
                 if (session.startupServiceUnavailable) main.post(() -> disconnected(tab, session));
             });
         } catch (Exception failure) {
-            tab.retryAfter = android.os.SystemClock.elapsedRealtime() + 10000;
-            tab.lastFailure = AdBlockService.message(failure);
+            long now = android.os.SystemClock.elapsedRealtime();
+            tab.retryAfter = now + 10000;
+            tab.lastFailure = "创建过滤会话失败\n" + CdpErrors.diagnostic(failure);
+            if (!tab.incognito) tab.diagnostics.failed("stage=create " + service.diagnosticState()
+                    + " " + CdpErrors.fields(failure), now, 10000, false);
         }
     }
     private void removeDestroyedTab(Tab tab) {
-        stop(tab);
+        stop(tab, AdBlockDiagnostics.End.DESTROYED);
         tab.pageLog.navigate("", "");
         tabs.remove(tab);
     }
@@ -156,28 +194,38 @@ final class AdBlockConnections {
         long connectedAt = failed.connectedAt();
         long startupDelay = AdBlockService.quietStartupRetryMs(failed.startupServiceUnavailable, connectedAt > 0,
                 tab.startupRetry != StartupRetry.AVAILABLE, now - startedAt);
+        String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
+        String fields = tab.incognito ? "" : failed.failureFields() + " " + service.diagnosticState();
         if (startupDelay >= 0 && tab.lastFailure == null) {
             if (tab.startupRetry == StartupRetry.AVAILABLE) tab.startupRetry = StartupRetry.PENDING;
-            scheduleReconnect(tab, now, startupDelay);
+            // An unavailable socket could not install the opener's early Fetch rules.
+            if (tab.initialUrl == null) tab.initialUrl = failed.initialUrl;
+            if (!tab.incognito) tab.diagnostics.failed(fields, now, startupDelay, true);
+            scheduleReconnect(tab, now, startupDelay, true);
             return;
-        }
-        String reason = failed.failure == null ? "请求连接已释放" : failed.failure;
-        if (tab.lastFailure == null && !tab.incognito) {
-            log.foldedWarn(ModuleLog.Source.ADBLOCK, "tab_disconnect", "过滤连接中断", "重连中",
-                    "标签页 " + tab.id + "：" + reason);
         }
         tab.lastFailure = reason;
         tab.disconnectStreak = AdBlockService.nextDisconnectStreak(tab.disconnectStreak, connectedAt, now);
         long delay = AdBlockService.reconnectDelayMs(tab.disconnectStreak, now - startedAt,
                 failed.startupServiceUnavailable, connectedAt > 0);
-        scheduleReconnect(tab, now, delay);
+        if (!tab.incognito) tab.diagnostics.failed(fields, now, delay, false);
+        scheduleReconnect(tab, now, delay, false);
     }
 
-    private void scheduleReconnect(Tab tab, long now, long delay) {
+    private void scheduleReconnect(Tab tab, long now, long delay, boolean waitingForService) {
         tab.session = null;
         tab.retryAfter = now + delay;
         main.removeCallbacks(tab.reconnect);
-        reconnectWhenDue(tab);
+        if (waitingForService) {
+            Runnable wake = tab.startupWake.arm(() -> {
+                if (service.closed || tab.session != null || !tabs.contains(tab)) return;
+                tab.retryAfter = 0;
+                connectIfReady(tab);
+            });
+            CdpServiceCoordinator.onRetry(wake, Math.max(0, tab.retryAfter - android.os.SystemClock.elapsedRealtime()));
+        } else {
+            reconnectWhenDue(tab);
+        }
         // The completion callback for the detached session can no longer notify this tab.
         Object contents = tab.contents.get();
         if (contents != null && tab.session == null && sessionReadyListener != null
@@ -191,7 +239,8 @@ final class AdBlockConnections {
             Object contents = tab.contents.get();
             if (contents == null || ChromeHost.destroyed(contents)) { removeDestroyedTab(tab); continue; }
             if (!enabled || ((tab.incognito || ChromeHost.incognito(contents)) && incognitoDisabled)) {
-                stop(tab); continue;
+                stop(tab, service.enabled() ? AdBlockDiagnostics.End.NO_RULES : AdBlockDiagnostics.End.DISABLED);
+                continue;
             }
             if (tab.session != null && tab.session.closed) {
                 disconnected(tab, tab.session);
@@ -201,12 +250,8 @@ final class AdBlockConnections {
                 if (tab.session.ready) {
                     AdBlockBrowser browser = tab.session.browser;
                     if (browser != null) browser.reconnect(connections, System.nanoTime());
-                    if (tab.lastFailure != null) {
-                        tab.lastFailure = null;
-                        if (!tab.incognito) {
-                            log.diagnostic(ModuleLog.Source.ADBLOCK, "过滤连接已恢复", "", "标签页 " + tab.id);
-                        }
-                    }
+                    tab.lastFailure = null;
+                    if (!tab.incognito) tab.diagnostics.ready(tab.session.connectedAt());
                 }
                 tab.session.tick();
             }

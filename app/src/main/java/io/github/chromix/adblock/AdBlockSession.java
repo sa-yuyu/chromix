@@ -60,6 +60,27 @@ public final class AdBlockSession implements AutoCloseable {
     volatile long fetchEnabledAt;
     boolean startupServiceUnavailable;
     volatile String failure;
+    long generation;
+    private volatile String stage = "open";
+    private String failureEvidence;
+    private long allowTrace;
+    private long responseTrace;
+
+    String failureFields() {
+        return (failureEvidence == null ? "stage=" + stage + " cause=unknown" : failureEvidence)
+                + " ready=" + (fetchEnabledAt > 0)
+                + " count=" + failOpenRequests;
+    }
+
+    void failOpen(String reason) {
+        failOpenRequests++;
+        if (generation == 0) return;
+        if (allowTrace == 0) allowTrace = log.nextTrace();
+        log.trace(ModuleLog.Source.ADBLOCK, ModuleLog.Level.WARN, "AD-ALLOW", allowTrace, tabId,
+                "请求过滤降级", "已放行", "generation=" + generation + " reason=" + reason
+                        + " action=allow count=" + failOpenRequests);
+    }
+
     volatile CdpClient cdp;
     private final java.util.concurrent.atomic.AtomicInteger queued = new java.util.concurrent.atomic.AtomicInteger();
     volatile AdBlockBrowser browser;
@@ -285,8 +306,12 @@ public final class AdBlockSession implements AutoCloseable {
                     .whenComplete((ignored, error) -> dispatch(() -> {
                         if (closed || stopping || gone || client != cdp
                                 || (isRoot() ? rootTarget : children.get(session)) != this) return;
-                        if (responseFetch.finish(error == null, System.nanoTime()))
-                            log.warn(ModuleLog.Source.ADBLOCK, "响应过滤配置同步失败", "已暂停重试", "");
+                        if (responseFetch.finish(error == null, System.nanoTime()) && generation != 0) {
+                            if (responseTrace == 0) responseTrace = log.nextTrace();
+                            log.trace(ModuleLog.Source.ADBLOCK, ModuleLog.Level.WARN, "AD-RESPONSE", responseTrace,
+                                    tabId, "响应过滤配置同步失败", "已暂停重试", "generation=" + generation
+                                            + " method=Fetch.enable " + CdpErrors.fields(error));
+                        }
                         AdBlockEngine latest = engine.get();
                         syncResponseFetch(client, latest, latest != null && latest.hasResponseModifiers());
                     }));
@@ -394,6 +419,7 @@ public final class AdBlockSession implements AutoCloseable {
 
     void connect(Runnable onDisconnected) {
         disconnectListener = onDisconnected;
+        String operation = "打开标签页调试连接";
         try {
             CdpClient client = new CdpClient(tabId, message -> {
                 String method = message.optString("method");
@@ -402,12 +428,14 @@ public final class AdBlockSession implements AutoCloseable {
                         || method.equals("Page.navigatedWithinDocument") || method.equals("Network.requestWillBeSent")
                         || method.equals("Network.loadingFinished") || method.equals("Network.loadingFailed") || method.equals("Runtime.bindingCalled") || method.equals("Runtime.executionContextCreated")
                         || method.equals("Runtime.executionContextDestroyed") || method.equals("Runtime.executionContextsCleared")) {
-                    if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接"); return; }
+                    if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接", "cause=queue_full"); return; }
                     dispatch(() -> { queued.decrementAndGet(); event(message); });
                 }
             }, this::fail);
             cdp = client;
             if (closed) { client.close(); return; }
+            stage = "domains";
+            operation = "Page.enable / Network.enable / Runtime.enable";
             boolean fallback = NativeDevToolsBridge.degradeReason() == NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD;
             var target = client.commandAsync("Target.getTargetInfo", new JSONObject(), 1500, false);
             boolean popup = initialUrl != null;
@@ -421,6 +449,8 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<JSONObject> runtimeEnabled = client.commandAsync("Runtime.enable", new JSONObject(), 5000, false);
             CompletableFuture.allOf(pageEnabled, networkEnabled, runtimeEnabled).get(5, TimeUnit.SECONDS);
             if (closed) { client.close(); return; }
+            stage = "frame_tree";
+            operation = "Page.addScriptToEvaluateOnNewDocument / Page.getFrameTree";
             CompletableFuture<JSONObject> anchorFuture = client.scripts("").addAsync(
                     CdpScriptRegistry.parameters(anchorSource(), "ChromeAdblock-anchor", false), 5000, false, null);
             CompletableFuture<JSONObject> treeFuture = client.commandAsync("Page.getFrameTree", new JSONObject(), 5000, false);
@@ -468,6 +498,8 @@ public final class AdBlockSession implements AutoCloseable {
             try { registered.get(10, TimeUnit.SECONDS); }
             catch (TimeoutException | ExecutionException | CancellationException ignored) { }
             if (closed) { client.close(); return; }
+            stage = "attach";
+            operation = "Target.setAutoAttach";
             CompletableFuture<Void> attached = new CompletableFuture<>();
             dispatchFuture(attached, () -> {
                 syncNativeRoot();
@@ -523,6 +555,8 @@ public final class AdBlockSession implements AutoCloseable {
             catch (Exception error) { if (!closed) root.styles.unavailable(error); }
             if (closed || engine.get() == null) { close(); return; }
             AdBlockEngine initialEngine = engine.get();
+            stage = "fetch";
+            operation = "Fetch.enable";
             if (earlyFetch != null) earlyFetch.get(3, TimeUnit.SECONDS);
             if (earlyFetch == null || initialEngine != openingEngine)
                 client.command("Fetch.enable", fetchEnableParams(initialEngine));
@@ -530,12 +564,15 @@ public final class AdBlockSession implements AutoCloseable {
             fetchEnabledAt = android.os.SystemClock.elapsedRealtime();
             if (!fallback && !closed) connectBrowser(target, false);
             synchronized (this) {
-                if (!closed) ready = true;
+                if (!closed) {
+                    stage = "running";
+                    ready = true;
+                }
             }
         } catch (Exception error) {
             if (closed) { CdpClient c = cdp; if (c != null) c.close(); return; }
             startupServiceUnavailable = CdpErrors.isServiceUnavailable(error);
-            fail("请求入口不可用：" + AdBlockService.message(error));
+            fail("请求入口不可用：" + operation + "\n" + CdpErrors.diagnostic(error), CdpErrors.fields(error));
         }
     }
     private void connectBrowser(CompletableFuture<JSONObject> target, boolean fallback) {
@@ -552,10 +589,16 @@ public final class AdBlockSession implements AutoCloseable {
         } catch (Exception ignored) { /* Retain the ordinary per-target Fetch path. */ }
     }
 
-    synchronized void fail(String reason) {
+    private void fail(String reason) {
+        fail(reason, "cause=unknown");
+    }
+
+    synchronized void fail(String reason, String evidence) {
         if (closed) return;
         Runnable notify = ready ? disconnectListener : null;
         failure = reason;
+        CdpClient client = cdp;
+        failureEvidence = "stage=" + stage + " " + (client != null && client.isClosed() ? client.closeFields() : evidence);
         close();
         if (notify != null) notify.run();
     }
@@ -629,7 +672,7 @@ public final class AdBlockSession implements AutoCloseable {
             }
             filtering.paused(session, params, target, worker);
         } catch (Exception error) {
-            fail("请求上下文异常，已关闭拦截连接");
+            fail("请求上下文异常，已关闭拦截连接\n" + CdpErrors.diagnostic(error), "cause=context " + CdpErrors.fields(error));
         }
     }
 
@@ -649,7 +692,7 @@ public final class AdBlockSession implements AutoCloseable {
     void releaseFailed(String session, String method, Throwable error) {
         if (closed || CdpErrors.isStaleRequest(error)) return;
         if (!session.isEmpty() && frameTargets != null && !cdp.isClosed()) frameTargets.retire(session);
-        else fail(method + " 未获确认：" + AdBlockService.message(error));
+        else fail(method + " 未获确认：" + CdpErrors.diagnostic(error), "cause=unconfirmed " + CdpErrors.fields(error));
     }
     private void syncPage() {
         if (!closed) pageLog.navigate(rootFrames.documentId(), rootFrames.topUrl());

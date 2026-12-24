@@ -26,7 +26,7 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
     private final ScriptFrames.Document document;
     private final String loader;
     private final int epoch, generation;
-    private final Runnable expire = this::close;
+    private final Runnable expire = () -> failed("timeout", null);
     private ScriptFrames.Context isolated;
     private boolean ready, closed;
     private int pulls, pushes;
@@ -68,7 +68,7 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
                 main.post(() -> {
                     var channel = instance.earlyHandle.context.document.bodyPort;
                     if (channel == null || channel.owner != instance) return;
-                    if (timedOut && packet.sent && channel.frames.contains(packet)) channel.close();
+                    if (timedOut && packet.sent && channel.frames.contains(packet)) channel.failed("ack-timeout", null);
                     else channel.frames.remove(packet);
                 });
             }
@@ -121,7 +121,7 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
                 if (closed || isolated != null) break;
                 identify(wc, root, frame);
             }
-        } catch (Throwable unavailable) { close(); }
+        } catch (Throwable unavailable) { failed("prepare", unavailable); }
     }
 
     // Correlate Chrome's isolated-world evaluation with the CDP execution context.
@@ -161,7 +161,7 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
             try {
                 if (!Boolean.TRUE.equals(result) || !live() || !engine.currentInstance(owner)) { close(); return; }
                 port.open(wc, root, target, owner.url, offer, proof, confirmation);
-            } catch (Throwable failure) { close(); }
+            } catch (Throwable failure) { failed("open", failure); }
         });
     }
 
@@ -180,11 +180,12 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
             port.send(packet.frame);
             if (packet.expected < 0) pulls++; else pushes++;
             packet.frame = null;
-        } catch (Throwable failure) { close(); }
+        } catch (Throwable failure) { failed("send", failure); }
     }
 
     @Override public void receive(byte[] data) {
-        if (!live() || !frames.receive(data)) { close(); return; }
+        if (!live()) { close(); return; }
+        if (!frames.receive(data)) { failed("receive", null); return; }
         main.removeCallbacks(expire);
         if (frames.awaitingBody()) main.postDelayed(expire, 5000);
     }
@@ -195,6 +196,15 @@ final class ScriptBodyPort implements ChromeMessagePort.Listener {
     }
 
     @Override public void disconnected() { close(); }
+
+    private void failed(String stage, Throwable failure) {
+        try {
+            ScriptTrace trace = owner.trace();
+            if (trace != null && live()) trace.port(stage, ready, pulls, pushes, failure);
+        } finally {
+            close();
+        }
+    }
 
     private void close() {
         if (closed) return;

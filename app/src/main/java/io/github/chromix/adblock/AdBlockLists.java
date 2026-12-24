@@ -56,7 +56,7 @@ public final class AdBlockLists extends SQLiteOpenHelper {
     static final class Batch {
         final List<String> refreshed = new ArrayList<>();
         final Map<String, String> failures = new LinkedHashMap<>();
-        final List<String> failureDetails = new ArrayList<>();
+        String failureFields = "";
         final JSONArray lists = new JSONArray();
         final Map<String, Document> documents;
         final boolean contentChanged;

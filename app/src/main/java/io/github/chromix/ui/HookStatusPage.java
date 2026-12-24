@@ -496,7 +496,8 @@ public final class HookStatusPage {
         }
         String details = string(context, R.string.status_label) + status
                 + "\n" + String.format(string(context, R.string.native_inline_status),
-                        diagnostic(NativeDevToolsBridge.restoreStatus()), diagnostic(NativeDevToolsBridge.downloadStatus()))
+                        diagnostic(NativeDevToolsBridge.restoreStatus()), diagnostic(NativeDevToolsBridge.downloadStatus()),
+                        diagnostic(NativeDevToolsBridge.serviceStatus()))
                 + string(context, R.string.cross_site_child_frames_oopifs_inherit_preload_scripts);
         return new Item(string(context, R.string.native_devtools_bridge), summary, details, health, badge);
     }

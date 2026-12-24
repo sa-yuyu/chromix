@@ -3,7 +3,6 @@ package io.github.chromix.script;
 
 import android.content.Context;
 import android.content.Intent;
-import io.github.chromix.core.ModuleLog;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.script.ScriptEngine.Instance;
 import io.github.chromix.script.ScriptEngine.OwnedTab;
@@ -18,15 +17,13 @@ final class ScriptRequests {
     private final ScriptStore store;
     private final ScriptTransfers transfers;
     private final Context context;
-    private final ModuleLog log;
     private ScriptNotifications notifications;
 
-    ScriptRequests(ScriptEngine engine, ScriptStore store, ScriptTransfers transfers, Context context, ModuleLog log) {
+    ScriptRequests(ScriptEngine engine, ScriptStore store, ScriptTransfers transfers, Context context) {
         this.engine = engine;
         this.store = store;
         this.transfers = transfers;
         this.context = context;
-        this.log = log;
     }
 
     void leave(Instance instance, boolean stopped) {
@@ -61,10 +58,11 @@ final class ScriptRequests {
         long sequence = Long.parseLong(id);
         if (!session.accept(sequence)) return;
         JSONObject reply = new JSONObject().put("id", id);
+        ScriptOperation operation = null;
         try {
             ScriptStore.Entry entry = engine.authorized(session, scriptId);
             if (entry == null) throw new IllegalStateException("脚本已停用、修改或删除");
-            ScriptOperation operation = ScriptOperation.authorize(op, entry.script);
+            operation = ScriptOperation.authorize(op, entry.script);
             JSONObject data = request.getJSONObject("data");
             // Asynchronous handlers own delivery. Only synchronous handlers reach the common reply queue.
             switch (operation) {
@@ -100,12 +98,11 @@ final class ScriptRequests {
                 case CLOSE_TAB -> closeTab(session, scriptId, data, reply);
             }
         } catch (Exception failure) {
-            if (!session.incognito()) {
-                log.failure(ModuleLog.Source.SCRIPT, scriptId + ":" + op, "GM 操作失败",
-                        "操作　" + ModuleLog.scriptName(op) + "\n页面　" + ModuleLog.safeUrl(session.url), failure);
-            }
+            ScriptTrace trace = session.trace();
+            if (trace != null && operation != ScriptOperation.XHR && operation != ScriptOperation.DOWNLOAD)
+                trace.operationFailed(operation, failure);
             if ("xhr".equals(op) || "download".equals(op)) {
-                transfers.failed(session, scriptId, id);
+                transfers.failed(session, scriptId, id, failure);
             }
             if (failure instanceof ScriptCookieQuery.OptionError) reply.put("errorType", "TypeError");
             reply.put("error", failure.getMessage() == null ? "脚本操作失败" : failure.getMessage());

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="network_log">Network request log</string>
+    <string name="network_log_summary">Record ad filtering decisions and GM requests</string>
+    <string name="script_log">Script log</string>
+    <string name="script_log_summary">View output and errors for this script</string>
+</resources>

@@ -73,7 +73,7 @@ def exercise(ctx, adb, package, prefix, port, count, mode, activate, evidence):
                     resources = {k: [evidence.counts[n,key,k],evidence.replies.get((n,stage,k),{}).get('count'),
                                      evidence.replies.get((n,stage,k),{}).get('event')] for k in ('control','admanager')}
                     ctx.event('resources',page=n,offset=offset,resources=resources,
-                              echo=evidence.counts[n,key,'echo'],xhr=evidence.replies.get((n,stage,'xhr'),{}).get('ok'),
+                              **evidence.xhr_details(n,stage),xhr=evidence.replies.get((n,stage,'xhr'),{}).get('ok'),
                               same_document=evidence.replies.get((n,stage,'visible'),{}).get('doc') ==
                                             evidence.replies[n,'load','top']['doc'])
                 timing = evidence.check(n, stage, True, True, wait=0)

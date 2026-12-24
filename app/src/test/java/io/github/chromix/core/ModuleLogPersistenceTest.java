@@ -32,6 +32,7 @@ public class ModuleLogPersistenceTest {
         long outputTime;
         try (ModuleLog first = new ModuleLog()) {
             first.recording(true);
+            first.enabled(ModuleLog.Scope.SCRIPT, true);
             first.event(MODULE, "loaded", "version");
             first.error(SCRIPT, "script-id", "script", "TypeError", 2);
             first.networkResult("GM", 200, "result");
@@ -41,7 +42,8 @@ public class ModuleLogPersistenceTest {
             attach(first, store);
         }
         assertTrue(store.closed);
-        assertEquals(5, store.saved.rows().size());
+        assertEquals(3, store.saved.rows().size());
+        assertTrue(store.saved.rows().stream().noneMatch(row -> row.kind() == ModuleLog.Kind.REQUEST));
         Store reopened = new Store(); reopened.saved = store.saved;
         try (ModuleLog second = new ModuleLog()) {
             second.event(MODULE, "reloaded", "version");
@@ -49,9 +51,9 @@ public class ModuleLogPersistenceTest {
             attach(second, reopened);
             second.close();
             assertTrue(second.recording());
-            assertEquals(6, second.recent(null).size());
+            assertEquals(4, second.recent(null).size());
             assertEquals(5, second.recent(SCRIPT).get(0).count());
-            assertEquals("已中断", second.recent(ADBLOCK).get(0).status());
+            assertTrue(second.recent(ADBLOCK).isEmpty());
             assertEquals(outputTime, second.recent(SCRIPT).stream()
                     .filter(row -> row.context().equals("GM_log")).findFirst().orElseThrow().time());
             assertFalse(second.recent(null).toString().contains("secret"));
@@ -66,7 +68,8 @@ public class ModuleLogPersistenceTest {
         };
         try (ModuleLog seed = new ModuleLog()) {
             seed.recording(true); seed.begin(1, "https://old.test/", "", "", "script");
-            store.saved = seed.history();
+            store.saved = new ModuleLog.History(true, List.of(new ModuleLog.Saved(ModuleLog.Kind.REQUEST,
+                    "", seed.recent(ADBLOCK).get(0))));
         }
         ModuleLog current = new ModuleLog();
         try {
@@ -80,7 +83,8 @@ public class ModuleLogPersistenceTest {
             assertEquals(ModuleLog.RequestStatus.BLOCKED, current.recent(ADBLOCK).get(0).requestStatus());
             assertEquals("已中断", current.recent(ADBLOCK).get(1).status());
         } finally { release.countDown(); current.close(); }
-        assertEquals("已拦截", store.saved.rows().get(1).entry().status());
+        assertEquals(1, store.saved.rows().size());
+        assertEquals("已中断", store.saved.rows().get(0).entry().status());
     }
 
     @Test public void clearAndRecordingChoiceDuringLoadOverrideDiskState() {
@@ -114,10 +118,56 @@ public class ModuleLogPersistenceTest {
         ModuleLog current = new ModuleLog();
         try {
             current.event(MODULE, "old", ""); attach(current, store); await(writing);
-            current.clear(); current.scriptOutput("new", "", "output");
+            current.clear(); current.enabled(ModuleLog.Scope.SCRIPT, true); current.scriptOutput("new", "", "output");
         } finally { release.countDown(); current.close(); }
         assertEquals(1, store.saved.rows().size());
         assertEquals("new", store.saved.rows().get(0).entry().title());
+    }
+
+    @Test public void scopedClearDuringLoadPreservesOtherScriptsAndNewEvents() {
+        CountDownLatch reading = new CountDownLatch(1), release = new CountDownLatch(1);
+        Store store = new Store() {
+            @Override public ModuleLog.History read() { reading.countDown(); await(release); return super.read(); }
+        };
+        ModuleLog seed = new ModuleLog();
+        seed.enabled(ModuleLog.Scope.SCRIPT, true);
+        seed.scriptOutput("one", "same", "", "remove");
+        seed.scriptError("one", "same", "TypeError", 2);
+        seed.scriptOutput("two", "same", "", "retain");
+        seed.event(MODULE, "old", "");
+        store.saved = seed.history();
+        ModuleLog current = new ModuleLog();
+        try {
+            attach(current, store); await(reading);
+            current.enabled(ModuleLog.Scope.MODULE, true);
+            current.clear(new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "one", null, null, null, ""));
+            current.scriptOutput("one", "same", "", "after clear");
+        } finally { release.countDown(); current.close(); }
+        assertTrue(store.saved.diagnostic());
+        assertTrue(store.saved.retainScripts());
+        assertEquals(3, store.saved.rows().size());
+        assertEquals("retain", store.saved.rows().get(0).entry().details());
+        assertEquals("after clear", store.saved.rows().get(2).entry().details());
+    }
+
+    @Test public void scriptRetentionAppliesToFutureRowsAndSurvivesRestart() {
+        ModuleLog current = new ModuleLog();
+        current.scriptOutput("id", "name", "", "memory only");
+        current.enabled(ModuleLog.Scope.SCRIPT, true);
+        current.scriptError("id", "name", "TypeError", 1);
+        current.scriptOutput("id", "name", "", "kept");
+        current.enabled(ModuleLog.Scope.SCRIPT, false);
+        current.scriptError("id", "name", "TypeError", 3);
+        current.scriptOutput("id", "name", "", "transient");
+        assertEquals(5, current.recent(null).size());
+        ModuleLog next = new ModuleLog();
+        next.restore(current.history());
+        assertFalse(next.enabled(ModuleLog.Scope.SCRIPT));
+        assertEquals(2, next.recent(null).size());
+        assertEquals("kept", next.recent(null).get(0).details());
+        assertEquals(1, next.recent(null).get(1).count());
+        next.clear(new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "id", null, null, null, ""));
+        assertTrue(next.history().rows().isEmpty());
     }
 
     @Test public void failedReadDoesNotReplaceSavedHistory() {
@@ -160,6 +210,7 @@ public class ModuleLogPersistenceTest {
             Store next = new Store(); next.saved = store.saved;
             try (ModuleLog current = new ModuleLog()) {
                 current.recording(true);
+                current.enabled(ModuleLog.Scope.SCRIPT, true);
                 for (int i = 0; i < 300; i++) current.event(MODULE, "event", "x".repeat(20_000));
                 for (int i = 0; i < 1200; i++) current.networkResult("request", 200, "details");
                 for (int i = 0; i < 200; i++) current.scriptOutput("script", "", "output");
@@ -167,9 +218,9 @@ public class ModuleLogPersistenceTest {
             }
             store = next;
         }
-        assertEquals(ModuleLog.LIMIT_EVENTS + ModuleLog.LIMIT_REQUESTS + ModuleLog.LIMIT_OUTPUTS, store.saved.rows().size());
+        assertEquals(ModuleLog.LIMIT_EVENTS + ModuleLog.LIMIT_OUTPUTS, store.saved.rows().size());
         assertEquals(ModuleLog.LIMIT_EVENTS, store.saved.rows().stream().filter(row -> row.kind() == ModuleLog.Kind.EVENT).count());
-        assertEquals(ModuleLog.LIMIT_REQUESTS, store.saved.rows().stream().filter(row -> row.kind() == ModuleLog.Kind.REQUEST).count());
+        assertEquals(0, store.saved.rows().stream().filter(row -> row.kind() == ModuleLog.Kind.REQUEST).count());
         assertEquals(ModuleLog.LIMIT_OUTPUTS, store.saved.rows().stream().filter(row -> row.kind() == ModuleLog.Kind.OUTPUT).count());
         assertTrue(store.saved.rows().stream().allMatch(row -> row.entry().details().length() <= 16 * 1024));
     }

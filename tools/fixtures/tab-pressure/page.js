@@ -6,8 +6,10 @@
   const hasOpener = !!window.opener;
   const first = window.chromixMark || 0;
   const report = (phase, values) => fetch(new URL('report', dir), {
-    method: 'POST', body: JSON.stringify({kind, phase, doc, ...values})
+    method: 'POST', keepalive:phase === 'click' || phase === 'press',
+    body: JSON.stringify({kind, phase, doc, ...values})
   });
+  const pending = new Map();
   window.chromixProbe = function (phase) {
     const key = phase + '-' + Math.random().toString(36).slice(2);
     const clock = performance.now();
@@ -19,10 +21,22 @@
       el.onload = el.onerror = e => send(name, {event:e.type, count:window[name+key] || 0});
       document.head.append(el);
     }
+    if (document.documentElement.dataset.probeReady === '1') {
+      // A delayed, independent browser request checks the reverse tunnel only on slow GM calls.
+      pending.set(key, setTimeout(() => {
+        pending.delete(key);
+        fetch(new URL('health?probe='+key,dir), {cache:'no-store', signal:AbortSignal.timeout(1500)})
+          .then(r => send('health', {ok:r.ok}), () => send('health', {ok:false}));
+      }, 1200));
+    }
     document.dispatchEvent(new CustomEvent('chromix-probe', {detail:key}));
   };
   document.addEventListener('chromix-reply', e => {
     const reply = JSON.parse(e.detail);
+    if (reply.part === 'xhr') {
+      clearTimeout(pending.get(reply.key));
+      pending.delete(reply.key);
+    }
     report(reply.key.split('-')[0], reply);
   });
   addEventListener('load', () => {
@@ -44,6 +58,9 @@
         report('paint', {hit:stable, focus:document.hasFocus()});
       } else requestAnimationFrame(inspect);
     };
+    link?.addEventListener('pointerdown', event => {
+      if (event.isTrusted) report('press', {visible:!document.hidden});
+    });
     link?.addEventListener('click', event => {
       if (event.isTrusted) report('click', {visible:!document.hidden});
     });

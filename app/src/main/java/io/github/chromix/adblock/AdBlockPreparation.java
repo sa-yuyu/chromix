@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo;
 import android.os.SystemClock;
 import io.github.chromix.BuildConfig;
 import io.github.chromix.R;
+import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
 import java.io.File;
 import java.util.HashMap;
@@ -42,8 +43,10 @@ final class AdBlockPreparation {
 
     enum Kind { CONFIGURE, UNCHANGED, REPLACE, CACHE_ONLY, FAILED }
 
+    enum Stage { CACHE, LISTS, COMPILE, COMMIT, SNAPSHOT }
+
     record Result(Kind kind, AdBlockEngine candidate, AdBlockLists.Batch batch, String version,
-                  Map<String, Long> dates, Map<String, Integer> counts, long listMs, Throwable failure) {
+                  Map<String, Long> dates, Map<String, Integer> counts, long listMs, Throwable failure, Stage stage) {
         void discard() {
             if (candidate != null) candidate.close();
         }
@@ -51,6 +54,7 @@ final class AdBlockPreparation {
 
     Result run(Request request, BooleanSupplier current, Consumer<Progress> progress) {
         AdBlockEngine candidate = null;
+        Stage stage = Stage.CACHE;
         try {
             check(current);
             JSONObject next = request.config;
@@ -60,7 +64,7 @@ final class AdBlockPreparation {
             boolean reusable = enabled && request.previous != null && !request.previous.isUnavailable()
                     && cacheVersion.equals(request.previousVersion);
             if (reusable && request.refresh.isEmpty() && request.sameRules) {
-                return new Result(Kind.CONFIGURE, null, null, cacheVersion, null, null, 0, null);
+                return new Result(Kind.CONFIGURE, null, null, cacheVersion, null, null, 0, null, stage);
             }
             AdBlockListDirectives planner = new AdBlockListDirectives();
             if (enabled && request.previous == null && request.refresh.isEmpty() && snapshot.isFile()) {
@@ -74,15 +78,18 @@ final class AdBlockPreparation {
             }
             check(current);
             long start = SystemClock.elapsedRealtime();
+            stage = Stage.LISTS;
             AdBlockLists.Batch batch = candidate != null ? new AdBlockLists.Batch(Map.of())
                     : lists.prepare(next, request.refresh, current, planner, true,
                             (done, total) -> progress.accept(new Progress(R.string.progress_download, done, total)));
             check(current);
             long listMs = SystemClock.elapsedRealtime() - start;
             if (reusable && request.sameConfig && !batch.contentChanged && !request.previous.isUnavailable()) {
+                stage = Stage.COMMIT;
                 String version = lists.commit(batch, current);
-                return new Result(Kind.UNCHANGED, null, batch, version, lists.updateDates(), null, listMs, null);
+                return new Result(Kind.UNCHANGED, null, batch, version, lists.updateDates(), null, listMs, null, stage);
             }
+            stage = Stage.COMPILE;
             progress.accept(new Progress(R.string.progress_start));
             if (candidate == null) {
                 candidate = new AdBlockEngine(module, planner);
@@ -91,20 +98,22 @@ final class AdBlockPreparation {
                         ? new Progress(R.string.progress_count, step, total) : new Progress(R.string.progress_index)));
             }
             check(current);
+            stage = Stage.COMMIT;
             String version = candidate.snapshotHit ? cacheVersion : lists.commit(batch, current);
             Map<String, Long> dates = lists.updateDates();
             Map<String, Integer> counts = sourceCounts(candidate.status);
-            if (!enabled) return new Result(Kind.CACHE_ONLY, null, batch, version, dates, counts, listMs, null);
+            if (!enabled) return new Result(Kind.CACHE_ONLY, null, batch, version, dates, counts, listMs, null, stage);
             check(current);
             if (!candidate.snapshotHit && batch.failures.isEmpty() && !(BuildConfig.DEBUG && DebugFilterRules.active())) {
-                saveSnapshot(candidate, request.rulesKey, version);
+                stage = Stage.SNAPSHOT;
+                saveSnapshot(candidate, request.rulesKey, version, current);
             }
             check(current);
-            Result result = new Result(Kind.REPLACE, candidate, batch, version, dates, counts, listMs, null);
+            Result result = new Result(Kind.REPLACE, candidate, batch, version, dates, counts, listMs, null, stage);
             candidate = null;
             return result;
         } catch (Exception | LinkageError failure) {
-            return new Result(Kind.FAILED, null, null, null, null, null, 0, failure);
+            return new Result(Kind.FAILED, null, null, null, null, null, 0, failure, stage);
         } finally {
             if (candidate != null) candidate.close();
         }
@@ -127,14 +136,15 @@ final class AdBlockPreparation {
         return counts;
     }
 
-    private void saveSnapshot(AdBlockEngine candidate, String rules, String version) throws Exception {
+    private void saveSnapshot(AdBlockEngine candidate, String rules, String version, BooleanSupplier current) throws Exception {
         try {
             snapshotWriter.save(candidate, snapshot, snapshotKey(rules, version));
         } catch (TimeoutException | InterruptedException busy) {
             // A native write can still occupy the worker used for live decisions.
             throw busy;
         } catch (Exception error) {
-            log.failure(ModuleLog.Source.ADBLOCK, "snapshot", "规则快照写入失败", "", error);
+            if (current.getAsBoolean()) log.trace(ModuleLog.Source.ADBLOCK, ModuleLog.Level.WARN, "AD-SNAPSHOT",
+                    0, -1, "规则快照写入失败", "已降级", "stage=SNAPSHOT " + CdpErrors.fields(error));
         }
     }
 

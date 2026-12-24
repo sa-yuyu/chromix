@@ -11,10 +11,80 @@ from io import StringIO
 from regression.runner import Failure, Uncovered, run_plan
 from regression.plan import Case, discover, select
 from regression.recovery import State, validate
-from regression.pages import PageLedger
+from regression.pages import Evidence, PageLedger, recovery_pages, retire_pages
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_late_navigation_does_not_replace_click_evidence(self):
+        e = Evidence()
+        e.record((1,'load','top'), dict(doc='first'))
+        e.record((1,'press','top'), dict(doc='first',visible=True))
+        owned = {'next':2}
+        pages = [dict(url='about:blank')]
+        self.assertEqual(e.navigation_details(2,pages,owned)['navigation'], 'press')
+        pages.append(dict(url='next'))
+        self.assertEqual(e.navigation_details(2,pages,owned)['navigation'], 'target')
+        e.record((2,'GET','top'))
+        self.assertEqual(e.navigation_details(2,pages,owned)['navigation'], 'requested')
+        with self.assertRaisesRegex(Failure, 'click not observed'):
+            e.check_click(1, wait=0)
+
+    def test_reverse_health_is_separate_from_gm(self):
+        e = Evidence()
+        e.record((1,'initial','visible'), dict(key='probe'))
+        e.record((1,'probe','health'))
+        e.record((1,'initial','health'), dict(key='probe',ok=True))
+        e.record((1,'initial','xhr'), dict(outcome='timeout',ms=3000))
+        self.assertEqual(e.xhr_details(1,'initial'), dict(xhr_outcome='timeout',xhr_ms=3000,
+                                                       echo=0,health_get=1,health_ok=True))
+
+    def test_cleanup_rechecks_failed_close_and_late_target_without_touching_other_pages(self):
+        foreign = [dict(type='page', id='a', url='about:blank'), dict(type='page', id='b', url='other')]
+        snapshots = iter([[], ['one'], ['one'], ['two']])
+        closed = []
+        def query(path, timeout):
+            if path == 'list':
+                return json.dumps(foreign + [dict(type='page',id=x,url=x) for x in next(snapshots, [])])
+            closed.append(path)
+            raise OSError()
+        retire_pages(query, {'one':1,'two':2}, wait=3)
+        self.assertEqual(closed, ['close/one','close/one','close/two'])
+        with self.assertRaises(Failure):
+            retire_pages(lambda *args: b'broken', {}, wait=.1)
+
+    def test_new_tab_budget_preserves_managed_threshold(self):
+        new = dict(type='page', url='chrome-native://newtab/')
+        self.assertEqual(recovery_pages(32, [new, dict(type='iframe')]), 31)
+        for targets in ([], [new,new], [dict(type='page',url='about:blank')]):
+            self.assertEqual(recovery_pages(32, targets), 32)
+        with self.assertRaises(Uncovered):
+            State(31, 32, 1, 1, 1).require(32, True)
+
+    def test_terminal_xhr_evidence_and_missing_report(self):
+        e = Evidence()
+        row = dict(doc='a', key='b', ms=12)
+        for kind in ('top','cross','nested'):
+            e.record((1,'GET',kind))
+            e.record((1,'load',kind), dict(row, first=1, runs=1))
+        e.record((1,'v1t0','visible'),dict(row,visible=True))
+        e.record((1,'v1t0','control'),dict(row,count=1,event='load'))
+        e.record((1,'v1t0','admanager'),dict(row,count=0,event='error'))
+        e.record((1,'b','control'))
+        with self.assertRaisesRegex(Failure, 'missing xhr'):
+            e.check(1,'v1t0',True,True,0)
+        self.assertEqual(e.xhr_details(1,'v1t0')['xhr_outcome'], 'missing')
+        e.record((1,'b','echo'))
+        for outcome in ('timeout','abort','error','mismatch','load'):
+            key = (1,'v1t0','xhr')
+            e.record(key,dict(row, ok=outcome=='load', outcome=outcome))
+            self.assertEqual(e.xhr_details(1,'v1t0'), dict(xhr_outcome=outcome,xhr_ms=12,echo=1))
+            if outcome == 'load':
+                self.assertEqual(e.check(1,'v1t0',True,True,0)['xhr'],12)
+            else:
+                with self.assertRaisesRegex(Failure, 'xhr '+outcome):
+                    e.check(1,'v1t0',True,True,0)
+            del e.counts[key], e.replies[key]
+
     def test_no_legacy_or_invasive_tests_in_normal_run(self):
         catalog = discover()
         for mode in ['regression', 'check']:

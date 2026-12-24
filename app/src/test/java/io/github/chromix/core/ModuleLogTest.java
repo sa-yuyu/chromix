@@ -15,11 +15,83 @@ public class ModuleLogTest {
         log.error(ADBLOCK, "engine", "过滤失败", "IOException", 1);
         log.scriptOutput("script", "", "output");
         assertEquals(2, log.recent(null).size());
-        log.recording(true);
+        log.enabled(ModuleLog.Scope.MODULE, true);
         log.diagnostic(SCRIPT, "GM 下载", "已保存", "file");
-        log.recording(false);
+        log.enabled(ModuleLog.Scope.MODULE, false);
         log.diagnostic(MODULE, "外部下载器", "已交付链接", "detail");
         assertEquals(3, log.recent(null).size());
+    }
+
+    private static final ModuleLog.Filter MODULES = new ModuleLog.Filter(ModuleLog.Scope.MODULE, "", null, null, null, "");
+    private static final ModuleLog.Filter NETWORK = new ModuleLog.Filter(ModuleLog.Scope.NETWORK, null, null, null, null, "");
+    private static final ModuleLog.Filter SCRIPTS = new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "", null, null, null, "");
+
+    @Test public void diagnosticAndNetworkSwitchesAreIndependentIncludingHttpErrors() {
+        for (int flags = 0; flags < 4; flags++) {
+            log.clear();
+            boolean debug = (flags & 1) != 0, network = (flags & 2) != 0;
+            log.enabled(ModuleLog.Scope.MODULE, debug);
+            log.enabled(ModuleLog.Scope.NETWORK, network);
+            log.diagnostic(MODULE, "detail", "", "");
+            log.networkResult("GM", 404, "missing");
+            log.networkResult("GM", 500, "unavailable");
+            log.networkResult("GM", 200, "ok");
+            log.scriptOutput("id", "name", "", "output");
+            assertEquals(debug ? 1 : 0, log.count(MODULES));
+            assertEquals(network ? 3 : 0, log.count(NETWORK));
+            assertEquals(network ? 2 : 0, log.count(new ModuleLog.Filter(ModuleLog.Scope.NETWORK, null,
+                    SCRIPT, null, null, null, ModuleLog.RequestStatus.FAILED, "xhr")));
+            assertEquals(1, log.count(SCRIPTS));
+        }
+    }
+
+    @Test public void perScriptFilteringAndClearingUseIdentityAndRetainUnassignedHistory() {
+        log.scriptOutput("one", "same", "https://example.org/private-path", "first");
+        log.scriptOutput("two", "same", "", "second");
+        log.scriptOutput("same", "", "legacy");
+        log.scriptOutput("one", "renamed", "", "new");
+        log.scriptError("one", "renamed", "TypeError", 2);
+        log.scriptError("one", "renamed", "TypeError", 1);
+        log.failure(SCRIPT, "one", "host failure", "", new IllegalStateException());
+        var errors = new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "one", null, null, ModuleLog.Kind.ERROR, null);
+        var outputs = new ModuleLog.Filter(ModuleLog.Scope.SCRIPT, "one", null, null, ModuleLog.Kind.OUTPUT, "");
+        assertEquals(1, log.count(errors));
+        assertEquals(3, log.query(errors, 0, 1).get(0).count());
+        assertEquals(2, log.count(outputs));
+        assertEquals("first", log.query(outputs, 1, Integer.MAX_VALUE).get(0).scriptText());
+        assertFalse(log.exportLog("", null, MODULES).contains("first"));
+        String exported = log.exportLog("host header", null, outputs);
+        assertTrue(exported.contains("total=2"));
+        assertTrue(exported.contains("first"));
+        assertFalse(exported.contains("private-path"));
+        assertFalse(exported.contains("second"));
+        assertFalse(exported.contains("host header"));
+        assertFalse(exported.contains("TypeError"));
+        log.clear(errors);
+        assertEquals(2, log.count(SCRIPTS));
+        assertEquals(0, log.count(outputs));
+        assertEquals(1, log.count(MODULES));
+        log.clear(MODULES);
+        assertEquals(2, log.count(SCRIPTS));
+    }
+
+    @Test public void networkClearRejectsLateGmAndAdBlockCompletionsEvenWhenEmpty() {
+        log.recording(true);
+        long ticket = log.networkTicket();
+        log.clear(NETWORK);
+        log.networkResult(ticket, "old", 404, "", "old");
+        assertTrue(log.isEmpty());
+        long pending = request();
+        log.clear(NETWORK);
+        log.complete(pending, "已放行", "");
+        assertTrue(log.isEmpty());
+        long next = request();
+        log.complete(next, ModuleLog.RequestStatus.BLOCKED, "rule", "", ModuleLog.Level.INFO);
+        var blocked = new ModuleLog.Filter(ModuleLog.Scope.NETWORK, "", ADBLOCK, null, null,
+                "example", ModuleLog.RequestStatus.BLOCKED, "Script");
+        assertEquals(1, log.count(blocked));
+        assertFalse(log.exportLog("", null, blocked).contains("file.js"));
+        assertTrue(log.recording());
     }
 
     @Test public void requestKeepsIdentityAndCompletesAfterRecordingStops() {
@@ -115,7 +187,7 @@ public class ModuleLogTest {
         assertEquals(first, row.id());
         assertEquals(2, row.count());
         assertEquals("异常", row.status());
-        assertTrue(row.details().startsWith("https://example.org/list\nIOException\n位置　"));
+        assertTrue(row.details().startsWith("https://example.org\nIOException\n位置　"));
         assertFalse(row.toString().contains("secret"));
     }
 
@@ -161,7 +233,7 @@ public class ModuleLogTest {
         assertEquals("A B", entry.title());
         assertEquals("输出", entry.status());
         assertEquals("GM_log", entry.context());
-        assertEquals("页面　https://example.org/page\n\nexplicit output\n中文", entry.details());
+        assertEquals("页面　https://example.org\n\nexplicit output\n中文", entry.details());
         assertTrue(log.recent(MODULE).isEmpty());
         assertFalse(log.isEmpty());
         log.scriptOutputDropped("A", "", 12);

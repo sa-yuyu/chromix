@@ -46,6 +46,10 @@ public final class CdpClient implements AutoCloseable {
     private final Consumer<JSONObject> events;
     private final Consumer<String> disconnected;
     private volatile String closeReason;
+    private volatile String closeFields = "cause=unknown";
+
+    /** The first close wins, including when a pending command fails before the read callback. */
+    public String closeFields() { return closeFields; }
     private volatile boolean needsTargetRecheck;
 
     CdpClient(DevToolsWire wire) {
@@ -122,18 +126,35 @@ public final class CdpClient implements AutoCloseable {
     }
 
     private DevToolsWire connect() throws IOException {
+        long attempt = CdpServiceCoordinator.attempt();
         IOException lastFailure = null;
+        String first = null, last = null;
         for (String name : new String[]{"chrome_devtools_remote_" + Process.myPid(), "chrome_devtools_remote"}) {
+            String stage = "建立本地连接";
             try {
                 socket = new LocalSocket();
                 socket.connect(new LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT));
+                stage = "配置本地连接";
                 socket.setSoTimeout(5000);
+                stage = "校验服务归属";
                 Credentials peer = socket.getPeerCredentials();
-                if (peer.getPid() != Process.myPid() || peer.getUid() != Process.myUid()) throw new IOException("调试服务不属于当前 Chrome");
-                return new DevToolsWire(new BufferedInputStream(socket.getInputStream()), socket.getOutputStream());
-            } catch (IOException failure) { lastFailure = failure; closeSocket(); }
+                if (peer == null || peer.getPid() != Process.myPid() || peer.getUid() != Process.myUid()) {
+                    stage = "调试服务不属于当前 Chrome";
+                    throw new IOException(stage);
+                }
+                stage = "打开调试数据流";
+                DevToolsWire connected = new DevToolsWire(new BufferedInputStream(socket.getInputStream()), socket.getOutputStream());
+                CdpServiceCoordinator.signal();
+                return connected;
+            } catch (IOException failure) {
+                closeSocket();
+                lastFailure = failure;
+                last = stage + " · " + CdpErrors.systemError(failure);
+                if (first == null) first = last;
+            }
         }
-        throw new CdpErrors.ServiceUnavailableException("Chrome 本地脚本预注册服务不可用", lastFailure);
+        CdpServiceCoordinator.unavailable(attempt);
+        throw new CdpErrors.ServiceUnavailableException(first, last, lastFailure);
     }
 
     public static boolean reloadTab(int tabId) {
@@ -186,7 +207,7 @@ public final class CdpClient implements AutoCloseable {
             // The reader claims the same entry before delivering its response.
             if (!pending.remove(id, request) || result.isDone()) return;
             String reason = method + " 等待 Chrome 确认超时";
-            if (closeOnTimeout) closeWithReason(reason);
+            if (closeOnTimeout) closeWithReason(reason, "cause=command_timeout" + DiagnosticTimeline.command(method), false);
             result.completeExceptionally(new CommandTimeoutException(reason));
         }, timeoutMs, TimeUnit.MILLISECONDS);
         result.whenComplete((value, failure) -> { deadline.cancel(false); pending.remove(id, request); });
@@ -207,7 +228,8 @@ public final class CdpClient implements AutoCloseable {
                         wire.sendLarge(bytes);
                     }
                 } catch (Exception failure) {
-                    closeWithReason(method + " 写入失败（" + failure.getClass().getSimpleName() + "）");
+                    closeWithReason(method + " 写入失败\n" + CdpErrors.diagnostic(failure),
+                            "cause=write" + DiagnosticTimeline.command(method) + " " + CdpErrors.fields(failure), false);
                     return;
                 }
                 if (onWritten != null) onWritten.run();
@@ -220,6 +242,7 @@ public final class CdpClient implements AutoCloseable {
 
     void read() {
         String reason = "Chrome 调试连接已关闭";
+        String fields = "cause=unknown";
         boolean recheckTarget = false;
         try {
             while (!closed) {
@@ -244,19 +267,28 @@ public final class CdpClient implements AutoCloseable {
                     reason = "Chrome 已分离此标签页的调试连接";
                     JSONObject params = message.optJSONObject("params");
                     String detail = params == null ? "" : params.optString("reason");
+                    fields = switch (detail) {
+                        case "target_closed" -> "cause=target_closed";
+                        case "Render process gone." -> "cause=renderer_gone";
+                        case "replaced_with_devtools" -> "cause=replaced";
+                        default -> "cause=detached";
+                    };
                     recheckTarget = "target_closed".equals(detail) || "Render process gone.".equals(detail);
-                    if (!detail.isEmpty()) reason += "（" + detail + "）";
+                    if (recheckTarget || "replaced_with_devtools".equals(detail)) reason += "（" + detail + "）";
                     break;
                 } else events.accept(message);
             }
         } catch (EOFException eof) {
+            fields = "cause=eof";
             reason = "Chrome 已结束此标签页的调试连接";
         } catch (IOException failure) {
-            reason = "读取调试连接失败（" + failure.getMessage() + "）";
+            fields = "cause=read " + CdpErrors.fields(failure);
+            reason = "读取调试连接失败\n" + CdpErrors.diagnostic(failure);
         } catch (Exception failure) {
-            reason = "调试消息处理失败（" + failure.getClass().getSimpleName() + "）";
+            fields = "cause=message " + CdpErrors.fields(failure);
+            reason = "调试消息处理失败\n" + CdpErrors.diagnostic(failure);
         } finally {
-            closeWithReason(reason, recheckTarget);
+            closeWithReason(reason, fields, recheckTarget);
             disconnected.accept(closeReason);
         }
     }
@@ -278,13 +310,14 @@ public final class CdpClient implements AutoCloseable {
         });
     }
 
-    private void closeWithReason(String reason) { closeWithReason(reason, false); }
+    private void closeWithReason(String reason) { closeWithReason(reason, "cause=local_close", false); }
 
-    private void closeWithReason(String reason, boolean recheckTarget) {
+    private void closeWithReason(String reason, String fields, boolean recheckTarget) {
         java.util.List<Pending> outstanding = new java.util.ArrayList<>();
         synchronized (this) {
             if (closed) return;
             closeReason = reason;
+            closeFields = fields;
             needsTargetRecheck = recheckTarget;
             closed = true;
             pending.forEach((id, request) -> {
