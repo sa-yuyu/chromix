@@ -4,7 +4,7 @@ import unittest
 from chrome_candidates import page_candidates, page_diff, page_initializer
 
 
-def sample(tagged):
+def sample(tagged, counted=False, alternate=False):
     data = bytearray(0x2000)
 
     def put(pos, *words):
@@ -14,17 +14,18 @@ def sample(tagged):
         put(pos, 0x94000000 | (((dest - pos) // 4) & 0x3ffffff))
 
     copy, alloc, site = 0x1200, 0x100, 0x900
-    inner = 0x68 if tagged else 0x58
+    inner = 0x64 if counted else (0x68 if tagged else 0x58)
     entry = copy + inner + 0x44
     put(copy, 0xd503233f)
-    put(copy + 0x24, 0xf9400439)
+    put(copy + 0x1c, 0xa9007c1f, 0xf900081f, 0xf9400435 if counted else 0xf9400439)
     call(copy + inner, alloc)
-    put(entry, 0x3940c109)
-    put(entry + 16, 0xa9418d01)
-    call(entry + 24, 0x1500)
+    put(entry, 0x3940c109, 0x340000c9 if counted else 0x340000e9, 0xa9007c1f, 0xf900081f)
+    put(entry + 16, 0xa9418901 if counted else 0xa9418d01, 0x8b030022)
+    advance = entry + (28 if counted else 32)
+    call(advance - 8, 0x1500)
     put(0x1500, 0xd503233f)
-    put(entry + 32, 0x9100e2f7)
-    put(entry + 96, 0xf9000668)
+    put(advance - 4, 0x3900c338, 0x9100e2f7, 0xd10006b5 if counted else 0xeb17029f)
+    put(advance + 56, 0x52800709, 0x9ac90d08, 0xf9000668)
     put(alloc, 0xd503233f)
     if tagged:
         put(alloc + 44, 0xaa0103f3, 0xaa0003f4)
@@ -39,6 +40,11 @@ def sample(tagged):
     pos = site + (20 if tagged else 4)
     call(pos, alloc)
     put(pos + 4, 0xd10123a1, 0xaa0003f5, 0xd10123b7)
+    if alternate:
+        put(site - 364, 0xf9409277, 0xb4000ed7, 0xf94002f4)
+        put(site - 308, 0xf94006e8, 0xb40001c8)
+        put(site - 44, 0x9100e2f7)
+        put(pos + 8, 0xaa0003f9, 0xd10123b4)
     call(pos + 16, copy)
     return data
 
@@ -82,6 +88,19 @@ class PageCandidatesTest(unittest.TestCase):
                 self.assertIn(f'.state_cookie = {state},', text)
                 self.assertIn(f'.allocator = PageAllocator::{allocator}, .allocation_tag = {tag}ULL,', text)
                 self.assertIn('.enabled_key = {},', text)
+
+    def test_counted_vector(self):
+        for alternate in (True, False):
+            data = sample(True, counted=True, alternate=alternate)
+            candidates = scan(data)
+            self.assertEqual(len(candidates), 1)
+            self.assertEqual(candidates[0]['copy_entry'], '0x52a8')
+            lines = page_initializer(candidates, lambda address, size, offsets: str(offsets))
+            self.assertIn('        .copy_entry = (0, 16, 20, 28, 92),', lines)
+            for index in (0x1264, 0x12b8, 0x12bc, 0x12c4, 0x12c8, 0x1304):
+                bad = data.copy()
+                bad[index] ^= 1
+                self.assertFalse(scan(bad), hex(index))
 
     def test_missing_evidence(self):
         data = sample(True)

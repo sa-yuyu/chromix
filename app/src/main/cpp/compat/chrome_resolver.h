@@ -440,54 +440,22 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
         || (p.allocator == PageAllocator::Tagged && p.allocation_tag);
 }
 
-inline bool verifyCachedPage(const devtools::Image& image, uintptr_t base, const LocatorCache& cache,
-                             const devtools::Located& loc, PageMatch& out) {
-    if (!(cache.flags & LocatorCache::kHasPage)) return false;
-    const uintptr_t anchor = checkedOffset(base, cache.page_anchor_off);
-    const uintptr_t alloc = checkedOffset(base, cache.page_allocate_off);
-    const uintptr_t copy = checkedOffset(base, cache.page_copy_off);
-    if (!anchor || !alloc || !copy) return false;
-    PageMatch matched{};
-    if (!detail::matchPageAnchor(image, anchor, loc.session_state_cookie_offset,
-                                 loc.cookie_renderer_state_offset, matched)) return false;
-    if (matched.allocate != alloc || matched.copy != copy
-            || static_cast<uint32_t>(matched.allocator) != cache.page_allocator
-            || matched.allocation_tag != cache.page_allocation_tag
-            || matched.state_cookie != cache.page_state_cookie) return false;
-    out = matched;
-    return true;
-}
-
-// Optional extension of a verified session layout. Never scan for a substitute on unverified majors.
+// Page offsets are derived from the current AttachToAgent, even on a P1 cache hit.
+// A match does not establish which Blink field means Page.enabled.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
                                   bool stable, const devtools::Located& loc, bool enabled,
-                                  int major = 0, const LocatorCache* cached = nullptr,
-                                  LocatorCache* updated = nullptr, bool* cacheHit = nullptr) {
-    if (cacheHit) *cacheHit = false;
+                                  int major = 0) {
     if (!enabled) return {"disabled"};
     if (!stable) return {"non_stable"};
+    if (!validBuildId(id)) return {"invalid_build_id"};
     if (const char* error = checkAbi(image, base)) return {error};
+    if (!loc.rfh_vtable || !loc.rfh_attach_session || !loc.session_id_offset || !loc.attach_to_agent)
+        return {"layout_mismatch"};
     const auto* build = findBuild(id);
-    if (build) {
-        if (!build->page.allocate.offset) return {};
-        const auto& p = build->page;
-        if (!validPageLayout(p, loc)) return {"layout_mismatch"};
-        const auto allocate = match(image, base, p.allocate);
-        const auto copy = match(image, base, p.copy);
-        if (!allocate || !copy || !match(image, base, p.cookie) || !match(image, base, p.allocation_site)
-                || !match(image, base, p.copy_site) || !match(image, base, p.copy_entry))
-            return {"signature_mismatch"};
-        return {nullptr, allocate, copy, p.allocation_tag, p.enabled_key, p.allocator};
-    }
-
-    const auto key = pageEnabledKey(major);
+    const auto key = build ? build->page.enabled_key : pageEnabledKey(major);
     if (key.empty()) return {};
-    PageMatch matched{};
-    if (cached && verifyCachedPage(image, base, *cached, loc, matched)) {
-        if (cacheHit) *cacheHit = true;
-    } else {
-        matched = detail::locatePage(image, loc.session_state_cookie_offset, loc.cookie_renderer_state_offset);
-    }
+
+    const auto matched = detail::locatePage(image, loc);
     if (!matched.allocate || !matched.copy) return {"signature_mismatch"};
     PageRestore check{};
     check.state_cookie = matched.state_cookie;
@@ -496,14 +464,14 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
     check.allocation_tag = matched.allocation_tag;
     check.enabled_key = key;
     if (!validPageLayout(check, loc)) return {"layout_mismatch"};
-    if (updated && matched.copy_site + 4 >= base && matched.allocate >= base && matched.copy >= base) {
-        updated->page_anchor_off = (matched.copy_site + 4) - base;
-        updated->page_allocate_off = matched.allocate - base;
-        updated->page_copy_off = matched.copy - base;
-        updated->page_allocation_tag = matched.allocation_tag;
-        updated->page_allocator = static_cast<uint32_t>(matched.allocator);
-        updated->page_state_cookie = matched.state_cookie;
-        updated->flags |= LocatorCache::kHasPage;
+    if (build) {
+        // Retain the independent signature checks for previously verified builds.
+        const auto& p = build->page;
+        if (!validPageLayout(p, loc) || p.allocator != matched.allocator || p.allocation_tag != matched.allocation_tag
+                || match(image, base, p.allocate) != matched.allocate || match(image, base, p.copy) != matched.copy
+                || match(image, base, p.cookie) != matched.cookie || match(image, base, p.allocation_site) != matched.allocation_site
+                || match(image, base, p.copy_site) != matched.copy_site || match(image, base, p.copy_entry) != matched.copy_entry)
+            return {"signature_mismatch"};
     }
     return {nullptr, matched.allocate, matched.copy, matched.allocation_tag, key, matched.allocator};
 }

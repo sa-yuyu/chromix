@@ -252,6 +252,33 @@ static void testServiceCallback(const Image& image, uintptr_t base, std::string_
     std::puts("PASS service callback: dynamic location, cache isolation, corruption and ambiguity");
 }
 
+// Run only on private ELF mappings. No Chrome function is invoked.
+static void testPageClone(const Image& image, const Located& loc, uintptr_t allocate, uintptr_t copy,
+                          chromix::verified::PageAllocator abi, uint64_t tag) {
+    using chromix::verified::detail::locatePage;
+    const auto page = locatePage(image, loc);
+    assert(page.allocate == allocate && page.copy == copy && page.allocator == abi && page.allocation_tag == tag);
+    assert(page.state_cookie == loc.session_state_cookie_offset && page.cookie_renderer_state == 8);
+    auto wrong = loc;
+    wrong.attach_to_agent += 4;
+    assert(!locatePage(image, wrong).copy);
+    wrong = loc;
+    wrong.session_state_cookie_offset += 8;
+    assert(!locatePage(image, wrong).allocate);
+    const bool counted = page.copy_entry - page.copy == 0xa8;
+    for (const auto address : {page.cookie, page.allocation_site, page.copy_site, page.copy_site + 16,
+                               allocate + 44, copy + 36, page.copy_entry - 0x44,
+                               page.copy_entry, page.copy_entry + 16, page.copy_entry + (counted ? 20 : 24),
+                               page.copy_entry + (counted ? 28 : 32), page.copy_entry + (counted ? 92 : 96)}) {
+        const uint32_t original = image.word(address);
+        uint32_t zero = 0;
+        std::memcpy(reinterpret_cast<void*>(address), &zero, 4);
+        const auto rejected = locatePage(image, loc);
+        std::memcpy(reinterpret_cast<void*>(address), &original, 4);
+        assert(!rejected.allocate && !rejected.copy);
+    }
+}
+
 static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
@@ -380,6 +407,8 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     const auto capability = resolvePage(image, base, id, true, loc, true);
     if (page.allocate.offset) {
         assert(!capability.error && capability.allocate && capability.copy);
+        testPageClone(image, loc, base + page.allocate.offset, base + page.copy.offset,
+                      page.allocator, page.allocation_tag);
         auto bad = loc;
         bad.cookie_renderer_state_offset = 16;
         assert(resolvePage(image, base, id, true, bad, true).error);
@@ -396,7 +425,10 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
                 *byte ^= 1;
             }
         }
-    } else assert(capability.error && !capability.allocate && !capability.copy);
+    } else {
+        assert(capability.error && !capability.allocate && !capability.copy);
+        assert(chromix::verified::detail::locatePage(image, loc).copy);
+    }
     assert(image.locate(scan) == LocateStatus::Found);
     assert(loc.handle_command == scan.handle_command && loc.add_observer == scan.add_observer);
     assert(loc.rfh_vtable == scan.rfh_vtable && loc.rfh_vtable_slots == scan.rfh_vtable_slots);
@@ -451,7 +483,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     const std::string fakeId = "0123456789abcdef0123456789abcdef01234567";
     chromix::verified::LocatorCache cacheOut{};
     cacheOut.resetFor(fakeId, major);
-    bool dlHit = true, inhHit = true, pageHit = true;
+    bool dlHit = true, inhHit = true;
 
     const auto dynTargets = resolve(image, base, fakeId, true, true, major, nullptr, &cacheOut, &dlHit);
     assert(!dlHit);
@@ -471,8 +503,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
            && dynLoc.session_state_cookie_offset == loc.session_state_cookie_offset
            && dynLoc.script_entry_stride == loc.script_entry_stride);
 
-    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true, major, nullptr, &cacheOut, &pageHit);
-    assert(!pageHit);
+    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true, major);
     if (major == 159) {
         assert(!dynPage.error && dynPage.allocate == capability.allocate && dynPage.copy == capability.copy);
         assert(dynPage.allocator == capability.allocator && dynPage.allocation_tag == capability.allocation_tag);
@@ -493,19 +524,18 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     Located cachedLoc{};
     assert(!resolveInheritance(image, base, fakeId, true, cachedLoc, major, &cacheIn, nullptr, &inhHit));
     assert(inhHit && cachedLoc.handle_command == loc.handle_command && cachedLoc.rfh_vtable == loc.rfh_vtable);
-    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true, major, &cacheIn, nullptr, &pageHit);
+    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true, major);
     if (major == 159) {
-        assert(pageHit && !cachedPage.error && cachedPage.allocate == capability.allocate
+        assert(!cachedPage.error && cachedPage.allocate == capability.allocate
                && cachedPage.copy == capability.copy);
     } else {
-        assert(!pageHit && cachedPage.error);
+        assert(cachedPage.error);
     }
 
     // Corrupt cached offsets must be rejected cleanly and fall back to live dynamic scan.
     auto badCache = cacheIn;
     badCache.download_off += 4;
     badCache.rfh_vtable_off += 4;
-    badCache.page_anchor_off += 4;
     badCache.seal();
     const auto recoveredTargets = resolve(image, base, fakeId, true, true, major, &badCache, nullptr, &dlHit);
     assert(!dlHit && recoveredTargets.download == ok.download && recoveredTargets.release == ok.release);
@@ -513,8 +543,8 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(!resolveInheritance(image, base, fakeId, true, recoveredLoc, major, &badCache, nullptr, &inhHit));
     assert(!inhHit && recoveredLoc.rfh_vtable == loc.rfh_vtable);
     if (major == 159) {
-        const auto recoveredPage = resolvePage(image, base, fakeId, true, recoveredLoc, true, major, &badCache, nullptr, &pageHit);
-        assert(!pageHit && !recoveredPage.error && recoveredPage.allocate == capability.allocate);
+        const auto recoveredPage = resolvePage(image, base, fakeId, true, recoveredLoc, true, major);
+        assert(!recoveredPage.error && recoveredPage.allocate == capability.allocate);
     }
 
     // Identical code on a new major or Build ID must resolve without reusing stale offsets.
@@ -606,6 +636,20 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
             assert(!failure && dynamic.rfh_vtable_slots == 54 && dynamic.attach_session_offset == 0xa0);
         if (id == "470236095ecd1985cce69518f99046026d482998")
             assert(failure && !dynamic.rfh_vtable && !dynamic.handle_command);
+        // Static clone detection cannot authorize a new Blink key or a failed inheritance layout.
+        constexpr auto tagged = chromix::verified::PageAllocator::Tagged;
+        constexpr uint64_t tag = 0xca21d55342cef3d6ULL;
+        if (id == "903d202eed48e29c900a170faceab6cf56e4524e")
+            testPageClone(img, dynamic, base + 0x6564320, base + 0x736bb30, tagged, tag);
+        if (id == "60e2ef5b29e482a2fcce5992acd336ee8c924ac3")
+            testPageClone(img, dynamic, base + 0x65cea04, base + 0x7419ecc, tagged, tag);
+        if (id == "470236095ecd1985cce69518f99046026d482998") {
+            Located partial{};
+            assert(img.locate(partial) == LocateStatus::SessionOffsetsMissing);
+            testPageClone(img, partial, base + 0x5bd0068, base + 0x7446b54, tagged, tag);
+            assert(chromix::verified::resolvePage(img, base, id, true, partial, true, 159).error);
+        }
+        assert(chromix::verified::resolvePage(img, base, id, true, dynamic, true, 160).error);
         std::printf("PASS dynamic restore on %s (restore=%#lx)\n",
                     path, static_cast<unsigned long>(unknown.restore - base));
         munmap(mem, map_size);

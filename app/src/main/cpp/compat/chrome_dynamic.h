@@ -148,23 +148,28 @@ inline FramePort locateFramePort(const devtools::Image& image) {
     return route;
 }
 
-// Match the two verified AttachToAgent Page-clone shapes (SizeOnly and Tagged).
-// Never matches generic allocators without the enclosing cookie + renderer_state + copy_entry proof.
-inline bool matchPageAnchor(const devtools::Image& image, uintptr_t anchor_pc,
-                            uint32_t expected_cookie, uint32_t expected_renderer_state, PageMatch& out) {
-    if (expected_renderer_state != 0x08u || (anchor_pc & 3u) || anchor_pc < 0x800u
-            || !image.contains(anchor_pc, 16, PF_R | PF_X)) return false;
-    if (image.word(anchor_pc) != 0xd10123a1u || image.word(anchor_pc + 4) != 0xaa0003f5u
-            || image.word(anchor_pc + 8) != 0xd10123b7u) return false;
-    const uintptr_t call = anchor_pc + 12;
-    const uintptr_t copy_site = call - 16;
-    if (!image.contains(copy_site, 20, PF_R | PF_X)) return false;
+// Match a state clone inside the AttachToAgent function identified by inheritance.
+// The outer allocator and the copy loop must use the same allocation ABI.
+inline bool matchPageAnchor(const devtools::Image& image, const devtools::Function& fn,
+                            uintptr_t anchor, uint32_t expected_cookie, PageMatch& out) {
+    if (anchor - fn.start < 24 || image.word(anchor) != 0xd10123a1u) return false;
+    const bool alternate = image.word(anchor + 4) == 0xaa0003f9u && image.word(anchor + 8) == 0xd10123b4u;
+    if (!alternate && (image.word(anchor + 4) != 0xaa0003f5u || image.word(anchor + 8) != 0xd10123b7u))
+        return false;
+    const uintptr_t call = anchor + 12;
+    const uintptr_t copy_site = anchor - 4;
     const uintptr_t allocate = directCall(image, copy_site);
     const uintptr_t copy = directCall(image, call);
-    if (!allocate || !copy || !image.contains(allocate, 0x34, PF_R | PF_X)
-            || !image.contains(copy, 0x70, PF_R | PF_X)) return false;
-    if (image.word(allocate) != 0xd503233fu || image.word(copy) != 0xd503233fu
-            || image.word(copy + 0x24) != 0xf9400439u) return false;
+    devtools::Function alloc_fn{}, copy_fn{};
+    if (!allocate || !copy || allocate == copy
+            || !image.function(allocate, alloc_fn, true) || alloc_fn.size < 0x34
+            || !image.function(copy, copy_fn, true) || copy_fn.size < 0x28
+            || image.word(allocate) != 0xd503233fu || image.word(copy) != 0xd503233fu
+            || image.word(copy + 0x1c) != 0xa9007c1fu || image.word(copy + 0x20) != 0xf900081fu)
+        return false;
+    // Older loops use an end pointer. Counted loops pass the vector length directly.
+    const bool counted = image.word(copy + 0x24) == 0xf9400435u;
+    if (!counted && (alternate || image.word(copy + 0x24) != 0xf9400439u)) return false;
 
     PageAllocator abi = PageAllocator::None;
     uintptr_t site = 0;
@@ -172,18 +177,16 @@ inline bool matchPageAnchor(const devtools::Image& image, uintptr_t anchor_pc,
     uint64_t tag = 0;
     const uint32_t alloc_2c = image.word(allocate + 0x2c);
     const uint32_t alloc_30 = image.word(allocate + 0x30);
-    if (call >= 20 && image.contains(call - 20, 4, PF_R | PF_X)
-            && image.word(call - 20) == 0x52800300u
+    if (!counted && image.word(call - 20) == 0x52800300u
             && alloc_2c == 0xaa0003f3u && alloc_30 == 0xf94002c8u) {
         abi = PageAllocator::SizeOnly;
         site = call - 20;
         inner = 0x58;
-    } else if (call >= 36 && image.contains(call - 36, 20, PF_R | PF_X)
-            && image.word(call - 32) == 0x52800300u
+    } else if (image.word(call - 32) == 0x52800300u
             && alloc_2c == 0xaa0103f3u && alloc_30 == 0xaa0003f4u) {
         abi = PageAllocator::Tagged;
         site = call - 36;
-        inner = 0x68;
+        inner = counted ? 0x64 : 0x68;
         const uint32_t chunks[4] = {
             image.word(site), image.word(site + 8), image.word(site + 12), image.word(site + 16),
         };
@@ -200,29 +203,35 @@ inline bool matchPageAnchor(const devtools::Image& image, uintptr_t anchor_pc,
     }
 
     const uintptr_t entry = copy + inner + 0x44;
-    if (!image.contains(copy + inner, 4, PF_R | PF_X)
-            || !image.contains(entry, 0x64, PF_R | PF_X)) return false;
-    if (directCall(image, copy + inner) != allocate
-            || image.word(entry) != 0x3940c109u
-            || image.word(entry + 16) != 0xa9418d01u
-            || image.word(entry + 32) != 0x9100e2f7u
-            || image.word(entry + 96) != 0xf9000668u) return false;
-    const uintptr_t entry_callee = directCall(image, entry + 24);
-    if (!entry_callee || !image.contains(entry_callee, 4, PF_R | PF_X)
+    const uintptr_t advance = entry + (counted ? 28 : 32);
+    if (advance + 68 > copy + copy_fn.size || directCall(image, copy + inner) != allocate
+            || image.word(entry) != 0x3940c109u                     // optional value at +48
+            || image.word(entry + 4) != (counted ? 0x340000c9u : 0x340000e9u)
+            || image.word(entry + 8) != 0xa9007c1fu || image.word(entry + 12) != 0xf900081fu
+            || image.word(entry + 16) != (counted ? 0xa9418901u : 0xa9418d01u)
+            || (!counted && image.word(entry + 20) != 0x8b030022u)
+            || image.word(advance - 4) != 0x3900c338u
+            || image.word(advance) != 0x9100e2f7u                  // 56-byte map entry
+            || image.word(advance + 4) != (counted ? 0xd10006b5u : 0xeb17029fu)
+            || image.word(advance + 56) != 0x52800709u
+            || image.word(advance + 60) != 0x9ac90d08u
+            || image.word(advance + 64) != 0xf9000668u) return false;
+    const uintptr_t entry_callee = directCall(image, advance - 8);
+    devtools::Function value_fn{};
+    if (!entry_callee || entry_callee == allocate || entry_callee == copy
+            || !image.function(entry_callee, value_fn, true)
             || image.word(entry_callee) != 0xd503233fu) return false;
 
-    if (site < 304 + 0x600) return false;
-    const uintptr_t stride = site - 44;
-    const uintptr_t renderer = site - 304;
-    if (!image.contains(renderer, 304, PF_R | PF_X)) return false;
+    const unsigned distance = alternate ? 308 : 304;
+    if (site - fn.start < distance) return false;
+    const uintptr_t renderer = site - distance;
     const uint32_t renderer_w = image.word(renderer);
-    if (image.word(stride) != 0x9100e2b5u
-            || (renderer_w != 0xf9400748u && renderer_w != 0xf9400768u)
-            || image.word(renderer + 4) != 0xb40001a8u) return false;
+    if (image.word(site - 44) != (alternate ? 0x9100e2f7u : 0x9100e2b5u)
+            || (alternate ? renderer_w != 0xf94006e8u : (renderer_w != 0xf9400748u && renderer_w != 0xf9400768u))
+            || image.word(renderer + 4) != (alternate ? 0xb40001c8u : 0xb40001a8u)) return false;
 
     const unsigned reg = (renderer_w >> 5) & 31u;
-    const uintptr_t scan_begin = renderer - 0x600;
-    if (!image.contains(scan_begin, 0x600, PF_R | PF_X)) return false;
+    const uintptr_t scan_begin = renderer - fn.start > 0x600 ? renderer - 0x600 : fn.start;
     uintptr_t cookie = 0;
     uint32_t state_cookie = 0;
     for (uintptr_t p = scan_begin; p + 12 <= renderer; p += 4) {
@@ -236,28 +245,24 @@ inline bool matchPageAnchor(const devtools::Image& image, uintptr_t anchor_pc,
         cookie = p;
         state_cookie = off;
     }
-    if (!cookie || (expected_cookie && state_cookie != expected_cookie)) return false;
+    if (!cookie || state_cookie != expected_cookie) return false;
 
     out = {cookie, site, copy_site, allocate, copy, entry, state_cookie, 0x08u, abi, tag};
     return true;
 }
 
-inline PageMatch locatePage(const devtools::Image& image, uint32_t expected_cookie,
-                            uint32_t expected_renderer_state) {
+inline PageMatch locatePage(const devtools::Image& image, const devtools::Located& loc) {
+    devtools::Function fn{};
+    if (loc.cookie_renderer_state_offset != 8 || !loc.session_state_cookie_offset
+            || !image.function(loc.attach_to_agent, fn, true) || fn.size > 0x4000) return {};
     PageMatch found{};
-    size_t hits = 0;
-    image.codeRegions([&](uintptr_t begin, uintptr_t end) {
-        if (hits > 1) return;
-        begin = (begin + 3u) & ~uintptr_t(3);
-        for (uintptr_t pc = begin; pc + 16 <= end; pc += 4) {
-            if (image.word(pc) != 0xd10123a1u) continue;
-            PageMatch cand{};
-            if (!matchPageAnchor(image, pc, expected_cookie, expected_renderer_state, cand)) continue;
-            if (++hits > 1) return;
-            found = cand;
-        }
-    });
-    return hits == 1 ? found : PageMatch{};
+    for (uint32_t offset = 24; offset + 16 <= fn.size; offset += 4) {
+        PageMatch candidate{};
+        if (!matchPageAnchor(image, fn, fn.start + offset, loc.session_state_cookie_offset, candidate)) continue;
+        if (found.allocate) return {};
+        found = candidate;
+    }
+    return found;
 }
 
 }  // namespace detail

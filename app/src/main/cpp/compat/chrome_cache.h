@@ -14,13 +14,12 @@ namespace chromix::verified {
 
 struct LocatorCache {
     static constexpr uint32_t kMagic = 0x43584E43u;  // "CXNC"
-    static constexpr uint32_t kVersion = 2u;
+    static constexpr uint32_t kVersion = 3u;
 
     static constexpr uint32_t kHasRestore = 1u << 0;
     static constexpr uint32_t kHasDownload = 1u << 1;
     static constexpr uint32_t kHasFramePort = 1u << 2;
     static constexpr uint32_t kHasInheritance = 1u << 3;
-    static constexpr uint32_t kHasPage = 1u << 4;
     static constexpr uint32_t kHasService = 1u << 5;
 
     uint32_t magic = kMagic;
@@ -52,14 +51,6 @@ struct LocatorCache {
     uint32_t session_id_offset = 0;
     uint32_t session_state_cookie_offset = 0;
     uint32_t script_entry_stride = 0;
-
-    // Page restore (offsets relative to libchrome base)
-    uint64_t page_anchor_off = 0;
-    uint64_t page_allocate_off = 0;
-    uint64_t page_copy_off = 0;
-    uint64_t page_allocation_tag = 0;
-    uint32_t page_allocator = 0;
-    uint32_t page_state_cookie = 0;
 
     uint64_t checksum = 0;
 

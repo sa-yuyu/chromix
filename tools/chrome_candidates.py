@@ -11,7 +11,7 @@ import subprocess
 
 
 def page_candidates(data, segments):
-    """Match the two known AttachToAgent clone shapes, never generic allocators alone."""
+    """Match known AttachToAgent clone shapes, never generic allocators alone."""
     results = []
     for offset, va, size, flags in segments:
         if flags & 5 != 5:
@@ -30,23 +30,29 @@ def page_candidates(data, segments):
             return pos + (((call & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
 
         # The allocation result is saved and the copy source passed on the stack.
-        anchor = struct.pack('<III', 0xd10123a1, 0xaa0003f5, 0xd10123b7)
+        anchor = struct.pack('<I', 0xd10123a1)
         pos = offset
         while (pos := data.find(anchor, pos, end)) >= 0:
-            call = pos + len(anchor)
+            call = pos + 12
             pos += 1
             if (va + call - offset) % 4:
                 continue
+            saved = word(call - 8), word(call - 4)
+            alternate = saved == (0xaa0003f9, 0xd10123b4)
+            if not alternate and saved != (0xaa0003f5, 0xd10123b7):
+                continue
             allocate, copy = target(call - 16), target(call)
-            if (word(allocate) != 0xd503233f or word(copy) != 0xd503233f
-                    or word(copy + 0x24) != 0xf9400439):
+            counted = word(copy + 0x24) == 0xf9400435
+            if (allocate == copy or word(allocate) != 0xd503233f or word(copy) != 0xd503233f
+                    or word(copy + 0x1c) != 0xa9007c1f or word(copy + 0x20) != 0xf900081f
+                    or (not counted and (alternate or word(copy + 0x24) != 0xf9400439))):
                 continue
             tag = 0
             prologue = (word(allocate + 0x2c), word(allocate + 0x30))
-            if word(call - 20) == 0x52800300 and prologue == (0xaa0003f3, 0xf94002c8):
+            if not counted and word(call - 20) == 0x52800300 and prologue == (0xaa0003f3, 0xf94002c8):
                 abi, site, inner = 'SizeOnly', call - 20, 0x58
             elif word(call - 32) == 0x52800300 and prologue == (0xaa0103f3, 0xaa0003f4):
-                abi, site, inner = 'Tagged', call - 36, 0x68
+                abi, site, inner = 'Tagged', call - 36, 0x64 if counted else 0x68
                 # MOVZ/MOVK sequence for x1, interleaved with MOV w0, #24.
                 chunks = [word(site + delta) for delta in (0, 8, 12, 16)]
                 if [w & 0xffe0001f for w in chunks] != [0xd2800001, 0xf2a00001, 0xf2c00001, 0xf2e00001]:
@@ -57,14 +63,24 @@ def page_candidates(data, segments):
             else:
                 continue
             entry = copy + inner + 0x44
+            advance = entry + (28 if counted else 32)
+            value_copy = target(advance - 8)
             if (target(copy + inner) != allocate or word(entry) != 0x3940c109
-                    or word(entry + 16) != 0xa9418d01 or word(entry + 32) != 0x9100e2f7
-                    or word(entry + 96) != 0xf9000668 or word(target(entry + 24)) != 0xd503233f):
+                    or word(entry + 4) != (0x340000c9 if counted else 0x340000e9)
+                    or word(entry + 8) != 0xa9007c1f or word(entry + 12) != 0xf900081f
+                    or word(entry + 16) != (0xa9418901 if counted else 0xa9418d01)
+                    or (not counted and word(entry + 20) != 0x8b030022)
+                    or value_copy in (allocate, copy) or word(value_copy) != 0xd503233f
+                    or word(advance - 4) != 0x3900c338 or word(advance) != 0x9100e2f7
+                    or word(advance + 4) != (0xd10006b5 if counted else 0xeb17029f)
+                    or word(advance + 56) != 0x52800709 or word(advance + 60) != 0x9ac90d08
+                    or word(advance + 64) != 0xf9000668):
                 continue
             stride = site - 44
-            renderer = site - 304
-            if (word(stride) != 0x9100e2b5 or word(renderer) not in (0xf9400748, 0xf9400768)
-                    or word(renderer + 4) != 0xb40001a8):
+            renderer = site - (308 if alternate else 304)
+            if (word(stride) != (0x9100e2f7 if alternate else 0x9100e2b5)
+                    or word(renderer) not in ((0xf94006e8,) if alternate else (0xf9400748, 0xf9400768))
+                    or word(renderer + 4) != (0xb40001c8 if alternate else 0xb40001a8)):
                 continue
             reg = (word(renderer) >> 5) & 31
             # Track the session cookie load into the register used for renderer_state.
@@ -96,13 +112,14 @@ def page_initializer(candidates, signature):
     loads = [int(p[key], 16) - cookie for key in ('renderer', 'stride')]
     alloc = (0,) if p['allocator'] == 'SizeOnly' else (0, 4, 8, 12, 16)
     inner = int(p['copy_entry'], 16) - int(p['copy'], 16) - 0x44
+    entry_words = (0, 16, 20, 28, 92) if inner == 0x64 else (0, 16, 24, 32, 96)
     return ['    .page = {',
             f'        .cookie = {sig("cookie", 0, *loads)},',
             f'        .allocation_site = {sig("allocation_site", *alloc)},',
             f'        .copy_site = {sig("copy_site", 0, 16)},',
             f'        .allocate = {sig("allocate", 0, 0x2c, 0x30)},',
             f'        .copy = {sig("copy", 0, 0x24, inner)},',
-            f'        .copy_entry = {sig("copy_entry", 0, 16, 24, 32, 96)},',
+            f'        .copy_entry = {sig("copy_entry", *entry_words)},',
             f'        .state_cookie = {p["state_cookie"]}, .cookie_renderer_state = {p["cookie_renderer_state"]},',
             f'        .allocator = PageAllocator::{p["allocator"]}, .allocation_tag = {p["allocation_tag"]}ULL,',
             '        .enabled_key = {}, // Verify the Blink field independently before use.',

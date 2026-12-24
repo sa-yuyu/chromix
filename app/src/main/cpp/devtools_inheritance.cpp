@@ -237,10 +237,11 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
     __android_log_print(ANDROID_LOG_INFO, kTag, "inheritance locator=%s slots=%u",
                         inh_hit ? "cache" : "dynamic", loc.rfh_vtable_slots);
 
-    bool page_hit = false;
     const auto page = verified::resolvePage(
-            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major, cached, updated, &page_hit);
-    if (cache_hit) *cache_hit = inh_hit || page_hit;
+            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major);
+    __android_log_print(ANDROID_LOG_INFO, kTag, "page locator=%s allocator=%u",
+                        page.error ? page.error : "dynamic", static_cast<unsigned>(page.allocator));
+    if (cache_hit) *cache_hit = inh_hit;
     ShadowCallbacks cbs{};
     cbs.attach_session_hook = reinterpret_cast<uintptr_t>(&attachSessionHook);
     cbs.observer_seen = reinterpret_cast<uintptr_t>(&observerHostSeen);
