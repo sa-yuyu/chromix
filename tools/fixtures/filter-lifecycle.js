@@ -49,18 +49,43 @@
     }
     const remote = new URL(root);
     remote.hostname = 'localhost';
-    const live=[];
-    for (let i=0; i<8; i++) {
+    const frame = (path,i) => {
       const f = document.createElement('iframe');
-      f.src = new URL('churn?i='+i, remote).href;
+      f.src = new URL(path+'?i='+i, remote).href;
       document.body.append(f);
-      live.push(f);
-      await sleep(20);
-      if (live.length>2) live.shift().remove();
+      return f;
+    };
+    // An iframe load event alone can also mean that an error page loaded.
+    const loaded = [];
+    const pending = new Map();
+    const onMessage = event => {
+      if (event.origin !== remote.origin || event.data?.id !== id) return;
+      const i = event.data.i;
+      const entry = pending.get(i);
+      if (!entry || entry.frame.contentWindow !== event.source) {
+        void send('unexpected-load',{});
+        return;
+      }
+      pending.delete(i);
+      loaded.push(i);
+      entry.frame.remove();
+      entry.resolve();
+    };
+    addEventListener('message',onMessage);
+    for (let i=0; i<8; i+=2) {
+      await Promise.all([i,i+1].map(n => new Promise(resolve => {
+        pending.set(n,{frame:frame('churn',n),resolve});
+      })));
     }
-    await sleep(60);
-    live.forEach(f=>f.remove());
-    await sleep(100);
+    removeEventListener('message',onMessage);
+    await send('loaded',{loaded});
+    await wait(6);
+    // The server holds both responses until Chrome confirms cancellation.
+    for (let batch=0; batch<4; batch++) {
+      const frames = [frame('cancel',batch*2),frame('cancel',batch*2+1)];
+      await wait(7+batch);
+      frames.forEach(f=>f.remove());
+    }
     const result = await (await fetch(new URL('top/rewrite?track=1&keep=2',root))).text();
     await send('finish',{result,final:window.cxProgramRuns||0});
   },{once:true});

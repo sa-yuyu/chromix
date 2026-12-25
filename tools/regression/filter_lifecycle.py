@@ -19,6 +19,23 @@ from regression.runner import Failure, Uncovered
 DOCS = [(0,'top')] + [(n,r) for n in (1,2) for r in ('same','cross','nested')]
 
 
+def verify_loads(churn, loaded):
+    if churn != Counter(range(8)):
+        raise Failure('short-lived frame GET mismatch')
+    if Counter(loaded) != Counter(range(8)):
+        raise Failure('short-lived frame load mismatch')
+
+
+def verify_cancellations(requests, events):
+    if requests != Counter(range(8)):
+        raise Failure('cancel frame GET mismatch')
+    if Counter(row['i'] for row in events) != Counter(range(8)):
+        raise Failure('cancel frame CDP request mismatch')
+    for row in events:
+        if row.get('outcome') != 'aborted':
+            raise Failure(f"frame {row['i']} expected cancellation, got {row.get('outcome','pending')}")
+
+
 def verify(docs, gets, churn, finish, enabled):
     if set(docs) != set(DOCS) or gets != Counter(DOCS) or len({r['doc'] for r in docs.values()}) != len(DOCS):
         raise Failure('missing, repeated or reused document')
@@ -26,8 +43,9 @@ def verify(docs, gets, churn, finish, enabled):
         if (not row['excepted'] or row['early'] is not enabled or
                 (row['initial'],row['final']) != (int(enabled),int(enabled))):
             raise Failure(f'{key[0]} {key[1]} early/exception/execution mismatch')
-    if churn != Counter(range(8)) or finish['result'] != ('keep=2' if enabled else 'track=1&keep=2'):
-        raise Failure('short-lived frames or post-churn request mismatch')
+    verify_loads(churn,finish['loaded'])
+    if finish['result'] != ('keep=2' if enabled else 'track=1&keep=2'):
+        raise Failure('post-churn request mismatch')
     if finish['doc'] != docs[0,'top']['doc'] or finish['final'] != int(enabled):
         raise Failure('top document replaced or scriptlet repeated')
 
@@ -51,6 +69,8 @@ def run(ctx, enabled):
     prefix = '/'+nonce+'/'
     source = (ROOT/'tools/fixtures/filter-lifecycle.js').read_text()
     docs, gets, churn, removed, done, errors = {}, Counter(), Counter(), Counter(), [], []
+    loads, cancel_gets = [], Counter()
+    release = False
     rewrite = []
     changed = threading.Condition()
     gate = 0
@@ -75,13 +95,23 @@ def run(ctx, enabled):
             role = args.get('case',[''])[0]
             if path == 'gate':
                 return self.reply(str(gate))
-            host = 'localhost' if role=='cross' or path=='churn' else '127.0.0.1'
+            host = 'localhost' if role=='cross' or path in ('churn','cancel') else '127.0.0.1'
             if self.headers.get('Host') != host+':'+port:
                 return self.send_error(404)
             with changed:
-                if path == 'churn' and re.fullmatch('i=[0-7]',url.query):
-                    churn[int(url.query[-1])] += 1
-                    body, mime = '<!doctype html>short', 'text/html'
+                if path in ('churn','cancel') and re.fullmatch('i=[0-7]',url.query):
+                    index = int(url.query[-1])
+                    if path == 'cancel':
+                        cancel_gets[index] += 1
+                        changed.notify_all()
+                        if not changed.wait_for(lambda: release, 35):
+                            errors.append('cancel response hold timed out')
+                            changed.notify_all()
+                        return
+                    churn[index] += 1
+                    body = ('<!doctype html><script>onload=()=>parent.postMessage('
+                            f'{{id:"{nonce}",i:{index}}},"http://127.0.0.1:{port}")</script>')
+                    mime = 'text/html'
                 elif path == 'top/rewrite':
                     rewrite.append(url.query)
                     body, mime = url.query, 'text/plain'
@@ -106,6 +136,8 @@ def run(ctx, enabled):
                     docs[key]=row
                 elif key == (0,'top') and row['kind']=='removed' and row['doc']==docs[key]['doc']:
                     removed[row['round']]+=1
+                elif key == (0,'top') and row['kind']=='loaded' and row['doc']==docs[key]['doc'] and not loads:
+                    loads.append(row['loaded'])
                 elif key == (0,'top') and row['kind']=='finish':
                     done.append(row)
                 else:
@@ -206,7 +238,36 @@ def run(ctx, enabled):
         wait(lambda:removed[n]>0,'frame removal')
         snapshot(f'detached_{n}',0)
         gate+=1
-    wait(lambda:done,'post-churn request')
+    try:
+        wait(lambda:loads,'short-lived frame loads')
+    finally:
+        ctx.event('frame_loads',gets=dict(churn),loaded=loads[0] if loads else [])
+    verify_loads(churn,loads[0])
+    targets = tabs()
+    if len(targets) != 1:
+        raise Failure('expected one lifecycle tab')
+    events = []
+    try:
+        with tools['watch_frames'](ctx.adb,'watch_frame_cancellations.mjs') as watcher:
+            print(targets[0],port,prefix,file=watcher.stdin,flush=True)
+            if watcher.stdout.readline().strip() != 'ready':
+                raise Failure('cancel observer unavailable')
+            gate = 6
+            for batch in range(4):
+                pair = (2*batch,2*batch+1)
+                wait(lambda:all(cancel_gets[i] for i in pair),f'cancel GETs {pair}')
+                gate += 1
+            wait(lambda:done,'post-churn request')
+            output = watcher.communicate(timeout=6)[0]
+            if watcher.returncode:
+                raise Failure(f'cancel observer exited {watcher.returncode}')
+            events = json.loads(output)
+    finally:
+        with changed:
+            release = True
+            changed.notify_all()
+            ctx.event('frame_cancellations',gets=dict(cancel_gets),events=events)
+    verify_cancellations(cancel_gets,events)
     snapshot('post_churn',0)
     active_now,health_now,after,page_ready_now=bridge()
     delta={k:after[k]-before[k] for k in before}
@@ -217,7 +278,7 @@ def run(ctx, enabled):
         raise Failure('browser or tab changed')
     if len(done)!=1 or removed!=Counter([1,2]) or errors or rewrite!=[done[0]['result']]:
         raise Failure('frame teardown or server evidence mismatch')
-    verify(docs,gets,churn,done[0],enabled)
+    verify(docs,gets,churn,dict(done[0],loaded=loads[0]),enabled)
     retire()
     end=time.monotonic()+7
     expected=('released:' if enabled else 'absent:')+str(pauses)

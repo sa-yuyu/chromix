@@ -720,10 +720,10 @@ def isolated_chrome(adb: str, *, tab_stress: bool = False):
 
 
 @contextmanager
-def watch_frames(adb: str):
+def watch_frames(adb: str, observer: str = "watch_oopif.mjs"):
     port = adb_cmd(adb, "forward", "tcp:0", "localabstract:chrome_devtools_remote")
     try:
-        with subprocess.Popen(["node", str(TOOLS_DIR / "watch_oopif.mjs"), port],
+        with subprocess.Popen(["node", str(TOOLS_DIR / observer), port],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
             try:
                 yield proc
