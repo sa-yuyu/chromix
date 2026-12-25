@@ -134,6 +134,47 @@ def page_diff(reference, current):
     return result
 
 
+def download_candidate(word, remaining, entry, matches):
+    """Check both callback paths and require a common release target."""
+    if remaining < 0x158:
+        return None
+    if word(0x1c) == 0xaa0303f6:
+        if remaining < 0x174 or (word(0xdc), word(0xe0)) != (0xf9400408, 0xd63f0100):
+            return None
+        sites = (0xe8, 0x118, 0x15c)
+        destroy = 0x3c
+    elif word(0x1c) == 0xaa0303f5 and word(0x20) == 0xaa0203f7:
+        if word(4) == 0xd10143ff:
+            sites = (0xb4, 0x100, 0x140)
+            load = 0x1c
+        elif word(4) == 0xd10203ff and remaining >= 0x178:
+            sites = (0xd8, 0x124, 0x160)
+            load = 0x18
+        else:
+            return None
+        for site, decision in ((sites[0], 0x1a9f07e1), (sites[2], 0x52800021)):
+            if (word(site-load), word(site-load+8), word(site-8)) != (0xf94006a8, decision, 0xd63f0100):
+                return None
+        destroy = 0x44
+    else:
+        return None
+    targets = set()
+    for site in sites:
+        call = word(site)
+        if call >> 26 != 0x25:
+            return None
+        targets.add(entry + site + (((call & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4)
+    if len(targets) != 1:
+        return None
+    release = targets.pop()
+    required = {0: 0xd503233f, 16: 0xf9400013, destroy-8: 0x7100041f, destroy: 0xf9400a70}
+    if destroy == 0x44:
+        required.update({0x34: 0x7100001f, 0x38: 0x5400036d, 0xa4: 0xd4200000, 0xa8: 0xd4400000})
+    if all(matches(release + pos, struct.pack('<I', value), True) for pos, value in required.items()):
+        return {'entry': hex(entry), 'release': hex(release)}
+    return None
+
+
 def inspect(path, cpp=None):
     with path.open('rb') as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data[:6] != b'\x7fELF\x02\x01' or data[18:20] != b'\xb7\x00':
@@ -184,15 +225,9 @@ def inspect(path, cpp=None):
                         target = ((entry + delta) & ~4095) + ((pages ^ 0x100000) - 0x100000) * 4096
                         if matches(target + (add >> 10 & 4095), b'Navigation.LoadIfNecessaryType\0'):
                             restore.append({'entry': hex(entry), 'metric_ref': hex(delta)})
-                if (word(0x1c), word(0xdc), word(0xe0)) != (0xaa0303f6, 0xf9400408, 0xd63f0100):
-                    continue
-                call = word(0xe8)
-                if call >> 26 != 0x25:
-                    continue
-                release = entry + 0xe8 + (((call & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4
-                if (matches(release, bytes.fromhex('3f2303d5'), True)
-                        and matches(release + 16, bytes.fromhex('130040f9'), True)):
-                    download.append({'entry': hex(entry), 'release': hex(release)})
+                candidate = download_candidate(word, offset + size - start, entry, matches)
+                if candidate:
+                    download.append(candidate)
         digest = hashlib.sha256(data).hexdigest()
         if not cpp:
             return {'build_id': ids[0], 'sha256': digest,

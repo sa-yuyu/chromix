@@ -160,15 +160,15 @@ public final class StartupScriptNavigation {
         if (loadHook != null) return;
         Class<?> tab = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
         String marker = "https://example.invalid/";
-        Method getUrl = tab.getMethod("getUrl");
-        Field visibleUrl = markedString(getUrl.getReturnType().getConstructor(String.class).newInstance(marker), marker);
+        Method getUrl = HostReflection.publicMethod(tab, "getUrl");
+        Field visibleUrl = markedString(HostReflection.constructor(getUrl.getReturnType(), true, String.class).newInstance(marker), marker);
         Class<?> params = Class.forName("org.chromium.content_public.browser.LoadUrlParams", false, loader);
         Class<?> navigation = Class.forName("org.chromium.content_public.browser.NavigationHandle", false, loader);
         Method load = null;
-        for (Method method : tab.getDeclaredMethods()) {
+        for (Method method : HostReflection.declaredMethods(tab, "")) {
             if (method.getParameterCount() != 1 || method.getParameterTypes()[0] != params
                     || Modifier.isStatic(method.getModifiers())) continue;
-            try { method.getReturnType().getDeclaredConstructor(int.class, navigation); }
+            try { HostReflection.constructor(method.getReturnType(), false, int.class, navigation); }
             catch (NoSuchMethodException other) { continue; }
             if (load != null) throw new NoSuchMethodException("Ambiguous tab load");
             load = method;
@@ -177,7 +177,7 @@ public final class StartupScriptNavigation {
         Method loadUrl = load;
         loadUrl.setAccessible(true);
         // Identify the URL by the public constructor contract, without using an obfuscated name.
-        Constructor<?> newLoad = params.getConstructor(String.class, int.class);
+        Constructor<?> newLoad = HostReflection.constructor(params, true, String.class, int.class);
         Object sample = newLoad.newInstance(marker, 0);
         Field url = markedString(sample, marker);
         loadHook = HookInstaller.method(loadUrl, new HookInstaller.Callback("startup_tab_load") {
@@ -346,9 +346,7 @@ public final class StartupScriptNavigation {
 
     public static Field markedString(Object sample, String marker) throws ReflectiveOperationException {
         Field match = null;
-        for (Field field : sample.getClass().getDeclaredFields()) {
-            if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) continue;
-            field.setAccessible(true);
+        for (Field field : HostReflection.stringFields(sample.getClass())) {
             if (!marker.equals(field.get(sample))) continue;
             if (match != null) throw new NoSuchFieldException("Ambiguous URL field");
             match = field;

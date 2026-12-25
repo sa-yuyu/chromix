@@ -3,6 +3,7 @@ package io.github.chromix.ui;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HookStatusFixture;
 import io.github.chromix.script.ChromeFlag;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.After;
 import org.junit.Test;
@@ -23,6 +24,51 @@ public final class ChromeCompatibilityTest {
         assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), OK, List.of(port(true, true), port(false, false))));
         assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), DEGRADED, List.of()));
         assertEquals(Status.NONE, classify(true, HookStatus.all(), List.of(), DEGRADED, List.of()));
+    }
+
+    @Test public void serviceCallbackIsSharedAndOnlyInstalledCallbacksCountAsAvailable() {
+        HookStatusFixture.populate();
+        var hooks = List.of(HookStatus.entry("document_dom"));
+        var caps = new ArrayList<Capability>();
+        addNativeCapabilities(caps, OFF, false, "install_failed", "");
+        assertTrue(caps.isEmpty());
+        for (var status : List.of("installed_dynamic", "installed_cached")) {
+            caps.clear();
+            addNativeCapabilities(caps, OK, false, status, "pageRestore=signature_mismatch");
+            assertEquals(1, caps.size());
+            assertEquals(Status.FULL, classify(true, hooks, List.of(), OK, caps));
+        }
+        for (var status : List.of("disabled", "install_failed", "jni_unavailable", "located", "unknown")) {
+            caps.clear();
+            addNativeCapabilities(caps, OK, true, status, "pageRestore=ready");
+            assertEquals(DEGRADED, caps.get(0).health());
+            assertEquals(OK, caps.get(1).health());
+            assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), OK, caps));
+        }
+    }
+
+    @Test public void pageRestorationRequiresAnActiveBridgeAndAnExactCapabilityResult() {
+        HookStatusFixture.populate();
+        var hooks = List.of(HookStatus.entry("document_dom"));
+        var caps = new ArrayList<Capability>();
+        addNativeCapabilities(caps, PENDING, true, "preparing", "");
+        assertEquals(2, caps.size());
+        assertTrue(caps.stream().allMatch(c -> c.health() == PENDING));
+        assertEquals(Status.UNKNOWN, classify(true, hooks, List.of(), PENDING, caps));
+        caps.clear();
+        addNativeCapabilities(caps, OK, true, "installed_cached", "status=installed pageRestore=ready pageSeeded=0 pageSkipped=1");
+        assertEquals(Status.FULL, classify(true, hooks, List.of(), OK, caps));
+        for (var status : List.of("", "pageRestore=disabled", "pageRestore=page_detector_unavailable",
+                "pageRestore=ready_later", "otherpageRestore=ready", "pageRestore=signature_mismatch")) {
+            caps.clear();
+            addNativeCapabilities(caps, OK, true, "installed_dynamic", status);
+            assertEquals(DEGRADED, caps.get(1).health());
+            assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), OK, caps));
+        }
+        caps.clear();
+        addNativeCapabilities(caps, DEGRADED, true, "installed_dynamic", "pageRestore=ready");
+        assertEquals(OK, caps.get(0).health());
+        assertEquals(DEGRADED, caps.get(1).health());
     }
 
     @Test public void disabledFeaturesDoNotReportStaleErrorsAndSharedHooksStayInScope() {

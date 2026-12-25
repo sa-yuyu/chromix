@@ -1,7 +1,34 @@
 import struct
 import unittest
 
-from chrome_candidates import page_candidates, page_diff, page_initializer
+from chrome_candidates import download_candidate, page_candidates, page_diff, page_initializer
+
+
+class DownloadCandidateTest(unittest.TestCase):
+    def test_disagreeing_cleanup_and_missing_reference_check(self):
+        # A backward branch to the release helper exercises signed BL decoding.
+        entry, release = 0x3000, 0x1000
+        code = {4: 0xd10143ff, 0x1c: 0xaa0303f5, 0x20: 0xaa0203f7,
+                0x98: 0xf94006a8, 0xa0: 0x1a9f07e1, 0xac: 0xd63f0100,
+                0x124: 0xf94006a8, 0x12c: 0x52800021, 0x138: 0xd63f0100}
+        for site in (0xb4, 0x100, 0x140):
+            code[site] = 0x94000000 | (((release - entry - site) // 4) & 0x3ffffff)
+        helper = {0: 0xd503233f, 16: 0xf9400013, 0x34: 0x7100001f, 0x38: 0x5400036d,
+                  0x3c: 0x7100041f, 0x44: 0xf9400a70, 0xa4: 0xd4200000, 0xa8: 0xd4400000}
+
+        def matches(address, value, executable):
+            return executable and helper.get(address - release) == int.from_bytes(value, 'little')
+
+        def candidate(size=0x158):
+            return download_candidate(code.get, size, entry, matches)
+
+        self.assertEqual(candidate(), {'entry': hex(entry), 'release': hex(release)})
+        self.assertIsNone(candidate(0x154))
+        code[0x100] += 1
+        self.assertIsNone(candidate())
+        code[0x100] -= 1
+        del helper[0x34]
+        self.assertIsNone(candidate())
 
 
 def sample(tagged, counted=False, alternate=False):

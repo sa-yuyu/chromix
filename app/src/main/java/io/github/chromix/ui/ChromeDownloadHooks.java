@@ -47,7 +47,7 @@ final class ChromeDownloadHooks {
         Class<?> delegate = Class.forName("org.chromium.components.embedder_support.delegate.WebContentsDelegateAndroid", false, loader);
         Class<?> tabDelegate = Class.forName("org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroidImpl", false, loader);
         Class<?> gurl = Class.forName("org.chromium.url.GURL", false, loader);
-        Method entry = delegate.getDeclaredMethod("canDownload", gurl, String.class);
+        Method entry = HostReflection.declaredMethod(delegate, "canDownload", gurl, String.class);
         if (entry.getReturnType() != boolean.class) throw new NoSuchMethodException("Download callback result changed");
         HookInstaller.method(entry, new HookInstaller.Callback("download_delegate") {
             @Override protected void afterCall(HookInstaller.Call hook) throws Throwable {

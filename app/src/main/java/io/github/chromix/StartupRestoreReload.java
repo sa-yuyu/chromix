@@ -78,11 +78,11 @@ final class StartupRestoreReload {
         if (restoreHook != null) return;
         try {
             Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
-            Method load = type.getDeclaredMethod("loadIfNeeded", boolean.class);
-            Method getUrl = type.getMethod("getUrl");
+            Method load = HostReflection.declaredMethod(type, "loadIfNeeded", boolean.class);
+            Method getUrl = HostReflection.publicMethod(type, "getUrl");
             String marker = "https://example.invalid/";
             Field spec = StartupScriptNavigation.markedString(
-                    getUrl.getReturnType().getConstructor(String.class).newInstance(marker), marker);
+                    HostReflection.constructor(getUrl.getReturnType(), true, String.class).newInstance(marker), marker);
             restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_restore") {
                 private HookInstaller.Call armed;
                 private String address;

@@ -74,12 +74,7 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
     }
     search.build_id = extractBuildId(search.base, search.phdr, search.phnum);
 
-    verified::LocatorCache loaded{};
-    const bool has_cache = verified::loadLocatorCache(cache_path, search.build_id, chrome_major, loaded);
-    verified::LocatorCache updated{};
-    updated.resetFor(search.build_id, chrome_major);
-    const verified::LocatorCache* cached_ptr = has_cache ? &loaded : nullptr;
-    verified::LocatorCache* updated_ptr = !cache_path.empty() && chrome_major > 0 ? &updated : nullptr;
+    verified::LocatorCacheSession cache(cache_path, search.build_id, chrome_major, stable);
     bool dl_hit = false;
     bool inh_hit = false;
 
@@ -88,21 +83,15 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
         if (watch_service) {
             const auto callback = !stable ? verified::ServiceCallback{0, "non_stable"}
                     : !native_hook ? verified::ServiceCallback{0, "hook_unavailable"}
-                    : verified::serviceCallback(image, search.base, search.build_id, chrome_major, cached_ptr);
+                    : verified::serviceCallback(image, search.base, search.build_id, chrome_major, cache.current());
             service::entry = callback.entry;
             service::status = callback.status;
-            if (callback.entry && callback.entry - search.base <= UINT32_MAX) {
-                updated.service_off = static_cast<uint32_t>(callback.entry - search.base);
-                updated.flags |= verified::LocatorCache::kHasService;
-            }
             __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools", "service callback=%s", callback.status);
-        } else if (has_cache && (loaded.flags & verified::LocatorCache::kHasService)) {
-            updated.service_off = loaded.service_off;
-            updated.flags |= verified::LocatorCache::kHasService;
         }
+        cache.service(search.base, service::entry.load(), watch_service);
         const auto targets = verified::resolve(
                 image, search.base, search.build_id, stable, native_hook != nullptr,
-                chrome_major, cached_ptr, updated_ptr, &dl_hit);
+                chrome_major, cache.current(), cache.update(), &dl_hit);
         ports::prepare(targets.frame_port);
         if (std::string_view(restore_status.load()) != "installed_dynamic") {
             restore::prepare(targets.restore);
@@ -115,18 +104,20 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
                     : (targets.download_error ? targets.download_error : "download_signature_mismatch");
         }
         __android_log_print(ANDROID_LOG_INFO, "ChromixDevTools",
-                            "inline prepared restore=%s download=%s build=%s major=%d cache=%s framePort=%s",
+                            "inline prepared restore=%s download=%s build=%s major=%d cache=%s framePort=%s"
+                            " restoreCache=%s framePortCache=%s",
                             restore_status.load(), download_status.load(), search.build_id.c_str(),
-                            chrome_major, dl_hit ? "hit" : (has_cache ? "stale" : "miss"),
-                            targets.frame_port.dispatch ? "located" : "unavailable");
+                            chrome_major, dl_hit ? "hit" : (cache.current() ? "stale" : "miss"),
+                            targets.frame_port.dispatch ? "located" : "unavailable",
+                            targets.restore_cached ? "hit" : "miss", targets.frame_port_cached ? "hit" : "miss");
     }
     if (!inheritance_resolved) {
         inheritance_result = inheritance::prepare(
-                image, search.base, search.build_id, stable, chrome_major, cached_ptr, updated_ptr, &inh_hit);
+                image, search.base, search.build_id, stable, chrome_major, cache.current(), cache.update(), &inh_hit);
         inheritance_resolved = true;
     }
-    if (updated_ptr && updated.flags != 0 && (!has_cache || updated.computeChecksum() != loaded.checksum)) {
-        verified::saveLocatorCache(cache_path, updated);
+    if (!cache.commit()) {
+        __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools", "locator cache update failed");
     }
     return inheritance_result;
 }

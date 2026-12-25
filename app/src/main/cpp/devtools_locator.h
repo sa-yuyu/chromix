@@ -354,16 +354,21 @@ public:
     // Only a prefilter. The caller must verify the FDE and executable range with function().
     template <class F>
     void visitFunctionSpans(uint32_t bytes, F visit) const {
+        visitFunctionSpansIf([bytes](uintptr_t size) { return size == bytes; }, visit);
+    }
+
+    template <class Accept, class F>
+    void visitFunctionSpansIf(Accept accept, F visit) const {
         if (!valid_) return;
         uintptr_t start = first_function_;
         for (uint32_t i = 1; i < count_; ++i) {
             const uintptr_t next = functionStart(i);
-            if (next - start == bytes && !visit(start)) return;
+            if (accept(next - start) && !visit(start)) return;
             start = next;
         }
         // The final entry has no successor to bound its size.
         Function last{};
-        if (function(start, last, true) && last.size == bytes) visit(start);
+        if (function(start, last, true) && accept(last.size)) visit(start);
     }
 
     bool function(uintptr_t p, Function& out, bool exact = false) const {

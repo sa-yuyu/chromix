@@ -16,26 +16,51 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 public final class HostFallbackDeviceTest extends AndroidTestCase {
+    public void testSharedSnapshotTracksReplacementAndDeletion() throws Exception {
+        File dir = Files.createTempDirectory(getContext().getCacheDir().toPath(), "hookCache").toFile();
+        var context = new ContextWrapper(getContext()) {
+            @Override public File getCodeCacheDir() { return dir; }
+        };
+        var file = new AtomicFile(new File(dir, "chromix-host-bindings.properties"));
+        try {
+            HookCache cache = HookCache.open(context);
+            assertNull(cache.current());
+            var state = new HookCache.CachedState(ChromeDexIndex.scanClasses(List.of()), Map.of(), "");
+            cache.publish("full", state);
+            assertSame(state, HookCache.open(context).current());
+            assertEquals(state, cache.byContent("full"));
+            assertNull(cache.byContent("other"));
+            assertTrue(HookCache.write(file, "other", "full", state));
+            assertNull(cache.current());
+            cache.publish("full", state);
+            file.delete();
+            assertNull(cache.current());
+        } finally {
+            file.delete();
+            assertTrue(dir.delete());
+        }
+    }
+
     public void testFailedDiscoveryRoundTripsWithBothFingerprints() throws Exception {
         var cache = new AtomicFile(File.createTempFile("bindings", ".properties", getContext().getCacheDir()));
         try {
             var dex = ChromeDexIndex.scanClasses(List.of());
             assertTrue(dex.failures().keySet().containsAll(StartupTabQueue.KEYS));
-            var state = new ChromeHostResolver.CachedState(dex, Map.of());
-            ChromeHostResolver.write(cache, "fast", "full", state);
-            assertEquals(state, ChromeHostResolver.read(cache, "fastFingerprint", "fast"));
-            assertEquals(state, ChromeHostResolver.read(cache, "fingerprint", "full"));
-            assertNull(ChromeHostResolver.read(cache, "fastFingerprint", "other"));
-            var matched = new ChromeHostResolver.CachedState(dex, Map.of(), "0123456789abcdef0123456789abcdef01234567");
-            ChromeHostResolver.write(cache, "fast", "full", matched);
-            assertEquals(matched, ChromeHostResolver.read(cache, "fastFingerprint", "fast"));
-            assertNull(ChromeHostResolver.read(cache, "fastFingerprint", "changed"));
+            var state = new HookCache.CachedState(dex, Map.of());
+            HookCache.write(cache, "fast", "full", state);
+            assertEquals(state, HookCache.read(cache, "fastFingerprint", "fast"));
+            assertEquals(state, HookCache.read(cache, "fingerprint", "full"));
+            assertNull(HookCache.read(cache, "fastFingerprint", "other"));
+            var matched = new HookCache.CachedState(dex, Map.of(), "0123456789abcdef0123456789abcdef01234567");
+            HookCache.write(cache, "fast", "full", matched);
+            assertEquals(matched, HookCache.read(cache, "fastFingerprint", "fast"));
+            assertNull(HookCache.read(cache, "fastFingerprint", "changed"));
             var incomplete = new HashMap<>(dex.failures());
             incomplete.remove("startup_store");
-            ChromeHostResolver.write(cache, "fast", "full", new ChromeHostResolver.CachedState(
+            HookCache.write(cache, "fast", "full", new HookCache.CachedState(
                     new ChromeDexIndex.Result(dex.members(), incomplete), Map.of()));
-            assertNull(ChromeHostResolver.read(cache, "fastFingerprint", "fast"));
-            assertNull(ChromeHostResolver.read(cache, "fingerprint", "full"));
+            assertNull(HookCache.read(cache, "fastFingerprint", "fast"));
+            assertNull(HookCache.read(cache, "fingerprint", "full"));
         } finally {
             cache.delete();
         }
@@ -52,7 +77,7 @@ public final class HostFallbackDeviceTest extends AndroidTestCase {
             List<File> apks = new ArrayList<>(List.of(new File(info.sourceDir)));
             if (info.splitSourceDirs != null) for (String split : info.splitSourceDirs) apks.add(new File(split));
             apks.sort(null);
-            String fast = ChromeHostResolver.fastFingerprint(apks);
+            String fast = HookCache.fastFingerprint(apks);
             var method = new ChromeDexIndex.Member("Ljava/lang/String;", "isEmpty", "Z", List.of(), false);
             var field = new ChromeDexIndex.Member("Landroid/content/pm/ApplicationInfo;", "sourceDir",
                     "Ljava/lang/String;", List.of("@field"), false);
@@ -83,7 +108,7 @@ public final class HostFallbackDeviceTest extends AndroidTestCase {
 
     private static void writeStartup(AtomicFile cache, String fast, Map<String, ChromeDexIndex.Member> members,
                                      Map<String, String> errors) {
-        ChromeHostResolver.write(cache, fast, "full", new ChromeHostResolver.CachedState(
+        HookCache.write(cache, fast, "full", new HookCache.CachedState(
                 new ChromeDexIndex.Result(members, errors), Map.of()));
     }
 

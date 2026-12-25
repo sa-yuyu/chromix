@@ -92,6 +92,13 @@
     <string name="port_fallback">使用 CDP 传输二进制数据</string>
     <string name="native_restore_fallback">恢复标签页时可能需要重新加载</string>
     <string name="native_download_fallback">原生下载确认不可用</string>
+    <string name="native_service_callback">原生服务就绪回调</string>
+    <string name="native_service_installed">已安装 DevTools 服务就绪回调</string>
+    <string name="native_service_restart">启动时未启用，重启 Chrome 后生效</string>
+    <string name="native_service_fallback">等待 DevTools 服务就绪时使用定时重试</string>
+    <string name="ad_page_restore">广告 Page 状态恢复</string>
+    <string name="ad_page_restore_ready">可为跨进程 iframe 恢复广告脚本所需的 Page 状态</string>
+    <string name="ad_page_restore_fallback">通过 CDP 异步注入广告脚本，可能错过页面初始执行时机</string>
     <string name="warm_entry_fallback">使用备用导航预热方式</string>
     <string name="shortcuts">快捷入口</string>
     <string name="site_controls">网站控件入口</string>

@@ -41,7 +41,7 @@ public final class NtpGrid {
             }
             Class<?> commandLine = Class.forName("org.chromium.base.CommandLine", false, context.getClassLoader());
             Method init = null;
-            for (Method method : commandLine.getDeclaredMethods()) {
+            for (Method method : HostReflection.declaredMethods(commandLine, "")) {
                 if (!Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class
                         || !Arrays.equals(method.getParameterTypes(), new Class<?>[]{String[].class})) continue;
                 if (init != null) throw new IllegalStateException("Ambiguous command line initialization");
@@ -111,12 +111,12 @@ public final class NtpGrid {
     private void bind(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> layout = Class.forName("org.chromium.chrome.browser.suggestions.tile.MostVisitedTilesLayout", false, loader);
         Class<?> tile = Class.forName(TILE, false, loader);
-        Method resize = View.class.getDeclaredMethod("setMeasuredDimension", int.class, int.class);
+        Method resize = HostReflection.declaredMethod(View.class, "setMeasuredDimension", int.class, int.class);
         resize.setAccessible(true);
         var drag = new NtpGridDrag(ChromeHostResolver.require("ntp_reorder"),
                 ChromeHostResolver.require("ntp_draggable"), ChromeHostResolver.requireField("ntp_view_suggestion"));
         HookInstaller.group(Map.of(
-                layout.getDeclaredMethod("onMeasure", int.class, int.class), new HookInstaller.Callback(GRID) {
+                HostReflection.declaredMethod(layout, "onMeasure", int.class, int.class), new HookInstaller.Callback(GRID) {
                     @Override protected void afterCall(HookInstaller.Call call) throws ReflectiveOperationException {
                         if (call.hasThrowable()) return;
                         ViewGroup group = (ViewGroup) call.thisObject;
@@ -140,7 +140,7 @@ public final class NtpGrid {
                         layouts.put(group, cells);
                     }
                 },
-                layout.getDeclaredMethod("onLayout", boolean.class, int.class, int.class, int.class, int.class),
+                HostReflection.declaredMethod(layout, "onLayout", boolean.class, int.class, int.class, int.class, int.class),
                 new HookInstaller.Callback(GRID) {
                     @Override protected void afterCall(HookInstaller.Call call) {
                         if (call.hasThrowable()) return;

@@ -93,6 +93,13 @@
     <string name="port_fallback">Using CDP for binary transfers</string>
     <string name="native_restore_fallback">Tab restoration may require a reload</string>
     <string name="native_download_fallback">Native download confirmation unavailable</string>
+    <string name="native_service_callback">Native service readiness callback</string>
+    <string name="native_service_installed">DevTools service readiness callback installed</string>
+    <string name="native_service_restart">Disabled at startup. Restart Chrome to enable the callback.</string>
+    <string name="native_service_fallback">Using timed retries while waiting for the DevTools service</string>
+    <string name="ad_page_restore">Ad filtering Page state restoration</string>
+    <string name="ad_page_restore_ready">Can restore Page state for ad filtering scripts in cross-process iframes</string>
+    <string name="ad_page_restore_fallback">Ad filtering scripts injected asynchronously via CDP may miss the start of the page</string>
     <string name="warm_entry_fallback">Using the alternative navigation warm-up</string>
     <string name="shortcuts">Shortcuts</string>
     <string name="site_controls">Site controls shortcut</string>

@@ -18,11 +18,6 @@ inline const Build* findBuild(std::string_view id) {
     return nullptr;
 }
 
-inline bool validBuildId(std::string_view id) {
-    return !id.empty() && id.size() <= sizeof(LocatorCache::build_id) && !(id.size() & 1)
-        && id.find_first_not_of("0123456789abcdef") == std::string_view::npos;
-}
-
 inline const char* checkAbi(const devtools::Image& image, uintptr_t base) {
     Elf64_Ehdr header{};
     if (!image.read(base, header)) return "missing_elf_header";
@@ -47,6 +42,7 @@ struct Targets {
     const char* download_error = nullptr;
     uintptr_t restore = 0, download = 0, release = 0;
     FramePort frame_port{};
+    bool restore_cached = false, frame_port_cached = false;
 };
 
 namespace detail {
@@ -181,33 +177,70 @@ inline bool referencesNulString(const devtools::Image& image, const devtools::Fu
     return false;
 }
 
+inline bool restoreCandidate(const devtools::Image& image, const devtools::Function& vj,
+                             uint32_t off, devtools::Function& fn) {
+    const auto pc = vj.start + off;
+    bool link = false;
+    const auto target = devtools::Image::decodeBranchTarget(pc, image.word(pc), &link);
+    if (link || !target || (target >= vj.start && target < vj.start + vj.size)
+            || !isSinglePtrTailCall(image, vj, off) || !image.function(target, fn, true)) return false;
+    if (fn.size > 0x20) return true;
+    const auto thunk = fn;
+    return followSinglePtrThunk(image, thunk, fn);
+}
+
 }  // namespace detail
 
+inline bool cacheableOffset(uintptr_t base, uintptr_t address) {
+    return address > base && address - base <= UINT32_MAX;
+}
+
 // Resolves NavigationControllerImpl::LoadIfNecessary via Java_J_N_VJ without full-library scans.
-inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t& out) {
+inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t& out,
+                                        uintptr_t base = 0, const LocatorCache* cached = nullptr,
+                                        LocatorCache* updated = nullptr, bool* hit = nullptr) {
+    if (hit) *hit = false;
     out = 0;
     const uintptr_t vj = image.findDynamicSymbol("Java_J_N_VJ");
     devtools::Function vj_fn{};
     if (!vj || !image.function(vj, vj_fn, true) || !image.contains(vj_fn.start, vj_fn.size, PF_R | PF_X)) {
         return "restore_not_found";
     }
-    uintptr_t first = 0;
-    for (uint32_t off = 0; off + 4 <= vj_fn.size; off += 4) {
-        bool is_bl = false;
-        const uintptr_t dst = devtools::Image::decodeBranchTarget(vj_fn.start + off, image.word(vj_fn.start + off), &is_bl);
-        if (is_bl || !dst || (dst >= vj_fn.start && dst < vj_fn.start + vj_fn.size)) continue;
-        if (!detail::isSinglePtrTailCall(image, vj_fn, off)) continue;
-        devtools::Function cand{};
-        if (!image.function(dst, cand, true)) continue;
-        if (cand.size <= 0x20) {
-            devtools::Function thunked{};
-            if (!detail::followSinglePtrThunk(image, cand, thunked)) continue;
-            cand = thunked;
+    // The original scan established uniqueness for this Build ID. A change
+    // anywhere in the dispatcher invalidates that result, even at another tail.
+    const auto fingerprint = [&] {
+        return static_cast<uint32_t>(LocatorCache::fnv1a(reinterpret_cast<const void*>(vj), vj_fn.size));
+    };
+    if (cached && (cached->flags & LocatorCache::kHasRestore)
+            && cached->restore_tail_off <= UINTPTR_MAX - base) {
+        const auto tail = base + cached->restore_tail_off;
+        devtools::Function fn{};
+        if (tail >= vj && !(tail & 3u) && tail - vj + 4 <= vj_fn.size
+                && cached->restore_dispatch_hash == fingerprint()
+                && detail::restoreCandidate(image, vj_fn, static_cast<uint32_t>(tail - vj), fn)
+                && fn.start > base && fn.start - base == cached->restore_off
+                && detail::hasValidRestorePrologue(image, fn)
+                && detail::referencesNulString(image, fn, "Navigation.LoadIfNecessaryType")) {
+            if (updated) {
+                updated->restore_off = cached->restore_off;
+                updated->restore_tail_off = cached->restore_tail_off;
+                updated->restore_dispatch_hash = cached->restore_dispatch_hash;
+                updated->flags |= LocatorCache::kHasRestore;
+            }
+            if (hit) *hit = true;
+            out = fn.start;
+            return nullptr;
         }
+    }
+    uintptr_t first = 0, tail = 0;
+    for (uint32_t off = 0; off + 4 <= vj_fn.size; off += 4) {
+        devtools::Function cand{};
+        if (!detail::restoreCandidate(image, vj_fn, off, cand)) continue;
         if (first && cand.start == first) continue;
         if (detail::referencesNulString(image, cand, "Navigation.LoadIfNecessaryType")) {
-            if (!first) first = cand.start;
-            else return "restore_ambiguous";
+            if (first) return "restore_ambiguous";
+            first = cand.start;
+            tail = vj + off;
         }
     }
     if (!first) return "restore_not_found";
@@ -215,6 +248,12 @@ inline const char* locateRestoreDynamic(const devtools::Image& image, uintptr_t&
     if (!image.function(first, unique, true) || !detail::hasValidRestorePrologue(image, unique))
         return "restore_not_found";
     out = first;
+    if (updated && cacheableOffset(base, first) && cacheableOffset(base, tail)) {
+        updated->restore_off = static_cast<uint32_t>(first - base);
+        updated->restore_tail_off = static_cast<uint32_t>(tail - base);
+        updated->restore_dispatch_hash = fingerprint();
+        updated->flags |= LocatorCache::kHasRestore;
+    }
     return nullptr;
 }
 
@@ -291,9 +330,9 @@ inline bool verifyCachedDownload(const devtools::Image& image, uintptr_t base,
     if (!(cache.flags & LocatorCache::kHasDownload)) return false;
     const uintptr_t entry = checkedOffset(base, cache.download_off);
     const uintptr_t release = checkedOffset(base, cache.release_off);
-    if (!entry || !release || !detail::downloadBody(image, entry)
-            || detail::directCall(image, entry + 0xe8) != release
-            || !detail::releasesState(image, entry, release)) return false;
+    if (!entry || !release) return false;
+    const auto* layout = detail::downloadBody(image, entry);
+    if (!layout || detail::downloadRelease(image, entry, *layout) != release) return false;
     out = {entry, release};
     return true;
 }
@@ -369,15 +408,29 @@ inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string
     if (!hookAvailable) return {"hook_unavailable", "hook_unavailable"};
     if (const char* error = checkAbi(image, base)) return {error, error};
     Targets targets;
-    targets.restore_error = locateRestoreDynamic(image, targets.restore);
     if (!validBuildId(id)) {
+        targets.restore_error = locateRestoreDynamic(image, targets.restore);
         targets.download_error = "invalid_build_id";
         return targets;
     }
+    if (cached && !cached->matches(id, major)) cached = nullptr;
+    targets.restore_error = locateRestoreDynamic(image, targets.restore, base, cached, updated,
+                                                  &targets.restore_cached);
     // These locators verify their own ABI independently of the session layout tables.
-    targets.frame_port = detail::locateFramePort(image);
+    FramePort hint{};
+    if (cached && (cached->flags & LocatorCache::kHasFramePort)) {
+        hint = {checkedOffset(base, cached->frame_port_dispatch_off),
+                checkedOffset(base, cached->frame_port_caller_off)};
+    }
+    targets.frame_port = detail::locateFramePort(image, hint, &targets.frame_port_cached);
+    if (updated && cacheableOffset(base, targets.frame_port.dispatch)
+            && cacheableOffset(base, targets.frame_port.caller)) {
+        updated->frame_port_dispatch_off = static_cast<uint32_t>(targets.frame_port.dispatch - base);
+        updated->frame_port_caller_off = static_cast<uint32_t>(targets.frame_port.caller - base);
+        updated->flags |= LocatorCache::kHasFramePort;
+    }
     DownloadPair pair{};
-    if (cached && cached->matches(id, major) && verifyCachedDownload(image, base, *cached, pair)) {
+    if (cached && verifyCachedDownload(image, base, *cached, pair)) {
         if (downloadCacheHit) *downloadCacheHit = true;
     } else {
         pair = detail::locateDownload(image);
@@ -428,6 +481,7 @@ struct PageCapability {
     uint64_t allocation_tag = 0;
     std::string_view enabled_key{};
     PageAllocator allocator = PageAllocator::None;
+    bool cached = false;
 };
 
 inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) {
@@ -442,7 +496,8 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
 // Page offsets are derived from the current AttachToAgent, even on a P1 cache hit.
 // A match does not establish which Blink field means Page.enabled.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
-                                  bool stable, const devtools::Located& loc, bool enabled) {
+                                  bool stable, const devtools::Located& loc, bool enabled, int major = 0,
+                                  const LocatorCache* cached = nullptr, LocatorCache* updated = nullptr) {
     if (!enabled) return {"disabled"};
     if (!stable) return {"non_stable"};
     if (!validBuildId(id)) return {"invalid_build_id"};
@@ -453,7 +508,11 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
     // Historical keys may veto a conflicting observation, never authorize a write.
     const auto key = build ? build->page.enabled_key : std::string_view{};
 
-    const auto matched = detail::locatePage(image, loc);
+    // Only cache the instruction site. Never persist the observed Blink key or page state.
+    const auto anchor = cached && cached->matches(id, major) && (cached->flags & LocatorCache::kHasPage)
+            ? checkedOffset(base, cached->page_anchor_off) : 0;
+    bool hit = false;
+    const auto matched = detail::locatePage(image, loc, anchor, &hit);
     if (!matched.allocate || !matched.copy) return {"signature_mismatch"};
     PageRestore check{};
     check.state_cookie = matched.state_cookie;
@@ -470,7 +529,11 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
                 || match(image, base, p.copy_site) != matched.copy_site || match(image, base, p.copy_entry) != matched.copy_entry)
             return {"signature_mismatch"};
     }
-    return {nullptr, matched.allocate, matched.copy, matched.allocation_tag, key, matched.allocator};
+    if (updated && cacheableOffset(base, matched.copy_site + 4)) {
+        updated->page_anchor_off = static_cast<uint32_t>(matched.copy_site + 4 - base);
+        updated->flags |= LocatorCache::kHasPage;
+    }
+    return {nullptr, matched.allocate, matched.copy, matched.allocation_tag, key, matched.allocator, hit};
 }
 
 }  // namespace chromix::verified

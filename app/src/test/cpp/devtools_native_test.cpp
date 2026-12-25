@@ -298,12 +298,20 @@ static void testPageRestore() {
 static void testServiceCallback(const Image& image, uintptr_t base, std::string_view id, bool knownShape) {
     using namespace chromix::verified;
     const auto initial = serviceCallback(image, base, id, 159, nullptr);
+    // Independent observations from the single-check WeakPtr fixtures.
+    if (id == "903d202eed48e29c900a170faceab6cf56e4524e") assert(initial.entry == base + 0x70bc420);
+    if (id == "60e2ef5b29e482a2fcce5992acd336ee8c924ac3") assert(initial.entry == base + 0x715a400);
+    if (id == "470236095ecd1985cce69518f99046026d482998") assert(initial.entry == base + 0x71616d8);
     if (!initial.entry) {
         assert(!knownShape && std::string_view(initial.status) == "signature_mismatch");
         std::puts("PASS service callback: incompatible structure rejected");
         return;
     }
     const auto entry = initial.entry;
+    Function callback{};
+    assert(image.function(entry, callback, true));
+    const auto span = callback.size;
+    const bool single = span == kSingleCheckSpan;
     assert(std::string_view(initial.status) == "located");
     if (id == "0e8506b0ec015d70284040f1052f2ab5248d4541") assert(entry == base + 0x7302d90);
     assert(!serviceCallback(image, base, "", 159, nullptr).entry);
@@ -311,6 +319,7 @@ static void testServiceCallback(const Image& image, uintptr_t base, std::string_
     LocatorCache cache{};
     cache.resetFor(id, 159);
     cache.service_off = entry - base;
+    cache.flags = 1u << 5; // Previous rule did not search both shapes for duplicates.
     auto expect = [&](std::string_view build, int major, std::string_view status) {
         const auto result = serviceCallback(image, base, build, major, &cache);
         assert(result.entry == entry && std::string_view(result.status) == status);
@@ -328,33 +337,44 @@ static void testServiceCallback(const Image& image, uintptr_t base, std::string_
     cache.service_off -= 4;
     cache.seal();
     // Only mutate the private ELF mapping. A valid cache must not hide ABI or call changes.
-    for (unsigned index : {7u, 17u, 21u, 35u, 53u, 73u}) {
-        auto* word = reinterpret_cast<uint32_t*>(entry + 4 * index);
+    auto rejectChange = [&](uintptr_t pc, uint32_t mask) {
+        auto* word = reinterpret_cast<uint32_t*>(pc);
         const uint32_t saved = *word;
-        *word = index == 73 ? 0xd503201f : saved ^ 1u;
+        *word ^= mask;
         assert(!serviceCallback(image, base, id, 159, &cache).entry);
         *word = saved;
+    };
+    const unsigned body = single ? 22 : 27;
+    for (unsigned index : {7u, single ? 20u : 21u, body + 8, body + 26, body + 44})
+        rejectChange(entry + 4 * index, 1);
+    rejectChange(entry + 4 * (body + 46), 0x80000000u);
+    if (single) {
+        const auto weak = chromix::verified::detail::directCall(image, entry + 18 * 4);
+        assert(weak);
+        rejectChange(weak + 4 * 4, 1);
+    } else {
+        rejectChange(entry + 17 * 4, 1);
     }
     // Duplicate the candidate in another equal-sized function in the private mapping.
     uintptr_t duplicate = 0;
-    image.visitFunctionSpans(kServiceSpan, [&](uintptr_t p) {
+    image.visitFunctionSpans(span, [&](uintptr_t p) {
         Function fn{};
-        if (p == entry || !image.function(p, fn, true) || fn.size != kServiceSpan) return true;
+        if (p == entry || !image.function(p, fn, true) || fn.size != span) return true;
         if (p > entry ? p - entry > 0x100000 : entry - p > 0x100000) return true;
         duplicate = p;
         return false;
     });
     assert(duplicate);
-    uint8_t backup[kServiceSpan];
+    std::vector<uint8_t> backup(span);
     auto* copy = reinterpret_cast<uint32_t*>(duplicate);
-    std::memcpy(backup, copy, kServiceSpan);
-    std::memcpy(copy, reinterpret_cast<const void*>(entry), kServiceSpan);
-    for (unsigned i = 0; i < kServiceSpan / 4; ++i) {
+    std::memcpy(backup.data(), copy, span);
+    std::memcpy(copy, reinterpret_cast<const void*>(entry), span);
+    for (unsigned i = 0; i < span / 4; ++i) {
         if ((copy[i] >> 26) == 0x25)
             copy[i] = 0x94000000u | ((copy[i] + static_cast<uint32_t>((entry - duplicate) / 4)) & 0x03ffffffu);
     }
     const auto ambiguous = serviceCallback(image, base, id, 159, nullptr);
-    std::memcpy(copy, backup, kServiceSpan);
+    std::memcpy(copy, backup.data(), span);
     assert(!ambiguous.entry && std::string_view(ambiguous.status) == "ambiguous");
     std::puts("PASS service callback: dynamic location, cache isolation, corruption and ambiguity");
 }
@@ -487,8 +507,11 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         std::memcpy(site, site - 4, sizeof(old));
         site[3] -= 4; // move the BL by four instructions, keeping its callee
         const auto duplicateRoute = chromix::verified::detail::locateFramePort(image);
+        bool hit = true;
+        const auto duplicateCached = chromix::verified::detail::locateFramePort(image, port, &hit);
         std::memcpy(site, old, sizeof(old));
         assert(!duplicateRoute.dispatch && !duplicateRoute.caller);
+        assert(!hit && !duplicateCached.dispatch && !duplicateCached.caller);
         for (const auto address : {port.dispatch, port.caller - 4, load, guard, image.findDynamicSymbol("Java_J_N_OJ") + 0x80}) {
             const auto bad = corrupt(address);
             assert(!bad.frame_port.dispatch && !bad.frame_port.caller);
@@ -609,7 +632,8 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
            && dynLoc.session_state_cookie_offset == loc.session_state_cookie_offset
            && dynLoc.script_entry_stride == loc.script_entry_stride);
 
-    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true);
+    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true, major, nullptr, &cacheOut);
+    assert(!dynTargets.restore_cached && !dynTargets.frame_port_cached && !dynPage.cached);
     assert(!dynPage.error && dynPage.allocate == capability.allocate && dynPage.copy == capability.copy);
     assert(dynPage.allocator == capability.allocator && dynPage.allocation_tag == capability.allocation_tag);
     assert(dynPage.enabled_key.empty());
@@ -621,22 +645,49 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     assert(chromix::verified::loadLocatorCache(cacheFile, fakeId, major, cacheIn));
     std::remove(cacheFile.c_str());
 
-    const auto cachedTargets = resolve(image, base, fakeId, true, true, major, &cacheIn, nullptr, &dlHit);
+    chromix::verified::LocatorCache refreshed{};
+    refreshed.resetFor(fakeId, major);
+    const auto cachedTargets = resolve(image, base, fakeId, true, true, major, &cacheIn, &refreshed, &dlHit);
+    assert(cachedTargets.restore_cached && cachedTargets.restore == ok.restore);
+    assert(cachedTargets.frame_port_cached == bool(port.dispatch)
+           && cachedTargets.frame_port.dispatch == port.dispatch && cachedTargets.frame_port.caller == port.caller);
     assert(dlHit && cachedTargets.download == ok.download && cachedTargets.release == ok.release);
     Located cachedLoc{};
-    assert(!resolveInheritance(image, base, fakeId, true, cachedLoc, major, &cacheIn, nullptr, &inhHit));
+    assert(!resolveInheritance(image, base, fakeId, true, cachedLoc, major, &cacheIn, &refreshed, &inhHit));
     assert(inhHit && cachedLoc.handle_command == loc.handle_command && cachedLoc.rfh_vtable == loc.rfh_vtable);
-    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true);
-    assert(!cachedPage.error && cachedPage.allocate == capability.allocate
+    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true, major, &cacheIn, &refreshed);
+    assert(cachedPage.cached && !cachedPage.error && cachedPage.allocate == capability.allocate
            && cachedPage.copy == capability.copy && cachedPage.enabled_key.empty());
+    assert(refreshed.computeChecksum() == cacheIn.checksum);
+    assert(resolvePage(image, base, fakeId, true, cachedLoc, false, major, &cacheIn).error);
+    assert(!resolvePage(image, base, fakeId, true, cachedLoc, true, major + 1, &cacheIn).cached);
+    assert(!resolvePage(image, base, id, true, cachedLoc, true, major, &cacheIn).cached);
+    auto incompatible = cachedLoc;
+    incompatible.session_state_cookie_offset += 8;
+    assert(resolvePage(image, base, fakeId, true, incompatible, true, major, &cacheIn).error);
+
+    // A stale route must not invalidate the independent download or restore entry.
+    auto stale = cacheIn;
+    stale.frame_port_caller_off = UINT32_MAX;
+    stale.page_anchor_off = UINT32_MAX;
+    stale.seal();
+    const auto rerouted = resolve(image, base, fakeId, true, true, major, &stale, nullptr, &dlHit);
+    assert(dlHit && rerouted.restore_cached && !rerouted.frame_port_cached
+           && rerouted.frame_port.caller == port.caller && rerouted.frame_port.dispatch == port.dispatch);
+    const auto rescanned = resolvePage(image, base, fakeId, true, cachedLoc, true, major, &stale);
+    assert(!rescanned.cached && !rescanned.error && rescanned.copy == capability.copy);
 
     // Corrupt cached offsets must be rejected cleanly and fall back to live dynamic scan.
     auto badCache = cacheIn;
     badCache.download_off += 4;
+    badCache.restore_off += 4;
+    badCache.frame_port_dispatch_off += 4;
     badCache.rfh_vtable_off += 4;
     badCache.seal();
     const auto recoveredTargets = resolve(image, base, fakeId, true, true, major, &badCache, nullptr, &dlHit);
     assert(!dlHit && recoveredTargets.download == ok.download && recoveredTargets.release == ok.release);
+    assert(!recoveredTargets.restore_cached && recoveredTargets.restore == ok.restore);
+    assert(!recoveredTargets.frame_port_cached && recoveredTargets.frame_port.dispatch == port.dispatch);
     Located recoveredLoc{};
     assert(!resolveInheritance(image, base, fakeId, true, recoveredLoc, major, &badCache, nullptr, &inhHit));
     assert(!inhHit && recoveredLoc.rfh_vtable == loc.rfh_vtable);
@@ -647,6 +698,8 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     const auto futureTargets = resolve(image, base, fakeId, true, true, 160, &cacheIn, nullptr, &dlHit);
     assert(!dlHit);
     const auto changedId = resolve(image, base, id, true, true, major, &cacheIn, nullptr, &dlHit);
+    assert(!futureTargets.restore_cached && !futureTargets.frame_port_cached
+           && !changedId.restore_cached && !changedId.frame_port_cached);
     assert(!dlHit && changedId.download == ok.download && changedId.release == ok.release);
     assert(!futureTargets.restore_error && futureTargets.restore == ok.restore);
     assert(!futureTargets.download_error && futureTargets.download == ok.download && futureTargets.release == ok.release);
@@ -712,6 +765,80 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
     assert(!unknown.restore_error && unknown.restore);
     assert(bool(unknown.download) == bool(unknown.release));
     assert(bool(unknown.frame_port.dispatch) == bool(unknown.frame_port.caller));
+    if (id == "903d202eed48e29c900a170faceab6cf56e4524e") {
+        assert(unknown.frame_port.dispatch == base + 0x37875d0);
+        assert(unknown.frame_port.caller == base + 0x3682544);
+        // Exercise the two JNI cases, the origin spill/reload, Page selection,
+        // null guard, argument setup and final callee independently.
+        for (auto off : {0x720413c, 0x72054c8, 0x27500a8, 0x27500bc, 0x36821e4,
+                         0x368236c, 0x3682504, 0x3682514, 0x368252c, 0x368253c,
+                         0x3682540, 0x3787614}) {
+            auto* word = reinterpret_cast<uint32_t*>(base + off);
+            *word ^= 1;
+            const auto rejected = chromix::verified::detail::locateFramePort(img);
+            *word ^= 1;
+            assert(!rejected.dispatch && !rejected.caller);
+        }
+        auto* extra = reinterpret_cast<uint32_t*>(unknown.frame_port.caller);
+        const auto saved = *extra;
+        *extra = extra[-1] - 1;
+        const auto duplicate = chromix::verified::detail::locateFramePort(img);
+        *extra = saved;
+        assert(!duplicate.dispatch && !duplicate.caller);
+    }
+    // Fixture addresses are independent expectations only, never locator inputs.
+    struct Fixture {
+        std::string_view build;
+        uintptr_t entry, drop, dispatch, caller, jni, frame, post;
+    };
+    constexpr Fixture samples[] = {
+        {"60e2ef5b29e482a2fcce5992acd336ee8c924ac3", 0xa5d6a9c, 0x66016d0,
+         0x37c0020, 0x36baa10, 0x2775068, 0x754, 0x36ba670},
+        {"470236095ecd1985cce69518f99046026d482998", 0xa104640, 0x6e0aaac,
+         0x359c754, 0x3499364, 0x257d304, 0x81c, 0x3498fc4},
+        {"6b6e708b4eed669936e0c43c6f27ed3f2240ae21", 0xa181b5c, 0x6ed267c,
+         0x35adac0, 0x34aa110, 0x2591d6c, 0x81c, 0x34a9d70},
+    };
+    for (const auto& s : samples) {
+        if (id != s.build) continue;
+        using namespace chromix::verified;
+        assert(unknown.download == base + s.entry && unknown.release == base + s.drop);
+        assert(unknown.frame_port.dispatch == base + s.dispatch && unknown.frame_port.caller == base + s.caller);
+        LocatorCache cache{};
+        cache.resetFor(id, 161);
+        cache.download_off = s.entry;
+        cache.release_off = s.drop;
+        cache.flags = 1u << 1;
+        cache.seal();
+        DownloadPair pair{};
+        assert(!verifyCachedDownload(img, base, cache, pair));
+        cache.flags = LocatorCache::kHasDownload;
+        cache.seal();
+        assert(verifyCachedDownload(img, base, cache, pair));
+        const bool compact = s.frame == 0x81c;
+        for (auto offset : {s.entry + 0x1c, s.entry + (compact ? 0xac : 0xd0),
+                            s.entry + (compact ? 0xb4 : 0xd8), s.entry + (compact ? 0x100 : 0x124),
+                            s.entry + (compact ? 0x140 : 0x160), s.drop + 0x34, s.drop + 0x44}) {
+            auto* word = reinterpret_cast<uint32_t*>(base + offset);
+            *word ^= 1;
+            assert(!verifyCachedDownload(img, base, cache, pair));
+            assert(!chromix::verified::detail::locateDownload(img).entry);
+            *word ^= 1;
+        }
+        for (auto pc : {img.findDynamicSymbol("Java_J_N_OJ") + s.frame, base + s.jni - 20,
+                        base + s.post + 0x1bc, base + s.post + 0x360, base + s.post + 0x370,
+                        base + s.caller - 24, base + s.dispatch + 0x44}) {
+            auto* word = reinterpret_cast<uint32_t*>(pc);
+            *word ^= 1;
+            assert(!chromix::verified::detail::locateFramePort(img).dispatch);
+            *word ^= 1;
+        }
+        auto* second = reinterpret_cast<uint32_t*>(base + s.caller);
+        const auto saved = *second;
+        *second = second[-1] - 1;
+        assert(!chromix::verified::detail::locateFramePort(img).dispatch);
+        *second = saved;
+    }
     if (unknown.download) assert(!unknown.download_error);
     else assert(unknown.download_error && std::string_view(unknown.download_error) == "download_signature_mismatch");
     std::printf("dynamic download=%d frame=%d\n", !!unknown.download, !!unknown.frame_port.dispatch);
@@ -1065,6 +1192,13 @@ static void testDynamicRestoreLookup() {
     };
     const auto resolved = known();
     assert(!resolved.restore_error && resolved.restore == out);
+    chromix::verified::LocatorCache hints{};
+    const auto id = chromix::verified::chrome159[0].id;
+    hints.resetFor(id, 159);
+    assert(chromix::verified::resolve(image, base, id, true, true, 159, nullptr, &hints).restore == out);
+    hints.seal();
+    auto cached = [&] { return chromix::verified::resolve(image, base, id, true, true, 159, &hints); };
+    assert(cached().restore_cached);
     auto reject = [&](std::string_view expected) {
         out = base + 0x500;
         const char* reason = locateRestoreDynamic(image, out);
@@ -1075,12 +1209,14 @@ static void testDynamicRestoreLookup() {
     put(0x34c, 0x20u);
     put(0x500, 0u);
     reject("restore_not_found");
+    assert(!cached().restore);
     tail(0x410, 0x600);
     put(0x600, body);
     reject("restore_ambiguous"); // A changed prologue must not hide the first match.
     put(0x500, body);
     reject("restore_ambiguous");
     const auto ambiguous = known();
+    assert(!cached().restore && !cached().restore_cached);
     assert(!ambiguous.restore && ambiguous.restore_error
            && std::string_view(ambiguous.restore_error) == "restore_ambiguous");
     put(0x600, 0u);
@@ -1236,6 +1372,24 @@ static void testLocatorCache() {
     assert(loaded.download_off == 0x1234 && loaded.release_off == 0x5678);
     assert(!loadLocatorCache(path, id, 158, loaded));
     assert(!loadLocatorCache(path, "0000000000000000000000000000000000000000", 159, loaded));
+
+    LocatorCacheSession invalid(path, "invalid", 159, true);
+    LocatorCacheSession otherHost(path, id, 159, false);
+    assert(!invalid.current() && !invalid.update() && invalid.commit());
+    assert(!otherHost.current() && !otherHost.update() && otherHost.commit());
+    LocatorCacheSession initial(path, id, 159, true);
+    assert(initial.current() && initial.update());
+    initial.service(0x1000, 0x1200, true);
+    assert(initial.commit());
+    LocatorCacheSession disabled(path, id, 159, true);
+    assert(disabled.current()->flags == LocatorCache::kHasService);
+    disabled.service(0, 0, false);
+    assert(disabled.commit());
+    assert(loadLocatorCache(path, id, 159, loaded) && loaded.service_off == 0x200);
+    LocatorCacheSession rejected(path, id, 159, true);
+    rejected.service(0x1000, 0, true);
+    assert(rejected.commit() && !loadLocatorCache(path, id, 159, loaded));
+    assert(saveLocatorCache(path, rec));
 
     // Corrupt a single byte and verify checksum rejection.
     {

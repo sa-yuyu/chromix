@@ -9,6 +9,8 @@ import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeHost;
+import io.github.chromix.host.HookCache;
+import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookInstaller;
@@ -123,7 +125,7 @@ public final class ChromixModule extends XposedModule {
         moduleLog.attach(new ModuleLogStore(app), failure -> error("MODULE_LOG_STORE", failure));
         NativeDevToolsBridge.attachLog(moduleLog);
         chromeMajor = logVersion(app);
-        nativeCachePath = nativeCacheFile(app);
+        nativeCachePath = HookCache.nativePath(app);
         if (store == null) store = new ScriptStore(app);
         userscripts = new ScriptEngine(app, store, moduleLog);
         userscripts.prepareStartupScripts();
@@ -208,15 +210,6 @@ public final class ChromixModule extends XposedModule {
         }
     }
 
-    private static String nativeCacheFile(Context context) {
-        try {
-            java.io.File dir = context.getCacheDir();
-            return dir == null ? null : new java.io.File(dir, "chromix_native_locator_v1.bin").getAbsolutePath();
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
     private synchronized void install(Class<?> type) {
         if (!hookAttempted.compareAndSet(false, true)) return;
         NativeDevToolsBridge.prepareAndActivate(
@@ -232,7 +225,7 @@ public final class ChromixModule extends XposedModule {
         }
         try {
             Class<?> page = Class.forName("org.chromium.content_public.browser.Page", false, loader);
-            Method dom = type.getDeclaredMethod("documentLoadedInPrimaryMainFrame",
+            Method dom = HostReflection.declaredMethod(type, "documentLoadedInPrimaryMainFrame",
                     page, int.class, int.class, int.class);
             added.add(HookInstaller.method(dom, new HookInstaller.Callback("document_dom") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
@@ -253,7 +246,7 @@ public final class ChromixModule extends XposedModule {
                 }
             }));
             addedIds.add("document_dom");
-            added.add(HookInstaller.method(type.getDeclaredMethod("primaryPageChanged", page), new HookInstaller.Callback("document_page") {
+            added.add(HookInstaller.method(HostReflection.declaredMethod(type, "primaryPageChanged", page), new HookInstaller.Callback("document_page") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     try {
@@ -270,7 +263,7 @@ public final class ChromixModule extends XposedModule {
             }));
             addedIds.add("document_page");
             Class<?> navigation = Class.forName("org.chromium.content_public.browser.NavigationHandle", false, loader);
-            added.add(HookInstaller.method(type.getDeclaredMethod("didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
+            added.add(HookInstaller.method(HostReflection.declaredMethod(type, "didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     try {

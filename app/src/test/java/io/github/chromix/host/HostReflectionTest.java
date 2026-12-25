@@ -27,6 +27,21 @@ public final class HostReflectionTest {
         @Override public boolean equals(Object other) { return other instanceof EqualOwner; }
         @Override public int hashCode() { return 1; }
     }
+    @Test public void cachesExactMembersWithoutMixingAccessOrParameterTypes() throws Exception {
+        Class<?>[] args = {Object.class};
+        var first = HostReflection.declaredMethod(Host.class, "select", args);
+        args[0] = CharSequence.class;
+        assertSame(first, HostReflection.declaredMethod(Host.class, "select", Object.class));
+        assertNotEquals(first, HostReflection.declaredMethod(Host.class, "select", args));
+        assertThrows(NoSuchMethodException.class, () -> HostReflection.publicMethod(Host.class, "select", Object.class));
+        assertThrows(NoSuchMethodException.class, () -> HostReflection.declaredMethod(Host.class, "parentOnly"));
+        assertEquals(Parent.class, HostReflection.findMethodExact(Host.class, "parentOnly").getDeclaringClass());
+        var privateConstructor = HostReflection.constructor(Constructed.class, false, Integer.class);
+        assertSame(privateConstructor, HostReflection.constructor(Constructed.class, false, Integer.class));
+        assertThrows(NoSuchMethodException.class, () -> HostReflection.constructor(Constructed.class, true, Integer.class));
+        assertEquals(2, HostReflection.declaredMethods(Host.class, "select").size());
+    }
+
     @Test public void resolvesInheritedMembersDefaultMethodsAndReferenceOverloads() {
         Host host = new Host();
         assertEquals("text", HostReflection.callMethod(host, "select", "value"));

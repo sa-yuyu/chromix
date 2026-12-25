@@ -220,7 +220,7 @@ public final class ChromeNetworkPolicy {
         try {
             Class<?> pmClass = Class.forName(PROFILE_MANAGER_CLASS, false, loader);
             Class<?> profileClass = Class.forName(PROFILE_CLASS, false, loader);
-            Method onProfileAdded = pmClass.getDeclaredMethod("onProfileAdded", profileClass);
+            Method onProfileAdded = HostReflection.declaredMethod(pmClass, "onProfileAdded", profileClass);
             profileHook = HookInstaller.method(onProfileAdded, new HookInstaller.Callback("webrtc_profile") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable()) return;

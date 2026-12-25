@@ -55,6 +55,8 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
         Health bridge = scripts || filter ? nativeHealth : Health.OFF;
         boolean nativeReady = nativeHealth != Health.PENDING;
         List<Capability> capabilities = new ArrayList<>();
+        addNativeCapabilities(capabilities, bridge, filter, NativeDevToolsBridge.serviceStatus(),
+                filter && bridge == Health.OK ? NativeDevToolsBridge.status() : "");
         if (scripts && ready) {
             capabilities.add(port(true, ChromeMessagePort.available(true)));
             if (nativeReady) capabilities.add(port(false, ChromeMessagePort.available(false)));
@@ -75,6 +77,28 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
     static Capability port(boolean main, boolean available) {
         return new Capability(main ? R.string.port_main : R.string.port_child,
                 available ? R.string.port_available : R.string.port_fallback, available ? Health.OK : Health.DEGRADED);
+    }
+
+    static void addNativeCapabilities(List<Capability> capabilities, Health bridge, boolean filter,
+                                      String service, String nativeStatus) {
+        if (bridge == Health.OFF) return;
+        if (bridge == Health.PENDING) {
+            capabilities.add(new Capability(R.string.native_service_callback, R.string.preparing, Health.PENDING));
+            if (filter) capabilities.add(new Capability(R.string.ad_page_restore, R.string.preparing, Health.PENDING));
+            return;
+        }
+        // The service hook installs independently of subframe inheritance.
+        boolean installed = "installed_dynamic".equals(service) || "installed_cached".equals(service);
+        int summary = installed ? R.string.native_service_installed
+                : "disabled".equals(service) ? R.string.native_service_restart : R.string.native_service_fallback;
+        capabilities.add(new Capability(R.string.native_service_callback, summary, installed ? Health.OK : Health.DEGRADED));
+        if (filter) {
+            // A root may legitimately have no scriptlets. Per-session counters do not measure availability.
+            boolean ready = bridge == Health.OK && (" " + nativeStatus + " ").contains(" pageRestore=ready ");
+            capabilities.add(new Capability(R.string.ad_page_restore,
+                    ready ? R.string.ad_page_restore_ready : R.string.ad_page_restore_fallback,
+                    ready ? Health.OK : Health.DEGRADED));
+        }
     }
 
     static boolean enabled(String id, HookStatus.Group group, boolean scripts, boolean filter,

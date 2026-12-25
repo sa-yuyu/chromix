@@ -3,6 +3,7 @@
 
 #include "chrome_build.h"
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,11 +17,15 @@ struct LocatorCache {
     static constexpr uint32_t kMagic = 0x43584E43u;  // "CXNC"
     static constexpr uint32_t kVersion = 3u;
 
-    static constexpr uint32_t kHasRestore = 1u << 0;
-    static constexpr uint32_t kHasDownload = 1u << 1;
-    static constexpr uint32_t kHasFramePort = 1u << 2;
+    // New bits keep the v3 inheritance record usable while rejecting legacy hints.
+    static constexpr uint32_t kHasRestore = 1u << 8;
+    static constexpr uint32_t kHasFramePort = 1u << 9;
+    static constexpr uint32_t kHasPage = 1u << 10;
+    // Bit 1 only checked uniqueness within the original callback layout.
+    static constexpr uint32_t kHasDownload = 1u << 7;
     static constexpr uint32_t kHasInheritance = 1u << 3;
-    static constexpr uint32_t kHasService = 1u << 5;
+    // Bit 5 only proved uniqueness among double-check WeakPtr callbacks.
+    static constexpr uint32_t kHasService = 1u << 6;
 
     uint32_t magic = kMagic;
     uint32_t version = kVersion;
@@ -30,12 +35,16 @@ struct LocatorCache {
     uint32_t flags = 0;
     uint32_t service_off = 0;  // Previously zero. Validated again against the mapped function.
 
-    // Inline hooks (offsets relative to libchrome base)
-    uint64_t restore_off = 0;
+    // Reuse the three reserved 64-bit slots as pairs of 32-bit image offsets
+    // or validation data. Larger images can still use dynamic lookup.
+    uint32_t restore_off = 0;
+    uint32_t restore_tail_off = 0;
     uint64_t download_off = 0;
     uint64_t release_off = 0;
-    uint64_t frame_port_dispatch_off = 0;
-    uint64_t frame_port_caller_off = 0;
+    uint32_t frame_port_dispatch_off = 0;
+    uint32_t restore_dispatch_hash = 0;
+    uint32_t frame_port_caller_off = 0;
+    uint32_t page_anchor_off = 0;
 
     // Inheritance (offsets relative to libchrome base + struct field offsets)
     uint64_t attach_to_agent_off = 0;
@@ -92,6 +101,12 @@ struct LocatorCache {
 };
 
 static_assert(std::is_trivially_copyable_v<LocatorCache>);
+static_assert(offsetof(LocatorCache, attach_to_agent_off) == 128 && sizeof(LocatorCache) == 216);
+
+inline bool validBuildId(std::string_view id) {
+    return !id.empty() && id.size() <= sizeof(LocatorCache::build_id) && !(id.size() & 1)
+        && id.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
 
 inline bool loadLocatorCache(const std::string& path, std::string_view build_id, int major, LocatorCache& out) {
     if (path.empty() || build_id.empty() || major <= 0) return false;
@@ -124,5 +139,42 @@ inline bool saveLocatorCache(const std::string& path, LocatorCache rec) {
     }
     return true;
 }
+
+// One read and at most one atomic update for a complete native preparation.
+// Only independently verified entries are published. Disabled features may
+// carry their previous hint forward, subject to normal verification on use.
+class LocatorCacheSession {
+public:
+    LocatorCacheSession(const std::string& path, std::string_view id, int major, bool stable)
+            : path_(path), enabled_(stable && !path.empty() && major > 0 && validBuildId(id)) {
+        if (!enabled_) return;
+        loaded_ = loadLocatorCache(path_, id, major, previous_);
+        next_.resetFor(id, major);
+    }
+
+    const LocatorCache* current() const { return loaded_ ? &previous_ : nullptr; }
+    LocatorCache* update() { return enabled_ ? &next_ : nullptr; }
+
+    void service(uintptr_t base, uintptr_t entry, bool requested) {
+        if (!enabled_) return;
+        if (!requested && loaded_ && (previous_.flags & LocatorCache::kHasService)) {
+            next_.service_off = previous_.service_off;
+        } else if (requested && entry > base && entry - base <= UINT32_MAX) {
+            next_.service_off = static_cast<uint32_t>(entry - base);
+        }
+        if (next_.service_off) next_.flags |= LocatorCache::kHasService;
+    }
+
+    bool commit() const {
+        if (!enabled_ || (loaded_ && next_.computeChecksum() == previous_.checksum)) return true;
+        if (!next_.flags) return !loaded_ || std::remove(path_.c_str()) == 0 || errno == ENOENT;
+        return saveLocatorCache(path_, next_);
+    }
+private:
+    const std::string path_;
+    const bool enabled_;
+    bool loaded_ = false;
+    LocatorCache previous_{}, next_{};
+};
 
 }  // namespace chromix::verified

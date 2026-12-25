@@ -2,29 +2,19 @@ package io.github.chromix.host;
 
 import android.app.Activity;
 import java.lang.reflect.Method;
-import java.util.Arrays;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /** Stable contracts and bindings discovered from the installed APK. Missing capabilities fail independently. */
 public final class ChromeHost {
     private ChromeHost() { }
-    // Resolution is cached per actual host class/loader; no repeated scans in GM polling.
-    private static final Map<Class<?>, Map<String, Method>> methods = new ConcurrentHashMap<>();
-
     public static Class<?> type(Object owner, String name) throws ClassNotFoundException {
         return Class.forName(name, false, owner.getClass().getClassLoader());
     }
 
     private static Method method(Class<?> type, String[] names, Class<?>... parameters) throws NoSuchMethodException {
-        String key = String.join("/", names) + Arrays.toString(parameters);
-        Map<String, Method> cache = methods.computeIfAbsent(type, ignored -> new ConcurrentHashMap<>());
-        Method resolved = cache.get(key);
-        if (resolved != null) return resolved;
         for (String name : names) for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
-                Method method = current.getDeclaredMethod(name, parameters); method.setAccessible(true);
-                cache.put(key, method); return method;
+                Method method = HostReflection.declaredMethod(current, name, parameters); method.setAccessible(true);
+                return method;
             } catch (NoSuchMethodException ignored) { }
         }
         throw new NoSuchMethodException(type.getName() + ": " + String.join("/", names));
@@ -44,7 +34,7 @@ public final class ChromeHost {
     public static boolean matchesFrame(Object frame, int process, int routing) throws Exception {
         Object actual = ChromeHostResolver.call("frame_id", frame);
         if (actual == null) return false;
-        Object event = actual.getClass().getConstructor(int.class, int.class).newInstance(process, routing);
+        Object event = HostReflection.constructor(actual.getClass(), true, int.class, int.class).newInstance(process, routing);
         return event.equals(actual);
     }
 
@@ -110,7 +100,7 @@ public final class ChromeHost {
     public static Object open(Activity activity, String url, Object parent, int position, boolean active, boolean incognito) throws Exception {
         Object creator = ChromeHostResolver.call("tab_creator", activity, incognito);
         Class<?> params = type(activity, "org.chromium.content_public.browser.LoadUrlParams");
-        Object load = params.getConstructor(String.class, int.class).newInstance(url, 0);
+        Object load = HostReflection.constructor(params, true, String.class, int.class).newInstance(url, 0);
         // tab_model.h: FROM_LONGPRESS_FOREGROUND=4, FROM_LONGPRESS_BACKGROUND=5.
         return ChromeHostResolver.call("create_tab", creator, load, active ? 4 : 5, parent, position);
     }

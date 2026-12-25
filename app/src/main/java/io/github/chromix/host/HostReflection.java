@@ -21,14 +21,81 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class HostReflection {
     private HostReflection() { }
     private record Key(String name, List<Class<?>> types, boolean staticCall) { }
-    private static final class Members {
+    private record Exact(String name, List<Class<?>> parameters, boolean publicOnly) { }
+    static final class Members {
+        final Map<Exact, Method> exact = new ConcurrentHashMap<>();
+        final Map<Exact, Constructor<?>> exactConstructors = new ConcurrentHashMap<>();
+        final Map<String, Field> declaredFields = new ConcurrentHashMap<>();
+        final Map<String, List<Method>> groups = new ConcurrentHashMap<>();
+        volatile List<Field> stringFields;
         final Map<Key, Method> methods = new ConcurrentHashMap<>();
         final Map<Key, Constructor<?>> constructors = new ConcurrentHashMap<>();
         final Map<String, Field> fields = new ConcurrentHashMap<>();
     }
-    // Class identity keeps different Chrome split classloaders separate within this module generation.
-    private static final Map<Class<?>, Members> cache = new ConcurrentHashMap<>();
-    private static Members members(Class<?> type) { return cache.computeIfAbsent(type, ignored -> new Members()); }
+    private static Members members(Class<?> type) { return HookCache.members(type); }
+
+    public static Method declaredMethod(Class<?> type, String name, Class<?>... params) throws NoSuchMethodException {
+        return exactMethod(type, name, false, params);
+    }
+
+    public static Method publicMethod(Class<?> type, String name, Class<?>... params) throws NoSuchMethodException {
+        return exactMethod(type, name, true, params);
+    }
+
+    private static Method exactMethod(Class<?> type, String name, boolean publicOnly, Class<?>[] params)
+            throws NoSuchMethodException {
+        var methods = members(type).exact;
+        var key = new Exact(name, List.of(params), publicOnly);
+        Method found = methods.get(key);
+        if (found != null) return found;
+        found = publicOnly ? type.getMethod(name, params) : type.getDeclaredMethod(name, params);
+        Method previous = methods.putIfAbsent(key, found);
+        return previous == null ? found : previous;
+    }
+
+    public static Constructor<?> constructor(Class<?> type, boolean publicOnly, Class<?>... params)
+            throws NoSuchMethodException {
+        var constructors = members(type).exactConstructors;
+        var key = new Exact("<init>", List.of(params), publicOnly);
+        Constructor<?> found = constructors.get(key);
+        if (found != null) return found;
+        found = publicOnly ? type.getConstructor(params) : type.getDeclaredConstructor(params);
+        Constructor<?> previous = constructors.putIfAbsent(key, found);
+        return previous == null ? found : previous;
+    }
+
+    static Field declaredField(Class<?> type, String name) throws NoSuchFieldException {
+        var fields = members(type).declaredFields;
+        Field found = fields.get(name);
+        if (found != null) return found;
+        found = type.getDeclaredField(name);
+        Field previous = fields.putIfAbsent(name, found);
+        return previous == null ? found : previous;
+    }
+
+    static List<Method> declaredMethods(Class<?> type, String name) {
+        return members(type).groups.computeIfAbsent(name, ignored -> {
+            List<Method> found = new ArrayList<>();
+            for (Method method : type.getDeclaredMethods()) {
+                if (name.isEmpty() || method.getName().equals(name)) found.add(method);
+            }
+            if (!name.isEmpty()) found.sort(java.util.Comparator.comparing(Method::toString));
+            return List.copyOf(found);
+        });
+    }
+
+    static List<Field> stringFields(Class<?> type) {
+        Members cache = members(type);
+        List<Field> fields = cache.stringFields;
+        if (fields != null) return fields;
+        List<Field> found = new ArrayList<>();
+        for (Field field : type.getDeclaredFields()) {
+            if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) continue;
+            field.setAccessible(true);
+            found.add(field);
+        }
+        return cache.stringFields = List.copyOf(found);
+    }
 
     public static Class<?> findClass(String name, ClassLoader loader) {
         try { return Class.forName(name, false, loader); }
@@ -40,7 +107,7 @@ public final class HostReflection {
     }
     public static Method findMethodExact(Class<?> type, String name, Class<?>... parameters) {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            try { Method method = current.getDeclaredMethod(name, parameters); method.setAccessible(true); return method; }
+            try { Method method = declaredMethod(current, name, parameters); method.setAccessible(true); return method; }
             catch (NoSuchMethodException ignored) { }
         }
         throw new Failure(new NoSuchMethodException(type.getName() + "#" + name));
@@ -67,7 +134,7 @@ public final class HostReflection {
     }
     public static Object newInstance(Class<?> type, Class<?>[] parameters, Object... args) {
         try {
-            Constructor<?> constructor = type.getDeclaredConstructor(parameters);
+            Constructor<?> constructor = constructor(type, false, parameters);
             constructor.setAccessible(true); return construct(constructor, args);
         } catch (NoSuchMethodException failure) { throw new Failure(failure); }
     }
@@ -90,7 +157,7 @@ public final class HostReflection {
                 Class<?>[] parameters = key.types().toArray(new Class<?>[0]);
                 for (Class<?> current = type; current != null; current = current.getSuperclass()) {
                     try {
-                        Method method = current.getDeclaredMethod(name, parameters);
+                        Method method = declaredMethod(current, name, parameters);
                         if (Modifier.isStatic(method.getModifiers()) == staticCall) {
                             method.setAccessible(true); return method;
                         }
@@ -163,7 +230,7 @@ public final class HostReflection {
     private static Field field(Class<?> type, String name) {
         return members(type).fields.computeIfAbsent(name, ignored -> {
             for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-                try { Field field = current.getDeclaredField(name); field.setAccessible(true); return field; }
+                try { Field field = declaredField(current, name); field.setAccessible(true); return field; }
                 catch (NoSuchFieldException missing) { }
             }
             throw new Failure(new NoSuchFieldException(type.getName() + "#" + name));

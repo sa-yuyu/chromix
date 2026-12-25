@@ -5,7 +5,6 @@ import io.github.chromix.core.ChromixPolicy;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -175,9 +174,9 @@ public final class HookInstaller {
         return install(callback, type.getName() + "#" + name + "（全部重载）", () -> {
             Set<HookHandle> handles = new LinkedHashSet<>();
             try {
-                Method[] methods = type.getDeclaredMethods();
-                Arrays.sort(methods, java.util.Comparator.comparing(Method::toString));
-                for (Method method : methods) if (method.getName().equals(name)) handles.add(register(method, callback));
+                for (Method method : HostReflection.declaredMethods(type, name)) {
+                    handles.add(register(method, callback));
+                }
                 if (handles.isEmpty()) throw new IllegalStateException("No host method found");
                 return handles;
             } catch (RuntimeException | Error failure) {

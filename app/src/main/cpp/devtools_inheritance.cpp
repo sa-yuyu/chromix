@@ -263,9 +263,10 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
                         inh_hit ? "cache" : "dynamic", loc.rfh_vtable_slots);
 
     const auto page = verified::resolvePage(
-            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE);
+            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major, cached, updated);
     __android_log_print(ANDROID_LOG_INFO, kTag, "page locator=%s allocator=%u",
-                        page.error ? page.error : "dynamic", static_cast<unsigned>(page.allocator));
+                        page.error ? page.error : (page.cached ? "cache" : "dynamic"),
+                        static_cast<unsigned>(page.allocator));
     if (cache_hit) *cache_hit = inh_hit;
     ShadowCallbacks cbs{};
     cbs.attach_session_hook = reinterpret_cast<uintptr_t>(&attachSessionHook);

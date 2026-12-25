@@ -126,9 +126,9 @@ public class ChromeDexIndexTest {
         var apk = Files.createTempFile("chrome-host", ".apk");
         try {
             Files.write(apk, new byte[]{1, 2, 3});
-            String first = ChromeHostResolver.fingerprint(List.of(apk.toFile()));
+            String first = HookCache.fingerprint(List.of(apk.toFile()));
             Files.write(apk, new byte[]{1, 2, 4});
-            assertNotEquals(first, ChromeHostResolver.fingerprint(List.of(apk.toFile())));
+            assertNotEquals(first, HookCache.fingerprint(List.of(apk.toFile())));
         } finally { Files.deleteIfExists(apk); }
     }
     private static ImmutableMethod stores(List<String> types, int registers, Instruction... code) {

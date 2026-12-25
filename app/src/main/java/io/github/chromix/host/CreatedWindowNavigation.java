@@ -71,11 +71,11 @@ final class CreatedWindowNavigation {
     void install(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroidImpl", false, loader);
         Class<?> contents = Class.forName("org.chromium.content_public.browser.WebContents", false, loader);
-        Method add = type.getDeclaredMethod("addNewContents", contents, contents,
+        Method add = HostReflection.declaredMethod(type, "addNewContents", contents, contents,
                 Class.forName("org.chromium.url.GURL", false, loader), int.class,
                 Class.forName("org.chromium.chrome.browser.util.WindowFeatures", false, loader), boolean.class,
                 Class.forName("org.chromium.chrome.browser.util.PictureInPictureWindowOptions", false, loader));
-        Method decision = type.getDeclaredMethod("shouldResumeRequestsForCreatedWindow");
+        Method decision = HostReflection.declaredMethod(type, "shouldResumeRequestsForCreatedWindow");
         if (add.getReturnType() != boolean.class || decision.getReturnType() != boolean.class) return;
         HookInstaller.method(decision, new HookInstaller.Callback("created_window_resume") {
             @Override protected void afterCall(HookInstaller.Call call) {

@@ -48,7 +48,7 @@ public final class SplitStartup implements Application.ActivityLifecycleCallback
         app.registerActivityLifecycleCallbacks(this);
         try {
             // Hook the effective override, not super.onCreate() inside Chrome's split preloader.
-            createHook = HookInstaller.method(app.getClass().getMethod("onCreate"),
+            createHook = HookInstaller.method(HostReflection.publicMethod(app.getClass(), "onCreate"),
                     new HookInstaller.Callback("loader") {
                         @Override protected void afterCall(HookInstaller.Call call) {
                             if (call.thisObject != app || finished) return;
