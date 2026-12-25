@@ -43,6 +43,9 @@ public record AdBlockDecision(Action action, String reason, String rule, String 
         modifiers = List.copyOf(modifiers);
     }
 
+    static final AdBlockDecision ALLOW_NO_MATCH = allow("no-match");
+    static final AdBlockDecision ALLOW_SITE_EXCEPTION = allow("site-exception");
+
     static AdBlockDecision allow(String reason) {
         return new AdBlockDecision(Action.ALLOW, reason, "", "", "", "", "", List.of(), false, List.of(), false, null);
     }

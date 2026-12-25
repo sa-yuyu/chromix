@@ -98,7 +98,8 @@ final class DiagnosticTimeline {
             case "attempt", "attempts", "elapsedMs", "managed", "durationMs", "generation", "delayMs", "retryMs",
                     "calls", "connects", "acquireMs", "dnsMs", "tcpMs", "tlsMs", "sendMs", "waitHeadersMs", "bodyMs",
                     "count", "transferMs", "revision", "missed", "pulls", "pushes", "documentMs", "workerMs",
-                    "deliveryMs", "rules", "failed", "foregroundMs", "epoch" -> NUMBER.matcher(value).matches();
+                    "deliveryMs", "rules", "failed", "foregroundMs", "epoch",
+                    "inflight", "sent", "early", "tree" -> NUMBER.matcher(value).matches();
             default -> false;
         };
     }

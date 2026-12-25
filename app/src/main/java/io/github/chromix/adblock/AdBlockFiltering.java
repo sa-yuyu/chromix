@@ -79,7 +79,8 @@ final class AdBlockFiltering {
         if (requests.contains(key) || earlyResources.containsKey(key)) return;
         // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
         if (full()) {
-            owner.failOpen("queue_full");
+            owner.failOpen("queue_full", "inflight=" + requests.inFlight() + " sent=" + requests.sent()
+                    + " early=" + earlyResources.size() + " tree=" + waitingForTree);
             owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             return;
         }
@@ -240,11 +241,6 @@ final class AdBlockFiltering {
                     details, origin, owner.rootFrames.requestDocument(), owner.rootFrames.documentId());
             if (!requests.begin(item)) return;
             AdBlockEngine selected = owner.engine.get();
-            requests.arm(item, owner.loop.schedule(() -> {
-                if (owner.closed || !requests.matching(item)) return;
-                if (selected != null && selected == owner.engine.get()) selected.recordTimeout();
-                decide(item, AdBlockDecision.allow("match-timeout"));
-            }, 1200, TimeUnit.MILLISECONDS));
             JSONObject config = owner.configuration.get();
             AdBlockDecision exception = policy.exception(config, details);
             if (exception != null) {
@@ -257,10 +253,15 @@ final class AdBlockFiltering {
                 return;
             }
             if (selected == null || selected.failed) { decide(item, AdBlockDecision.allow("not-ready")); return; }
+            requests.arm(item, owner.loop.schedule(() -> {
+                if (owner.closed || !requests.matching(item)) return;
+                if (selected == owner.engine.get()) selected.recordTimeout();
+                decide(item, AdBlockDecision.allow("match-timeout"));
+            }, 1200, TimeUnit.MILLISECONDS));
             selected.match(details, item.logId != 0).whenComplete((decision, error) -> owner.dispatch(() -> {
                 // Configuration changes invalidate in-flight decisions, even if the engine is unchanged.
                 if (selected != owner.engine.get() || config != owner.configuration.get()) decide(item, AdBlockDecision.allow("configuration-changed"));
-                else decide(item, error == null ? AdBlockDecision.from(decision) : AdBlockDecision.allow("match-failed"));
+                else decide(item, error == null ? decision : AdBlockDecision.allow("match-failed"));
             }));
         } catch (Exception error) {
             // A malformed pause still must be released. Detach is the bounded fallback.

@@ -85,9 +85,10 @@ public final class AdBlockFilteringTest {
 
     @Test public void remoteCapacityIsSharedAndDetachOrCloseCancelsTimers() throws Exception {
         try (Remote r = new Remote()) {
+            r.owner.generation = 1;
             r.owner.loop.submit(() -> {
                 r.filtering.waitingForTree = 1;
-                for (int i = 0; i < 63; i++) r.pause("id" + i);
+                for (int i = 0; i < AdBlockRequests.MATCH_LIMIT - 1; i++) r.pause("id" + i);
                 assertTrue(r.filtering.full());
                 r.pause("overflow");
                 assertEquals(1, r.owner.failOpenRequests);
@@ -101,6 +102,11 @@ public final class AdBlockFilteringTest {
             r.pastDeadline();
             assertTrue(r.entries().isEmpty());
             assertEquals(1, r.wire.writes.get());
+            var warnings = r.log.recent(ModuleLog.Source.ADBLOCK);
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0).context().contains("reason=queue_full"));
+            assertTrue(warnings.get(0).context().contains("early=" + (AdBlockRequests.MATCH_LIMIT - 1)));
+            assertTrue(warnings.get(0).context().contains("tree=1"));
         }
     }
 

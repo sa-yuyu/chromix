@@ -167,7 +167,7 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
                 JSONObject request = new JSONObject().put("url", "https://new.test/image.png").put("type", "image")
                         .put("originURL", "https://example.org/").put("topURL", "https://example.org/");
                 var current = active(service);
-                assertEquals("block", current.match(request, false).get(5, TimeUnit.SECONDS).getString("action"));
+                assertEquals(AdBlockDecision.Action.BLOCK, current.match(request, false).get(5, TimeUnit.SECONDS).action());
                 assertEquals(3, saves.get());
                 assertTrue(onMain(() -> service.updateSubscriptions(url)));
                 awaitReady(service);
@@ -209,17 +209,17 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
                 assertSame(previous, active(service));
                 JSONObject request = new JSONObject().put("url", "https://old.test/image.png").put("type", "image")
                         .put("originURL", "https://example.org/").put("topURL", "https://example.org/");
-                var replies = new java.util.ArrayList<CompletableFuture<JSONObject>>();
+                var replies = new java.util.ArrayList<CompletableFuture<AdBlockDecision>>();
                 for (int i = 0; i < 8; i++) replies.add(active(service).match(request, false));
                 CompletableFuture.allOf(replies.toArray(new CompletableFuture<?>[0])).get(1200, TimeUnit.MILLISECONDS);
-                for (var reply : replies) assertEquals("block", reply.get().getString("action"));
+                for (var reply : replies) assertEquals(AdBlockDecision.Action.BLOCK, reply.get().action());
                 assertFalse(previous.isUnavailable());
                 awaitReady(service);
                 AdBlockEngine current = active(service);
                 assertNotSame(previous, current);
                 assertFalse(current.isUnavailable());
                 request.put("url", "https://new.test/image.png");
-                assertEquals("block", current.match(request, false).get(1200, TimeUnit.MILLISECONDS).getString("action"));
+                assertEquals(AdBlockDecision.Action.BLOCK, current.match(request, false).get(1200, TimeUnit.MILLISECONDS).action());
                 assertEquals(2, saves.get());
             } finally { onMain(() -> { service.close(); return null; }); }
         } finally {

@@ -23,7 +23,7 @@ public final class RustFilterDeviceTest extends AndroidTestCase {
                 JSONObject request = new JSONObject().put("url", "https://example.test/a").put("type", "main_frame")
                         .put("originURL", "https://example.test/").put("topURL", "https://example.test/");
                 assertEquals("script-src 'none'", engine.match(request, false).get(2, TimeUnit.SECONDS)
-                        .getJSONObject("responseModifiers").getJSONArray("csp").getString(0));
+                        .response().csp().get(0));
             }
         }
     }
@@ -67,11 +67,11 @@ public final class RustFilterDeviceTest extends AndroidTestCase {
             restored.restore(file, "key", config);
             JSONObject request = new JSONObject().put("url", "https://ads.example/a").put("type", "image")
                     .put("originURL", "https://example.test/").put("topURL", "https://example.test/");
-            JSONObject result = restored.match(request, true).get(5, TimeUnit.SECONDS);
-            assertEquals("block", result.getString("action"));
-            JSONObject origin = result.getJSONArray("origins").getJSONObject(0);
-            assertEquals(child, origin.getString("resource"));
-            assertEquals(2, origin.getInt("line"));
+            AdBlockDecision result = restored.match(request, true).get(5, TimeUnit.SECONDS);
+            assertEquals(AdBlockDecision.Action.BLOCK, result.action());
+            AdBlockDecision.Origin origin = result.origins().get(0);
+            assertEquals(child, origin.resource());
+            assertEquals(2, origin.line());
             assertTrue(css(restored, new JSONObject().put("url", "https://example.test/")).contains(".fixed{"));
             assertTrue(restored.scriptletsForUrl("http://example.test:8080/Case/Page?x=1").get().getString("MAIN").contains("probe"));
         } finally {

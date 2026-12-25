@@ -196,7 +196,7 @@ final class AdBlockFrameFetch implements AdBlockBrowser.Connection {
                 JSONObject config = source.configuration.get();
                 AdBlockEngine engine = source.engine.get();
                 if (engine == null || engine.isUnavailable() || !worker.accepts(worker.profile(), config)) return false;
-                CompletableFuture<JSONObject> decision = new CompletableFuture<>();
+                CompletableFuture<AdBlockDecision> decision = new CompletableFuture<>();
                 var timeout = source.loop.schedule(() -> decision.completeExceptionally(new TimeoutException()),
                         1200, TimeUnit.MILLISECONDS);
                 decision.whenComplete((result, error) -> {
@@ -209,7 +209,7 @@ final class AdBlockFrameFetch implements AdBlockBrowser.Connection {
                         return;
                     }
                     try {
-                        var action = AdBlockRequestAction.create(id, details, AdBlockDecision.from(result), origin);
+                        var action = AdBlockRequestAction.create(id, details, result, origin);
                         client.commandAsync(action.method, action.params, 1500).whenComplete((response, failure) -> {
                             if (failure != null && !client.isClosed() && !CdpErrors.isStaleRequest(failure)) allow(id);
                         });

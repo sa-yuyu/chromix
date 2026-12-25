@@ -126,9 +126,9 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
                 for (String child : new String[]{"one", "two"}) {
                     JSONObject request = new JSONObject().put("url", "https://" + child + ".test/image.png")
                             .put("originURL", "https://example.org/").put("topURL", "https://example.org/").put("type", "image");
-                    JSONObject result = engine.match(request, true).get(5, java.util.concurrent.TimeUnit.SECONDS);
-                    assertEquals("block", result.getString("action"));
-                    assertEquals(base + child, result.getJSONArray("origins").getJSONObject(0).getString("resource"));
+                    AdBlockDecision result = engine.match(request, true).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                    assertEquals(AdBlockDecision.Action.BLOCK, result.action());
+                    assertEquals(base + child, result.origins().get(0).resource());
                 }
             }
         } finally { context.deleteDatabase(database); }
@@ -273,15 +273,15 @@ public final class AdBlockCacheDeviceTest extends AndroidTestCase {
             JSONObject request = new JSONObject().put("url", "https://old.test/image.png")
                     .put("originURL", "https://example.org/").put("topURL", "https://example.org/")
                     .put("type", "image");
-            JSONObject decision = candidate.match(request, false).get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals("block", decision.getString("action"));
-            JSONObject origin = decision.getJSONArray("origins").getJSONObject(0);
-            assertEquals(root, origin.getString("source"));
-            assertEquals(child, origin.getString("resource"));
-            assertEquals(3, origin.getInt("line"));
-            String details = AdBlockLogDetails.blockedDetails(AdBlockDecision.from(decision));
-            assertEquals("Test", AdBlockLogDetails.primarySource(AdBlockDecision.from(decision)));
-            assertEquals("||old.test^", AdBlockLogDetails.primaryRule(AdBlockDecision.from(decision)));
+            AdBlockDecision decision = candidate.match(request, false).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(AdBlockDecision.Action.BLOCK, decision.action());
+            AdBlockDecision.Origin origin = decision.origins().get(0);
+            assertEquals(root, origin.source());
+            assertEquals(child, origin.resource());
+            assertEquals(3, origin.line());
+            String details = AdBlockLogDetails.blockedDetails(decision);
+            assertEquals("Test", AdBlockLogDetails.primarySource(decision));
+            assertEquals("||old.test^", AdBlockLogDetails.primaryRule(decision));
             assertTrue(details.contains("Test"));
             assertTrue(details.contains("子列表　" + child));
             assertTrue(details.contains("第 3 行"));

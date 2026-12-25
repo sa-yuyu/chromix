@@ -73,12 +73,17 @@ public final class AdBlockSession implements AutoCloseable {
     }
 
     void failOpen(String reason) {
+        failOpen(reason, "");
+    }
+
+    void failOpen(String reason, String extra) {
         failOpenRequests++;
         if (generation == 0) return;
         if (allowTrace == 0) allowTrace = log.nextTrace();
+        String suffix = extra == null || extra.isEmpty() ? "" : " " + extra;
         log.trace(ModuleLog.Source.ADBLOCK, ModuleLog.Level.WARN, "AD-ALLOW", allowTrace, tabId,
                 "请求过滤降级", "已放行", "generation=" + generation + " reason=" + reason
-                        + " action=allow count=" + failOpenRequests);
+                        + " action=allow count=" + failOpenRequests + suffix);
     }
 
     volatile CdpClient cdp;
@@ -729,10 +734,6 @@ public final class AdBlockSession implements AutoCloseable {
     }
     private void syncPage() {
         if (!closed) pageLog.navigate(rootFrames.documentId(), rootFrames.topUrl());
-    }
-    static JSONObject allow(String reason) {
-        try { return new JSONObject().put("action", "allow").put("reason", reason); }
-        catch (Exception impossible) { throw new AssertionError(impossible); }
     }
     void tick() { dispatch(() -> {
         if (closed) return;

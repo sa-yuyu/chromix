@@ -59,14 +59,48 @@ public class AdBlockRequestsTest {
         var second = request("two", false);
         requests.begin(first);
         requests.begin(second);
-        assertTrue(requests.full(62));
+        assertEquals(2, requests.inFlight());
+        assertEquals(0, requests.sent());
+        assertTrue(requests.full(MATCH_LIMIT - 2));
+        assertFalse(requests.full(MATCH_LIMIT - 3));
         requests.remember(first, first.decision);
         requests.remember(second, second.decision);
         requests.drain("one", item -> assertFalse(item.needsRelease()));
-        assertFalse(requests.full(62));
+        assertEquals(1, requests.inFlight());
+        assertFalse(requests.full(MATCH_LIMIT - 2));
         assertNull(requests.response("one", "network"));
         assertTrue(requests.matching(second));
         assertSame(second.decision, requests.response("two", "network"));
         assertNull(requests.response("two", "network"));
+    }
+
+    @Test public void sentRequestsReleaseMatchingCapacityAndRespectSentLimit() {
+        var requests = new AdBlockRequests();
+        var item = request("one", false);
+        assertTrue(requests.begin(item));
+        assertTrue(requests.full(MATCH_LIMIT - 1));
+        assertTrue(requests.decide(item));
+        assertEquals(1, requests.inFlight());
+        assertTrue(requests.send(item));
+        assertEquals(0, requests.inFlight());
+        assertEquals(1, requests.sent());
+        assertFalse(requests.full(MATCH_LIMIT - 1));
+        assertTrue(requests.finish(item));
+        assertEquals(0, requests.sent());
+
+        for (int i = 0; i < SENT_LIMIT; i++) {
+            var key = new RequestKey("s", "r" + i, null);
+            var sentItem = new Pending(key, null, key.id(), "n" + i, "", false, 0, null, "", "doc", "log");
+            assertTrue(requests.begin(sentItem));
+            assertTrue(requests.decide(sentItem));
+            assertTrue(requests.send(sentItem));
+        }
+        assertEquals(0, requests.inFlight());
+        assertEquals(SENT_LIMIT, requests.sent());
+        assertTrue(requests.full(0));
+        requests.drain("s", ignored -> {});
+        assertEquals(0, requests.inFlight());
+        assertEquals(0, requests.sent());
+        assertFalse(requests.full(0));
     }
 }

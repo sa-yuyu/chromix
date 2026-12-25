@@ -136,11 +136,15 @@ pub extern "system" fn Java_io_github_chromix_adblock_AdBlockNative_check(
             let State::Ready(engine) = state else {
                 return Err("engine is not ready".into());
             };
-            let result = crate::decision(engine, &url, &source, &kind, &method)
-                .map_err(|e| format!("invalid request: {e:?}"))?;
-            env.new_string(result.to_string())
-                .map(|s| s.into_raw())
-                .map_err(|e| e.to_string())
+            match crate::decision_if_matched(engine, &url, &source, &kind, &method)
+                .map_err(|e| format!("invalid request: {e:?}"))?
+            {
+                None => Ok(std::ptr::null_mut()),
+                Some(result) => env
+                    .new_string(result.to_string())
+                    .map(|s| s.into_raw())
+                    .map_err(|e| e.to_string()),
+            }
         })
     })
 }

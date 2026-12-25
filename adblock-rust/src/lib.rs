@@ -90,32 +90,41 @@ fn from_filters(filters: FilterSet) -> Engine {
     engine
 }
 
-pub fn decision(
+pub fn decision_if_matched(
     engine: &Engine,
     url: &str,
     source: &str,
     kind: &str,
     method: &str,
-) -> Result<serde_json::Value, RequestError> {
+) -> Result<Option<serde_json::Value>, RequestError> {
     use serde_json::json;
     let request = Request::new(url, source, kind, method)?;
     let result = engine.check_network_request(&request);
-    let mut out = if result.should_block() {
+    let csp = if matches!(
+        kind,
+        "document" | "subdocument" | "main_frame" | "sub_frame"
+    ) {
+        engine.get_csp_directives(&request)
+    } else {
+        None
+    };
+    let should_block = result.should_block();
+    let has_exception = result.exception.is_some();
+    let matched_filter = result.exception.or(result.filter);
+    if !should_block && result.rewritten_url.is_none() && matched_filter.is_none() && csp.is_none() {
+        return Ok(None);
+    }
+    let mut out = if should_block {
         json!({"action":"block","reason":"network-rule"})
     } else if let Some(url) = result.rewritten_url {
         json!({"action":"rewrite","rewriteURL":url,"reason":"removeparam"})
     } else {
-        json!({"action":"allow","reason":if result.exception.is_some() {"exception"} else {"no-match"}})
+        json!({"action":"allow","reason":if has_exception {"exception"} else {"no-match"}})
     };
-    if matches!(
-        kind,
-        "document" | "subdocument" | "main_frame" | "sub_frame"
-    ) {
-        if let Some(csp) = engine.get_csp_directives(&request) {
-            out["responseModifiers"] = json!({"csp":[csp]});
-        }
+    if let Some(csp) = csp {
+        out["responseModifiers"] = json!({"csp":[csp]});
     }
-    if let Some(filter) = result.exception.or(result.filter) {
+    if let Some(filter) = matched_filter {
         if let Some(rule) = filter.raw_line {
             out["rule"] = rule.into();
         }
@@ -124,7 +133,54 @@ pub fn decision(
             out["sourceLine"] = (location.line_number + 1).into();
         }
     }
-    Ok(out)
+    Ok(Some(out))
+}
+
+pub fn decision(
+    engine: &Engine,
+    url: &str,
+    source: &str,
+    kind: &str,
+    method: &str,
+) -> Result<serde_json::Value, RequestError> {
+    Ok(decision_if_matched(engine, url, source, kind, method)?
+        .unwrap_or_else(|| serde_json::json!({"action":"allow","reason":"no-match"})))
+}
+
+#[test]
+fn decision_if_matched_skips_json_only_for_plain_allow() {
+    let engine = compile([
+        "||ads.test^\n||keep.test^\n@@||keep.test/ok.js\n||track.test^$removeparam=utm\n||csp.test^$csp=script-src 'none'".to_owned(),
+    ]);
+    assert!(decision_if_matched(&engine, "https://ok.test/app.js", "https://site.test/", "script", "GET").unwrap().is_none());
+    assert_eq!(
+        decision(&engine, "https://ok.test/app.js", "https://site.test/", "script", "GET").unwrap(),
+        serde_json::json!({"action":"allow","reason":"no-match"})
+    );
+    assert_eq!(
+        decision_if_matched(&engine, "https://ads.test/a.js", "https://site.test/", "script", "GET")
+            .unwrap()
+            .unwrap()["action"],
+        "block"
+    );
+    assert_eq!(
+        decision_if_matched(&engine, "https://keep.test/ok.js", "https://site.test/", "script", "GET")
+            .unwrap()
+            .unwrap()["reason"],
+        "exception"
+    );
+    assert_eq!(
+        decision_if_matched(&engine, "https://track.test/?utm=1&keep=2", "https://site.test/", "document", "GET")
+            .unwrap()
+            .unwrap()["action"],
+        "rewrite"
+    );
+    assert!(
+        decision_if_matched(&engine, "https://csp.test/", "https://csp.test/", "main_frame", "GET")
+            .unwrap()
+            .unwrap()["responseModifiers"]["csp"]
+            .is_array()
+    );
 }
 pub fn cosmetic_plan(
     engine: &Engine,

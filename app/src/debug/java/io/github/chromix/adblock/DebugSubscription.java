@@ -114,12 +114,12 @@ public final class DebugSubscription {
                 step = "compile";
                 engine.prepare(config, batch.lists, null);
                 step = "match";
-                require(match(engine, "control.js").getString("action").equals("allow"));
+                require(match(engine, "control.js").action() == AdBlockDecision.Action.ALLOW);
                 var ad = new JSONObject().put("url", "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js")
                         .put("type", "script").put("method", "GET").put("originURL", root).put("topURL", root);
                 var blocked = engine.match(ad, true).get(5, TimeUnit.SECONDS);
-                require("block".equals(blocked.getString("action")));
-                require(source.equals(blocked.getJSONArray("origins").getJSONObject(0).getString("source")));
+                require(blocked.action() == AdBlockDecision.Action.BLOCK);
+                require(source.equals(blocked.origins().get(0).source()));
                 store.commit(batch);
                 require(store.updateDates().containsKey(source));
                 result = "verified";
@@ -176,17 +176,17 @@ public final class DebugSubscription {
                 first.prepare(config, initial.lists, null);
                 store.commit(initial);
                 var match = match(first, "blocked-v1");
-                require(match.getString("action").equals("block"));
+                require(match.action() == AdBlockDecision.Action.BLOCK);
                 step = "origins";
-                require(source.equals(match.getJSONArray("origins").getJSONObject(0).getString("source")));
+                require(source.equals(match.origins().get(0).source()));
             }
             step = "update";
             var updated = store.prepare(config, Set.of(source), () -> SystemClock.elapsedRealtime() < end, planner);
             try (var engine = new AdBlockEngine(module, new AdBlockListDirectives())) {
                 engine.prepare(config, updated.lists, null);
                 store.commit(updated);
-                require(match(engine,"blocked-v1").getString("action").equals("allow"));
-                require(match(engine,"blocked-v2").getString("action").equals("block"));
+                require(match(engine,"blocked-v1").action() == AdBlockDecision.Action.ALLOW);
+                require(match(engine,"blocked-v2").action() == AdBlockDecision.Action.BLOCK);
                 dates = store.updateDates();
                 snapshot = store.prepare(config, Set.of(), () -> true, planner).lists.toString();
                 String[] causes = {"503", "规则文本", "循环", "Invalid relative include", "origin or directory", "8"};
@@ -201,15 +201,15 @@ public final class DebugSubscription {
                     step = "rollback_" + i;
                     require(dates.equals(store.updateDates()));
                     require(snapshot.equals(store.prepare(config, Set.of(), () -> true, planner).lists.toString()));
-                    require(match(engine,"blocked-v2").getString("action").equals("block"));
+                    require(match(engine,"blocked-v2").action() == AdBlockDecision.Action.BLOCK);
                 }
                 step = "core";
                 for (String name : new String[]{"exception", "allowed"})
-                    require(match(engine,name).getString("action").equals("allow"));
+                    require(match(engine,name).action() == AdBlockDecision.Action.ALLOW);
                 var exceptConfig = new JSONObject(config.toString()).put("disabledSites", new JSONArray().put("127.0.0.1"));
                 try (var except = new AdBlockEngine(module, new AdBlockListDirectives())) {
                     except.prepare(exceptConfig, updated.lists, null);
-                    require(match(except,"blocked-v2").getString("reason").equals("site-exception"));
+                    require(match(except,"blocked-v2").reason().equals("site-exception"));
                 }
             }
         }
@@ -221,7 +221,7 @@ public final class DebugSubscription {
         } finally { client.connectionPool().evictAll(); }
     }
 
-    private JSONObject match(AdBlockEngine engine, String path) throws Exception {
+    private AdBlockDecision match(AdBlockEngine engine, String path) throws Exception {
         return engine.match(new JSONObject().put("url",root+path).put("originURL",root+"page").put("topURL",root+"page")
                 .put("type","xmlhttprequest").put("method","GET"), true).get(5,TimeUnit.SECONDS);
     }

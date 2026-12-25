@@ -10,8 +10,12 @@ import org.json.JSONObject;
 
 /** Owned by the page event loop. A reused CDP identifier never owns an older callback. */
 final class AdBlockRequests {
+    static final int MATCH_LIMIT = 512;
+    static final int SENT_LIMIT = 1024;
     private enum Phase { MATCHING, DECIDED, SENT }
     private final Map<RequestKey, Pending> active = new HashMap<>();
+    private int inFlight;
+    private int sent;
     private record ResponseKey(String session, String networkId) {}
     private final Map<ResponseKey, AdBlockDecision> responses = new LinkedHashMap<>();
 
@@ -39,9 +43,15 @@ final class AdBlockRequests {
         }
     }
 
-    boolean full(int waiting) { return active.size() + waiting >= 64; }
+    int inFlight() { return inFlight; }
+    int sent() { return sent; }
+    boolean full(int waiting) { return inFlight + waiting >= MATCH_LIMIT || sent >= SENT_LIMIT; }
     boolean contains(RequestKey key) { return active.containsKey(key); }
-    boolean begin(Pending item) { return active.putIfAbsent(item.key, item) == null; }
+    boolean begin(Pending item) {
+        if (active.putIfAbsent(item.key, item) != null) return false;
+        inFlight++;
+        return true;
+    }
 
     boolean matching(Pending item) {
         return active.get(item.key) == item && item.phase == Phase.MATCHING;
@@ -62,12 +72,16 @@ final class AdBlockRequests {
     boolean send(Pending item) {
         if (active.get(item.key) != item || item.phase != Phase.DECIDED) return false;
         item.phase = Phase.SENT;
+        inFlight--;
+        sent++;
         cancel(item);
         return true;
     }
 
     boolean finish(Pending item) {
-        return item.phase == Phase.SENT && active.remove(item.key, item);
+        if (item.phase != Phase.SENT || !active.remove(item.key, item)) return false;
+        sent--;
+        return true;
     }
 
     void remember(Pending item, AdBlockDecision decision) {
@@ -92,6 +106,8 @@ final class AdBlockRequests {
             Pending item = it.next();
             if (session != null && !session.equals(item.key.session())) continue;
             it.remove();
+            if (item.phase == Phase.SENT) sent--;
+            else inFlight--;
             cancel(item);
             release.accept(item);
         }

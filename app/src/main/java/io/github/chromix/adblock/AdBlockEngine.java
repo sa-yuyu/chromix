@@ -110,25 +110,27 @@ final class AdBlockEngine implements AutoCloseable {
         }
     }
 
-    CompletableFuture<JSONObject> match(JSONObject details, boolean explain) {
+    CompletableFuture<AdBlockDecision> match(JSONObject details, boolean explain) {
         String host = RemoteUrls.site(details.optString("topURL"));
         JSONArray sites = settings.optJSONArray("disabledSites");
         for (int i = 0; sites != null && i < sites.length(); i++)
-            if (sites.optString(i).equalsIgnoreCase(host)) return CompletableFuture.completedFuture(AdBlockSession.allow("site-exception"));
+            if (sites.optString(i).equalsIgnoreCase(host)) return CompletableFuture.completedFuture(AdBlockDecision.ALLOW_SITE_EXCEPTION);
         return worker.decision(details.optString("url"), details.optString("originURL"),
                 details.optString("type"), details.optString("method", "GET")).thenApply(value -> {
             timeouts.set(0);
+            if (value == null) return AdBlockDecision.ALLOW_NO_MATCH;
             if ((explain || "block".equals(value.optString("action"))) && value.has("sourceIndex")) {
                 int index = value.optInt("sourceIndex", -1);
-                if (index < 0 || index >= sourceMaps.size() || index >= sourceIds.length()) return value;
-                String source = sourceIds.optString(index);
-                var location = sourceMaps.get(index).locate(value.optInt("sourceLine"));
-                JSONObject origin = AdBlockCosmetics.object("source", source, "title", titles.get(source),
-                        "resource", location.resource(), "line", location.line());
-                try { value.put("origins", new JSONArray().put(origin)); }
-                catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+                if (index >= 0 && index < sourceMaps.size() && index < sourceIds.length()) {
+                    String source = sourceIds.optString(index);
+                    var location = sourceMaps.get(index).locate(value.optInt("sourceLine"));
+                    JSONObject origin = AdBlockCosmetics.object("source", source, "title", titles.get(source),
+                            "resource", location.resource(), "line", location.line());
+                    try { value.put("origins", new JSONArray().put(origin)); }
+                    catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+                }
             }
-            return value;
+            return AdBlockDecision.from(value);
         });
     }
 
