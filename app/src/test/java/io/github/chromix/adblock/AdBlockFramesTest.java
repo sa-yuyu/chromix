@@ -54,8 +54,14 @@ public final class AdBlockFramesTest {
     @Test public void testNavigationDoesNotReuseOldTopSite() throws Exception {
         frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'r1',frameId:'top',loaderId:'l2',type:'Document'}"));
         assertEquals("", request("top", "Script").getString("originURL"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'old-sub',frameId:'top',loaderId:'l1',type:'Script'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'new-sub',frameId:'top',loaderId:'l2',type:'Script'}"));
+        assertFalse(frames.staleRootResource("top", "old-sub"));
         frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'https://new.example/',loaderId:'l2'}}"));
         assertEquals("https://new.example/", request("top", "Script").getString("topURL"));
+        assertTrue(frames.staleRootResource("top", "old-sub"));
+        assertFalse(frames.staleRootResource("top", "new-sub"));
+        assertFalse(frames.staleRootResource("top", "unknown"));
     }
     @Test public void popupWithoutNetworkIdNeedsItsFirstCommittedRootAndExactAddress() throws Exception {
         String url = "https://news.example/";

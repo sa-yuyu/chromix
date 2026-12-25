@@ -263,4 +263,28 @@ public final class AdBlockFilteringTest {
             counts.close();
         }
     }
+
+    @Test public void staleRootEarlyResourceReleasesImmediatelyAfterNewCommitWithoutTimeout() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.generation = 1;
+            r.owner.loop.submit(() -> {
+                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
+                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'old-net',frameId:'top',loaderId:'topL',type:'Script'}"));
+                r.filtering.paused("", new JSONObject(
+                        "{requestId:'old-req',networkId:'old-net',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://old.test/beacon.js',method:'GET'}}"), null, null);
+                assertEquals(0, r.wire.writes.get());
+                r.owner.rootFrames.event("Page.frameNavigated", new JSONObject(
+                        "{frame:{id:'top',url:'https://next.test/',loaderId:'topL2'}}"));
+                r.filtering.resumeEarlyResources("navigation");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertEquals(1, r.wire.writes.get());
+            assertEquals(0, r.owner.failOpenRequests);
+            assertTrue(r.log.recent(ModuleLog.Source.ADBLOCK).isEmpty());
+        }
+    }
 }

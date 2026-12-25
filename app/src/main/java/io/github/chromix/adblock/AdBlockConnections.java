@@ -170,25 +170,23 @@ final class AdBlockConnections {
 
     private void disconnected(Tab tab, AdBlockSession failed, boolean rechecked) {
         if (service.closed || tab.session != failed || !failed.closed || !tabs.contains(tab) || tab.pendingCloseCheck != null) return;
-        if (failed.needsTargetRecheck()) {
-            Object contents = tab.contents.get();
-            boolean destroyed;
-            try { destroyed = contents == null || ChromeHost.destroyed(contents); }
-            catch (RuntimeException unavailable) { destroyed = false; }
-            if (destroyed) {
-                removeDestroyedTab(tab);
-                return;
-            }
-            // A dismissed NTP can lose its renderer just before WebContents reports destruction.
-            // A surviving tab still needs the usual warning and reconnect.
-            if (!rechecked) {
-                tab.pendingCloseCheck = () -> {
-                    tab.pendingCloseCheck = null;
-                    disconnected(tab, failed, true);
-                };
-                main.postDelayed(tab.pendingCloseCheck, 150);
-                return;
-            }
+        Object contents = tab.contents.get();
+        boolean destroyed;
+        try { destroyed = contents == null || ChromeHost.destroyed(contents); }
+        catch (RuntimeException unavailable) { destroyed = false; }
+        if (destroyed) {
+            removeDestroyedTab(tab);
+            return;
+        }
+        // A closing tab can fail an in-flight write/read or detach its renderer just before
+        // WebContents reports destruction. A surviving tab still gets the usual warning and reconnect.
+        if (!rechecked && failed.mayBeClosingTab()) {
+            tab.pendingCloseCheck = () -> {
+                tab.pendingCloseCheck = null;
+                disconnected(tab, failed, true);
+            };
+            main.postDelayed(tab.pendingCloseCheck, 150);
+            return;
         }
         long now = android.os.SystemClock.elapsedRealtime();
         long connectedAt = failed.connectedAt();

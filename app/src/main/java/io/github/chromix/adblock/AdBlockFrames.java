@@ -235,6 +235,18 @@ final class AdBlockFrames implements CdpFrameEvents {
         String loader = sent.optString("loaderId");
         return !loader.isEmpty() && loader.equals(loader(root)) ? documentUrl(root) : "";
     }
+    // Once a root navigation settles, a waiting subresource whose recorded loader belongs to an
+    // older document can never match the new root document and can be released immediately.
+    boolean staleRootResource(String frameId, String networkId) {
+        if (parent != null || root.isEmpty() || !root.equals(frameId)
+                || navigating.containsKey(root) || historyNavigation || networkId.isEmpty()) return false;
+        JSONObject sent = network.get(networkId);
+        if (sent == null) return false;
+        if (!frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return true;
+        String currentLoader = loader(root);
+        String reqLoader = sent.optString("loaderId");
+        return !currentLoader.isEmpty() && !reqLoader.isEmpty() && !reqLoader.equals(currentLoader);
+    }
     // A new popup can report Fetch before Network.enable, without a networkId.
     // Only its first main document can use the URL supplied by addNewContents.
     String openingDocument(String frameId, String expected) {

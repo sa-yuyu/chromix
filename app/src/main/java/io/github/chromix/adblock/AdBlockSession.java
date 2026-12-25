@@ -442,6 +442,12 @@ public final class AdBlockSession implements AutoCloseable {
 
     long connectedAt() { return fetchEnabledAt; }
     boolean needsTargetRecheck() { return cdp != null && cdp.needsTargetRecheck(); }
+    boolean mayBeClosingTab() {
+        if (cdp == null) return false;
+        if (cdp.needsTargetRecheck()) return true;
+        String fields = cdp.closeFields();
+        return fields.startsWith("cause=write") || fields.equals("cause=eof") || fields.startsWith("cause=read");
+    }
 
     private Runnable disconnectListener;
 

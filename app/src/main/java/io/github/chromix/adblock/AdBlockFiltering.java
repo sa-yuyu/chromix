@@ -218,7 +218,15 @@ final class AdBlockFiltering {
             String url = owner.rootFrames.committedRootUrl(resource.frameId(), resource.networkId());
             if (url.isEmpty() && resource.networkId().isEmpty())
                 url = owner.rootFrames.openingDocument(resource.frameId(), owner.initialUrl);
-            if (url.isEmpty()) continue;
+            if (url.isEmpty()) {
+                if (owner.rootFrames.staleRootResource(resource.frameId(), resource.networkId())) {
+                    iterator.remove();
+                    resource.timeout().cancel(false);
+                    owner.release(key.session(), "Fetch.continueRequest",
+                            AdBlockCosmetics.object("requestId", key.id()), 1500, false);
+                }
+                continue;
+            }
             iterator.remove();
             resource.timeout().cancel(false);
             JSONObject details = resource.details().put("originURL", url).put("topURL", url);

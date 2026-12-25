@@ -130,6 +130,27 @@ public final class AdBlockDiagnosticsTest {
         }
     }
 
+    @Test public void writeDisconnectTriggersClosingTabRecheckUnlikeLocalClose() throws Exception {
+        ModuleLog log = new ModuleLog();
+        var s = new AdBlockSession(23, () -> null, () -> null, log, null, null, null);
+        try (var failing = io.github.chromix.core.RecordingCdp.failingWrite();
+             var local = new io.github.chromix.core.RecordingCdp().client) {
+            s.cdp = failing;
+            assertFalse(s.mayBeClosingTab());
+            failing.commandAsync("", "CSS.setStyleSheetText", new org.json.JSONObject(), 2000, false)
+                    .handle((v, e) -> e).get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(failing.closeFields().startsWith("cause=write"));
+            assertTrue(s.mayBeClosingTab());
+
+            s.cdp = local;
+            local.close();
+            assertEquals("cause=local_close", local.closeFields());
+            assertFalse(s.mayBeClosingTab());
+        } finally {
+            s.loop.shutdownNow();
+        }
+    }
+
     private static long trace(ModuleLog.Entry entry) {
         long id = Long.parseLong(entry.context().split(" trace=")[1].split(" ")[0]);
         assertTrue(id > 0);
