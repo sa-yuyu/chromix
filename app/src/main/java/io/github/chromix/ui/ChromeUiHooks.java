@@ -191,9 +191,9 @@ public final class ChromeUiHooks {
                             ChromeHostResolver.call("preference_order", category, beforeBasics(screen));
                             ChromeHostResolver.call("preference_add", screen, category);
                             var strings = ModuleStrings.forHost(context);
-                            addSetting(preference, category, context, "scripts", strings.getString(R.string.userscripts), strings.getString(R.string.scripts_summary), 0);
-                            addSetting(preference, category, context, "adblock", strings.getString(R.string.adblock), strings.getString(R.string.adblock_summary), 1);
-                            addSetting(preference, category, context, "module", strings.getString(R.string.module_settings), strings.getString(R.string.module_summary), 2);
+                            addSetting(preference, category, context, "scripts", strings.getString(R.string.userscripts), "", 0);
+                            addSetting(preference, category, context, "adblock", strings.getString(R.string.adblock), "", 1);
+                            addSetting(preference, category, context, "module", strings.getString(R.string.module_settings), "", 2);
                             Log.i(ChromixPolicy.LOG_TAG, "US_SETTINGS_ENTRY_ADDED");
                         });
                     }
@@ -241,7 +241,9 @@ public final class ChromeUiHooks {
                 new Class<?>[]{Context.class, AttributeSet.class}, context, null);
         ChromeHostResolver.call("preference_key", row, key);
         ChromeHostResolver.call("preference_title", row, title);
-        ChromeHostResolver.call("preference_summary", row, summary);
+        if (summary != null && !summary.isEmpty()) {
+            ChromeHostResolver.call("preference_summary", row, summary);
+        }
         ChromeHostResolver.call("preference_order", row, order);
         ChromeHostResolver.set("preference_fragment", row, ChromeSettingsPages.fragment(key));
         ((Bundle) ChromeHostResolver.call("preference_extras", row)).putString(ChromeSettingsPages.ROUTE, key);

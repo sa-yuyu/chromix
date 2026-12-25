@@ -364,7 +364,7 @@ final class AdBlockSubscriptionPage {
             meta.setText((subEnabled ? string(page.activity, R.string.cached) : string(page.activity, R.string.downloaded_disabled)) + string(page.activity, R.string.updated) + ui.updatedDate(page.activity, updatedAt));
         } else {
             meta.setTextColor(defaultColor);
-            meta.setText(subEnabled ? string(page.activity, R.string.not_downloaded_tap_the_update_button_to_download) : string(page.activity, R.string.not_downloaded));
+            meta.setText(string(page.activity, R.string.not_downloaded));
         }
         update.setEnabled(!isUpdating);
         update.setAlpha(preparing ? 0.35f : 1f);
@@ -393,13 +393,6 @@ final class AdBlockSubscriptionPage {
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, heading, false), new LinearLayout.LayoutParams(-1, -2));
 
-        TextView subtitle = NativeUi.dialogBody(ctx,
-                editing ? string(page.activity, R.string.change_the_url_name_or_trust_setting)
-                        : string(page.activity, R.string.add_a_filter_list_url), false);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-        subLp.topMargin = NativeUi.dp(ctx, 4);
-        layout.addView(subtitle, subLp);
-
         ScrollView formScroll = NativeUi.boundedScroll(ctx, .55f);
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -414,7 +407,7 @@ final class AdBlockSubscriptionPage {
                 ctx,
                 string(page.activity, R.string.subscription_url_required),
                 "https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt",
-                string(page.activity, R.string.use_a_direct_https_or_http_filter_list),
+                "",
                 true,
                 string(page.activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, urlFieldRef[0], false));
@@ -433,7 +426,7 @@ final class AdBlockSubscriptionPage {
                 ctx,
                 string(page.activity, R.string.subscription_name_optional),
                 string(page.activity, R.string.example_my_filters),
-                string(page.activity, R.string.defaults_to_the_filename_without_its_extension_or),
+                "",
                 true,
                 null,
                 null);

@@ -192,9 +192,8 @@ final class AdBlockPanels {
             if (identity != null) {
                 String state = ui.adblock.tabStatus(contents, site, ModuleStrings.forHost(activity));
                 String count = ui.adblock.tabBlocked(contents, url);
-                String label = state + string(activity, R.string.blocked_on_this_page_label) + count;
-                if (!TextUtils.equals(status.getText(), label)) {
-                    status.setText(label);
+                if (!TextUtils.equals(status.getText(), state)) {
+                    status.setText(state);
                     identity.setContentDescription(site + "，" + state + string(activity, R.string.blocked_on_this_page_label_text) + count);
                 }
                 if (finalLogBtn != null) {
@@ -299,12 +298,14 @@ final class AdBlockPanels {
                     }
                     lastSelector = value;
                 }
-                status.setText(state.has("error") ? pickerMessage(activity, state.optString("error")) : switch (name) {
-                    case "selected" -> string(activity, R.string.element_selected_choose_its_parent_or_edit_the);
+                String statusText = state.has("error") ? pickerMessage(activity, state.optString("error")) : switch (name) {
+                    case "selected" -> "";
                     case "preview" -> string(activity, R.string.preview_matches) + state.optInt("count") + string(activity, R.string.elements);
                     case "saving" -> string(activity, R.string.saving_rule);
                     default -> string(activity, R.string.tap_an_element_on_the_page_to_hide);
-                });
+                };
+                status.setText(statusText);
+                status.setVisibility(statusText.isEmpty() ? View.GONE : View.VISIBLE);
                 caption.setText(state.has("error") ? string(activity, R.string.action_failed) : switch (name) {
                     case "selected" -> string(activity, R.string.selected_label);
                     case "preview" -> string(activity, R.string.preview_label) + state.optInt("count") + string(activity, R.string.items);

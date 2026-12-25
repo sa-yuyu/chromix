@@ -290,9 +290,9 @@ public final class ChromePageInfoHooks {
     }
 
     public static RowSummary scriptSummary(java.util.function.IntFunction<String> labeler, boolean globalEnabled, boolean siteEnabled, int matchedCount) {
-        if (!globalEnabled) return new RowSummary(labeler.apply(R.string.disabled_globally), labeler.apply(R.string.tap_to_enable_or_manage_scripts), Tone.WARNING);
-        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.paused_on_this_site), labeler.apply(R.string.tap_to_resume_or_manage_scripts), Tone.WARNING);
-        if (matchedCount > 0) return new RowSummary(labeler.apply(R.string.matches_label) + matchedCount, labeler.apply(R.string.enabled_on_this_page), Tone.ACCENT);
+        if (!globalEnabled) return new RowSummary(labeler.apply(R.string.disabled_globally), "", Tone.WARNING);
+        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.paused_on_this_site), "", Tone.WARNING);
+        if (matchedCount > 0) return new RowSummary(labeler.apply(R.string.matches_label) + matchedCount, "", Tone.ACCENT);
         return new RowSummary("", labeler.apply(R.string.no_matching_scripts_manage_scripts), Tone.MUTED);
     }
 
@@ -310,8 +310,8 @@ public final class ChromePageInfoHooks {
     }
 
     public static RowSummary adblockSummary(java.util.function.IntFunction<String> labeler, boolean enabled, boolean siteEnabled, String status, String blocked) {
-        if (!enabled) return new RowSummary(labeler.apply(R.string.off), labeler.apply(R.string.tap_to_enable_ad_blocking), Tone.WARNING);
-        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.site_allowed), labeler.apply(R.string.tap_to_resume_filtering), Tone.WARNING);
+        if (!enabled) return new RowSummary(labeler.apply(R.string.off), "", Tone.WARNING);
+        if (!siteEnabled) return new RowSummary(labeler.apply(R.string.site_allowed), "", Tone.WARNING);
         long count = 0;
         try { count = Long.parseLong(blocked); }
         catch (NumberFormatException ignored) { }

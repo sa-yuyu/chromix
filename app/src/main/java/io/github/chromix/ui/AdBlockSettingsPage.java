@@ -23,7 +23,6 @@ final class AdBlockSettingsPage {
         LinearLayout overview = ui.card(contents);
         overview.setPadding(NativeScriptUi.dp(context, 20), NativeScriptUi.dp(context, 20),
                 NativeScriptUi.dp(context, 20), NativeScriptUi.dp(context, 20));
-        ui.secondary(overview, string(page.activity, R.string.status));
         TextView status = ui.text(overview, "", 24);
         status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);

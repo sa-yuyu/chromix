@@ -42,9 +42,7 @@ final class ExternalDownloaderController {
 
     static NativePreferences.DropDown.Option option(Activity activity, ExternalDownloader.App app, android.graphics.drawable.Drawable icon) {
         String pkg = app.packageName();
-        String subtitle = activity.getPackageName().equals(pkg) ? string(activity, R.string.use_chrome_downloads)
-                : pkg.isEmpty() ? string(activity, R.string.use_the_system_download_service)
-                : pkg;
+        String subtitle = activity.getPackageName().equals(pkg) || pkg.isEmpty() ? "" : pkg;
         String name = activity.getPackageName().equals(pkg) ? string(activity, R.string.chrome_downloader)
                 : pkg.isEmpty() ? string(activity, R.string.system_downloader) : app.name();
         return new NativePreferences.DropDown.Option(name, subtitle, icon);
@@ -70,7 +68,6 @@ final class ExternalDownloaderController {
                 ui.attempt(page.activity, () -> store.selectDownloader(enabled ? target : "", enabled));
                 sync();
             });
-            dropdown.dialogSubtitle(string(page.activity, R.string.choose_an_app_to_handle_downloads));
             prefs.toggle(parent, string(page.activity, R.string.confirm_before_download), string(page.activity, R.string.confirm_download_summary),
                     () -> store.chrome(ChromeFlag.CONFIRM_DOWNLOAD),
                     checked -> store.setChrome(ChromeFlag.CONFIRM_DOWNLOAD, checked));

@@ -203,14 +203,6 @@ public final class HookStatusPage {
         addSection("settings", R.string.settings_and_system, settingsItems);
         addSection("startup", R.string.startup, initItems);
 
-        // 5. Subtle Explanatory Footer
-        TextView note = label(string(context, R.string.status_reflects_installed_hooks_and_callbacks_in_the)
-                + string(context, R.string.an_entry_stays_pending_until_triggered_a_callback),
-                12, false, secondary());
-        note.setLineSpacing(0f, 1.3f);
-        note.setPaddingRelative(dp(16), dp(4), dp(16), dp(8));
-        contents.addView(note, new LinearLayout.LayoutParams(-1, -2));
-
         if (announce) {
             NativeUi.snackbar(root, string(context, R.string.checked) + headline, null, null);
         }

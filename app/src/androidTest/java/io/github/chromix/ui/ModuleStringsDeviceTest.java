@@ -55,7 +55,7 @@ public final class ModuleStringsDeviceTest extends AndroidTestCase {
             assertSame(strings, ModuleStrings.forHost(host));
             assertEquals(locale, strings.getConfiguration().getLocales().get(0));
             for (int id : new int[]{R.string.userscripts, R.string.adblock, R.string.module_settings,
-                    R.string.scripts_summary, R.string.adblock_summary, R.string.module_summary}) {
+                    R.string.chrome_settings, R.string.backups, R.string.module_log}) {
                 assertEquals(host.getString(id), strings.getString(id));
             }
         }

@@ -369,17 +369,13 @@ final class ScriptPagePanel {
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
-        TextView hint = NativeUi.dialogBody(ctx, string(activity, R.string.matching_pages_skip_this_script_reload_the_page), false);
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
-        hintLp.topMargin = NativeScriptUi.dp(ctx, 4);
-        layout.addView(hint, hintLp);
 
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField field = ui.material.outlinedField(
                 ctx,
                 string(activity, R.string.exclusion_rule),
                 string(activity, R.string.example_com_or_regex),
-                string(activity, R.string.use_url_wildcards_or_a_case_insensitive_regular),
+                "",
                 true,
                 string(activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, fieldRef[0], false));
@@ -453,8 +449,6 @@ final class ScriptPagePanel {
             Runnable saved, Runnable cancelled) {
         Context context = parent.getContext();
         TextView label = ui.text(parent, string(context, R.string.exclusion_rule), 14); label.setAccessibilityHeading(true);
-        ui.secondary(parent, url == null ? string(context, R.string.enter_a_url_path_or_regular_expression_reload)
-                : string(context, R.string.choose_a_site_or_edit_the_path_reload));
         LinearLayout shortcuts = ui.actions(parent);
         NativeUi.OutlinedField field = ui.material.outlinedField(
                 context, string(context, R.string.rules), string(context, R.string.example_com_or_regex), "", true, null, null);
@@ -483,7 +477,6 @@ final class ScriptPagePanel {
             void refresh() {
                 list.removeAllViews();
                 if (ui.store.exclusions(id).rules.isEmpty() && ui.store.legacyExcludedSites(id).isEmpty()) return;
-                ui.secondary(list, string(context, R.string.saved_tap_a_rule_to_edit));
                 exclusionRules(ui, list, id, this::edit, () -> {
                     if (editing != null && !ui.store.exclusions(id).rules.contains(editing)) reset();
                     refresh(); saved.run();

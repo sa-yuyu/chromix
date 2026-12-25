@@ -260,27 +260,24 @@ final class DownloadConfirmation {
         source.setPadding(0, dp(4), 0, 0);
         source.setSingleLine(true);
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        if (unknown) text(file, label(R.string.download_filename_hint), 12, true).setPadding(0, dp(4), 0, 0);
 
         LinearLayout row = card(Icon.DOWNLOAD, currentOption.icon(), 36, false, false);
         Context ctx = row.getContext();
         LinearLayout labels = copy(row);
-        LinearLayout caption = new LinearLayout(ctx);
-        caption.setGravity(Gravity.CENTER_VERTICAL);
-        labels.addView(caption);
-        text(caption, label(R.string.downloader_label), 12, true);
         boolean temporary = !selected.equals(defaultTarget);
-        if (temporary) {
-            TextView chip = text(caption, label(R.string.download_for_this_time), 10, false);
-            chip.setBackground(NativeUi.shape(ctx, NativeUi.secondaryContainer(ctx), 12));
-            chip.setTextColor(NativeUi.onSecondaryContainer(ctx));
-            chip.setPaddingRelative(dp(6), 0, dp(6), 0);
-            ((LinearLayout.LayoutParams) chip.getLayoutParams()).setMarginStart(dp(6));
-        }
         TextView app = text(labels, currentOption.title(), 15, false);
         app.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         app.setSingleLine(true);
         app.setEllipsize(TextUtils.TruncateAt.END);
+        if (temporary) {
+            TextView chip = text(labels, label(R.string.download_for_this_time), 10, false);
+            chip.setBackground(NativeUi.shape(ctx, NativeUi.secondaryContainer(ctx), 12));
+            chip.setTextColor(NativeUi.onSecondaryContainer(ctx));
+            chip.setPaddingRelative(dp(6), 0, dp(6), 0);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
+            chipLp.topMargin = dp(4);
+            chip.setLayoutParams(chipLp);
+        }
         labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         row.setContentDescription(label(R.string.downloader_label) + " · " + currentOption.title()
                 + (temporary ? " · " + label(R.string.download_for_this_time) : ""));

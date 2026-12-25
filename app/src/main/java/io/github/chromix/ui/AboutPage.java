@@ -109,33 +109,22 @@ public final class AboutPage {
         verLp.topMargin = dp(activity, 6);
         hero.addView(versionText, verLp);
 
-        // Section label
-        TextView section = new TextView(activity);
-        section.setText(activity.getString(R.string.about));
-        section.setTextSize(14);
-        section.setTextColor(accent);
-        section.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        section.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams sectionLp = matchWrap();
-        sectionLp.topMargin = dp(activity, 24);
-        sectionLp.bottomMargin = dp(activity, 10);
-        sectionLp.setMarginStart(dp(activity, 12));
-        root.addView(section, sectionLp);
-
         LinearLayout card = column(activity);
         card.setBackground(NativeUi.shape(activity, cardBg, 20));
         card.setClipToOutline(true);
 
         int dividerColor = NativeUi.divider(activity);
-        addActionRow(card, activity, ICON_CODE, activity.getString(R.string.source_code), activity.getString(R.string.view_source_on_github),
+        addActionRow(card, activity, ICON_CODE, activity.getString(R.string.source_code), "",
                 textPrimary, textSecondary, () -> openUrl(activity, OpenSourceLicenses.REPO_URL));
         addDivider(card, activity, dividerColor);
-        addActionRow(card, activity, ICON_COPYRIGHT, activity.getString(R.string.licenses), activity.getString(R.string.libraries_used_by_this_app_and_their_licenses),
+        addActionRow(card, activity, ICON_COPYRIGHT, activity.getString(R.string.licenses), "",
                 textPrimary, textSecondary, openLicenses);
         addDivider(card, activity, dividerColor);
-        addActionRow(card, activity, ICON_UPDATE, activity.getString(R.string.get_updates), activity.getString(R.string.check_for_updates_and_new_features),
+        addActionRow(card, activity, ICON_UPDATE, activity.getString(R.string.get_updates), "",
                 textPrimary, textSecondary, () -> openUrl(activity, OpenSourceLicenses.RELEASES_URL));
-        root.addView(card, matchWrap());
+        LinearLayout.LayoutParams cardLp = matchWrap();
+        cardLp.topMargin = dp(activity, 18);
+        root.addView(card, cardLp);
 
         return scroll;
     }
@@ -370,10 +359,11 @@ public final class AboutPage {
     /** Shared two-line Material 3 action row with leading vector glyph and optional trailing view. */
     public static LinearLayout actionRow(Context ctx, int glyph, String titleText, String subtitleText,
                                          int textPrimary, int textSecondary, View trailing, Runnable onClick) {
+        boolean hasSubtitle = subtitleText != null && !subtitleText.isEmpty();
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(ctx, 68));
+        row.setMinimumHeight(dp(ctx, hasSubtitle ? 68 : 56));
         row.setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14));
         row.setClickable(true);
         row.setFocusable(true);
@@ -394,13 +384,15 @@ public final class AboutPage {
         title.setTextColor(textPrimary);
         textCol.addView(title, matchWrap());
 
-        TextView subtitle = new TextView(ctx);
-        subtitle.setText(subtitleText);
-        subtitle.setTextSize(13);
-        subtitle.setTextColor(textSecondary);
-        LinearLayout.LayoutParams subLp = matchWrap();
-        subLp.topMargin = dp(ctx, 3);
-        textCol.addView(subtitle, subLp);
+        if (hasSubtitle) {
+            TextView subtitle = new TextView(ctx);
+            subtitle.setText(subtitleText);
+            subtitle.setTextSize(13);
+            subtitle.setTextColor(textSecondary);
+            LinearLayout.LayoutParams subLp = matchWrap();
+            subLp.topMargin = dp(ctx, 3);
+            textCol.addView(subtitle, subLp);
+        }
 
         if (trailing != null) {
             LinearLayout.LayoutParams trailLp;
@@ -419,7 +411,7 @@ public final class AboutPage {
     public static LinearLayout toggleRow(Context context, int glyph, String title, String summary,
                                          int primary, int secondary, android.widget.CompoundButton toggle) {
         LinearLayout row = actionRow(context, glyph, title, summary, primary, secondary, toggle, toggle::toggle);
-        row.setContentDescription(title + "\n" + summary);
+        row.setContentDescription(summary == null || summary.isEmpty() ? title : title + "\n" + summary);
         for (int i = 0; i < row.getChildCount(); i++) {
             row.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }

@@ -82,7 +82,7 @@ final class ScriptDetailsPage {
             args.putString("script_id", entry.id);
             args.putString("script_name", entry.script.displayName(ModuleStrings.locale(activity)));
             ui.pages.open(activity, args);
-        }).setText(string(activity, R.string.script_log_summary));
+        });
 
         // 3. Related Links
         LinearLayout related = ui.detailGroup(contents);
@@ -107,7 +107,6 @@ final class ScriptDetailsPage {
         };
         ui.iconAction(exclusionHeader, Icon.ADD, string(page.activity, R.string.add_exclusion), () ->
                 ui.editExclusion(activity, detailEntry(page).id, null, exclusionsChanged));
-        ui.secondary(exclusions, string(page.activity, R.string.tap_a_rule_to_edit_it_reload_the));
         LinearLayout exclusionList = new LinearLayout(context);
         exclusionList.setOrientation(LinearLayout.VERTICAL);
         exclusions.addView(exclusionList);
@@ -117,7 +116,7 @@ final class ScriptDetailsPage {
         TextView sites = detailRow(scope, string(page.activity, R.string.site), null);
         TextView features = detailRow(scope, string(page.activity, R.string.features_label), null);
 
-        // 6. Update / Download URLs
+        // 6. Download URL
         LinearLayout metadata = ui.detailGroup(contents);
 
         // 7. Script Permissions (GM_cookie HttpOnly)
@@ -183,17 +182,15 @@ final class ScriptDetailsPage {
             updated.setText(string(page.activity, R.string.updated_label) + ui.updatedDate(activity, entry.updatedAt));
             updated.setContentDescription(string(page.activity, R.string.local_source_updated) + ui.updatedDate(activity, entry.updatedAt));
             metadata.removeAllViews();
-            for (String[] field : new String[][]{{"updateURL", string(page.activity, R.string.update_check_url)}, {"downloadURL", string(page.activity, R.string.update_download_url)}}) {
-                java.util.List<String> values = script.values(field[0]);
-                if (!values.isEmpty()) {
-                    java.util.List<String> shown = new java.util.ArrayList<>(values.size());
-                    for (String item : values) {
-                        shown.add(item.startsWith("data:") ? string(page.activity, R.string.embedded_image_data_url)
-                                : ScriptDetails.displayUrl(item));
-                    }
-                    TextView url = detailRow(metadata, field[1], null);
-                    url.setText(String.join("\n", shown));
+            java.util.List<String> downloads = script.values("downloadURL");
+            if (!downloads.isEmpty()) {
+                java.util.List<String> shown = new java.util.ArrayList<>(downloads.size());
+                for (String item : downloads) {
+                    shown.add(item.startsWith("data:") ? string(page.activity, R.string.embedded_image_data_url)
+                            : ScriptDetails.displayUrl(item));
                 }
+                TextView url = detailRow(metadata, string(page.activity, R.string.update_download_url), null);
+                url.setText(String.join("\n", shown));
             }
             metadata.setVisibility(metadata.getChildCount() == 0 ? View.GONE : View.VISIBLE);
         };
@@ -220,18 +217,30 @@ final class ScriptDetailsPage {
             divider.setBackgroundColor(NativeUi.surface(context));
             group.addView(divider, new LinearLayout.LayoutParams(-1, NativeUi.dp(context, 2)));
         }
+        if (action != null) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(NativeUi.dp(context, 56));
+            row.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 12),
+                    NativeUi.dp(context, 16), NativeUi.dp(context, 12));
+            TextView title = ui.text(row, label, 16);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            View chevron = AboutPage.chevronView(context, NativeUi.color(context, android.R.attr.textColorSecondary));
+            chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(chevron, new LinearLayout.LayoutParams(NativeUi.dp(context, 20), NativeUi.dp(context, 20)));
+            NativeUi.selectable(row);
+            row.setOnClickListener(view -> ui.attempt(context, action));
+            group.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            return title;
+        }
         LinearLayout row = ui.column(context);
         row.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 12),
                 NativeUi.dp(context, 16), NativeUi.dp(context, 12));
         ui.text(row, label, 16);
         TextView value = ui.secondary(row, "");
         value.setTextSize(14);
-        if (action != null) {
-            NativeUi.selectable(row);
-            row.setOnClickListener(view -> ui.attempt(context, action));
-        } else {
-            makeSelectable(value);
-        }
+        makeSelectable(value);
         group.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return value;
     }

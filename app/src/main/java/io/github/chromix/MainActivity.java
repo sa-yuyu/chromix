@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
         String channel = BuildConfig.DEBUG ? getString(R.string.debug_label) : getString(R.string.release);
         row1.addView(bentoTile(panel, getString(R.string.module), BuildConfig.VERSION_NAME, channel + " · " + BuildConfig.VERSION_CODE),
                 bentoParams(true));
-        TileRefs chromeTile = bentoTileRefs(panel, "Chrome", getString(R.string.loading), getString(R.string.target_browser));
+        TileRefs chromeTile = bentoTileRefs(panel, "Chrome", getString(R.string.loading), "");
         chromeValue = chromeTile.value;
         chromeSub = chromeTile.sub;
         row1.addView(chromeTile.card, bentoParams(false));
@@ -185,12 +185,12 @@ public final class MainActivity extends Activity {
                 textPrimary, textSecondary, hideIconToggle), matchWrap());
         AboutPage.addDivider(settings, this, dividerColor);
         settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_SETTINGS,
-                getString(R.string.open_module_settings), getString(R.string.open_module_settings_summary),
+                getString(R.string.open_module_settings), "",
                 textPrimary, textSecondary, AboutPage.chevronView(this, textSecondary),
                 this::openModuleSettings), matchWrap());
         AboutPage.addDivider(settings, this, dividerColor);
         settings.addView(AboutPage.actionRow(this, AboutPage.GLYPH_INFO,
-                getString(R.string.about_chromix), getString(R.string.about_chromix_summary),
+                getString(R.string.about_chromix), "",
                 textPrimary, textSecondary, AboutPage.chevronView(this, textSecondary),
                 () -> startActivity(new Intent(this, AboutActivity.class))), matchWrap());
 
@@ -382,7 +382,7 @@ public final class MainActivity extends Activity {
                     nextAction = HeroAction.NONE;
                 }
             }
-            String version = browser, chromeHint = chromeInstalled ? getString(R.string.target_browser) : getString(R.string.install_chrome_first);
+            String version = browser, chromeHint = chromeInstalled ? "" : getString(R.string.install_chrome_first);
             String frameworkName = name, apiLabel = level;
             String currentHeadline = headline, currentDetail = detail;
             int currentTone = tone;
@@ -392,6 +392,7 @@ public final class MainActivity extends Activity {
                 if (generation != request) return;
                 chromeValue.setText(version);
                 chromeSub.setText(chromeHint);
+                chromeSub.setVisibility(chromeHint.isEmpty() ? View.GONE : View.VISIBLE);
                 frameworkValue.setText(frameworkName);
                 frameworkSub.setText(apiLabel);
                 if (!currentHeadline.contentEquals(status.getText())) status.setText(currentHeadline);
@@ -547,6 +548,7 @@ public final class MainActivity extends Activity {
         TextView subView = text(sub, 12, true);
         subView.setMaxLines(2);
         subView.setEllipsize(TextUtils.TruncateAt.END);
+        subView.setVisibility(sub == null || sub.isEmpty() ? View.GONE : View.VISIBLE);
         card.addView(subView, below(2));
 
         return new TileRefs(card, valueView, subView);

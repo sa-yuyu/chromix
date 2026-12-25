@@ -488,10 +488,6 @@ final class ScriptManagerPage {
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.add_script), false), new LinearLayout.LayoutParams(-1, -2));
-        TextView subtitle = NativeUi.dialogBody(ctx, strings.getString(R.string.add_method), false);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-        subLp.topMargin = NativeScriptUi.dp(ctx, 4);
-        layout.addView(subtitle, subLp);
 
         ScrollView scroll = NativeUi.boundedScroll(ctx, 0.56f);
         LinearLayout choices = new LinearLayout(ctx);
@@ -501,13 +497,13 @@ final class ScriptManagerPage {
         listLp.topMargin = NativeScriptUi.dp(ctx, 14);
         layout.addView(scroll, listLp);
 
-        scriptOption(choices, 0, 4, Icon.ADD, strings.getString(R.string.create_script), strings.getString(R.string.create_hint),
+        scriptOption(choices, 0, 4, Icon.ADD, strings.getString(R.string.create_script),
                 () -> { dialog.dismiss(); openEditor(activity, null, ""); });
-        scriptOption(choices, 1, 4, Icon.LINK, strings.getString(R.string.import_url), strings.getString(R.string.import_url_hint),
+        scriptOption(choices, 1, 4, Icon.LINK, strings.getString(R.string.import_url),
                 () -> { dialog.dismiss(); importUrl(activity); });
-        scriptOption(choices, 2, 4, Icon.FILE, strings.getString(R.string.import_file), strings.getString(R.string.import_file_hint),
+        scriptOption(choices, 2, 4, Icon.FILE, strings.getString(R.string.import_file),
                 () -> { dialog.dismiss(); transfers.selectFile(activity, BackupTransferController.IMPORT_SCRIPT); });
-        scriptOption(choices, 3, 4, Icon.SEARCH, strings.getString(R.string.browse_scripts), strings.getString(R.string.browse_hint), () -> {
+        scriptOption(choices, 3, 4, Icon.SEARCH, strings.getString(R.string.browse_scripts), () -> {
             dialog.dismiss();
             String browseUrl = ModuleStrings.locale(activity).getLanguage().equals("zh")
                     ? "https://greasyfork.org/zh-CN" : "https://greasyfork.org";
@@ -528,7 +524,7 @@ final class ScriptManagerPage {
     }
 
     private void scriptOption(LinearLayout parent, int index, int total,
-            Icon iconName, String label, String detail, Runnable action) {
+            Icon iconName, String label, Runnable action) {
         Context ctx = parent.getContext();
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -540,7 +536,7 @@ final class ScriptManagerPage {
         row.setClipToOutline(true);
         NativeUi.selectable(row, 0);
         row.setFocusable(true);
-        row.setContentDescription(label + "，" + detail);
+        row.setContentDescription(label);
 
         ImageView iconView = new ImageView(ctx);
         ChromeUiIcon icon = new ChromeUiIcon(ctx, iconName);
@@ -552,23 +548,12 @@ final class ScriptManagerPage {
         iconLp.setMarginEnd(NativeScriptUi.dp(ctx, 14));
         row.addView(iconView, iconLp);
 
-        LinearLayout copy = new LinearLayout(ctx);
-        copy.setOrientation(LinearLayout.VERTICAL);
         TextView titleView = new TextView(ctx);
         titleView.setText(label);
         titleView.setTextSize(UiMetrics.ROW_TITLE);
         titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titleView.setTextColor(NativeUi.color(ctx, android.R.attr.textColorPrimary));
-        copy.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView detailView = new TextView(ctx);
-        detailView.setText(detail);
-        detailView.setTextSize(UiMetrics.CAPTION);
-        detailView.setTextColor(NativeUi.color(ctx, android.R.attr.textColorSecondary));
-        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
-        detailLp.topMargin = NativeScriptUi.dp(ctx, 2);
-        copy.addView(detailView, detailLp);
-        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
 
         row.setOnClickListener(view -> ui.attempt(ctx, action));
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
@@ -582,14 +567,10 @@ final class ScriptManagerPage {
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
         layout.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.import_url), false), new LinearLayout.LayoutParams(-1, -2));
-        TextView hint = NativeUi.dialogBody(ctx, string(activity, R.string.enter_a_direct_link_to_download_and_preview), false);
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
-        hintLp.topMargin = NativeScriptUi.dp(ctx, 4);
-        layout.addView(hint, hintLp);
 
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField urlField = ui.material.outlinedField(
-                ctx, string(activity, R.string.script_url_required), "https://…/script.user.js", string(activity, R.string.use_a_direct_https_or_http_user_js),
+                ctx, string(activity, R.string.script_url_required), "https://…/script.user.js", "",
                 true, string(activity, R.string.paste), () -> NativeUi.pasteToField(activity, fieldRef[0], false));
         fieldRef[0] = urlField;
         EditText url = urlField.input;

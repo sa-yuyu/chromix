@@ -484,13 +484,13 @@ public final class NativeScriptUi {
                             store.policy(ScriptStore.INCOGNITO_ENABLED, value);
                             page.refresh.run();
                         });
-                prefs.link(features, strings.getString(R.string.chrome_settings), strings.getString(R.string.chrome_summary), "chrome_settings");
+                prefs.link(features, strings.getString(R.string.chrome_settings), "", "chrome_settings");
                 Object data = prefs.category(strings.getString(R.string.data_management));
-                prefs.link(data, strings.getString(R.string.backups), strings.getString(R.string.backup_summary), "backups");
+                prefs.link(data, strings.getString(R.string.backups), "", "backups");
                 Object debug = prefs.category(strings.getString(R.string.debug));
-                prefs.link(debug, strings.getString(R.string.module_log), strings.getString(R.string.log_summary), "module_log");
-                prefs.link(debug, strings.getString(R.string.network_log), strings.getString(R.string.network_log_summary), "request_log");
-                prefs.link(debug, strings.getString(R.string.hooks), strings.getString(R.string.hook_summary), "hooks");
+                prefs.link(debug, strings.getString(R.string.module_log), "", "module_log");
+                prefs.link(debug, strings.getString(R.string.network_log), "", "request_log");
+                prefs.link(debug, strings.getString(R.string.hooks), "", "hooks");
                 Object about = prefs.category(strings.getString(R.string.about));
                 prefs.row(about, strings.getString(R.string.module_version), BuildConfig.VERSION_NAME,
                         () -> attempt(activity, () -> activity.startActivity(
@@ -499,7 +499,7 @@ public final class NativeScriptUi {
                 prefs.row(about, strings.getString(R.string.chrome_version), ChromeCompatibility.version(activity), null);
                 var compatibility = prefs.compatibility(about);
                 page.refresh = () -> {
-                    prefs.summary(scripts, strings.getString(store.allowed("global") ? R.string.scripts_enabled_summary : R.string.scripts_disabled_summary));
+                    prefs.checked(scripts, store.allowed("global"));
                     prefs.checked(adSwitch, adblockConfig().optBoolean("enabled"));
                     boolean incognitoOn = store.incognitoEnabled();
                     prefs.checked(incognito, incognitoOn);
@@ -512,7 +512,7 @@ public final class NativeScriptUi {
             case "incognito_settings" -> {
                 Object master = prefs.toggle(prefs.screen,
                         strings.getString(R.string.incognito_enable_title),
-                        strings.getString(R.string.incognito_enable_summary),
+                        "",
                         store::incognitoEnabled, value -> {
                             store.policy(ScriptStore.INCOGNITO_ENABLED, value);
                             page.refresh.run();

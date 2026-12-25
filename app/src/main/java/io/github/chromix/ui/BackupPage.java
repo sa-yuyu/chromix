@@ -117,11 +117,9 @@ final class BackupPage {
         group.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < parts.length; i++) {
             BackupArchive.Part part = parts[i];
-            String desc = switch (part) {
-                case USERSCRIPTS -> string(activity, R.string.script_source_stored_data_enabled_state_site_settings);
-                case ADBLOCK -> string(activity, R.string.master_switch_custom_subscriptions_custom_rules_and_site);
-                case CHROME -> string(activity, R.string.site_controls_menu_shortcuts_external_downloader_webrtc_and);
-            };
+            String desc = part == BackupArchive.Part.USERSCRIPTS
+                    ? string(activity, R.string.script_source_stored_data_enabled_state_site_settings)
+                    : "";
             View row = buildCheckRow(context, partTitle(activity, part), desc,
                     page.args.getBoolean("backup_" + part.key, true), i, parts.length,
                     checked -> page.args.putBoolean("backup_" + part.key, checked));
@@ -132,14 +130,6 @@ final class BackupPage {
         LinearLayout.LayoutParams grpLp = new LinearLayout.LayoutParams(-1, -2);
         grpLp.bottomMargin = dp(14);
         contents.addView(group, grpLp);
-
-        // 3. Subtle Footer Note
-        TextView note = label(context,
-                string(activity, R.string.export_a_timestamped_zip_with_a_manifest_when),
-                12, false, secondary(context));
-        note.setLineSpacing(0f, 1.35f);
-        note.setPaddingRelative(dp(16), dp(2), dp(16), dp(8));
-        contents.addView(note, new LinearLayout.LayoutParams(-1, -2));
 
         root = NativeScriptUi.settingsFrame(context, scroll,
                 (left, right) -> contents.setPadding(left, dp(12), right, dp(20)));
@@ -380,11 +370,13 @@ final class BackupPage {
         textCol.setOrientation(LinearLayout.VERTICAL);
         textCol.addView(label(ctx, title, 15, false, primary(ctx)),
                 new LinearLayout.LayoutParams(-1, -2));
-        TextView sub = label(ctx, subtitle, 12, false, secondary(ctx));
-        sub.setLineSpacing(0f, 1.25f);
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-1, -2);
-        sLp.topMargin = dp(ctx, 2);
-        textCol.addView(sub, sLp);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView sub = label(ctx, subtitle, 12, false, secondary(ctx));
+            sub.setLineSpacing(0f, 1.25f);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-1, -2);
+            sLp.topMargin = dp(ctx, 2);
+            textCol.addView(sub, sLp);
+        }
 
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, -2, 1);
         cLp.setMarginEnd(dp(ctx, 10));

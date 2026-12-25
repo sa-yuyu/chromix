@@ -71,8 +71,8 @@ final class AdBlockListPage {
         cancelSelection = ui.iconAction(bar, Icon.CLOSE, string(page.activity, R.string.leave_selection_mode), () -> setSelecting(false));
 
         TextView empty = ui.secondary(column, sites
-                ? string(page.activity, R.string.no_site_exceptions_tap_to_allow_a_domain)
-                : string(page.activity, R.string.no_custom_rules_tap_to_add_a_filter));
+                ? string(page.activity, R.string.no_site_exceptions)
+                : string(page.activity, R.string.no_custom_rules));
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(NativeUi.dp(context, 24), NativeUi.dp(context, 32),
                 NativeUi.dp(context, 24), NativeUi.dp(context, 32));
@@ -205,7 +205,7 @@ final class AdBlockListPage {
     private void notifyRows() {
         int size = rows.size() - deleted.cardinality();
         count.setText(selecting ? string(page.activity, R.string.selected) + selected.cardinality() + " / " + size
-                : size == 0 ? (sites ? string(page.activity, R.string.no_site_exceptions) : string(page.activity, R.string.no_custom_rules))
+                : size == 0 ? ""
                 : sites ? size + string(page.activity, R.string.sites_label) : size + string(page.activity, R.string.entries));
         add.setVisibility(selecting ? View.GONE : View.VISIBLE);
         selectAll.setVisibility(selecting ? View.VISIBLE : View.GONE);
@@ -273,19 +273,12 @@ final class AdBlockListPage {
         LinearLayout box = NativeUi.dialogContainer(ctx);
         box.addView(NativeUi.dialogTitle(ctx, title, false), new LinearLayout.LayoutParams(-1, -2));
 
-        TextView subtitle = NativeUi.dialogBody(ctx, sites
-                ? string(page.activity, R.string.adding_an_exception_turns_off_ad_blocking_for)
-                : string(page.activity, R.string.supports_adblock_rust_network_and_cosmetic_filters), false);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-        subLp.topMargin = NativeUi.dp(ctx, 4);
-        box.addView(subtitle, subLp);
-
         final NativeUi.OutlinedField[] fieldRef = new NativeUi.OutlinedField[1];
         NativeUi.OutlinedField field = ui.material.outlinedField(
                 ctx,
                 sites ? string(page.activity, R.string.domains_one_per_line) : string(page.activity, R.string.filter_rules_one_per_line),
                 sites ? "example.com" : "||ads.example^",
-                sites ? string(page.activity, R.string.paste_one_or_more_domains_duplicates_are_removed) : string(page.activity, R.string.start_an_exception_with_or_a_comment_with),
+                sites ? "" : string(page.activity, R.string.start_an_exception_with_or_a_comment_with),
                 true,
                 string(page.activity, R.string.paste),
                 () -> NativeUi.pasteToField(activity, fieldRef[0], index < 0));
