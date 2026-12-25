@@ -183,7 +183,8 @@ public final class NativeScriptUi {
             ChromeUiIcon icon = new ChromeUiIcon(context, link.icon()); icon.setTintList(tint);
             icon.setBounds(0, 0, dp(context, 16), dp(context, 16));
             view.setCompoundDrawablesRelative(icon, null, null, null); view.setCompoundDrawablePadding(dp(context, 5));
-            view.setContentDescription(view.getText() + ": " + link.url()); view.setTooltipText(link.url());
+            String shownUrl = ScriptDetails.displayUrl(link.url());
+            view.setContentDescription(view.getText() + ": " + shownUrl); view.setTooltipText(shownUrl);
             android.util.TypedValue ripple = new android.util.TypedValue();
             context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
             if (ripple.resourceId != 0) view.setBackground(context.getDrawable(ripple.resourceId));

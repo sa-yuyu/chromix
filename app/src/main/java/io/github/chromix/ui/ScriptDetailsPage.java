@@ -180,10 +180,15 @@ final class ScriptDetailsPage {
             updated.setContentDescription(string(page.activity, R.string.local_source_updated) + ui.updatedDate(activity, entry.updatedAt));
             metadata.removeAllViews();
             for (String[] field : new String[][]{{"updateURL", string(page.activity, R.string.update_check_url)}, {"downloadURL", string(page.activity, R.string.update_download_url)}}) {
-                String value = String.join("\n", script.values(field[0]));
-                if (!value.isEmpty()) {
+                java.util.List<String> values = script.values(field[0]);
+                if (!values.isEmpty()) {
+                    java.util.List<String> shown = new java.util.ArrayList<>(values.size());
+                    for (String item : values) {
+                        shown.add(item.startsWith("data:") ? string(page.activity, R.string.embedded_image_data_url)
+                                : ScriptDetails.displayUrl(item));
+                    }
                     TextView url = detailRow(metadata, field[1], null);
-                    url.setText(value.startsWith("data:") ? string(page.activity, R.string.embedded_image_data_url) : value);
+                    url.setText(String.join("\n", shown));
                     url.setTextIsSelectable(true);
                     url.setFocusable(false);
                     url.setFocusableInTouchMode(false);

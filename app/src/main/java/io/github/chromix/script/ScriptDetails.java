@@ -1,6 +1,10 @@
 package io.github.chromix.script;
 
 import io.github.chromix.core.RemoteUrls;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +12,64 @@ import java.util.Locale;
 
 /** Installed metadata for the native details page; declarations are not capability promises. */
 public final class ScriptDetails {
+    /** Decode valid non-ASCII UTF-8 percent-sequences for display while preserving ASCII escapes and syntax. */
+    public static String displayUrl(String value) {
+        if (value == null || value.isEmpty() || value.indexOf('%') < 0 || value.startsWith("data:")) return value;
+        StringBuilder out = new StringBuilder(value.length());
+        int i = 0, len = value.length();
+        while (i < len) {
+            int first = percentByte(value, i);
+            if (first < 0x80) {
+                out.append(value.charAt(i++));
+                continue;
+            }
+            int start = i;
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(16);
+            while (i < len) {
+                int b = percentByte(value, i);
+                if (b < 0x80) break;
+                bytes.write(b);
+                i += 3;
+            }
+            String decoded = decodeDisplayUtf8(bytes.toByteArray());
+            out.append(decoded != null ? decoded : value.substring(start, i));
+        }
+        return out.toString();
+    }
+
+    private static int percentByte(String text, int index) {
+        if (index + 2 >= text.length() || text.charAt(index) != '%') return -1;
+        int hi = Character.digit(text.charAt(index + 1), 16);
+        int lo = Character.digit(text.charAt(index + 2), 16);
+        return hi < 0 || lo < 0 ? -1 : (hi << 4) | lo;
+    }
+
+    private static String decodeDisplayUtf8(byte[] bytes) {
+        try {
+            String text = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) return null;
+                i += Character.charCount(cp);
+            }
+            return text;
+        } catch (CharacterCodingException malformed) {
+            return null;
+        }
+    }
+
+    private static String displayResource(String value) {
+        int i = 0, len = value.length();
+        while (i < len && !Character.isWhitespace(value.charAt(i))) i++;
+        if (i >= len) return displayUrl(value);
+        int urlStart = i;
+        while (urlStart < len && Character.isWhitespace(value.charAt(urlStart))) urlStart++;
+        return value.substring(0, urlStart) + displayUrl(value.substring(urlStart));
+    }
     public static int bytes(UserScript script) { return script.source.getBytes(StandardCharsets.UTF_8).length; }
 
     public static String size(UserScript script) {
@@ -32,7 +94,11 @@ public final class ScriptDetails {
                 ? "权限：无 GM 特权 API" : "权限：" + String.join("、", grants));
         if (grants.contains("GM_cookie") || grants.contains("GM.cookie")) rows.add("Cookie：支持读取、写入和删除");
         for (String key : new String[]{"require", "resource", "connect", "inject-into", "top-level-await", "unwrap", "noframes"}) {
-            for (String value : script.values(key)) rows.add("@" + key + (value.isEmpty() ? "" : "  " + value));
+            for (String value : script.values(key)) {
+                String shown = "require".equals(key) ? displayUrl(value)
+                        : "resource".equals(key) ? displayResource(value) : value;
+                rows.add("@" + key + (shown.isEmpty() ? "" : "  " + shown));
+            }
         }
         if (!script.limitations.isEmpty()) rows.add("暂不支持，脚本不会执行：" + String.join("、", script.limitations));
         return String.join("\n", rows);

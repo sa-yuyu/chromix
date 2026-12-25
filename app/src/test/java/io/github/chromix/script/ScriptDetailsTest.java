@@ -67,4 +67,23 @@ public final class ScriptDetailsTest {
         assertTrue(features.contains("仅主框架")); assertTrue(features.contains("@top-level-await"));
         assertFalse(features.contains("脚本不会执行"));
     }
+    @Test public void displayUrlDecodesSafeUtf8WhilePreservingAsciiEscapesAndInvalidSequences() {
+        assertEquals("https://update.greasyfork.org/scripts/12345/中文脚本.meta.js",
+                ScriptDetails.displayUrl("https://update.greasyfork.org/scripts/12345/%E4%B8%AD%E6%96%87%E8%84%9A%E6%9C%AC.meta.js"));
+        assertEquals("https://example.test/a+b%20c%2Fd%3Fe%23f/中文",
+                ScriptDetails.displayUrl("https://example.test/a+b%20c%2Fd%3Fe%23f/%E4%B8%AD%E6%96%87"));
+        assertEquals("https://example.test/%FF%FE/%ZZ/%E4%B8",
+                ScriptDetails.displayUrl("https://example.test/%FF%FE/%ZZ/%E4%B8"));
+        // Reject BiDi override control characters (%E2%80%AE = U+202E RLO) to avoid visual spoofing.
+        assertEquals("https://example.test/%E2%80%AEabc",
+                ScriptDetails.displayUrl("https://example.test/%E2%80%AEabc"));
+        assertEquals("data:text/plain,%E4%B8%AD%E6%96%87",
+                ScriptDetails.displayUrl("data:text/plain,%E4%B8%AD%E6%96%87"));
+
+        String features = ScriptDetails.features(script(
+                "// @require https://cdn.test/%E4%BE%9D%E8%B5%96.js\n"
+                        + "// @resource style https://cdn.test/%E6%A0%B7%E5%BC%8F.css\n"));
+        assertTrue(features.contains("@require  https://cdn.test/依赖.js"));
+        assertTrue(features.contains("@resource  style https://cdn.test/样式.css"));
+    }
 }
