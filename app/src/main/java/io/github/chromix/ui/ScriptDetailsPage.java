@@ -74,6 +74,7 @@ final class ScriptDetailsPage {
         TextView updated = ui.secondary((LinearLayout) versionRow.getParent(), "");
         updated.setTextSize(12);
         updated.setPadding(0, NativeUi.dp(context, 2), 0, 0);
+        makeSelectable(updated);
         TextView size = detailRow(info, string(page.activity, R.string.size), null);
         detailRow(info, string(activity, R.string.script_log), () -> {
             ScriptStore.Entry entry = detailEntry(page);
@@ -237,7 +238,5 @@ final class ScriptDetailsPage {
 
     private static void makeSelectable(TextView view) {
         view.setTextIsSelectable(true);
-        view.setFocusable(false);
-        view.setFocusableInTouchMode(false);
     }
 }
