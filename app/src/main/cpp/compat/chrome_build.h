@@ -32,16 +32,11 @@ struct PageRestore {
     std::string_view enabled_key;
 };
 
-// Empty fields disable a feature for this build. Dynamic locators still require a verified ABI.
+// Historical signatures are additional checks when available.
 struct Build {
     std::string_view id;
     Inheritance inheritance{};
     PageRestore page{};
 };
-
-// Only Blink Page field semantics still depend on the Chrome major.
-inline constexpr std::string_view pageEnabledKey(int major) {
-    return major == 159 ? "Page.2/" : std::string_view{};
-}
 
 }  // namespace chromix::verified

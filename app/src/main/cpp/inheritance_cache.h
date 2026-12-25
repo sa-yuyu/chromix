@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "page_field.h"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -14,6 +15,8 @@
 
 namespace chromix::inheritance {
 
+constexpr uint32_t kFlagEnableFetch = 1u;
+
 struct ScriptItem {
     std::string key;
     std::string source;
@@ -24,6 +27,7 @@ struct RootSpec {
     std::string secret;
     uint32_t flags = 0;
     std::vector<ScriptItem> scripts;
+    page_restore::PageField page{};
 };
 
 struct InheritedRecord {
@@ -44,8 +48,24 @@ public:
     using Clock = std::chrono::steady_clock;
 
     void updateRoot(RootSpec spec) {
-        std::string key = spec.secret;
-        roots_[std::move(key)] = std::move(spec);
+        auto& root = roots_[spec.secret];
+        spec.page = std::move(root.page);
+        root = std::move(spec);
+    }
+
+    bool wantsPageSample(const std::string& secret, page_restore::Sample step) const {
+        const auto it = roots_.find(secret);
+        if (it == roots_.end() || !(it->second.flags & kFlagEnableFetch)) return false;
+        return step == page_restore::Sample::Before
+            || (step == page_restore::Sample::After && it->second.page.before.valid);
+    }
+
+    bool observePage(const std::string& secret, page_restore::Sample step,
+                     page_restore::Snapshot state, std::string_view expected) {
+        const auto it = roots_.find(secret);
+        if (it == roots_.end() || !(it->second.flags & kFlagEnableFetch)) return false;
+        it->second.page.observe(step, state, expected);
+        return true;
     }
 
     size_t removeRoot(const std::string& secret) {

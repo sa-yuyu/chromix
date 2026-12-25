@@ -30,6 +30,7 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
                     int chrome_major = 0, const verified::LocatorCache* cached = nullptr,
                     verified::LocatorCache* updated = nullptr, bool* cache_hit = nullptr);
 std::string activateOnUiThread();
+void detectPageField(NativeHook hook);
 void updateRoot(JNIEnv* env, jstring secret, jobjectArray keys, jobjectArray sources, jobjectArray worlds, jint flags);
 void removeRoot(JNIEnv* env, jstring secret);
 jobjectArray takeInherited(JNIEnv* env, jstring session);

@@ -171,6 +171,11 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateDownload(JNIEnv* 
     return env->NewStringUTF(download_status.load());
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_chromix_host_NativeDevToolsBridge_nativeDetectPageField(JNIEnv*, jclass) {
+    inheritance::detectPageField(native_hook);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeActivateOnUiThread(JNIEnv* env, jclass) {
     return env->NewStringUTF(inheritance::activateOnUiThread().c_str());

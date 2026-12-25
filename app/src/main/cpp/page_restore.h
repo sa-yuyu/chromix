@@ -2,6 +2,7 @@
 #pragma once
 
 #include "compat/chrome_resolver.h"
+#include "page_field.h"
 #include <cstring>
 
 namespace chromix::page_restore {
@@ -36,34 +37,69 @@ inline const uint8_t* pointer(const void* addr) {
     return p;
 }
 
+inline bool readMap(const void* cookie, size_t offset, VectorView& map) {
+    if (!validRange(cookie, offset + sizeof(void*))) return false;
+    const auto* source = pointer(static_cast<const uint8_t*>(cookie) + offset);
+    if (!validRange(source, sizeof(map))) return false;
+    std::memcpy(&map, source, sizeof(map));
+    return map.size <= map.capacity && map.capacity <= 1024
+        && (map.capacity ? validRange(map.data, map.capacity * sizeof(Entry)) : !map.data);
+}
+
+inline bool trueValue(const uint8_t* entry) {
+    VectorView bytes{};
+    std::memcpy(&bytes, entry + offsetof(Entry, value), sizeof(bytes));
+    return entry[offsetof(Entry, present)] == 1 && bytes.size == 1
+        && bytes.capacity && bytes.capacity <= 1024 && validRange(bytes.data, bytes.capacity, 1)
+        && *bytes.data == 0xf5;
+}
+
+inline Snapshot snapshot(const void* cookie, size_t offset) {
+    VectorView map{};
+    if (!readMap(cookie, offset, map)) return {};
+    uint64_t fields = 0;
+    for (size_t i = 0; i < map.size; ++i) {
+        const auto* entry = map.data + sizeof(Entry) * i;
+        if (entry[23] > 22) return {};
+        std::string_view key(reinterpret_cast<const char*>(entry), entry[23]);
+        if (!key.starts_with("Page.")) continue;
+        if (key.size() < 7 || key.size() > 8 || key.back() != '/' || entry[key.size()]
+                || (key.size() == 8 && key[5] == '0')) return {};
+        unsigned index = 0;
+        for (const char ch : key.substr(5, key.size() - 6)) {
+            if (ch < '0' || ch > '9') return {};
+            index = index * 10 + (ch - '0');
+        }
+        if (index >= 64 || !trueValue(entry)) return {};
+        const uint64_t bit = uint64_t{1} << index;
+        if (fields & bit) return {};
+        fields |= bit;
+    }
+    return {fields, true};
+}
+
 inline const char* seed(const verified::PageCapability& cap, const devtools::Located& loc,
-                        const void* root, void* child) {
+                        const void* root, void* child, const PageField& field) {
     if (cap.error) return cap.error;
+    if (field.error) return field.error;
+    const auto& key = field.key;
+    if (key.empty() || key.size() > 22 || (!cap.enabled_key.empty() && key != cap.enabled_key))
+        return "page_key_mismatch";
     const size_t offset = loc.cookie_renderer_state_offset;
     if (!validRange(root, loc.session_state_cookie_offset + sizeof(void*))
             || !validRange(child, offset + sizeof(void*))) return "invalid_session";
     auto* slot = static_cast<uint8_t*>(child) + offset;
     const auto* cookie = pointer(static_cast<const uint8_t*>(root) + loc.session_state_cookie_offset);
-    if (!validRange(cookie, offset + sizeof(void*)) || cookie == child) return "invalid_cookie";
+    if (cookie == child) return "invalid_cookie";
     if (pointer(slot)) return "occupied";
-    const auto* source = pointer(cookie + offset);
-    if (!source) return "no_state";
-    if (!validRange(source, sizeof(VectorView))) return "invalid_state";
     VectorView map{};
-    std::memcpy(&map, source, sizeof(map));
-    if (!map.size || map.size > map.capacity || map.capacity > 1024
-            || !validRange(map.data, map.capacity * sizeof(Entry))) return "invalid_state";
+    if (!readMap(cookie, offset, map)) return "invalid_state";
 
-    const auto key = cap.enabled_key;
     const uint8_t* match = nullptr;
     for (size_t i = 0; i < map.size; ++i) {
         const auto* entry = map.data + sizeof(Entry) * i;
         if (entry[23] != key.size() || std::memcmp(entry, key.data(), key.size())) continue;
-        VectorView bytes{};
-        std::memcpy(&bytes, entry + offsetof(Entry, value), sizeof(bytes));
-        if (match || entry[key.size()] != 0 || entry[offsetof(Entry, present)] != 1
-                || bytes.size != 1 || !bytes.capacity || bytes.capacity > 1024
-                || !validRange(bytes.data, bytes.capacity, 1) || *bytes.data != 0xf5)
+        if (match || entry[key.size()] != 0 || !trueValue(entry))
             return "invalid_page";
         match = entry;
     }

@@ -434,8 +434,7 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
     // Compare the independently observed AttachToAgent loads with the inheritance layout.
     if (!p.state_cookie || (p.state_cookie & 7u) || p.state_cookie != loc.session_state_cookie_offset
             || !p.cookie_renderer_state || (p.cookie_renderer_state & 7u)
-            || p.cookie_renderer_state != loc.cookie_renderer_state_offset
-            || p.enabled_key.empty() || p.enabled_key.size() > 22) return false;
+            || p.cookie_renderer_state != loc.cookie_renderer_state_offset) return false;
     return (p.allocator == PageAllocator::SizeOnly && !p.allocation_tag)
         || (p.allocator == PageAllocator::Tagged && p.allocation_tag);
 }
@@ -443,8 +442,7 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
 // Page offsets are derived from the current AttachToAgent, even on a P1 cache hit.
 // A match does not establish which Blink field means Page.enabled.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
-                                  bool stable, const devtools::Located& loc, bool enabled,
-                                  int major = 0) {
+                                  bool stable, const devtools::Located& loc, bool enabled) {
     if (!enabled) return {"disabled"};
     if (!stable) return {"non_stable"};
     if (!validBuildId(id)) return {"invalid_build_id"};
@@ -452,8 +450,8 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
     if (!loc.rfh_vtable || !loc.rfh_attach_session || !loc.session_id_offset || !loc.attach_to_agent)
         return {"layout_mismatch"};
     const auto* build = findBuild(id);
-    const auto key = build ? build->page.enabled_key : pageEnabledKey(major);
-    if (key.empty()) return {};
+    // Historical keys may veto a conflicting observation, never authorize a write.
+    const auto key = build ? build->page.enabled_key : std::string_view{};
 
     const auto matched = detail::locatePage(image, loc);
     if (!matched.allocate || !matched.copy) return {"signature_mismatch"};
@@ -462,9 +460,8 @@ inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, 
     check.cookie_renderer_state = matched.cookie_renderer_state;
     check.allocator = matched.allocator;
     check.allocation_tag = matched.allocation_tag;
-    check.enabled_key = key;
     if (!validPageLayout(check, loc)) return {"layout_mismatch"};
-    if (build) {
+    if (build && build->page.allocate.offset) {
         // Retain the independent signature checks for previously verified builds.
         const auto& p = build->page;
         if (!validPageLayout(p, loc) || p.allocator != matched.allocator || p.allocation_tag != matched.allocation_tag

@@ -105,6 +105,10 @@ public final class AdBlockSession implements AutoCloseable {
         return "/*cp:" + inheritSecret + "*/void 0";
     }
 
+    private NativeDevToolsBridge.ScriptSpec anchorSpec() {
+        return new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeAdblock-anchor");
+    }
+
     private void syncNativeRoot() {
         if (closed) return;
         JSONObject settings = configuration.get();
@@ -114,14 +118,16 @@ public final class AdBlockSession implements AutoCloseable {
             return;
         }
         List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
-        specs.add(new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeAdblock-anchor"));
+        specs.add(anchorSpec());
         FrameTarget root = rootTarget;
         if (root != null) {
             List<NativeDevToolsBridge.ScriptSpec> current = root.scripts.currentSpecs();
             specs.addAll(current);
         }
-        NativeDevToolsBridge.updateRoot(inheritSecret, specs, inheritanceFlags(
-                specs.size() > 1, !(io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.degraded())));
+        synchronized (this) {
+            if (!closed) NativeDevToolsBridge.updateRoot(inheritSecret, specs, inheritanceFlags(
+                    specs.size() > 1, !(io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.degraded())));
+        }
     }
 
     static int inheritanceFlags(boolean hasScriptlets, boolean allowRestore) {
@@ -421,6 +427,7 @@ public final class AdBlockSession implements AutoCloseable {
         disconnectListener = onDisconnected;
         String operation = "打开标签页调试连接";
         try {
+            NativeDevToolsBridge.requestPageDetection();
             CdpClient client = new CdpClient(tabId, message -> {
                 String method = message.optString("method");
                 if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget") || method.equals("Inspector.detached")
@@ -445,14 +452,19 @@ public final class AdBlockSession implements AutoCloseable {
             AdBlockEngine openingEngine = popup ? engine.get() : null;
             var earlyFetch = popup ? client.commandAsync("Fetch.enable", fetchEnableParams(openingEngine), 3000) : null;
             if (fallback) connectBrowser(target, true);
+            // Bind both samples to this connection. The writer preserves command order.
+            synchronized (this) {
+                if (closed) return;
+                NativeDevToolsBridge.updateRoot(inheritSecret, List.of(anchorSpec()), inheritanceFlags(false, false));
+            }
+            CompletableFuture<JSONObject> anchorFuture = client.scripts("").addAsync(
+                    CdpScriptRegistry.parameters(anchorSource(), "ChromeAdblock-anchor", false), 5000, false, null);
             CompletableFuture<JSONObject> pageEnabled = client.commandAsync("Page.enable", new JSONObject(), 5000, false);
             CompletableFuture<JSONObject> runtimeEnabled = client.commandAsync("Runtime.enable", new JSONObject(), 5000, false);
             CompletableFuture.allOf(pageEnabled, networkEnabled, runtimeEnabled).get(5, TimeUnit.SECONDS);
             if (closed) { client.close(); return; }
             stage = "frame_tree";
             operation = "Page.addScriptToEvaluateOnNewDocument / Page.getFrameTree";
-            CompletableFuture<JSONObject> anchorFuture = client.scripts("").addAsync(
-                    CdpScriptRegistry.parameters(anchorSource(), "ChromeAdblock-anchor", false), 5000, false, null);
             CompletableFuture<JSONObject> treeFuture = client.commandAsync("Page.getFrameTree", new JSONObject(), 5000, false);
             CompletableFuture.allOf(anchorFuture, treeFuture).get(5, TimeUnit.SECONDS);
             String anchorId = CdpScriptRegistry.optionalIdentifier(anchorFuture.get());

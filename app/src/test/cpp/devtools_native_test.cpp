@@ -84,6 +84,94 @@ static void assertDynamicRestoreRejections(const Image& image, uintptr_t restore
            && missingStr.restore_error && std::string_view(missingStr.restore_error) == "restore_not_found");
 }
 
+static void testPageField() {
+    using namespace chromix::page_restore;
+    using namespace chromix::inheritance;
+    auto command = [](std::string_view name) {
+        using namespace chromix::cbor;
+        std::vector<uint8_t> buf;
+        Envelope env(buf, 0xbf);
+        encodeString8("id", buf);
+        encodeInt32(1234, buf);
+        encodeString8("method", buf);
+        encodeString8(name, buf);
+        assert(env.finish());
+        return std::string(reinterpret_cast<const char*>(buf.data()), buf.size());
+    };
+    auto enable = command("Page.enable");
+    assert(sampleForCommand(enable) == Sample::Before);
+    assert(sampleForCommand(command("Page.getFrameTree")) == Sample::After);
+    assert(sampleForCommand(command("Page.enableX")) == Sample::None);
+    assert(sampleForCommand(command("Page.disable")) == Sample::None);
+    for (size_t n = 0; n < enable.size(); ++n)
+        assert(sampleForCommand(std::string_view(enable).substr(0, n)) == Sample::None);
+    PageField field;
+    field.observe(Sample::After, {4, true}, {});
+    assert(field.error);
+    auto pair = [&](Snapshot before, Snapshot after, std::string_view expected = {}) {
+        field.observe(Sample::Before, before, expected);
+        assert(field.error && field.key.empty());
+        field.observe(Sample::After, after, expected);
+    };
+    pair({16,true}, {20,true});
+    assert(!field.error && field.key == "Page.2/");
+    pair({16,true}, {16 | (1ULL<<32),true});
+    assert(!field.error && field.key == "Page.32/");
+    pair({0,true}, {12,true});
+    assert(field.error && field.key.empty());
+    pair({4,true}, {4,true});
+    assert(field.error);
+    pair({16,true}, {4,true});
+    assert(field.error);
+    pair({}, {4,true});
+    assert(field.error);
+    pair({0,true}, {});
+    assert(field.error);
+    pair({0,true}, {16,true}, "Page.2/");
+    assert(field.error);
+    uint8_t value=0xf5;
+    Entry item{};
+    item.present=1;
+    item.value={&value,1,1};
+    VectorView map{reinterpret_cast<uint8_t*>(&item),1,1};
+    void* cookie[]={nullptr,&map};
+    for (auto k : {"Page.01/", "Page./", "Page.64/", "Page.A/", "Page.3/x"}) {
+        std::memcpy(item.key,k,std::strlen(k)+1);
+        item.key[23]=std::strlen(k);
+        assert(!snapshot(cookie,8).valid);
+    }
+    std::memcpy(item.key,"Page.63/",9);
+    item.key[23]=8;
+    assert(snapshot(cookie,8).fields == (1ULL<<63));
+    value=0xf4;
+    assert(!snapshot(cookie,8).valid);
+    map={};
+    assert(snapshot(cookie,8).valid);
+    cookie[1]=nullptr;
+    assert(!snapshot(cookie,8).valid);
+
+    InheritanceCache cache;
+    cache.updateRoot({"a",3,{}});
+    cache.updateRoot({"b",3,{}});
+    cache.updateRoot({"script",0,{}});
+    assert(!cache.observePage("script",Sample::Before,{0,true},{}));
+    assert(!cache.wantsPageSample("a", Sample::After));
+    assert(cache.observePage("a",Sample::Before,{16,true},{}));
+    assert(cache.wantsPageSample("a", Sample::After));
+    assert(cache.observePage("b",Sample::Before,{0,true},{}));
+    cache.updateRoot({"a",7,{}});
+    assert(cache.observePage("a",Sample::After,{20,true},{}));
+    assert(!cache.wantsPageSample("a", Sample::After));
+    cache.removeRoot("b");
+    assert(!cache.observePage("b",Sample::After,{4,true},{}));
+    RootSpec result;
+    assert(cache.findRoot("a",result) && !result.page.error && result.page.key=="Page.2/");
+    cache.removeRoot("a");
+    cache.updateRoot({"a",3,{}});
+    assert(cache.findRoot("a",result) && result.page.error);
+    std::puts("PASS Page command samples, dynamic fields, ambiguity and root isolation");
+}
+
 static void testPageRestore() {
     using namespace chromix::page_restore;
     using chromix::verified::PageAllocator;
@@ -119,7 +207,8 @@ static void testPageRestore() {
     loc.session_state_cookie_offset = 0;
     loc.cookie_renderer_state_offset = 8;
     chromix::verified::PageCapability cap{};
-    auto run = [&] { return seed(cap, loc, root, child); };
+    PageField field;
+    auto run = [&] { return seed(cap, loc, root, child, field); };
     assert(run());
     cap = {nullptr, reinterpret_cast<uintptr_t>(+[](size_t size, uint64_t tag) -> void* {
         assert(size == sizeof(VectorView));
@@ -130,11 +219,15 @@ static void testPageRestore() {
         copied->value.data = new uint8_t(*copied->value.data);
         *static_cast<VectorView*>(state) = {reinterpret_cast<uint8_t*>(copied), 1, 1};
     }), 0, "Page.2/", PageAllocator::None};
+    assert(std::string_view(run()) == "page_before_missing" && !child[1]);
+    field.observe(Sample::Before, {0, true}, {});
+    field.observe(Sample::After, snapshot(cookie, 8), {});
+    assert(!field.error && field.key == "Page.2/");
     assert(std::string_view(run()) == "unsupported_allocator" && !child[1]);
     cap.allocator = PageAllocator::Tagged;
     assert(std::string_view(run()) == "allocation_failed" && !child[1]);
     cap.allocation_tag = 1;
-    assert(seed(cap, loc, root, cookie));
+    assert(seed(cap, loc, root, cookie, field));
     cookie[1] = nullptr;
     assert(run());
     cookie[1] = &map;
@@ -182,6 +275,20 @@ static void testPageRestore() {
     copied = static_cast<VectorView*>(child[1]);
     item = reinterpret_cast<const Entry*>(copied->data);
     assert(item->value.data != &value && *item->value.data == value);
+    delete item->value.data;
+    delete item;
+    delete copied;
+    child[1] = nullptr;
+    cap.enabled_key = {};
+    field.observe(Sample::Before, {16, true}, {});
+    field.observe(Sample::After, {16 | (1ULL << 12), true}, {});
+    assert(run() && !child[1]);  // Historical Page.2/ cannot substitute for Page.12/.
+    std::memcpy(page.key, "Page.12/", 9);
+    page.key[23] = 8;
+    assert(!run());
+    copied = static_cast<VectorView*>(child[1]);
+    item = reinterpret_cast<const Entry*>(copied->data);
+    assert(item->value.data != &value && !std::memcmp(item->key, "Page.12/", 8));
     delete item->value.data;
     delete item;
     delete copied;
@@ -426,8 +533,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
             }
         }
     } else {
-        assert(capability.error && !capability.allocate && !capability.copy);
-        assert(chromix::verified::detail::locatePage(image, loc).copy);
+        assert(!capability.error && capability.allocate && capability.copy && capability.enabled_key.empty());
     }
     assert(image.locate(scan) == LocateStatus::Found);
     assert(loc.handle_command == scan.handle_command && loc.add_observer == scan.add_observer);
@@ -503,14 +609,10 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
            && dynLoc.session_state_cookie_offset == loc.session_state_cookie_offset
            && dynLoc.script_entry_stride == loc.script_entry_stride);
 
-    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true, major);
-    if (major == 159) {
-        assert(!dynPage.error && dynPage.allocate == capability.allocate && dynPage.copy == capability.copy);
-        assert(dynPage.allocator == capability.allocator && dynPage.allocation_tag == capability.allocation_tag);
-        assert(dynPage.enabled_key == capability.enabled_key);
-    } else {
-        assert(dynPage.error && !dynPage.allocate && !dynPage.copy);
-    }
+    const auto dynPage = resolvePage(image, base, fakeId, true, dynLoc, true);
+    assert(!dynPage.error && dynPage.allocate == capability.allocate && dynPage.copy == capability.copy);
+    assert(dynPage.allocator == capability.allocator && dynPage.allocation_tag == capability.allocation_tag);
+    assert(dynPage.enabled_key.empty());
 
     // Round-trip via disk cache and confirm fast verified cache hits.
     const std::string cacheFile = "/tmp/chromix_locator_cache_test_" + std::to_string(static_cast<long>(getpid())) + ".bin";
@@ -524,13 +626,9 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     Located cachedLoc{};
     assert(!resolveInheritance(image, base, fakeId, true, cachedLoc, major, &cacheIn, nullptr, &inhHit));
     assert(inhHit && cachedLoc.handle_command == loc.handle_command && cachedLoc.rfh_vtable == loc.rfh_vtable);
-    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true, major);
-    if (major == 159) {
-        assert(!cachedPage.error && cachedPage.allocate == capability.allocate
-               && cachedPage.copy == capability.copy);
-    } else {
-        assert(cachedPage.error);
-    }
+    const auto cachedPage = resolvePage(image, base, fakeId, true, cachedLoc, true);
+    assert(!cachedPage.error && cachedPage.allocate == capability.allocate
+           && cachedPage.copy == capability.copy && cachedPage.enabled_key.empty());
 
     // Corrupt cached offsets must be rejected cleanly and fall back to live dynamic scan.
     auto badCache = cacheIn;
@@ -542,10 +640,8 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     Located recoveredLoc{};
     assert(!resolveInheritance(image, base, fakeId, true, recoveredLoc, major, &badCache, nullptr, &inhHit));
     assert(!inhHit && recoveredLoc.rfh_vtable == loc.rfh_vtable);
-    if (major == 159) {
-        const auto recoveredPage = resolvePage(image, base, fakeId, true, recoveredLoc, true, major);
-        assert(!recoveredPage.error && recoveredPage.allocate == capability.allocate);
-    }
+    const auto recoveredPage = resolvePage(image, base, fakeId, true, recoveredLoc, true);
+    assert(!recoveredPage.error && recoveredPage.allocate == capability.allocate);
 
     // Identical code on a new major or Build ID must resolve without reusing stale offsets.
     const auto futureTargets = resolve(image, base, fakeId, true, true, 160, &cacheIn, nullptr, &dlHit);
@@ -569,7 +665,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
     wrong.seal();
     assert(!chromix::verified::verifyCachedInheritance(image, base, wrong, futureLoc));
     assert(resolveInheritance(image, base, "abcdX0", true, futureLoc, major, &cacheIn));
-    assert(resolvePage(image, base, fakeId, true, loc, true, 160).error != nullptr);
+    assert(!resolvePage(image, base, fakeId, true, futureLoc, true).error);
 
     std::puts("PASS verified Chrome hooks: build, channel, ABI, framework, major-dynamic cache and fallback");
 }
@@ -647,9 +743,12 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
             Located partial{};
             assert(img.locate(partial) == LocateStatus::SessionOffsetsMissing);
             testPageClone(img, partial, base + 0x5bd0068, base + 0x7446b54, tagged, tag);
-            assert(chromix::verified::resolvePage(img, base, id, true, partial, true, 159).error);
+            assert(chromix::verified::resolvePage(img, base, id, true, partial, true).error);
         }
-        assert(chromix::verified::resolvePage(img, base, id, true, dynamic, true, 160).error);
+        const auto page = chromix::verified::resolvePage(img, base, id, true, dynamic, true);
+        assert(page.enabled_key.empty());
+        if (failure) assert(page.error);
+        else assert(!page.error && page.allocate && page.copy);
         std::printf("PASS dynamic restore on %s (restore=%#lx)\n",
                     path, static_cast<unsigned long>(unknown.restore - base));
         munmap(mem, map_size);
@@ -1122,8 +1221,6 @@ static void testNoteBounds() {
 
 static void testLocatorCache() {
     using namespace chromix::verified;
-    assert(pageEnabledKey(0).empty() && pageEnabledKey(158).empty() && pageEnabledKey(160).empty());
-    assert(pageEnabledKey(159) == "Page.2/");
 
     const std::string path = "/tmp/chromix_unit_cache_" + std::to_string(static_cast<long>(getpid())) + ".bin";
     const std::string id = "0e8506b0ec015d70284040f1052f2ab5248d4541";
@@ -1173,6 +1270,7 @@ int main() {
     testDownloadDecisions();
     testInheritanceCache();
     testRootSpecReads();
+    testPageField();
     testPageRestore();
     testCookieScriptIdExtraction();
     testCbor();

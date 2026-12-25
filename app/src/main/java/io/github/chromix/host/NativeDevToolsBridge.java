@@ -331,6 +331,7 @@ public final class NativeDevToolsBridge {
                             state = activated;
                             boolean isActive = "installed".equals(activated);
                             prepareState.active = isActive;
+                            if (isActive && pageDetectionRequested) detectPageField();
                             degradeReason = isActive ? DegradeReason.NONE : classifyNativeResult(activated);
                             degraded = !isActive;
                             Log.i(TAG, "activate=" + activated);
@@ -390,6 +391,19 @@ public final class NativeDevToolsBridge {
             Runnable listener = preparedListener;
             if (listener != null) new Handler(Looper.getMainLooper()).post(listener);
         }
+    }
+
+    private static volatile boolean pageDetectionRequested;
+
+    public static void requestPageDetection() {
+        if (pageDetectionRequested) return;
+        pageDetectionRequested = true;
+        if (isActive()) new Handler(Looper.getMainLooper()).post(NativeDevToolsBridge::detectPageField);
+    }
+
+    private static void detectPageField() {
+        try { nativeDetectPageField(); }
+        catch (LinkageError missing) { Log.w(TAG, "Page field detector unavailable"); }
     }
 
     public static final int FLAG_ENABLE_FETCH = 1;
@@ -481,6 +495,7 @@ public final class NativeDevToolsBridge {
     private static native String nativePrepare(boolean stable, int chromeMajor, String cachePath, boolean watchService);
     private static native String nativeWatchService();
     private static native String nativeActivateOnUiThread();
+    private static native void nativeDetectPageField();
     private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);
     private static native String[] nativeTakeInherited(String childSessionId);

@@ -28,7 +28,6 @@ verified::PageCapability g_page{};
 std::atomic<uint64_t> g_page_seeded{0}, g_page_skipped{0};
 std::atomic<const char*> g_page_last_skip{"none"};
 
-constexpr uint32_t kFlagEnableFetch = 1u;
 constexpr uint32_t kFlagAttachWorkers = 2u;
 
 struct RawObserver {
@@ -55,7 +54,8 @@ std::atomic<int32_t> g_synthetic_call_id{-100000};
 
 // Scans root_session->session_state_cookie_->browser_originating_session_state->scripts_to_evaluate_on_new_document
 // for our per-connection sentinel "/*cp:<secret>*/" and returns the matching secret if opted in.
-bool matchOptedInRoot(void* root_session, RootSpec& matched) {
+template <class Match>
+bool matchOptedInRoot(void* root_session, Match match) {
     if (!root_session) return false;
     void* cookie = nullptr;
     std::memcpy(&cookie, static_cast<const uint8_t*>(root_session) + g_loc.session_state_cookie_offset, sizeof(cookie));
@@ -70,9 +70,32 @@ bool matchOptedInRoot(void* root_session, RootSpec& matched) {
                 if (source.size() < 40 || source.compare(0, 5, "/*cp:") != 0) return false;
                 const size_t end = source.find("*/", 5);
                 if (end == std::string_view::npos || end > 80) return false;
-                std::string secret(source.substr(5, end - 5));
-                return g_cache.findRoot(secret, matched);
+                return match(std::string(source.substr(5, end - 5)));
             });
+}
+
+using CommandFn = void (*)(void*, const uint8_t*, size_t);
+CommandFn originalCommand = nullptr;
+
+// Browser UI thread. Observe only the calibration interval of a registered ad root.
+// The existing AttachSession callback remains the sole writer of child state.
+void observeCommand(void* session, const uint8_t* data, size_t length) {
+    if (session && data && length <= 128 && length >= 16) {
+        const auto step = page_restore::sampleForCommand(
+                std::string_view(reinterpret_cast<const char*>(data), length));
+        if (step != page_restore::Sample::None && gettid() == getpid()) {
+            const auto* bytes = static_cast<const uint8_t*>(session);
+            if (!page_restore::pointer(bytes + g_loc.root_session_offset)) {
+                matchOptedInRoot(session, [&](const std::string& secret) {
+                    if (!g_cache.wantsPageSample(secret, step)) return false;
+                    const auto* cookie = page_restore::pointer(bytes + g_loc.session_state_cookie_offset);
+                    const auto state = page_restore::snapshot(cookie, g_loc.cookie_renderer_state_offset);
+                    return g_cache.observePage(secret, step, state, g_page.enabled_key);
+                });
+            }
+        }
+    }
+    originalCommand(session, data, length);
 }
 
 void patchHostVptr(void* host) {
@@ -132,7 +155,9 @@ extern "C" bool attachSessionHook(void* host, void* session) {
     if (!root_session) return true;  // Root session itself; nothing to inherit.
 
     RootSpec spec;
-    if (!matchOptedInRoot(root_session, spec)) return true;
+    if (!matchOptedInRoot(root_session, [&](const std::string& secret) {
+            return g_cache.findRoot(secret, spec);
+        })) return true;
 
     void* child_cookie = nullptr;
     std::memcpy(&child_cookie, static_cast<const uint8_t*>(session) + g_loc.session_state_cookie_offset, sizeof(child_cookie));
@@ -189,7 +214,7 @@ extern "C" bool attachSessionHook(void* host, void* session) {
     if (!spec.scripts.empty() && record.registrations.empty()) return true;
 
     if (has_scriptlet && spec.flags == (kFlagEnableFetch | kFlagAttachWorkers | page_restore::kFlagRestore)) {
-        const char* error = page_restore::seed(g_page, g_loc, root_session, child_cookie);
+        const char* error = page_restore::seed(g_page, g_loc, root_session, child_cookie, spec.page);
         if (error) g_page_last_skip.store(error, std::memory_order_relaxed);
         (error ? g_page_skipped : g_page_seeded).fetch_add(1, std::memory_order_relaxed);
         record.registrations.emplace_back("__page_restore__", error ? error : "seeded");
@@ -238,7 +263,7 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
                         inh_hit ? "cache" : "dynamic", loc.rfh_vtable_slots);
 
     const auto page = verified::resolvePage(
-            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major);
+            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE);
     __android_log_print(ANDROID_LOG_INFO, kTag, "page locator=%s allocator=%u",
                         page.error ? page.error : "dynamic", static_cast<unsigned>(page.allocator));
     if (cache_hit) *cache_hit = inh_hit;
@@ -308,6 +333,16 @@ std::string activateOnUiThread() {
                         g_loc.root_session_offset,
                         g_loc.session_id_offset);
     return "installed";
+}
+
+void detectPageField(NativeHook hook) {
+    if (!g_installed || g_page.error || originalCommand) return;
+    if (!hook || hook(reinterpret_cast<void*>(g_loc.handle_command),
+                      reinterpret_cast<void*>(observeCommand),
+                      reinterpret_cast<void**>(&originalCommand)) != 0 || !originalCommand) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_page.error = "page_detector_unavailable";
+    }
 }
 
 void updateRoot(JNIEnv* env, jstring jsecret, jobjectArray jkeys, jobjectArray jsources,
