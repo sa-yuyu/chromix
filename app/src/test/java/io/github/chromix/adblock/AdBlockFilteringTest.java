@@ -2,6 +2,7 @@
 package io.github.chromix.adblock;
 
 import io.github.chromix.core.ModuleLog;
+import io.github.chromix.core.RecordingCdp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -12,6 +13,118 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdBlockFilteringTest {
+    private static final class Remote implements AutoCloseable {
+        final RecordingCdp wire = new RecordingCdp();
+        final ModuleLog log = new ModuleLog();
+        final AdBlockSession owner = new AdBlockSession(1, () -> null, JSONObject::new, log, null, null, null);
+        final AdBlockFiltering filtering = new AdBlockFiltering(owner);
+        final AdBlockSession.FrameTarget child;
+        Remote() throws Exception {
+            log.recording(true);
+            owner.cdp = wire.client;
+            owner.rootFrames.tree(new JSONObject("{frame:{id:'top',url:'https://top.test/',loaderId:'topL'}}"));
+            child = owner.new FrameTarget("s", owner.rootFrames, "remote", null);
+            owner.children.put("s", child);
+        }
+        void pause(String id) throws Exception {
+            filtering.paused("s", new JSONObject("{frameId:'remote',resourceType:'Script',"
+                    + "request:{url:'https://cdn.test/blocked.js'}}").put("requestId", id), child, null);
+        }
+        void tree() throws Exception {
+            child.frames.tree(new JSONObject("{frame:{id:'remote',parentId:'top',loaderId:'L',url:'https://frame.test/'}}"));
+            child.treeReady = true;
+            filtering.resumeEarlyResources("tree");
+        }
+        List<ModuleLog.Entry> entries() {
+            return log.query(ModuleLog.Source.ADBLOCK, null, ModuleLog.Kind.REQUEST, "", 0, 10);
+        }
+        void pastDeadline() throws Exception {
+            owner.loop.schedule(() -> {}, AdBlockFrames.EARLY_RESOURCE_MS + 10, TimeUnit.MILLISECONDS)
+                    .get(2, TimeUnit.SECONDS);
+            assertNull(owner.failure);
+        }
+        @Override public void close() {
+            filtering.close();
+            owner.close();
+            owner.awaitClosed();
+        }
+    }
+
+    @Test public void firstRemoteScriptWaitsForItsOwnFrameEvenWithoutNetworkId() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.loop.submit(() -> {
+                r.pause("r");
+                r.pause("r");
+                assertTrue(r.entries().isEmpty());
+                r.tree();
+                r.filtering.resumeEarlyResources("tree");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertEquals(1, r.entries().size());
+            assertTrue(r.entries().get(0).details().contains("frame.test"));
+            assertTrue(r.entries().get(0).details().contains("top.test"));
+            assertEquals(1, r.wire.writes.get());
+        }
+    }
+
+    @Test public void remoteTreeFirstMatchesWithoutWaitingAndExpiredPauseIsNotReplayed() throws Exception {
+        try (Remote r = new Remote()) {
+            r.pause("early");
+            r.pastDeadline();
+            assertEquals(1, r.owner.failOpenRequests);
+            assertTrue(r.entries().isEmpty());
+            r.tree();
+            assertTrue(r.entries().isEmpty());
+            r.pause("late");
+            assertEquals(1, r.entries().size());
+            r.pastDeadline();
+            assertEquals(2, r.wire.writes.get());
+        }
+    }
+
+    @Test public void remoteCapacityIsSharedAndDetachOrCloseCancelsTimers() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.loop.submit(() -> {
+                r.filtering.waitingForTree = 1;
+                for (int i = 0; i < 63; i++) r.pause("id" + i);
+                assertTrue(r.filtering.full());
+                r.pause("overflow");
+                assertEquals(1, r.owner.failOpenRequests);
+                r.filtering.forgetRequests("s");
+                assertFalse(r.filtering.full());
+                r.pause("last");
+                r.filtering.close();
+                r.tree();
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertTrue(r.entries().isEmpty());
+            assertEquals(1, r.wire.writes.get());
+        }
+    }
+
+    @Test public void parentNavigationReleasesAndReplacedTargetDropsOldPause() throws Exception {
+        try (Remote r = new Remote()) {
+            r.pause("stale");
+            r.owner.rootFrames.event("Page.frameNavigated", new JSONObject(
+                    "{frame:{id:'top',url:'https://next.test/',loaderId:'L2'}}"));
+            r.filtering.resumeEarlyResources("navigation");
+            r.tree();
+            assertTrue(r.entries().isEmpty());
+            r.pastDeadline();
+            assertEquals(1, r.wire.writes.get());
+        }
+        try (Remote r = new Remote()) {
+            r.pause("old");
+            r.owner.children.put("s", r.owner.new FrameTarget("s", r.owner.rootFrames, "remote", null));
+            r.tree();
+            r.pastDeadline();
+            assertEquals(0, r.wire.writes.get());
+            assertTrue(r.entries().isEmpty());
+        }
+    }
+
     private static final class RecordingSocket extends AdBlockFrameFetchTest.Socket {
         final List<String> methods = new ArrayList<>();
         final CountDownLatch sent = new CountDownLatch(1);

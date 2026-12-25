@@ -195,6 +195,12 @@ unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
                       worker_ok=row.get('worker') == {'exact':True,'track':not filtering} if frame_workers or role=='top' else None,
                       ad_executions=(row.get('blocked') or [None,None])[1],
                       hidden=row.get('elements'),mark=row.get('initial'),track=hits[role,'track'])
+    # Collect after all page reports so log reading cannot delay any fixture requests.
+    trace = adb('logcat', '-d', '--pid=' + str(pid), '-v', 'monotonic', '-v', 'usec', '-s', 'ChromixFrame:I', '*:S')
+    for line in trace.splitlines():
+        match = re.search(r'([0-9]+[.][0-9]+)\]?\s+.*ChromixFrame\s*:\s*(frame=-?[0-9]+ event=[a-z_]+(?: [a-z]+=[A-Za-z0-9_./-]+)*)$', line)
+        if match:
+            ctx.event('filter_trace', device_us=int(float(match[1]) * 1000000), trace=match[2])
     legacy = runpy.run_path(str(ROOT/'tools/test'))
     with legacy['watch_frames'](ctx.adb) as watcher:
         output = watcher.communicate(input=f'{port} {path}\n',timeout=8)[0]

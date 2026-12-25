@@ -4,6 +4,7 @@ package io.github.chromix.adblock;
 import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.*;
+import static io.github.chromix.adblock.AdBlockFrames.InitialState.*;
 import org.json.JSONObject;
 
 /** Protocol context regression; does not enable Chrome Fetch or access the network. */
@@ -273,6 +274,51 @@ public final class AdBlockFramesTest {
         conflict.tree(new JSONObject("{frame:{id:'cross',parentId:'top',url:'https://cross.example/'}}"));
         assertEquals("", conflict.topUrl());
     }
+    @Test public void firstChildNeedsItsAncestorsAndMatchingNetworkIdentity() throws Exception {
+        var cross = new AdBlockFrames(frames, "cross");
+        var nested = new AdBlockFrames(cross, "nested");
+        nested.event("Network.requestWillBeSent", new JSONObject(
+                "{frameId:'nested',loaderId:'N',requestId:'n',type:'Script'}"));
+        assertEquals(WAIT, nested.initialResource("nested", "n", ""));
+        assertEquals(STALE, nested.initialResource("nested", "n", "wrong"));
+        assertEquals(STALE, nested.initialResource("cross", "", ""));
+        nested.tree(new JSONObject("{frame:{id:'nested',parentId:'cross',loaderId:'N',url:'https://nested.test/'}}"));
+        assertEquals(WAIT, nested.initialResource("nested", "n", ""));
+        cross.tree(new JSONObject("{frame:{id:'cross',parentId:'top',loaderId:'C',url:'https://cross.test/'}}"));
+        assertEquals(READY, nested.initialResource("nested", "n", ""));
+        assertEquals("https://nested.test/", nested.documentUrl("nested"));
+        assertEquals("https://news.example/", nested.topUrl());
+        nested.event("Network.requestWillBeSent", new JSONObject(
+                "{frameId:'other',loaderId:'N',requestId:'other',type:'Script'}"));
+        assertEquals(STALE, nested.initialResource("nested", "other", ""));
+        nested.event("Network.requestWillBeSent", new JSONObject(
+                "{frameId:'nested',loaderId:'previous',requestId:'old',type:'Script'}"));
+        assertEquals(STALE, nested.initialResource("nested", "old", ""));
+        cross.endAttachment();
+        assertEquals(STALE, nested.initialResource("nested", "", ""));
+    }
+
+    @Test public void liveNavigationWinsOverOldSnapshotAndEndsFirstDocument() throws Exception {
+        var cross = new AdBlockFrames(frames, "cross");
+        cross.event("Page.frameNavigated", new JSONObject(
+                "{frame:{id:'cross',parentId:'top',loaderId:'new',url:'https://current.test/'}}"));
+        assertEquals(READY, cross.initialResource("cross", "", ""));
+        cross.tree(new JSONObject("{frame:{id:'cross',parentId:'top',loaderId:'old',url:'https://old.test/'}}"));
+        assertEquals("https://current.test/", cross.documentUrl("cross"));
+        assertEquals(READY, cross.initialResource("cross", "", "new"));
+        cross.event("Page.frameNavigated", new JSONObject(
+                "{frame:{id:'cross',parentId:'top',loaderId:'next',url:'https://next.test/'}}"));
+        assertEquals(STALE, cross.initialResource("cross", "", ""));
+    }
+
+    @Test public void removedAttachmentCannotBeSeededByLateTree() throws Exception {
+        var cross = new AdBlockFrames(frames, "cross");
+        cross.parentRemoved(frames, "cross");
+        cross.tree(new JSONObject("{frame:{id:'cross',parentId:'top',url:'https://old.test/'}}"));
+        assertEquals(STALE, cross.initialResource("cross", "", ""));
+        assertTrue(cross.topUrl().isEmpty());
+    }
+
     @Test public void swapBackRestoresLocalOwnership() throws Exception {
         child(frames, "cross", "top", "https://cross.example/");
         assertFalse(frames.ids().contains("cross"));

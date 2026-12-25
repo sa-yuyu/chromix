@@ -262,6 +262,9 @@ public final class AdBlockSession implements AutoCloseable {
             CompletableFuture<?> fetch = nativeFetchEnabled && !initial
                     ? CompletableFuture.completedFuture(null)
                     : step("Fetch.enable", fetchEnableParams(eng));
+            if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active()) {
+                traceFrame("attach_" + (nativeFetchEnabled ? "native" : "java") + (initial ? "_response" : ""));
+            }
             CompletableFuture<?> confirmed = fetch.thenRunAsync(() -> responseFetch.initialized(initial), loop);
             CompletableFuture<?> page = step("Page.enable", new JSONObject());
             FrameTarget root = rootTarget;
@@ -281,6 +284,9 @@ public final class AdBlockSession implements AutoCloseable {
                         if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
                         frames.tree(((JSONObject) v).optJSONObject("frameTree"));
                         treeReady = true;
+                        if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active()) traceFrame("tree");
+                        try { filtering.resumeEarlyResources("tree"); }
+                        catch (Exception error) { return AdBlockFrameTargets.failed(error); }
                         drainInitial(true);
                         CompletableFuture<?> regScripts;
                         if (adoptedScripts) {
@@ -295,8 +301,17 @@ public final class AdBlockSession implements AutoCloseable {
             return preparing;
         }
 
+        private void traceFrame(String event) {
+            DebugFilterRules.frame(session, event, !frames.root().isEmpty(), !frames.topUrl().isEmpty(), treeReady);
+        }
+
         void handleNonFetchEvent(String method, JSONObject params) throws Exception {
             frames.event(method, params);
+            if (method.equals("Page.frameDetached") && !"swap".equals(params.optString("reason"))) {
+                for (FrameTarget child : children.values()) child.frames.parentRemoved(frames, params.optString("frameId"));
+            }
+            if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active() && !isRoot()
+                    && method.equals("Page.frameNavigated")) traceFrame("navigated");
             if (isRoot()) {
                 syncPage();
                 if (method.equals("Page.frameNavigated") && !params.getJSONObject("frame").has("parentId")) preparePopup();
@@ -336,6 +351,7 @@ public final class AdBlockSession implements AutoCloseable {
             if (browser != null && !isRoot()) browser.routes.remove(frames.attachedRoot(), route);
             drainInitial(false);
             stopping = true;
+            frames.endAttachment();
             filtering.forgetRequests(session);
             boolean activeClient = !gone && client != null && !client.isClosed();
             String anchorId = anchorRegistration;
@@ -361,6 +377,7 @@ public final class AdBlockSession implements AutoCloseable {
             if (browser != null) browser.routes.remove(frames.attachedRoot(), route);
             drainInitial(false);
             stopping = gone = true;
+            frames.endAttachment();
             filtering.forgetRequests(session);
             scripts.detached();
             styles.detached();
@@ -474,7 +491,7 @@ public final class AdBlockSession implements AutoCloseable {
             dispatchFuture(seeded, () -> {
                 rootFrames.tree(tree);
                 syncPage();
-                try { filtering.resumeEarlyResources(); }
+                try { filtering.resumeEarlyResources("root_tree"); }
                 catch (Exception failure) { seeded.completeExceptionally(failure); return; }
                 seeded.complete(null);
             });
@@ -652,6 +669,9 @@ public final class AdBlockSession implements AutoCloseable {
             WorkerChild worker = session.isEmpty() ? null : workers.get(session);
             if (!session.isEmpty() && (target == null || target.stopping) && (worker == null || worker.stopping)) {
                 if (method.equals("Fetch.requestPaused")) {
+                    if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active() && params.optJSONObject("request") != null)
+                        DebugFilterRules.request(session, params.optJSONObject("request").optString("url"), "unowned",
+                                false, false, false, "", "release");
                     boolean hasRespCode = params.has("responseStatusCode");
                     if (params.has("responseErrorReason") && !hasRespCode) {
                         release(session, "Fetch.failRequest",
@@ -673,10 +693,11 @@ public final class AdBlockSession implements AutoCloseable {
                     rootFrames.event(method, params);
                     syncPage();
                 }
-                if (session.isEmpty()
-                        && (method.equals("Page.frameNavigated") || method.equals("Network.requestWillBeSent")
-                        || (method.equals("Network.loadingFailed") && "Document".equals(params.optString("type"))))) {
-                    filtering.resumeEarlyResources();
+                switch (method) {
+                    case "Page.frameNavigated" -> filtering.resumeEarlyResources("navigation");
+                    case "Page.frameAttached", "Page.frameDetached", "Page.navigatedWithinDocument" ->
+                            filtering.resumeEarlyResources("frame");
+                    case "Network.requestWillBeSent", "Network.loadingFailed" -> filtering.resumeEarlyResources("network");
                 }
                 if ((method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument")))
                     for (FrameTarget nested : children.values()) if (nested != target && !nested.stopping) nested.styles.tick();

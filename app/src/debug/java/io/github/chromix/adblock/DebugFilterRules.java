@@ -57,6 +57,45 @@ public final class DebugFilterRules {
     }
     static boolean active() { return rules != null; }
     static boolean matchesFixture(String root) { return root.equals(fixtureRoot); }
+
+    // Emit only fixed fixture labels and a per-process frame number, never CDP identifiers.
+    private static final java.util.Map<String, Integer> frameNumbers = new java.util.HashMap<>();
+
+    private static synchronized int number(String session) {
+        if (session.isEmpty()) return 0;
+        if (frameNumbers.size() >= 64 && !frameNumbers.containsKey(session)) return -1;
+        return frameNumbers.computeIfAbsent(session, ignored -> frameNumbers.size() + 1);
+    }
+
+    static void frame(String session, String event, boolean root, boolean top, boolean tree) {
+        if (fixtureRoot == null) return;
+        android.util.Log.i("ChromixFrame", "frame=" + number(session) + " event=" + event
+                + " root=" + root + " top=" + top + " tree=" + tree);
+    }
+
+    static String resource(String root, String url) {
+        if (root == null || url == null || !(url.startsWith(root)
+                || url.startsWith(root.replace("127.0.0.1", "localhost")))) return null;
+        int start = url.startsWith(root) ? root.length() : root.replace("127.0.0.1", "localhost").length();
+        int query = url.indexOf('?', start);
+        String path = url.substring(start, query < 0 ? url.length() : query);
+        return path.matches("(top|same|cross|nested)/(blocked[.]js|rewrite|control[.]js|allow[.]js)") ? path : null;
+    }
+
+    static void request(String session, String rawUrl, String event, boolean root, boolean origin,
+                        boolean top, String reason, String outcome) {
+        String path = resource(fixtureRoot, rawUrl);
+        if (path == null) return;
+        String cause = switch (reason == null ? "" : reason) {
+            case "no-origin", "document-changed", "unsupported", "not-ready", "match-failed",
+                    "match-timeout", "configuration-changed" -> reason;
+            default -> "other";
+        };
+        android.util.Log.i("ChromixFrame", "frame=" + number(session) + " event=" + event
+                + " resource=" + path + " root=" + root + " origin=" + origin + " top=" + top
+                + " reason=" + cause + " result=" + outcome);
+    }
+
     static boolean degraded() { return degraded; }
     static void apply(JSONObject config) throws Exception {
         if (active()) config.put("customRules", rules);

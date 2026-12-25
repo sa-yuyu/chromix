@@ -10,20 +10,25 @@ import java.util.*;
 final class AdBlockFrames implements CdpFrameEvents {
     private final AdBlockFrames parent;
     private final String attachedRoot;
+    private final long parentDocument;
     private final Set<String> remote = new HashSet<>();
     private final Map<String, CdpFrame> frames = new HashMap<>();
     private final Map<String, JSONObject> network = new LinkedHashMap<>();
     private record Navigation(String request, String loader) {}
     private final Map<String, Navigation> navigating = new HashMap<>();
     private String root = "", documentId = "", requestDocument = "";
-    private boolean seededParent;
+    private boolean seededParent, attachmentEnded, childStructureChanged;
     private boolean historyNavigation;
     private long historyStoppedAt;
     static final long EARLY_RESOURCE_MS = 150;
     private final String connectionId = UUID.randomUUID().toString();
     private long documentSequence;
     AdBlockFrames() { this(null, ""); }
-    AdBlockFrames(AdBlockFrames parent, String attachedRoot) { this.parent = parent; this.attachedRoot = attachedRoot; }
+    AdBlockFrames(AdBlockFrames parent, String attachedRoot) {
+        this.parent = parent;
+        this.attachedRoot = attachedRoot;
+        parentDocument = parent == null ? 0 : Math.max(1, parent.documentSequence);
+    }
     String attachedRoot() { return attachedRoot; }
     String requestDocument() { return requestDocument; }
     String documentId() { return documentId; }
@@ -39,25 +44,39 @@ final class AdBlockFrames implements CdpFrameEvents {
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
     void tree(JSONObject tree) {
+        // A child snapshot can arrive after live Page events while Network/Runtime start.
+        // Never replay an older document or count the first commit twice.
+        if (parent != null && attachmentEnded) return;
+        if (parent != null && documentSequence != 0) {
+            JSONObject snapshot = tree == null ? null : tree.optJSONObject("frame");
+            if (snapshot == null || childStructureChanged || !root.equals(snapshot.optString("id"))
+                    || loader(root).isEmpty() || !loader(root).equals(snapshot.optString("loaderId"))) return;
+            // Keep the live root (including same-document changes), fill only unseen local children.
+            CdpFrame.walk(tree, "", frame -> {
+                if (!frames.containsKey(frame.id()) && !remote.contains(frame.id())
+                        && frames.containsKey(frame.parent()) && !remote.contains(frame.parent()))
+                    frames.put(frame.id(), frame);
+            });
+            return;
+        }
         CdpFrame.walk(tree, "", this::navigated);
     }
 
-    private void seedRemote(CdpFrame child) {
+    private boolean seedRemote(CdpFrame child) {
         String id = child.id(), parentId = child.parent();
         // A live child's CDP frame tree supplies the edge missing from a late parent snapshot.
         // Require a known local parent; never infer ancestry from a URL or replace an existing edge.
-        if (id.isEmpty() || id.equals(parentId) || documentUrl(parentId).isEmpty()) return;
+        if (id.isEmpty() || id.equals(parentId) || documentUrl(parentId).isEmpty()) return false;
         CdpFrame known = frames.get(id);
-        if (known != null && !parentId.equals(known.parent())) return;
+        if (known != null && !parentId.equals(known.parent())) return false;
         if (known == null) frames.put(id, new CdpFrame(id, parentId, "", "", ""));
         remote.add(id);
+        return true;
     }
     private void navigated(CdpFrame frame) {
         String id = frame.id();
-        if (!seededParent && parent != null && attachedRoot.equals(id)) {
-            seededParent = true;
-            parent.seedRemote(frame);
-        }
+        if (parent != null && attachedRoot.equals(id) && documentSequence == 0 && !attachmentEnded
+                && parent.documentSequence == parentDocument) seededParent = parent.seedRemote(frame);
         detach(id); frames.put(id, frame); navigating.remove(id); remote.remove(id);
         if (parent == null ? frame.parent().isEmpty() : id.equals(attachedRoot)) {
             root = id; documentSequence++; updateDocumentId();
@@ -70,12 +89,16 @@ final class AdBlockFrames implements CdpFrameEvents {
     }
 
     @Override public void frameAttached(String session, String id, String parentId) {
+        childStructureChanged = true;
         frames.putIfAbsent(id, new CdpFrame(id, parentId, "", "", ""));
     }
     @Override public void frameNavigated(String session, CdpFrame frame) {
+        if (!attachedRoot.equals(frame.id())) childStructureChanged = true;
         navigated(frame);
     }
     @Override public void frameDetached(String session, String id, boolean swap) {
+        childStructureChanged = true;
+        if (parent != null && attachedRoot.equals(id)) attachmentEnded = true;
         if (swap) {
             for (CdpFrame frame : new ArrayList<>(frames.values()))
                 if (id.equals(frame.parent())) detach(frame.id());
@@ -148,6 +171,52 @@ final class AdBlockFrames implements CdpFrameEvents {
     String documentUrl(String id) { return stable(id) ? url(id) : ""; }
     String topUrl() { return parent == null ? documentUrl(root)
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
+
+    void endAttachment() { attachmentEnded = true; }
+    void parentRemoved(AdBlockFrames source, String id) {
+        if (parent == source && attachedRoot.equals(id)) endAttachment();
+    }
+
+    // Only the initial remote document can supply a missing origin without a Network event.
+    // An ancestor may still be waiting for its own first snapshot.
+    enum InitialState { WAIT, READY, STALE }
+
+    String requestLoader(String networkId) {
+        JSONObject sent = networkId.isEmpty() ? null : network.get(networkId);
+        return sent == null ? "" : sent.optString("loaderId");
+    }
+
+    InitialState initialResource(String id, String networkId, String expectedLoader) {
+        if (parent == null || id.isEmpty() || !id.equals(attachedRoot) || documentSequence > 1
+                || navigating.containsKey(id)) return InitialState.STALE;
+        JSONObject sent = networkId.isEmpty() ? null : network.get(networkId);
+        String loader = requestLoader(networkId);
+        if (sent != null && (!id.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))))
+            return InitialState.STALE;
+        if (!loader.isEmpty() && !expectedLoader.isEmpty() && !loader.equals(expectedLoader))
+            return InitialState.STALE;
+        if (loader.isEmpty()) loader = expectedLoader;
+        if (documentSequence != 0 && (!id.equals(root) || !loader.isEmpty() && !loader.equals(loader(id))
+                || url(id).isEmpty())) return InitialState.STALE;
+        return initialAncestry();
+    }
+
+    private InitialState initialAncestry() {
+        if (attachmentEnded || navigating.containsKey(root) || documentSequence > 0 && root.isEmpty())
+            return InitialState.STALE;
+        if (parent == null) return topUrl().isEmpty() ? InitialState.WAIT : InitialState.READY;
+        if (parent.documentSequence > parentDocument) return InitialState.STALE;
+        InitialState ancestor = parent.initialAncestry();
+        if (ancestor != InitialState.READY) return ancestor;
+        CdpFrame frame = frames.get(root);
+        if (frame == null) return InitialState.WAIT;
+        CdpFrame edge = parent.frames.get(attachedRoot);
+        if (edge != null && !frame.parent().isEmpty() && !edge.parent().equals(frame.parent()))
+            return InitialState.STALE;
+        if (!seededParent && documentSequence == 1) seededParent = parent.seedRemote(frame);
+        if (seededParent && !parent.remote.contains(attachedRoot)) return InitialState.STALE;
+        return documentUrl(root).isEmpty() || topUrl().isEmpty() ? InitialState.WAIT : InitialState.READY;
+    }
     boolean awaitingRootCommit(String frameId, String networkId) {
         if (parent != null || networkId.isEmpty() || root.isEmpty() || !root.equals(frameId)) return false;
         if (navigating.containsKey(root)) return true;
