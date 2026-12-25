@@ -48,6 +48,32 @@ public final class AboutPage {
         return new VectorGlyphView(context, ICON_CHEVRON, tint);
     }
 
+    /** Load the app's launcher icon with system icon masking, falling back to a rounded local mipmap. */
+    public static ImageView appIconView(Activity activity, int sizeDp) {
+        ImageView view = new ImageView(activity);
+        android.graphics.drawable.Drawable icon = null;
+        try {
+            icon = activity.getApplicationInfo().loadIcon(activity.getPackageManager());
+        } catch (RuntimeException ignored) { }
+        if (icon != null) {
+            view.setImageDrawable(icon);
+        } else {
+            view.setImageResource(R.mipmap.ic_launcher);
+        }
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (icon == null || icon instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+            final float radius = dp(activity, sizeDp) * 0.22f;
+            view.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+                }
+            });
+            view.setClipToOutline(true);
+        }
+        return view;
+    }
+
     public static GradientDrawable heroCardBackground(Context context, int baseColor, int tintColor,
                                                       boolean dark, int radiusDp) {
         int topColor = blendColor(baseColor, tintColor, dark ? 0.16f : 0.10f);
@@ -81,10 +107,7 @@ public final class AboutPage {
         heroLp.topMargin = dp(activity, 18);
         root.addView(hero, heroLp);
 
-        ImageView iconView = new ImageView(activity);
-        iconView.setImageResource(R.mipmap.ic_launcher);
-        iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView iconView = appIconView(activity, 64);
         hero.addView(iconView, new LinearLayout.LayoutParams(dp(activity, 64), dp(activity, 64)));
 
         TextView appTitle = new TextView(activity);

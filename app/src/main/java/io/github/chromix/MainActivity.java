@@ -85,10 +85,7 @@ public final class MainActivity extends Activity {
         titleBarLp.setMarginStart(dp(2));
         page.addView(titleBar, titleBarLp);
 
-        ImageView brandIcon = new ImageView(this);
-        brandIcon.setImageResource(R.mipmap.ic_launcher);
-        brandIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        brandIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView brandIcon = AboutPage.appIconView(this, 34);
         LinearLayout.LayoutParams brandIconLp = new LinearLayout.LayoutParams(dp(34), dp(34));
         brandIconLp.setMarginEnd(dp(12));
         titleBar.addView(brandIcon, brandIconLp);
