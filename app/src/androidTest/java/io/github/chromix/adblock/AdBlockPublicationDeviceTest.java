@@ -284,12 +284,27 @@ public final class AdBlockPublicationDeviceTest extends AndroidTestCase {
                 var service = new AdBlockService(context, store, log, context.getApplicationInfo(),
                         AdBlockEngine::saveSnapshot, new AdBlockLists(context), snapshot);
                 try {
-                    Object page = new Object();
+                    Object page = new Object() {
+                        @SuppressWarnings("unused")
+                        public boolean isIncognito() { return false; }
+                    };
+                    Object incognitoPage = new Object() {
+                        @SuppressWarnings("unused")
+                        public boolean isIncognito() { return true; }
+                    };
                     String url = "https://page.test/";
                     assertFalse(service.canWaitForFilter(page, url, false));
                     store.updateAdBlockField("enabled", true, null, () -> true);
                     assertTrue("initial snapshot should allow a bounded wait", service.canWaitForFilter(page, url, false));
                     assertFalse(service.canWaitForFilter(page, url, true));
+                    assertFalse("incognito page should not wait while incognito adblock is disabled",
+                            service.canWaitForFilter(incognitoPage, url, false));
+                    store.policy(ScriptStore.INCOGNITO_ENABLED, true);
+                    assertTrue("incognito page should allow bounded wait when incognito adblock is enabled",
+                            service.canWaitForFilter(incognitoPage, url, false));
+                    store.policy(ScriptStore.INCOGNITO_ADBLOCK, false);
+                    assertFalse("incognito page should not wait when incognito adblock sub-toggle is off",
+                            service.canWaitForFilter(incognitoPage, url, false));
                     assertTrue(snapshot.delete());
                     assertFalse(service.canWaitForFilter(page, url, false));
                 } finally { service.close(); }
