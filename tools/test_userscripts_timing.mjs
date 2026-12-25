@@ -46,6 +46,7 @@ function checkEarlyMatching() {
         disabledSites: [], excludeMatch: custom, publicSuffixes: ' co.uk github.io *.ck !www.ck ' };
       const source = template('early-bootstrap.js', page ? 'testPrim' : id)
         .replaceAll('__PAGE_WORLD__', String(page))
+        .replaceAll('__EARLY_MODE__', 'true')
         .replaceAll('__PLAIN_POPUP__', 'false')
         .replaceAll('__OPENED_WITH_OPENER__', 'false')
         .replaceAll('__ANNOUNCE__', '"test"')
@@ -74,6 +75,64 @@ function checkEarlyMatching() {
     ctx.location.href = 'https://example.co.uk/';
     install('meta', 'meta', '<all_urls>', ['*://example.tld/*']);
     install('custom', 'custom', '<all_urls>', [], ['*://example.tld/*']);
+    // Port matching (including IPv4, IPv6, default port, wildcard port, leading zeros)
+    const portCases = [
+      ['http://0.0.0.0:3000/app', 'http://0.0.0.0:3000/*', true],
+      ['http://0.0.0.0:3001/app', 'http://0.0.0.0:3000/*', false],
+      ['http://0.0.0.0:3000/app', 'http://0.0.0.0:03000/*', true],
+      ['http://localhost:8080/x', '*://localhost:8080/*', true],
+      ['http://[::1]:3000/test', 'http://[::1]:3000/*', true],
+      ['http://[::1]:3001/test', 'http://[::1]:3000/*', false],
+      ['https://example.test/', 'https://example.test:443/*', true],
+      ['http://example.test/', 'http://example.test:80/*', true],
+      ['http://example.test:8080/', 'http://example.test:*/*', true],
+    ];
+    for (const [i, [href, rule, matches]] of portCases.entries()) {
+      ctx.location.href = href;
+      const id = 'port' + i;
+      install(id, id, rule);
+      if (matches) expected.push(id);
+    }
+    // Lookahead JS regex exclusions (Bypass All Shortlinks)
+    const googleExclude = '/^https?:\\/\\/(?!(www\\.google\\.com\\/(recaptcha\\/|url)|docs\\.google\\.com\\/|drive\\.google\\.com\\/)).*google\\..*/';
+    const socialExclude = '/^https?:\\/\\/([a-z0-9]+\\.)*(facebook|instagram|tiktok)\\.com\\/(?!(flx\\/warn\\/|linkshim\\/|link\\/v2)).*/';
+    const installJsRegex = (id, href, excludes, shouldRun) => {
+      ctx.location.href = href;
+      const jsRegexRules = Object.fromEntries(excludes.map(r => [r, true]));
+      const config = { id, info: { matches: ['*://*/*'], includes: [], excludes, excludeMatches: [] },
+        disabledSites: [], excludeMatch: [], regexPrograms: {}, jsRegexRules };
+      const source = template('early-bootstrap.js', page ? 'testPrim' : id)
+        .replaceAll('__PAGE_WORLD__', String(page))
+        .replaceAll('__EARLY_MODE__', 'true')
+        .replaceAll('__PLAIN_POPUP__', 'false')
+        .replaceAll('__OPENED_WITH_OPENER__', 'false')
+        .replaceAll('__ANNOUNCE__', '"test"')
+        .replace('__URL_PATTERN__', 'null')
+        .replace('__SCRIPT_CONFIG__', () => JSON.stringify(JSON.stringify(config)) + ','
+          + JSON.stringify(JSON.stringify({ stored: id })))
+        .replace('__RUNTIME__', '({start(){runs.push(parseJson(config.values).stored)}})');
+      vm.runInContext(source, ctx);
+      if (shouldRun) expected.push(id);
+    };
+    installJsRegex('sl1', 'https://www.google.com/search?q=1', [googleExclude], false);
+    installJsRegex('sl2', 'https://www.google.com/recaptcha/api2', [googleExclude], true);
+    installJsRegex('sl3', 'https://docs.google.com/document/d/1', [googleExclude], true);
+    installJsRegex('sl4', 'https://www.facebook.com/home', [socialExclude], false);
+    installJsRegex('sl5', 'https://www.facebook.com/flx/warn/?u=x', [socialExclude], true);
+    // Missing jsRegexRules allowlist entry must still fail closed.
+    ctx.location.href = 'https://example.test/';
+    const failClosed = { id: 'slFail', info: { matches: ['*://*/*'], includes: [], excludes: [googleExclude], excludeMatches: [] },
+      disabledSites: [], excludeMatch: [], regexPrograms: {} };
+    vm.runInContext(template('early-bootstrap.js', page ? 'testPrim' : 'slFail')
+      .replaceAll('__PAGE_WORLD__', String(page))
+      .replaceAll('__EARLY_MODE__', 'true')
+      .replaceAll('__PLAIN_POPUP__', 'false')
+      .replaceAll('__OPENED_WITH_OPENER__', 'false')
+      .replaceAll('__ANNOUNCE__', '"test"')
+      .replace('__URL_PATTERN__', 'null')
+      .replace('__SCRIPT_CONFIG__', () => JSON.stringify(JSON.stringify(failClosed)) + ','
+        + JSON.stringify(JSON.stringify({ stored: 'slFail' })))
+      .replace('__RUNTIME__', '({start(){runs.push(parseJson(config.values).stored)}})'), ctx);
     if (page) {
       install('second', 3);
       expected.push(3);
@@ -261,6 +320,7 @@ function createHarness({ readyState = 'loading', documentElement = null, body = 
       dclListeners: (listeners.get('DOMContentLoaded') || new Set()).size,
     }),
     runScript,
+    context: ctx,
   };
 }
 
@@ -1012,6 +1072,34 @@ async function runChromeTests() {
         assert.equal(parsed.bodySnap.status, 'injected', `${p} body: ${JSON.stringify(parsed.bodySnap)}`);
         assert.equal(parsed.bodyRan, 1, `${p} bodyRan`);
       }
+      if (p === '/csp.html') {
+        const lateSyncScripts = ['document-end', 'document-idle'].map(runAt => ({
+          ...phases[0], id: 'late-sync-' + runAt, uuid: 'late-sync-' + runAt, runAt,
+          source: 'unsafeWindow.__lateSyncRuns.push(' + JSON.stringify(runAt) + ');',
+        }));
+        const lateSyncCfg = `"kls", "late-sync", ${JSON.stringify(lateSyncScripts)}, "0.4.108", "android", { realm: "page", early: false, compileSync: true, waitForDom: true, deferInstall: true }`;
+        const syncRes = await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            window.__lateSyncRuns = [];
+            const rt = ${buildRuntime(lateSyncCfg)};
+            rt.start('');
+            return new Promise(resolve => setTimeout(() => resolve({
+              snap: rt.snapshot("late-sync").scripts,
+              runs: window.__lateSyncRuns,
+            }), 40));
+          })()`,
+          allowUnsafeEvalBlockedByCSP: true,
+          awaitPromise: true,
+          returnByValue: true,
+        }, sessionId);
+        assert.equal(syncRes.exceptionDetails, undefined, JSON.stringify(syncRes.exceptionDetails));
+        const syncParsed = syncRes.result.value;
+        assert.deepEqual(syncParsed.snap.map(s => [s.id, s.status, s.error]), [
+          ['late-sync-document-end', 'injected', ''],
+          ['late-sync-document-idle', 'injected', ''],
+        ], JSON.stringify(syncParsed));
+        assert.deepEqual(syncParsed.runs, ['document-end', 'document-idle'], JSON.stringify(syncParsed));
+      }
     }
     console.log('PASS headless Chrome start/body/end/idle and sandbox tests (6/6 pages)');
   } finally {
@@ -1024,9 +1112,155 @@ async function runChromeTests() {
   }
 }
 
+async function checkSharedPageRuntimeFactory() {
+  const safeGlobals = readRes('sandbox-safe.js');
+  const bodyPort = readRes('script-port.js');
+  const globalWrapper = readRes('sandbox-global.js');
+  const gmRuntime = readRes('userscripts/gm.js');
+  const userscriptsBase = fs.readFileSync(path.join(RES_DIR, 'userscripts.js'), 'utf8')
+    .replace('__GM_BODY_LIMIT__', String(16 * 1024 * 1024))
+    .replace('__GM_WIRE_LIMIT__', String(Math.ceil(16 * 1024 * 1024 / 3) * 4 + 512 * 1024));
+  const callIndex = userscriptsBase.lastIndexOf('(__CONFIG__)');
+  assert.ok(callIndex > 0, 'Missing __CONFIG__ invocation');
+  const factoryBody = userscriptsBase.slice(0, callIndex)
+    .replace('(__SAFE_GLOBALS__)(globalThis)', 'cxSafe')
+    .replace('(__GLOBAL_WRAPPER__)(S, realm)', 'cxGlobals')
+    .replace('__GM_RUNTIME__', 'cxGm')
+    .replace('__BODY_PORT__', 'cxPort');
+  const pageRuntimeBody = "(()=>{'use strict';let cxSafe,cxGlobals,cxInitError;"
+    + 'const cxGm=' + gmRuntime + ';'
+    + 'const cxPort=' + bodyPort + ';'
+    + 'const cxCreate=' + factoryBody + ';'
+    + 'try{cxSafe=(' + safeGlobals + ")(globalThis);"
+    + "cxGlobals=(" + globalWrapper + ")(cxSafe,'page');}catch(e){cxInitError=e;}"
+    + 'return (key,token,scripts,managerVersion,hostPlatform,execution)=>{'
+    + 'if(cxInitError)throw cxInitError;'
+    + 'return cxCreate(key,token,scripts,managerVersion,hostPlatform,execution);};})()';
+  assertAscii(pageRuntimeBody, 'pageRuntimeBody');
+
+  const h = createHarness({ readyState: 'loading' });
+  const primSource = readRes('page-prim.js')
+    .replaceAll('__INHERIT_SECRET__', 'sec')
+    .replaceAll('__PAGE_PRIM_KEY__', '"__testPrim"')
+    .replaceAll('__PAGE_STAGE_SECRET__', '"stageOk"')
+    .replaceAll('__WAKE_BINDING__', '""');
+  const ctx = h.context;
+  ctx.Location = URL;
+  ctx.Window = class {};
+  ctx.Performance = class {};
+  ctx.location = new URL('https://example.test/');
+  ctx.performance = { ...ctx.performance, timeOrigin: 1 };
+  ctx.console.debug = () => {};
+  vm.runInContext('window = top = globalThis', ctx);
+  vm.runInContext(primSource, ctx);
+  // Wrong secret cannot install or invoke the shared factory.
+  vm.runInContext('globalThis.__testPrim.setRuntime("bad", () => 123)', ctx);
+  assert.throws(() => vm.runInContext('globalThis.__testPrim.createRuntime("stageOk", "k", "t", [], "1.0", {}, {})', ctx));
+  vm.runInContext(`globalThis.__testPrim.setRuntime("stageOk", ${pageRuntimeBody})`, ctx);
+  assert.throws(() => vm.runInContext('globalThis.__testPrim.createRuntime("bad", "k", "t", [], "1.0", {}, {})', ctx));
+
+  // Two scripts share the same captured factory while keeping window.onurlchange isolated.
+  const results = [];
+  ctx.__record = (name, val) => results.push([name, val]);
+  const rtA = vm.runInContext(`globalThis.__testPrim.createRuntime("stageOk", "kA", "tA", ${JSON.stringify([{
+    id: 'a', uuid: 'a', meta: '', runAt: 'document-end', grants: ['window.onurlchange'], requires: [],
+    source: '__record("a", window.onurlchange === null ? "null" : typeof window.onurlchange); __record("aIn", "onurlchange" in window); __record("aOwn", Object.keys(window).includes("onurlchange"));',
+  }])}, "1.0", { os: "android" }, { realm: "page", private: true, early: false, waitForDom: true, deferInstall: true })`, ctx);
+  const rtB = vm.runInContext(`globalThis.__testPrim.createRuntime("stageOk", "kB", "tB", ${JSON.stringify([{
+    id: 'b', uuid: 'b', meta: '', runAt: 'document-idle', grants: [], requires: [],
+    source: '__record("b", typeof window.onurlchange); __record("bIn", "onurlchange" in window); __record("bOwn", Object.keys(window).includes("onurlchange"));',
+  }])}, "1.0", { os: "android" }, { realm: "page", private: true, early: false, waitForDom: true, deferInstall: true })`, ctx);
+  rtA.start('');
+  rtB.start('');
+  assert.deepEqual(results, [], 'late scripts must wait for DOMContentLoaded while loading');
+  h.fireDOMContentLoaded();
+  assert.deepEqual(results, [['a', 'null'], ['aIn', true], ['aOwn', true]]);
+  await sleep(10);
+  assert.deepEqual(results, [
+    ['a', 'null'], ['aIn', true], ['aOwn', true],
+    ['b', 'undefined'], ['bIn', false], ['bOwn', false],
+  ]);
+
+  // Verify strict CSP (Function constructor blocked) fails inside createRuntime rather than at registration.
+  const cspHarness = createHarness({ readyState: 'interactive' });
+  const cspCtx = cspHarness.context;
+  cspCtx.Location = URL;
+  cspCtx.Window = class {};
+  cspCtx.Performance = class {};
+  cspCtx.location = new URL('https://example.test/');
+  cspCtx.performance = { ...cspCtx.performance, timeOrigin: 1 };
+  cspCtx.console.debug = () => {};
+  const RealFunction = vm.runInContext('Function', cspCtx);
+  const BlockedFunction = function () { throw new EvalError('CSP blocked'); };
+  BlockedFunction.prototype = RealFunction.prototype;
+  cspCtx.Function = BlockedFunction;
+  vm.runInContext('window = top = globalThis', cspCtx);
+  vm.runInContext(primSource, cspCtx);
+  vm.runInContext(`globalThis.__testPrim.setRuntime("stageOk", ${pageRuntimeBody})`, cspCtx);
+  assert.throws(() => vm.runInContext(
+    'globalThis.__testPrim.createRuntime("stageOk", "kC", "tC", [], "1.0", {}, { realm: "page", private: true, early: false, waitForDom: true, deferInstall: true })',
+    cspCtx), /CSP blocked/);
+
+  // Verify __EARLY_MODE__=false starts synchronously without waiting for page-flush.js,
+  // and compileSync:true precompiles during start() before DOMContentLoaded even if Function is later blocked.
+  const syncHarness = createHarness({ readyState: 'loading' });
+  const syncCtx = syncHarness.context;
+  syncCtx.Location = URL;
+  syncCtx.Window = class {};
+  syncCtx.Performance = class {};
+  syncCtx.location = new URL('https://example.test/');
+  syncCtx.performance = { ...syncCtx.performance, timeOrigin: 1 };
+  syncCtx.console.debug = () => {};
+  const SyncRealFunction = vm.runInContext('Function', syncCtx);
+  let allowCompile = true;
+  const GatedFunction = function (...args) {
+    if (!allowCompile) throw new EvalError('CSP blocked after start');
+    return Reflect.construct(SyncRealFunction, args);
+  };
+  GatedFunction.prototype = SyncRealFunction.prototype;
+  syncCtx.Function = GatedFunction;
+  const syncRuns = [];
+  let syncStarted = 0;
+  syncCtx.__syncRecord = v => syncRuns.push(v);
+  syncCtx.__syncStartHook = () => { syncStarted++; };
+  vm.runInContext('window = top = globalThis', syncCtx);
+  vm.runInContext(primSource, syncCtx);
+  const syncBootstrap = readRes('early-bootstrap.js')
+    .replaceAll('__PAGE_WORLD__', 'true')
+    .replaceAll('__EARLY_MODE__', 'false')
+    .replaceAll('__PLAIN_POPUP__', 'false')
+    .replaceAll('__OPENED_WITH_OPENER__', 'false')
+    .replaceAll('__PAGE_PRIM_KEY__', '"__testPrim"')
+    .replaceAll('__PAGE_STAGE_SECRET__', '"stageOk"')
+    .replaceAll('__ANNOUNCE__', '"syncTest"')
+    .replaceAll('__WAKE_BINDING__', '""')
+    .replace('__URL_PATTERN__', 'null')
+    .replace('__RUNTIME__', '({ start() { __syncStartHook(); } })')
+    .replace('__SCRIPT_CONFIG__', JSON.stringify(JSON.stringify({
+      id: 'syncBoot', info: { matches: ['<all_urls>'], includes: [], excludes: [], excludeMatches: [] },
+      disabledSites: [], excludeMatch: [],
+    })));
+  vm.runInContext(syncBootstrap, syncCtx);
+  assert.equal(syncStarted, 1, 'on-demand bootstrap must call runtime.start() synchronously without page-flush');
+
+  vm.runInContext(`globalThis.__testPrim.setRuntime("stageOk", ${pageRuntimeBody})`, syncCtx);
+  const syncRt = vm.runInContext(`globalThis.__testPrim.createRuntime("stageOk", "kSync", "tSync", ${JSON.stringify([{
+    id: 'syncLate', uuid: 'syncLate', meta: '', runAt: 'document-end', grants: [], requires: [],
+    source: '__syncRecord("compiled-sync");',
+  }])}, "1.0", { os: "android" }, { realm: "page", private: true, early: false, compileSync: true, waitForDom: true, deferInstall: true })`, syncCtx);
+  syncRt.start('');
+  assert.deepEqual(syncRuns, [], 'document-end script must still wait for DOMContentLoaded');
+  allowCompile = false;
+  syncHarness.fireDOMContentLoaded();
+  assert.deepEqual(syncRuns, ['compiled-sync'], 'compileSync must run precompiled code after Function is blocked');
+  assert.equal(syncRt.snapshot('tSync').scripts[0].status, 'injected');
+  console.log('PASS shared page runtime factory and per-wrapper onurlchange isolation');
+}
+
 const chromeOnly = process.argv.includes('--chrome-only');
 if (!chromeOnly) {
   checkEarlyMatching();
+  await checkSharedPageRuntimeFactory();
   await runVmTests();
   await runGmBaseline(createHarness);
 }

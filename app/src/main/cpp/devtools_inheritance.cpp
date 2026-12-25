@@ -192,23 +192,25 @@ extern "C" bool attachSessionHook(void* host, void* session) {
                            return false;
                        });
     bool has_scriptlet = false;
+    std::string materialized;
     for (const auto& item : spec.scripts) {
         if (item.key.empty()) continue;
+        const std::string_view source = item.sourceView(materialized);
         const int32_t call_id = g_synthetic_call_id.fetch_sub(1, std::memory_order_relaxed);
-        const auto cbor_cmd = chromix::cbor::encodeAddScriptOnNewDocument(call_id, item.source, item.world_name);
+        const auto cbor_cmd = chromix::cbor::encodeAddScriptOnNewDocument(call_id, source, item.world_name);
         if (cbor_cmd.empty()) continue;
         handle_command(session, cbor_cmd.data(), cbor_cmd.size());
         std::string assigned = findNewCookieScriptId(
                 child_cookie, g_loc.script_entry_stride, g_loc.script_entry_id_offset,
                 g_loc.script_entry_source_offset, g_loc.script_entry_is_set_offset,
-                item.source, seen_ids);
+                source, seen_ids);
         if (assigned.empty()) {
             __android_log_print(ANDROID_LOG_WARN, kTag,
                                 "Subframe script registration missing id for key=%s", item.key.c_str());
             continue;
         }
         seen_ids.push_back(assigned);
-        if (!item.source.empty() && page_restore::isScriptlet(item.key)) has_scriptlet = true;
+        if (!source.empty() && page_restore::isScriptlet(item.key)) has_scriptlet = true;
         record.registrations.emplace_back(item.key, std::move(assigned));
     }
     if (!spec.scripts.empty() && record.registrations.empty()) return true;
@@ -346,12 +348,15 @@ void detectPageField(NativeHook hook) {
     }
 }
 
-void updateRoot(JNIEnv* env, jstring jsecret, jobjectArray jkeys, jobjectArray jsources,
-                jobjectArray jworlds, jint jflags) {
-    auto spec = readRootSpec<jbyteArray>(env, jsecret, jkeys, jsources, jworlds, static_cast<uint32_t>(jflags));
-    if (!spec) return;
+bool updateRoot(JNIEnv* env, jstring jsecret, jobjectArray jkeys, jobjectArray jworlds,
+                jintArray jchunk_counts, jobjectArray jchunk_blob_keys, jobjectArray jchunk_bytes,
+                jint jflags) {
+    auto spec = readChunkedRootSpec<jbyteArray>(
+            env, jsecret, jkeys, jworlds, jchunk_counts, jchunk_blob_keys, jchunk_bytes,
+            static_cast<uint32_t>(jflags));
+    if (!spec) return true;  // Invalid JNI input: do not trigger caller retry loop.
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_cache.updateRoot(std::move(*spec));
+    return g_cache.updateRootChunks(std::move(*spec));
 }
 
 void removeRoot(JNIEnv* env, jstring jsecret) {

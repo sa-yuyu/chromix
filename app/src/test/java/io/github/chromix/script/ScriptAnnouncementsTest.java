@@ -26,8 +26,13 @@ public class ScriptAnnouncementsTest {
         var dynamic = new Prepared(item.entry);
         events.onDemand(dynamic);
         assertSame(dynamic, events.find(dynamic.announce).item());
+        var fallbackMatch = events.find(dynamic.fallbackAnnounce);
+        assertNotNull(fallbackMatch);
+        assertTrue(fallbackMatch.fallback());
+        assertSame(dynamic, fallbackMatch.item());
         events.purge(item.entry.id);
         assertNull(events.find(dynamic.announce));
+        assertNull(events.find(dynamic.fallbackAnnounce));
         assertNull(events.find(item.fallbackAnnounce));
         assertNull(events.find(item.announce));
     }

@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +49,7 @@ public final class UserScript {
     private static final Pattern VALUE_GRANT = Pattern.compile(
             "GM[_.]((get|set|delete)Values?|listValues|(add|remove)ValueChangeListener)");
     private final Map<String, int[][]> regexPrograms = new LinkedHashMap<>();
+    private final Set<String> jsRegexRules = new LinkedHashSet<>();
 
     private record Header(String source, Map<String, List<String>> fields, int start, int end) {}
 
@@ -74,7 +76,7 @@ public final class UserScript {
         }
         usesTld = tld;
         usesValues = values("grant").stream().anyMatch(name -> VALUE_GRANT.matcher(name).matches());
-        List<String> unsupported = new ArrayList<>();
+        Set<String> unsupported = new LinkedHashSet<>();
         if (!Arrays.asList("document-start", "document-body", "document-end", "document-idle").contains(runAt)) unsupported.add("@run-at " + runAt);
         for (String key : Arrays.asList("unwrap")) {
             if (metadata.containsKey(key)) unsupported.add("@" + key);
@@ -94,6 +96,7 @@ public final class UserScript {
                     ScriptUrlPattern compiled = new ScriptUrlPattern(rule);
                     (key.equals("include") ? includes : excludes).add(compiled);
                     if (compiled.program() != null) regexPrograms.put(rule, compiled.program());
+                    else if (compiled.usesJsRegex()) jsRegexRules.add(rule);
                 }
                 catch (IllegalArgumentException | StackOverflowError failure) {
                     valid = false; unsupported.add("@" + key + "：" + (failure.getMessage() == null ? "规则过于复杂" : failure.getMessage()));
@@ -101,7 +104,7 @@ public final class UserScript {
             }
         }
         validPatterns = valid;
-        limitations = Collections.unmodifiableList(unsupported);
+        limitations = Collections.unmodifiableList(new ArrayList<>(unsupported));
     }
 
     // Keep the declared metadata intact. Only the effective realm gets a default.
@@ -117,6 +120,11 @@ public final class UserScript {
 
     public boolean earlyRuntime() {
         return runAt.equals("document-start") || runAt.equals("document-body") || pageWorld() || autoWorld();
+    }
+
+    /** Only document-start/document-body scripts must pre-register their own body on every tab. */
+    public boolean preRegisterBody() {
+        return runAt.equals("document-start") || runAt.equals("document-body");
     }
 
     // A live page cannot safely provide the pristine globals required by the page bridge.
@@ -250,6 +258,7 @@ public final class UserScript {
 
     public List<String> values(String key) { return metadata.getOrDefault(key, Collections.emptyList()); }
     Map<String, int[][]> regexPrograms() { return new LinkedHashMap<>(regexPrograms); }
+    Set<String> jsRegexRules() { return new LinkedHashSet<>(jsRegexRules); }
 
     // Display translations never participate in installation or update identity.
     public String displayName(Locale locale) { return localized("name", locale, name); }
@@ -326,10 +335,18 @@ public final class UserScript {
         if (uri == null || !validPatterns) return false;
         try {
             boolean included = values("match").stream().anyMatch(rule -> matchRule(rule, uri))
-                    || includes.stream().anyMatch(rule -> rule.matches(url));
+                    || includes.stream().anyMatch(rule -> rule.matches(url, false));
             return included && values("exclude-match").stream().noneMatch(rule -> matchRule(rule, uri))
-                    && excludes.stream().noneMatch(rule -> rule.matches(url));
+                    && excludes.stream().noneMatch(rule -> rule.matches(url, true));
         } catch (StackOverflowError excessive) { return false; }
+    }
+
+    /** Splits `host:port`, preserving IPv6 literals such as `[::1]:3000`. Returns port=null when no separator is present. */
+    private static String[] splitHostPort(String authority) {
+        int colon = authority.lastIndexOf(':');
+        return colon > authority.lastIndexOf(']')
+                ? new String[]{authority.substring(0, colon), authority.substring(colon + 1)}
+                : new String[]{authority, null};
     }
 
     /** Validate the rule and tell the early bootstrap whether it needs the PSL. */
@@ -338,15 +355,28 @@ public final class UserScript {
         if (rule.length() > 4096) throw new IllegalArgumentException("@match 规则过长: " + rule.length());
         Matcher m = MATCH.matcher(rule);
         if (!m.matches()) throw new IllegalArgumentException("无效的 @match: " + rule);
-        String host = m.group(2);
+        String[] hp = splitHostPort(m.group(2));
+        String host = hp[0], port = hp[1];
+        if (port != null && !port.equals("*")) {
+            if (!port.matches("[0-9]{1,5}") || Integer.parseInt(port) > 65535) {
+                throw new IllegalArgumentException("@match 端口无效: " + port);
+            }
+        }
         if (host.equals("*")) return false;
-        String base = host.startsWith("*.") ? host.substring(2) : host;
-        if (base.endsWith(".*")) base = base.substring(0, base.length() - 2);
-        else if (base.endsWith("*")) base = base.substring(0, base.length() - 1);
+        boolean anySub = host.startsWith("*.");
+        String base = anySub ? host.substring(2) : host;
+        boolean ipv6 = base.startsWith("[") && base.endsWith("]");
+        if (ipv6) {
+            if (anySub) throw new IllegalArgumentException("@match 主机不支持此通配方式: " + host);
+        } else {
+            if (base.endsWith(".*")) base = base.substring(0, base.length() - 2);
+            else if (base.endsWith("*")) base = base.substring(0, base.length() - 1);
+        }
         if (base.isEmpty() || base.contains("*")
-                || RemoteUrls.webUri("https://" + base + "/") == null || base.contains(":")
+                || RemoteUrls.webUri("https://" + base + "/") == null
+                || (!ipv6 && base.contains(":"))
                 || base.contains("?") || base.contains("#")) {
-            throw new IllegalArgumentException("@match 主机不支持端口或此通配方式: " + host);
+            throw new IllegalArgumentException("@match 主机不支持此通配方式: " + host);
         }
         return host.toLowerCase(Locale.ROOT).endsWith(".tld");
     }
@@ -376,14 +406,21 @@ public final class UserScript {
         return candidate.equals(base);
     }
 
+    private static boolean matchPort(String expected, URI uri) {
+        if (expected == null || expected.isEmpty() || expected.equals("*")) return true;
+        int actual = uri.getPort();
+        if (actual == -1) actual = "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+        return Integer.parseInt(expected) == actual;
+    }
+
     private static boolean matchRule(String rule, URI uri) {
         if (rule.equals("<all_urls>")) return true;
         Matcher m = MATCH.matcher(rule);
         if (!m.matches()) return false;
         if (!m.group(1).equals("*") && !m.group(1).equalsIgnoreCase(uri.getScheme())) return false;
+        String[] hp = splitHostPort(m.group(2).toLowerCase(Locale.ROOT));
         String host = uri.getHost().toLowerCase(Locale.ROOT);
-        String expected = m.group(2).toLowerCase(Locale.ROOT);
-        boolean hostMatches = matchHost(expected, host);
+        boolean hostMatches = matchHost(hp[0], host) && matchPort(hp[1], uri);
         String path = uri.getRawPath();
         if (path == null || path.isEmpty()) path = "/";
         if (uri.getRawQuery() != null) path += "?" + uri.getRawQuery();

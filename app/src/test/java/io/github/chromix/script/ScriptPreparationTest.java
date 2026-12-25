@@ -85,4 +85,164 @@ public final class ScriptPreparationTest {
             assertFalse(expr.contains("\"isIncognito\":" + !incognito));
         }
     }
+
+    @Test public void singlePassQuoteMatchesJsonObjectQuoteAndAsciiJson() {
+        String[] samples = {
+            "", "plain ascii", "中文内容 🚀", "quote \" and backslash \\ and </script>",
+            "line1\nline2\r\t\b\f\u0000\u0007\u2028\u2029", "{\"a\":\"b</c>\"}"
+        };
+        for (String sample : samples) {
+            String expected = io.github.chromix.core.ScriptSource.asciiJson(JSONObject.quote(sample));
+            String actual = io.github.chromix.core.ScriptSource.quoteAsciiJson(sample);
+            assertEquals(sample, expected, actual);
+        }
+    }
+
+    @Test public void startupCacheSharesEntriesAndBoundsMemory() {
+        ScriptStartupCache cache = new ScriptStartupCache();
+        String source = "// ==UserScript==\n// @name Shared\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
+        var entry = new ScriptStore.Entry("s1", source, true, "", 1);
+        cache.put(entry, "\"prefix1\",");
+        assertEquals("\"prefix1\",", cache.get(entry));
+        assertEquals("\"prefix1\",", cache.get(entry)); // Non-destructive shared read.
+        assertEquals(10, cache.retainedChars());
+
+        var changed = new ScriptStore.Entry("s1", source + "\nvoid 1;", true, "", 2);
+        assertNull(cache.get(changed));
+        assertEquals(0, cache.retainedChars());
+
+        cache.put(entry, "\"prefix2\",");
+        cache.expire(); // Stops background disk prewarm without evicting active shared prefixes.
+        assertEquals("\"prefix2\",", cache.get(entry));
+
+        cache.clear();
+        assertNull(cache.get(entry));
+        assertEquals(0, cache.retainedChars());
+    }
+
+    @Test public void preparedReleasePreservesValueSignatureForReuse() {
+        String source = "// ==UserScript==\n// @name Values\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
+        var entry = new ScriptStore.Entry("v1", source, true, "", 1);
+        var prepared = new ScriptEarlyRuntime.Prepared(entry);
+        prepared.policy = "{}";
+        prepared.recordValues("{\"count\":1}");
+        prepared.baseSource = "let k=()=>{};";
+        prepared.source = "k();";
+        prepared.hasBase = true;
+        prepared.releaseSources();
+        assertNull(prepared.source);
+        assertNull(prepared.baseSource);
+        assertNull(prepared.values);
+        assertTrue(prepared.hasBase);
+        assertTrue(prepared.hasValues);
+        assertTrue(ScriptPreparation.unchanged(prepared, entry, "{}", "{\"count\":1}"));
+        assertFalse(ScriptPreparation.unchanged(prepared, entry, "{}", "{\"count\":2}"));
+    }
+
+    @Test public void attachPolicyAndRegexExportsJsRegexRulesSeparately() throws Exception {
+        String source = "// ==UserScript==\n// @name Shortlinks\n// @match *://*/*\n"
+                + "// @exclude /^https?:\\/\\/(?!(docs\\.google\\.com\\/)).*google\\..*/\n"
+                + "// @exclude /#blocked$/\n// ==/UserScript==\nvoid 0;";
+        var entry = new ScriptStore.Entry("short", source, true, "", 1);
+        var exclusions = new ScriptExclusions(List.of("/(?=secret)/"));
+        var config = new JSONObject();
+        ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, new JSONArray());
+        assertTrue(config.getJSONObject("regexPrograms").has("/#blocked$/"));
+        assertFalse(config.getJSONObject("regexPrograms").has("/(?=secret)/"));
+        assertTrue(config.getJSONObject("jsRegexRules").getBoolean("/(?=secret)/"));
+        assertTrue(config.getJSONObject("jsRegexRules")
+                .getBoolean("/^https?:\\/\\/(?!(docs\\.google\\.com\\/)).*google\\..*/"));
+    }
+
+    @Test public void chunkedNativeBuildMatchesFlatBuildAndIsolatesPerTabSecrets() throws Exception {
+        ScriptTemplates templates = ScriptTemplates.load();
+        String source = "// ==UserScript==\n// @name 中文脚本\n// @match *://*.example.tld/*\n"
+                + "// @grant GM_getValue\n// ==/UserScript==\nconsole.log('你好');";
+        var entry = new ScriptStore.Entry("s-tld", source, true, "", 7);
+        var assets = new JSONObject().put("requires", new JSONArray()).put("resources", new JSONObject());
+        JSONObject base = ScriptConfiguration.build(entry, assets);
+        String prefixText = ScriptStartupCache.compile(base);
+        var compiled = new ScriptStartupCache.CompiledPrefix(prefixText, ScriptStartupCache.blobKey("pfx", prefixText));
+
+        JSONObject dynamic = new JSONObject();
+        ScriptPreparation.attachPolicyAndRegex(entry, dynamic, new ScriptExclusions(List.of()), new JSONArray());
+        dynamic.put("isIncognito", false);
+
+        String largeValues = "{\"payload\":\"" + "v".repeat(5000) + "\"}";
+        JSONObject platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
+
+        for (String realm : new String[]{"page", "content"}) {
+            for (boolean staged : new boolean[]{false, true}) {
+                var item = new ScriptEarlyRuntime.Prepared(entry, realm);
+                String values = staged ? largeValues : null;
+                String outerBefore = staged ? "let " + item.key + "=" : "";
+                String outerAfter = staged ? ";" : "";
+                String flat = outerBefore + ScriptPreparation.buildSource(
+                        templates, item, dynamic, prefixText, false, true, staged, values,
+                        false, "prim-secret-1", "stage-secret-1", "wake-secret-1", platform) + outerAfter;
+
+                var chunks = ScriptPreparation.buildChunks(
+                        templates, item, dynamic, compiled, false, true, staged, values,
+                        outerBefore, outerAfter,
+                        false, "prim-secret-1", "stage-secret-1", "wake-secret-1", platform);
+                var spec = new io.github.chromix.host.NativeDevToolsBridge.ScriptSpec(item.key, chunks, "");
+                String materialized = spec.materialize();
+                assertEquals("realm=" + realm + " staged=" + staged, flat, materialized);
+
+                boolean hasRuntimeBlob = false, hasPrefixBlob = false, hasDynamicBlob = false, hasValuesBlob = false;
+                for (var chunk : chunks) {
+                    if (chunk.blobKey == null) continue;
+                    if (chunk.blobKey.startsWith("rt:")) hasRuntimeBlob = true;
+                    if (chunk.blobKey.startsWith("pfx:")) hasPrefixBlob = true;
+                    if (chunk.blobKey.startsWith("dyn:")) hasDynamicBlob = true;
+                    if (chunk.blobKey.startsWith("val:")) hasValuesBlob = true;
+                    // Shared blobs must never carry per-tab secrets.
+                    for (String secret : List.of(item.key, item.token, item.announce,
+                            "prim-secret-1", "stage-secret-1", "wake-secret-1")) {
+                        assertFalse("shared blob " + chunk.blobKey + " leaked " + secret,
+                                chunk.content.contains(secret));
+                    }
+                }
+                if ("page".equals(realm)) {
+                    assertFalse("page realm must reuse shared factory", hasRuntimeBlob);
+                    assertTrue("page realm must call prim.createRuntime", materialized.contains("prim.createRuntime(stageSecret,"));
+                } else {
+                    assertTrue("content realm runtime blob", hasRuntimeBlob);
+                }
+                assertTrue("prefix blob", hasPrefixBlob);
+                assertTrue("tld dynamic blob", hasDynamicBlob);
+                assertEquals("large values blob", staged, hasValuesBlob);
+            }
+        }
+    }
+
+    @Test public void earlyModeAndCompileSyncFlagsReflectExecutionMode() throws Exception {
+        ScriptTemplates templates = ScriptTemplates.load();
+        String source = "// ==UserScript==\n// @name ModeCheck\n// @match https://example.test/*\n"
+                + "// @run-at document-end\n// ==/UserScript==\nvoid 0;";
+        var entry = new ScriptStore.Entry("mode", source, true, "", 1);
+        JSONObject config = new JSONObject()
+                .put("id", entry.id)
+                .put("info", new JSONObject(entry.script.info()))
+                .put("excludeMatch", new JSONArray())
+                .put("disabledSites", new JSONArray())
+                .put("regexPrograms", new JSONObject())
+                .put("isIncognito", false);
+        JSONObject platform = new JSONObject().put("os", "android").put("browserName", "Chrome");
+
+        for (boolean fallback : new boolean[]{false, true}) {
+            for (boolean earlyMode : new boolean[]{false, true}) {
+                var item = new ScriptEarlyRuntime.Prepared(entry, "page");
+                String code = ScriptPreparation.buildSource(
+                        templates, item, config, null, fallback, earlyMode, false, null,
+                        false, "prim-k", "stage-s", "wake-b", platform);
+                assertFalse("leftover __EARLY_MODE__", code.contains("__EARLY_MODE__"));
+                assertTrue("missing compileSync:true", code.contains("compileSync:true"));
+                boolean expectedPage = !fallback;
+                boolean expectedEarly = !fallback && earlyMode;
+                assertTrue("early:" + expectedEarly, code.contains("early:" + expectedEarly));
+                assertTrue("bootstrap early check", code.contains("if (" + expectedPage + " && " + expectedEarly + " && prim)"));
+            }
+        }
+    }
 }

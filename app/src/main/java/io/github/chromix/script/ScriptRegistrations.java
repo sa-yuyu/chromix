@@ -16,12 +16,24 @@ final class ScriptRegistrations {
     private final Map<String, Target> targets;
     private final java.util.function.Consumer<Target> evict;
     private final java.util.function.Supplier<String> anchorSource;
+    private final PartResolver partResolver;
+
+    @FunctionalInterface
+    interface PartResolver {
+        List<Prepared.Part> parts(Prepared item, boolean needBase) throws Exception;
+    }
 
     ScriptRegistrations(Map<String, Target> targets, java.util.function.Consumer<Target> evict,
                         java.util.function.Supplier<String> anchorSource) {
+        this(targets, evict, anchorSource, (item, needBase) -> item.parts());
+    }
+
+    ScriptRegistrations(Map<String, Target> targets, java.util.function.Consumer<Target> evict,
+                        java.util.function.Supplier<String> anchorSource, PartResolver partResolver) {
         this.targets = targets;
         this.evict = evict;
         this.anchorSource = anchorSource;
+        this.partResolver = partResolver;
     }
 
     CompletableFuture<JSONObject> addAnchor(Target target, CdpClient cdp) throws Exception {
@@ -93,11 +105,12 @@ final class ScriptRegistrations {
     private List<Prepared.Part> missingParts(Target target, Prepared item, CdpClient cdp) throws Exception {
         // Partial inheritance can leave a launch without its base. Reinstall both in order.
         if (target.registrations.containsKey(item.announce)) {
-            if (item.baseSource == null || target.registrations.containsKey(item.key)) return List.of();
+            if (!item.hasBase || target.registrations.containsKey(item.key)) return List.of();
             removeRegistration(target, item.announce, cdp);
         }
         if (targets.get(target.session) != target) return List.of();
-        List<Prepared.Part> parts = item.parts();
+        boolean needBase = !item.hasBase || !target.registrations.containsKey(item.key);
+        List<Prepared.Part> parts = partResolver.parts(item, needBase);
         return parts.size() == 2 && target.registrations.containsKey(item.key) ? parts.subList(1, 2) : parts;
     }
 

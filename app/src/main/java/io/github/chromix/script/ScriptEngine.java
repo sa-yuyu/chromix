@@ -156,6 +156,7 @@ public final class ScriptEngine {
     public String downloadUserAgent(Object contents) { return pages.downloadUserAgent(contents); }
     boolean incognitoScriptsAllowed() { return store.incognitoScripts(); }
     private final ScriptEarlyRuntime early;
+    private final ScriptDependencyCoordinator dependencies = new ScriptDependencyCoordinator();
     private final java.util.concurrent.ExecutorService preparation = java.util.concurrent.Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-prep"));
     private final ScriptTransfers transfers;
 
@@ -334,6 +335,17 @@ public final class ScriptEngine {
         Session session = pages.active(contents);
         if (session == null || session.stopped || session.suspended || session.deferred.isEmpty()) return;
         dispatchDeferredContent(session, session.epoch);
+    }
+
+    void recordLatePrepError(Object contents, String scriptId, String url, String message) {
+        if (closed || contents == null || scriptId == null || message == null) return;
+        main.post(() -> {
+            if (closed) return;
+            Session session = pages.active(contents);
+            if (session != null && !session.stopped && RemoteUrls.sameOrigin(session.initialUrl, url)) {
+                session.prepErrors.put(scriptId, message);
+            }
+        });
     }
 
     void onEarlyFrameRestored(Object contents) {
@@ -698,6 +710,7 @@ public final class ScriptEngine {
         ScriptDownloadPicker.cancelOwner(this);
         cookies.close();
         requests.close();
+        dependencies.clear();
         main.removeCallbacksAndMessages(null); early.close(); preparation.shutdownNow(); transfers.shutdown();
         Thread cleanup = ReloadWorkers.thread(() -> {
             try {
@@ -845,18 +858,44 @@ public final class ScriptEngine {
         early.prepareStartup(context);
     }
 
-    JSONObject configuration(ScriptStore.Entry entry, ScriptNetwork.Cancellation cancellation) throws Exception {
+    record ConfigResult(JSONObject config, Throwable failure, boolean retryable,
+            long retryAtMs, int attempts, boolean reportFailure) {}
+
+    ConfigResult loadConfiguration(ScriptStore.Entry entry, ScriptNetwork.Cancellation cancellation) throws Exception {
         JSONObject assets;
+        Throwable loadFailure = null;
+        boolean retryable = false;
+        long retryAtMs = 0L;
+        int attempts = 0;
+        boolean reportFailure = false;
         try {
-            assets = store.assets(entry);
-            if (assets == null) {
-                assets = ScriptDependencies.load(entry.script, entry.sourceUrl, cancellation);
-                store.cacheAssets(entry, assets);
+            ScriptDependencyCoordinator.Outcome outcome = dependencies.load(
+                    entry, cancellation,
+                    store::assets,
+                    store::cacheAssets,
+                    (target, cancel) -> ScriptDependencies.load(target.script, target.sourceUrl, cancel));
+            if (outcome.failure() == null) {
+                assets = outcome.assets();
+            } else {
+                loadFailure = outcome.failure();
+                retryable = outcome.retryable();
+                retryAtMs = outcome.retryAtMs();
+                attempts = outcome.attempts();
+                reportFailure = outcome.reportFailure();
+                assets = new JSONObject().put("error", "依赖加载失败：" + loadFailure.getMessage());
             }
         } catch (Exception failure) {
+            loadFailure = failure;
+            retryable = ScriptDependencies.isRetryable(failure);
+            reportFailure = !cancellation.cancelled;
             assets = new JSONObject().put("error", "依赖加载失败：" + failure.getMessage());
         }
-        return ScriptConfiguration.build(entry, assets);
+        return new ConfigResult(ScriptConfiguration.build(entry, assets),
+                loadFailure, retryable, retryAtMs, attempts, reportFailure);
+    }
+
+    JSONObject configuration(ScriptStore.Entry entry, ScriptNetwork.Cancellation cancellation) throws Exception {
+        return loadConfiguration(entry, cancellation).config();
     }
 
     boolean attachEarly(Object contents, ScriptEarlyRuntime.Handle handle) {

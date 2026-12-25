@@ -97,12 +97,26 @@ public class UserScriptTest {
         assertFalse(parse("// @match https://example.com/PATH*").matches("https://example.com/path"));
         assertTrue(parse("// @match https://example.com/path").matches("https://example.com/path#anything"));
     }
-    @Test public void invalidOrUnsupportedRegexNeverDropsAnExclusion() {
-        for (String expression : new String[]{"/[/", "/(/", "/(?=secret)/", "/(?<=a)b/", "/(a)\\1/", "/(?i)a/", "/a++/", "/中文/", "/a{1001}/"}) {
+    @Test public void invalidOrUnsupportedRegexNeverDropsAnExclusionAndDeduplicatesLimitations() {
+        for (String expression : new String[]{"/[/", "/(/", "/(?i)a/", "/a++/", "/a{1001}/"}) {
             UserScript script = parse("// @match *://*/*\n// @exclude " + expression);
             assertFalse(expression, script.limitations.isEmpty());
             assertFalse(expression, script.matches("https://example.com/public"));
         }
+        UserScript dup = parse("// @match *://*/*\n// @exclude /[/\n// @exclude /(/");
+        assertEquals(1, dup.limitations.size());
+        for (String expression : new String[]{"/(?=secret)/", "/(?<=a)b/", "/(a)\\1/", "/中文/"}) {
+            UserScript script = parse("// @match *://*/*\n// @exclude " + expression);
+            assertTrue(expression, script.limitations.isEmpty());
+        }
+        UserScript shortlinks = parse("// @match *://*/*\n"
+                + "// @exclude /^https?:\\/\\/(?!(www\\.google\\.com\\/(recaptcha\\/|url)|docs\\.google\\.com\\/|drive\\.google\\.com\\/)).*google\\..*/\n"
+                + "// @exclude /^https?:\\/\\/([a-z0-9]+\\.)*(facebook|instagram|tiktok)\\.com\\/(?!(flx\\/warn\\/|linkshim\\/|link\\/v2)).*/");
+        assertTrue(shortlinks.limitations.isEmpty());
+        assertFalse(shortlinks.matches("https://www.google.com/search?q=1"));
+        assertTrue(shortlinks.matches("https://www.google.com/recaptcha/api2"));
+        assertFalse(shortlinks.matches("https://www.facebook.com/home"));
+        assertTrue(shortlinks.matches("https://www.facebook.com/flx/warn/?u=1"));
     }
     @Test public void allUrlsStillExcludesInternalAndFilePages() {
         UserScript s = parse("// @match <all_urls>");
@@ -126,10 +140,19 @@ public class UserScriptTest {
             assertFalse(phase, topOnly.runsInSubframes());
             assertEquals(phase, allFrames.earlyRuntime(), topOnly.earlyRuntime());
         }
-        for (String realm : new String[]{"page", "auto"}) {
-            UserScript topOnly = parse(match + "// @noframes\n// @inject-into " + realm);
-            assertTrue(realm, topOnly.earlyRuntime());
-            assertFalse(realm, topOnly.runsInSubframes());
+        UserScript topOnly = parse(match + "// @noframes\n// @inject-into page");
+        assertTrue(topOnly.earlyRuntime());
+        assertFalse(topOnly.preRegisterBody());
+        assertFalse(topOnly.runsInSubframes());
+    }
+
+    @Test public void preRegisterBodyOnlyIncludesStartAndBodyAcrossRealms() {
+        String match = "// @match https://example.test/*\n";
+        for (String realm : new String[]{"page", "auto", "content"}) {
+            assertTrue(realm + " start", parse(match + "// @inject-into " + realm + "\n// @run-at document-start").preRegisterBody());
+            assertTrue(realm + " body", parse(match + "// @inject-into " + realm + "\n// @run-at document-body").preRegisterBody());
+            assertFalse(realm + " end", parse(match + "// @inject-into " + realm + "\n// @run-at document-end").preRegisterBody());
+            assertFalse(realm + " idle", parse(match + "// @inject-into " + realm + "\n// @run-at document-idle").preRegisterBody());
         }
     }
     @Test public void selectsEarlyRegistrationAndRealPageWorldExplicitly() {
@@ -277,9 +300,35 @@ public class UserScriptTest {
         assertTrue(s.matches("https://www.google.co.jp/search"));
         assertFalse(s.matches("https://evilgoogle.com/search"));
     }
+    @Test public void acceptsPortsAndIpv6InMatchRules() {
+        UserScript lark = parse("// @match http://0.0.0.0:3000/*");
+        assertTrue(lark.matches("http://0.0.0.0:3000/app"));
+        assertFalse(lark.matches("http://0.0.0.0:3001/app"));
+        assertFalse(lark.matches("https://0.0.0.0:3000/app"));
+
+        UserScript local = parse("// @match *://localhost:8080/*");
+        assertTrue(local.matches("http://localhost:8080/"));
+        assertTrue(local.matches("https://localhost:8080/path"));
+        assertFalse(local.matches("http://localhost:9090/"));
+
+        UserScript ipv6 = parse("// @match http://[::1]:3000/*");
+        assertTrue(ipv6.matches("http://[::1]:3000/test"));
+        assertFalse(ipv6.matches("http://[::1]:3001/test"));
+
+        UserScript wildPort = parse("// @match http://example.com:*/*");
+        assertTrue(wildPort.matches("http://example.com/"));
+        assertTrue(wildPort.matches("http://example.com:8080/"));
+
+        UserScript defaultPort = parse("// @match https://example.com:443/*\n// @match http://example.com:80/*");
+        assertTrue(defaultPort.matches("https://example.com/"));
+        assertTrue(defaultPort.matches("http://example.com/"));
+        assertFalse(defaultPort.matches("https://example.com:8443/"));
+    }
     @Test public void rejectsMissingMetadataUnboundedScopeAndInvalidHosts() {
-        for (String rules : new String[]{"", "// @match *://*example.com/*", "// @match https://example.com:80/*", "// @match invalid", "// @match https://user@example.com/*"}) {
-            assertThrows(IllegalArgumentException.class, () -> parse(rules));
+        for (String rules : new String[]{"", "// @match *://*example.com/*", "// @match https://example.com:99999/*",
+                "// @match https://example.com:abc/*", "// @match https://example.com:/*",
+                "// @match *://*.[::1]/*", "// @match invalid", "// @match https://user@example.com/*"}) {
+            assertThrows(rules, IllegalArgumentException.class, () -> parse(rules));
         }
         assertThrows(IllegalArgumentException.class, () -> UserScript.parse("alert(1)"));
         assertThrows(IllegalArgumentException.class, () -> UserScript.parse("// ==UserScript==\n// @name X"));

@@ -164,13 +164,46 @@ public final class ScriptEarlyCleanupTest {
         ScriptEarlyRuntime.Target inherited = new ScriptEarlyRuntime.Target("child-oopif", "");
         assertTrue(ScriptEarlyRuntime.applyInherited(inherited, Map.of(
                 "__page_prim__", "id-prim",
+                "__page_runtime__", "id-runtime",
                 "__page_flush__", "id-flush",
                 "__anchor__", "id-anchor",
                 "announce-1", "id-script-1")));
         assertEquals("id-prim", inherited.pagePrimRegistration);
+        assertEquals("id-runtime", inherited.pageRuntimeRegistration);
         assertEquals("id-flush", inherited.pageFlushRegistration);
         assertEquals("id-anchor", inherited.anchorRegistration);
         assertEquals("id-script-1", inherited.registrations.get("announce-1"));
+
+        List<Call> calls = new ArrayList<>();
+        ScriptEarlyRuntime.releaseTargets(List.of(inherited), "wake", (session, method, arguments) -> {
+            calls.add(new Call(session, method, arguments));
+            return CompletableFuture.completedFuture(null);
+        }).join();
+        assertTrue(calls.contains(new Call("child-oopif", "Page.removeScriptToEvaluateOnNewDocument",
+                Map.of("identifier", "id-runtime"))));
+    }
+
+    @Test public void framesTrackDefaultContextsAndSessionDocumentsForLateInjection() {
+        ScriptFrames frames = new ScriptFrames();
+        frames.navigate("", "top", "", "loader-top", "https://example.test/", true);
+        ScriptFrames.Document top = frames.document("top");
+        assertNotNull(top);
+        assertNull(frames.defaultContext(top));
+        frames.created("", 1, "top", "u-iso", false);
+        assertNull(frames.defaultContext(top));
+        frames.created("", 2, "top", "u-def", true);
+        assertEquals("u-def", frames.defaultContext(top).uniqueId);
+
+        frames.navigate("child-s", "sub", "top", "loader-sub", "https://sub.test/", false);
+        ScriptFrames.Document sub = frames.document("sub");
+        assertNotNull(sub);
+        assertTrue(frames.liveDocument(sub));
+        assertEquals(List.of(top), frames.sessionDocuments(""));
+        assertEquals(List.of(sub), frames.sessionDocuments("child-s"));
+
+        frames.detached("child-s", "sub", true);
+        assertFalse(frames.liveDocument(sub));
+        assertTrue(frames.sessionDocuments("child-s").isEmpty());
     }
 
     @Test public void valuesOnlyRefreshDefersBrieflyWhileConfigChangesApplyImmediately() {
@@ -179,5 +212,17 @@ public final class ScriptEarlyCleanupTest {
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, true, ScriptEarlyRuntime.VALUES_REFRESH_DEBOUNCE_MS));
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(true, true, 0L));
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, false, 0L));
+    }
+
+    @Test public void preparationFailurePreventsRetryStormsForWritersAndDeterministicErrors() {
+        assertFalse(ScriptEarlyRuntime.canRetryPreparation(false, 0L, 10_000L));
+        assertFalse(ScriptEarlyRuntime.canRetryPreparation(true, 10_000L, 9_999L));
+        assertTrue(ScriptEarlyRuntime.canRetryPreparation(true, 10_000L, 10_000L));
+
+        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(false, false, 0L, 0L, 10_000L));
+        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(false, true, 10_500L, 0L, 10_000L));
+        assertTrue(ScriptEarlyRuntime.shouldRefreshForWriters(false, true, 10_000L, 0L, 10_000L));
+        assertTrue(ScriptEarlyRuntime.shouldRefreshForWriters(true, false, Long.MAX_VALUE, 0L, 10_000L));
+        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(true, true, 10_000L, 10_300L, 10_000L));
     }
 }

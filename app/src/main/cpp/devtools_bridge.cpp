@@ -196,14 +196,18 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativeFinishDownload(JNIEnv*, j
     return download::finish(id, allow);
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativeUpdateRoot(JNIEnv* env, jclass,
                                                                  jstring jsecret,
                                                                  jobjectArray jkeys,
-                                                                 jobjectArray jsources,
                                                                  jobjectArray jworlds,
+                                                                 jintArray jchunk_counts,
+                                                                 jobjectArray jchunk_blob_keys,
+                                                                 jobjectArray jchunk_bytes,
                                                                  jint jflags) {
-    inheritance::updateRoot(env, jsecret, jkeys, jsources, jworlds, jflags);
+    return inheritance::updateRoot(
+            env, jsecret, jkeys, jworlds, jchunk_counts, jchunk_blob_keys, jchunk_bytes, jflags)
+            ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

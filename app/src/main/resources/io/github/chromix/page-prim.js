@@ -20,6 +20,7 @@
   const queue = [];
   const claimed = { __proto__: null };
   let flushed = false;
+  let runtimeFactory = null;
   const arrPush = Array.prototype.push;
   const prim = freeze({
     __proto__: null,
@@ -34,12 +35,20 @@
     strLastIndexOf: String.prototype.lastIndexOf, strSlice: String.prototype.slice,
     strReplace: String.prototype.replace, strLower: String.prototype.toLowerCase,
     arrSome: Array.prototype.some, arrIncludes: Array.prototype.includes, arrPush,
-    reExec: RegExp.prototype.exec,
+    RegExp, reExec: RegExp.prototype.exec,
     readHref: locDesc('href'), readProto: locDesc('protocol'),
     readTimeOrigin: perfDesc, readOpener: winDesc('opener'),
     claim(s, id) {
       if (s !== secret || claimed[id]) return false;
       return claimed[id] = true;
+    },
+    setRuntime(s, fn) {
+      if (s !== secret || runtimeFactory || typeof fn !== 'function') return;
+      runtimeFactory = fn;
+    },
+    createRuntime(s, key, token, scripts, version, platform, execution) {
+      if (s !== secret || !runtimeFactory) throw new Error('Runtime unavailable');
+      return apply(runtimeFactory, undefined, [key, token, scripts, version, platform, execution]);
     },
     wake(s, msg) { if (s === secret && wakeFn) apply(wakeFn, g, [msg]); },
     enqueue(s, fn) {

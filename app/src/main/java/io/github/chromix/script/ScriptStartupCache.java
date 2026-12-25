@@ -10,30 +10,106 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
-/** Connection-independent metadata prefix for early-bootstrap. Never caches GM values. */
+/**
+ * Bounded, connection-independent shared cache of compiled metadata prefixes for early-bootstrap.
+ * Shared across tabs (never removed on first read) and invalidated when content changes or cleared.
+ * Never caches GM values or per-tab secrets.
+ */
 final class ScriptStartupCache {
-    private static final int LIMIT = 16 * 1024 * 1024;
+    static final int LIMIT = 16 * 1024 * 1024;
     private static final int DIGEST = 32;
-    private final Map<ScriptStore.Entry, String> ready = new ConcurrentHashMap<>();
-    private volatile boolean expired;
 
-    void expire() {
-        expired = true;
-        ready.clear();
+    record CompiledPrefix(String text, String blobKey) {}
+    private record CachedPrefix(ScriptStore.Entry entry, CompiledPrefix compiled) {}
+
+    private final LinkedHashMap<String, CachedPrefix> ready = new LinkedHashMap<>(16, 0.75f, true);
+    private int retainedChars;
+    private volatile boolean prewarmExpired;
+
+    static String blobKey(String namespace, String asciiText) {
+        if (asciiText == null) return null;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(asciiText.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder(namespace.length() + 1 + digest.length * 2 + 12);
+            out.append(namespace).append(':').append(asciiText.length()).append(':');
+            for (byte b : digest) out.append(String.format(Locale.ROOT, "%02x", b & 255));
+            return out.toString();
+        } catch (Exception impossible) {
+            return namespace + ":" + asciiText.length() + ":" + asciiText.hashCode();
+        }
     }
 
-    String take(ScriptStore.Entry entry) { return ready.remove(entry); }
+    void expire() {
+        prewarmExpired = true;
+    }
+
+    synchronized void clear() {
+        prewarmExpired = true;
+        ready.clear();
+        retainedChars = 0;
+    }
+
+    synchronized CompiledPrefix getCompiled(ScriptStore.Entry entry) {
+        if (entry == null) return null;
+        CachedPrefix cached = ready.get(entry.id);
+        if (cached == null) return null;
+        if (!cached.entry.sameContent(entry)) {
+            ready.remove(entry.id);
+            retainedChars -= cached.compiled.text.length();
+            return null;
+        }
+        return cached.compiled;
+    }
+
+    synchronized String get(ScriptStore.Entry entry) {
+        CompiledPrefix compiled = getCompiled(entry);
+        return compiled == null ? null : compiled.text;
+    }
+
+    synchronized CompiledPrefix putCompiled(ScriptStore.Entry entry, String prefix) {
+        if (entry == null || prefix == null) return null;
+        CompiledPrefix compiled = new CompiledPrefix(prefix, blobKey("pfx", prefix));
+        if (prefix.length() > LIMIT) return compiled;
+        CachedPrefix previous = ready.remove(entry.id);
+        if (previous != null) retainedChars -= previous.compiled.text.length();
+        while (retainedChars + prefix.length() > LIMIT && !ready.isEmpty()) {
+            var it = ready.entrySet().iterator();
+            CachedPrefix evicted = it.next().getValue();
+            it.remove();
+            retainedChars -= evicted.compiled.text.length();
+        }
+        ready.put(entry.id, new CachedPrefix(entry, compiled));
+        retainedChars += prefix.length();
+        return compiled;
+    }
+
+    synchronized void put(ScriptStore.Entry entry, String prefix) {
+        putCompiled(entry, prefix);
+    }
+
+    synchronized void retain(Collection<String> keepIds) {
+        var it = ready.entrySet().iterator();
+        while (it.hasNext()) {
+            var item = it.next();
+            if (!keepIds.contains(item.getKey())) {
+                retainedChars -= item.getValue().compiled.text.length();
+                it.remove();
+            }
+        }
+    }
+
+    synchronized int retainedChars() { return retainedChars; }
 
     void prepare(Context context, ScriptStore store) {
-        if (expired || !store.allowed("global")) return;
+        if (prewarmExpired || !store.allowed("global")) return;
         long revision = store.scriptConfigurationRevision();
         File dir = new File(context.getCacheDir(), "chromix-script-v1");
         Set<String> keep = new HashSet<>();
         int remaining = LIMIT;
         for (ScriptStore.Entry entry : store.all()) {
-            if (expired || store.scriptConfigurationRevision() != revision) return;
+            if (prewarmExpired || store.scriptConfigurationRevision() != revision) return;
             if (!entry.enabled || !entry.script.limitations.isEmpty()) continue;
             try {
                 boolean deps = !entry.script.values("require").isEmpty() || !entry.script.values("resource").isEmpty();
@@ -47,13 +123,13 @@ final class ScriptStartupCache {
                     if (assets == null) continue;
                     prefix = compile(ScriptConfiguration.build(entry, assets));
                     if (prefix.length() > remaining) continue;
-                    if (expired) return;
+                    if (prewarmExpired) return;
                     write(file, key, prefix);
                 }
                 remaining -= prefix.length();
                 keep.add(file.getName());
-                ready.put(entry, prefix);
-                if (expired) { ready.clear(); return; }
+                if (prewarmExpired) return;
+                put(entry, prefix);
             } catch (Exception ignored) { /* A miss uses normal preparation, including dependency loading. */ }
         }
         File[] stale = dir.listFiles((d, name) -> name.endsWith(".bin") && !keep.contains(name));
@@ -63,15 +139,31 @@ final class ScriptStartupCache {
     // The opening quote and brace belong to the prefix. Only join JSON objects generated here.
     static String compile(JSONObject config) {
         String json = config.toString();
-        String quoted = ScriptSource.asciiJson(JSONObject.quote(json.substring(0, json.length() - 1)));
-        return quoted.substring(0, quoted.length() - 1) + ",";
+        StringBuilder out = new StringBuilder(json.length() + 16);
+        out.append('"');
+        ScriptSource.appendQuotedAsciiJsonContent(out, json, 0, json.length() - 1);
+        out.append(',');
+        return out.toString();
     }
 
     static String argument(String prefix, JSONObject dynamic, String values) {
         // Keep the snapshot opaque until a matching document installs the script.
-        String quoted = ScriptSource.asciiJson(JSONObject.quote(dynamic.toString()));
-        String metadata = prefix == null ? quoted : prefix + quoted.substring(2);
-        return values == null ? metadata : metadata + "," + ScriptSource.asciiJson(JSONObject.quote(values));
+        String dyn = dynamic.toString();
+        int capacity = (prefix == null ? 0 : prefix.length()) + dyn.length()
+                + (values == null ? 0 : values.length()) + 32;
+        StringBuilder out = new StringBuilder(capacity);
+        if (prefix == null) {
+            ScriptSource.appendQuotedAsciiJson(out, dyn, 0, dyn.length());
+        } else {
+            out.append(prefix);
+            ScriptSource.appendQuotedAsciiJsonContent(out, dyn, 1, dyn.length());
+            out.append('"');
+        }
+        if (values != null) {
+            out.append(',');
+            ScriptSource.appendQuotedAsciiJson(out, values, 0, values.length());
+        }
+        return out.toString();
     }
 
     static byte[] key(ScriptStore.Entry entry, String payload) throws Exception {

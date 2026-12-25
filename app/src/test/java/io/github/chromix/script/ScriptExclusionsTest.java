@@ -23,7 +23,10 @@ public class ScriptExclusionsTest {
         assertTrue(exclusions.matches("https://other.test/a#BLOCKED"));
         assertFalse(exclusions.matches("https://example.com/public"));
         assertFalse(exclusions.matches("https://example.com.evil/private"));
-        assertThrows(IllegalArgumentException.class, () -> ScriptExclusions.normalize("/(?=a)/"));
+        assertEquals("/(?=a)/", ScriptExclusions.normalize("/(?=a)/"));
+        assertTrue(new ScriptExclusions(List.of("/(?=a)/")).matches("https://example.com/a"));
+        assertFalse(new ScriptExclusions(List.of("/(?=a)/")).matches("https://x.test/z"));
+        assertThrows(IllegalArgumentException.class, () -> ScriptExclusions.normalize("/(?i)a/"));
         UserScript script = UserScript.parse("// ==UserScript==\n// @name Cookies\n// @include /^https:\\/\\/example\\.com\\//\n// ==/UserScript==");
         assertThrows(IllegalArgumentException.class, () -> new ScriptCookieQuery(script, "https://example.com/",
                 Map.of("url", "/private/data"), address -> !exclusions.matches(address)));

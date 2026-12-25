@@ -20,15 +20,15 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
             ScriptStore.Entry entry = store.find(store.save(null, SOURCE, true));
             ScriptStartupCache cache = new ScriptStartupCache();
             cache.prepare(getContext(), store);
-            assertNull(cache.take(entry));
+            assertNull(cache.get(entry));
             JSONObject assets = new JSONObject().put("format", ScriptDependencies.CACHE_FORMAT)
                     .put("requires", new JSONArray().put("中文\n\"\\\u2028" )).put("resources", new JSONObject());
             store.cacheAssets(entry, assets);
             for (int value = 1; value <= 2; value++) {
                 cache.prepare(getContext(), store);
-                String prefix = cache.take(entry);
+                String prefix = cache.get(entry);
                 assertNotNull(prefix);
-                assertNull(cache.take(entry));
+                assertEquals(prefix, cache.get(entry));
                 JSONObject dynamic = new JSONObject()
                         .put("environmentError", "测试").put("disabledSites", new JSONArray().put("example.test"));
                 String values = new JSONObject().put("counter", value).put("special", SOURCE).toString();
@@ -46,7 +46,7 @@ public final class ScriptStartupCacheDeviceTest extends AndroidTestCase {
             }
             store.save(entry.id, SOURCE + "\n// changed", true);
             cache.prepare(getContext(), store);
-            assertNull(cache.take(store.find(entry.id)));
+            assertNull(cache.get(store.find(entry.id)));
         }
     }
 

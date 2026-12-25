@@ -107,6 +107,7 @@ public final class ScriptUrlPatternDeviceTest extends AndroidTestCase {
     private String prefix(JSONObject config, String address) {
         // Keep the complete bootstrap, including its arguments. Stub only the runtime.
         String gate = bootstrap.replace("__PAGE_WORLD__", "false")
+                .replace("__EARLY_MODE__", "true")
                 .replace("__PLAIN_POPUP__", "false")
                 .replace("__OPENED_WITH_OPENER__", "false")
                 .replace("__WAKE_BINDING__", "\"\"")

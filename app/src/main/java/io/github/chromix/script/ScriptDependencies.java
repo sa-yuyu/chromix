@@ -14,11 +14,31 @@ import java.util.Set;
 /** Bounded HTTP and data dependencies in metadata order; HTTP integrity is checked before execution. */
 final class ScriptDependencies {
     static final int CACHE_FORMAT = 3;
+    static final int MAX_ITEMS = 256;
     static final int MAX_ITEM_BYTES = 8 * 1024 * 1024;
     static final int MAX_TOTAL_BYTES = 16 * 1024 * 1024;
     // JSON escaping and the text + base64 resource representation can exceed raw bytes.
     static final int MAX_CACHE_BYTES = 128 * 1024 * 1024;
     private record Dependency(String name, String address) {}
+
+    /** Distinguishes transient network/server errors from deterministic validation failures. */
+    static boolean isRetryable(Throwable failure) {
+        if (failure == null) return false;
+        if (failure instanceof java.io.IOException) return true;
+        if (failure instanceof IllegalArgumentException) {
+            String message = failure.getMessage();
+            if (message != null && message.startsWith("依赖下载 HTTP ")) {
+                try {
+                    int status = Integer.parseInt(message.substring("依赖下载 HTTP ".length()).trim());
+                    return status == 408 || status == 429 || status >= 500;
+                } catch (NumberFormatException ignored) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
 
     // Resolve only against the saved installation URL, never against the active tab.
     static String resolve(String sourceUrl, String address) {
@@ -53,7 +73,7 @@ final class ScriptDependencies {
     static JSONObject load(UserScript script, String sourceUrl, ScriptNetwork.Cancellation cancel) throws Exception {
         JSONArray requires = new JSONArray(); JSONObject resources = new JSONObject();
         int count = script.values("require").size() + script.values("resource").size(), total = 0;
-        if (count > 20) throw new IllegalArgumentException("最多 20 项依赖和资源");
+        if (count > MAX_ITEMS) throw new IllegalArgumentException("最多 " + MAX_ITEMS + " 项依赖和资源");
         var dependencies = new ArrayList<Dependency>(count);
         for (String url : script.values("require")) dependencies.add(new Dependency(null, resolve(sourceUrl, url)));
         script.resources(true).forEach((key, url) -> dependencies.add(new Dependency(key, resolve(sourceUrl, url))));

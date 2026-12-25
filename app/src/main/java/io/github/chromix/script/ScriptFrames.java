@@ -44,9 +44,15 @@ final class ScriptFrames {
         final String session, uniqueId;
         final int id;
         final Document document;
+        final boolean isDefault;
 
         Context(String session, int id, String uniqueId, Document document) {
+            this(session, id, uniqueId, document, false);
+        }
+
+        Context(String session, int id, String uniqueId, Document document, boolean isDefault) {
             this.session = session; this.id = id; this.uniqueId = uniqueId; this.document = document;
+            this.isDefault = isDefault;
         }
     }
 
@@ -251,13 +257,17 @@ final class ScriptFrames {
         return false;
     }
 
-    synchronized void created(String session, int id, String frame) { created(session, id, frame, ""); }
+    synchronized void created(String session, int id, String frame) { created(session, id, frame, "", false); }
 
     synchronized void created(String session, int id, String frame, String uniqueId) {
-        if (frame == null || frame.isEmpty()) return;
+        created(session, id, frame, uniqueId, false);
+    }
+
+    synchronized Document created(String session, int id, String frame, String uniqueId, boolean isDefault) {
+        if (frame == null || frame.isEmpty()) return null;
         Document document = documents.get(frame);
         if (document == null) {
-            if (unattachedCount() >= MAX_UNATTACHED_PLACEHOLDERS) return;
+            if (unattachedCount() >= MAX_UNATTACHED_PLACEHOLDERS) return null;
             // Record the early OOPIF context on an unattached placeholder; context() and live()
             // continue to withhold authority until attached()/navigate() links it into the frame tree.
             document = new Document(frame, "", "", "", null, false, session, false);
@@ -268,9 +278,10 @@ final class ScriptFrames {
         // Its archived counterpart becomes live when the loader is restored.
         if (document == top && session.isEmpty() && !top.loader.isEmpty()) {
             ArchivedRoot outgoing = bfcache.get(archiveKey(top.id, top.loader));
-            if (outgoing != null && outgoing.document == top) return;
+            if (outgoing != null && outgoing.document == top) return null;
         }
-        contexts.put(key(session, id), new Context(session, id, uniqueId, document));
+        contexts.put(key(session, id), new Context(session, id, uniqueId, document, isDefault));
+        return document;
     }
 
     /** Returns a context only once its frame has been reported by the Page domain. */
@@ -341,6 +352,47 @@ final class ScriptFrames {
     }
 
     synchronized Document mainDocument() { return top; }
+
+    synchronized Document document(String frameId) {
+        Document doc = documents.get(frameId);
+        return liveDocument(doc) ? doc : null;
+    }
+
+    synchronized boolean liveDocument(Document document) {
+        if (document == null || !document.attached || top == null || document.top != top) return false;
+        Set<String> seen = new HashSet<>();
+        while (document != null) {
+            if (!seen.add(document.id) || !document.attached || documents.get(document.id) != document) return false;
+            if (document == top) return true;
+            document = document.parentDocument;
+        }
+        return false;
+    }
+
+    synchronized boolean archivedDocument(Document document) {
+        if (document == null) return false;
+        for (ArchivedRoot entry : bfcache.values()) {
+            if (entry.documents.get(document.id) == document) return true;
+        }
+        return false;
+    }
+
+    synchronized Context defaultContext(Document document) {
+        if (!liveDocument(document)) return null;
+        for (Context ctx : contexts.values()) {
+            if (ctx.document == document && ctx.isDefault && live(ctx)) return ctx;
+        }
+        return null;
+    }
+
+    synchronized java.util.List<Document> sessionDocuments(String session) {
+        String target = session == null ? "" : session;
+        java.util.List<Document> out = new java.util.ArrayList<>();
+        for (Document doc : documents.values()) {
+            if (doc.session.equals(target) && liveDocument(doc)) out.add(doc);
+        }
+        return out;
+    }
 
     synchronized boolean assignTopTimeOrigin(double timeOrigin) {
         if (top == null) return false;

@@ -36,7 +36,7 @@ final class ScriptAnnouncements {
     Collection<Prepared> active() { return active.values(); }
     boolean registered(String key) { return active.containsKey(key); }
     boolean owns(String key) {
-        return registered(key) || active.values().stream().anyMatch(item -> item.baseSource != null && item.key.equals(key));
+        return registered(key) || active.values().stream().anyMatch(item -> item.hasBasePart() && item.key.equals(key));
     }
 
     boolean sharedBase(Prepared removing) {
@@ -61,6 +61,11 @@ final class ScriptAnnouncements {
         if (item != null) return new Match(item, false);
         for (Prepared candidate : active.values()) {
             if (candidate.fallbackAnnounce.equals(announcement)) return new Match(candidate, true);
+        }
+        synchronized (onDemand) {
+            for (Prepared candidate : onDemand.values()) {
+                if (candidate.fallbackAnnounce.equals(announcement)) return new Match(candidate, true);
+            }
         }
         synchronized (retired) {
             for (Prepared candidate : retired.values()) {

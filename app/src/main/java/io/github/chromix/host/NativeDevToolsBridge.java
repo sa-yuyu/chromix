@@ -13,9 +13,12 @@ import android.util.Log;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -155,11 +158,46 @@ public final class NativeDevToolsBridge {
     }
 
     public static final class ScriptSpec {
+        public static final class Chunk {
+            public final String blobKey, content;
+
+            private Chunk(String blobKey, String content) {
+                this.blobKey = blobKey;
+                this.content = content == null ? "" : content;
+            }
+
+            public static Chunk inline(String content) { return new Chunk(null, content); }
+
+            public static Chunk shared(String blobKey, String content) {
+                if (blobKey == null || blobKey.isEmpty()) return inline(content);
+                return new Chunk(blobKey, content);
+            }
+        }
+
         public final String key, source, worldName;
+        public final List<Chunk> chunks;
+
         public ScriptSpec(String key, String source, String worldName) {
             this.key = key;
             this.source = source;
             this.worldName = worldName == null ? "" : worldName;
+            this.chunks = null;
+        }
+
+        public ScriptSpec(String key, List<Chunk> chunks, String worldName) {
+            this.key = key;
+            this.source = null;
+            this.chunks = chunks == null ? List.of() : chunks;
+            this.worldName = worldName == null ? "" : worldName;
+        }
+
+        public String materialize() {
+            if (chunks == null) return source == null ? "" : source;
+            int total = 0;
+            for (Chunk c : chunks) total += c.content.length();
+            StringBuilder out = new StringBuilder(total);
+            for (Chunk c : chunks) out.append(c.content);
+            return out.toString();
         }
     }
 
@@ -414,20 +452,80 @@ public final class NativeDevToolsBridge {
         updateRoot(secret, scripts, 0);
     }
 
+    private static final int MAX_KNOWN_BLOBS = 512;
+    private static final Set<String> knownBlobs = ConcurrentHashMap.newKeySet();
+
     public static void updateRoot(String secret, List<ScriptSpec> scripts, int flags) {
         if (!prepareState.loaded || secret == null || secret.isEmpty()) return;
         int n = scripts == null ? 0 : scripts.size();
         String[] keys = new String[n];
-        byte[][] sources = new byte[n][];
         byte[][] worlds = new byte[n][];
+        int[] chunkCounts = new int[n];
+        int totalChunks = 0;
         for (int i = 0; i < n; i++) {
             ScriptSpec item = scripts.get(i);
             keys[i] = item.key;
-            sources[i] = item.source == null ? new byte[0] : item.source.getBytes(StandardCharsets.UTF_8);
             worlds[i] = item.worldName == null ? new byte[0] : item.worldName.getBytes(StandardCharsets.UTF_8);
+            int count = item.chunks == null ? 1 : item.chunks.size();
+            chunkCounts[i] = count;
+            totalChunks += count;
         }
-        try { nativeUpdateRoot(secret, keys, sources, worlds, flags); }
-        catch (Throwable ignored) { }
+        String[] chunkBlobKeys = new String[totalChunks];
+        byte[][] chunkBytes = new byte[totalChunks][];
+        Set<String> omittedBlobs = null;
+        Set<String> uploadedBlobs = null;
+        Set<String> batchEncoded = null;
+        int idx = 0;
+        for (int i = 0; i < n; i++) {
+            ScriptSpec item = scripts.get(i);
+            if (item.chunks == null) {
+                chunkBytes[idx++] = item.source == null ? new byte[0] : item.source.getBytes(StandardCharsets.UTF_8);
+                continue;
+            }
+            for (ScriptSpec.Chunk chunk : item.chunks) {
+                chunkBlobKeys[idx] = chunk.blobKey;
+                if (chunk.blobKey == null) {
+                    chunkBytes[idx] = chunk.content.getBytes(StandardCharsets.UTF_8);
+                } else if (knownBlobs.contains(chunk.blobKey)) {
+                    if (omittedBlobs == null) omittedBlobs = new HashSet<>();
+                    omittedBlobs.add(chunk.blobKey);
+                } else {
+                    if (batchEncoded == null) batchEncoded = new HashSet<>();
+                    if (batchEncoded.add(chunk.blobKey)) {
+                        chunkBytes[idx] = chunk.content.getBytes(StandardCharsets.UTF_8);
+                        if (uploadedBlobs == null) uploadedBlobs = new HashSet<>();
+                        uploadedBlobs.add(chunk.blobKey);
+                    }
+                }
+                idx++;
+            }
+        }
+        try {
+            boolean ok = nativeUpdateRoot(secret, keys, worlds, chunkCounts, chunkBlobKeys, chunkBytes, flags);
+            if (!ok && omittedBlobs != null) {
+                knownBlobs.removeAll(omittedBlobs);
+                Set<String> retryEncoded = new HashSet<>();
+                if (batchEncoded != null) retryEncoded.addAll(batchEncoded);
+                int rIdx = 0;
+                for (int i = 0; i < n; i++) {
+                    ScriptSpec item = scripts.get(i);
+                    if (item.chunks == null) { rIdx++; continue; }
+                    for (ScriptSpec.Chunk chunk : item.chunks) {
+                        if (chunk.blobKey != null && chunkBytes[rIdx] == null && retryEncoded.add(chunk.blobKey)) {
+                            chunkBytes[rIdx] = chunk.content.getBytes(StandardCharsets.UTF_8);
+                            if (uploadedBlobs == null) uploadedBlobs = new HashSet<>();
+                            uploadedBlobs.add(chunk.blobKey);
+                        }
+                        rIdx++;
+                    }
+                }
+                ok = nativeUpdateRoot(secret, keys, worlds, chunkCounts, chunkBlobKeys, chunkBytes, flags);
+            }
+            if (ok && uploadedBlobs != null && !uploadedBlobs.isEmpty()) {
+                if (knownBlobs.size() + uploadedBlobs.size() > MAX_KNOWN_BLOBS) knownBlobs.clear();
+                knownBlobs.addAll(uploadedBlobs);
+            }
+        } catch (Throwable ignored) { }
     }
 
     public static void removeRoot(String secret) {
@@ -496,7 +594,8 @@ public final class NativeDevToolsBridge {
     private static native String nativeWatchService();
     private static native String nativeActivateOnUiThread();
     private static native void nativeDetectPageField();
-    private static native void nativeUpdateRoot(String secret, String[] keys, byte[][] sourcesUtf8, byte[][] worldsUtf8, int flags);
+    private static native boolean nativeUpdateRoot(String secret, String[] keys, byte[][] worldsUtf8,
+            int[] chunkCounts, String[] chunkBlobKeys, byte[][] chunkBytesUtf8, int flags);
     private static native void nativeRemoveRoot(String secret);
     private static native String[] nativeTakeInherited(String childSessionId);
     private static native String nativeStatus();

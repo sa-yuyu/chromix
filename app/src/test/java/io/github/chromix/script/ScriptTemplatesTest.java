@@ -20,5 +20,11 @@ public final class ScriptTemplatesTest {
         assertTrue(templates.pageFlush().contains("__PAGE_STAGE_SECRET__"));
         assertTrue(source.contains("isIncognito: Boolean(script.isIncognito)"));
         assertFalse(source.contains("isIncognito: false"));
+        String pageFactory = templates.pageRuntimeBody();
+        assertSame(pageFactory, ScriptSource.requireAscii(pageFactory));
+        assertFalse(pageFactory.matches("(?s).*__[A-Z][A-Z_]+__.*"));
+        assertTrue(templates.pageRuntimeKey().startsWith("prt:"));
+        assertTrue(templates.pagePrim().contains("setRuntime"));
+        assertTrue(templates.pagePrim().contains("createRuntime"));
     }
 }

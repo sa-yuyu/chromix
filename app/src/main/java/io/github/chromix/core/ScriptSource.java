@@ -16,10 +16,53 @@ public final class ScriptSource {
         for (int i = first; i < json.length(); i++) {
             char unit = json.charAt(i);
             if (unit <= 0x7f) out.append(unit);
-            else out.append('\\').append('u').append(HEX[unit >>> 12]).append(HEX[unit >>> 8 & 15])
-                    .append(HEX[unit >>> 4 & 15]).append(HEX[unit & 15]);
+            else appendUnicodeEscape(out, unit);
         }
         return out.toString();
+    }
+
+    /** Single-pass JSON string literal quoting + ASCII escaping, matching org.json.JSONObject.quote. */
+    public static String quoteAsciiJson(String raw) {
+        StringBuilder out = new StringBuilder(raw.length() + 16);
+        appendQuotedAsciiJson(out, raw, 0, raw.length());
+        return out.toString();
+    }
+
+    /** Appends a quoted ASCII-safe JSON string literal for raw[start..end). */
+    public static void appendQuotedAsciiJson(StringBuilder out, String raw, int start, int end) {
+        out.append('"');
+        appendQuotedAsciiJsonContent(out, raw, start, end);
+        out.append('"');
+    }
+
+    /** Appends the ASCII-safe JSON-escaped body of raw[start..end) without surrounding quotes. */
+    public static void appendQuotedAsciiJsonContent(StringBuilder out, String raw, int start, int end) {
+        char previous = 0;
+        for (int i = start; i < end; i++) {
+            char unit = raw.charAt(i);
+            switch (unit) {
+                case '\\', '"' -> out.append('\\').append(unit);
+                case '/' -> {
+                    if (previous == '<') out.append('\\');
+                    out.append('/');
+                }
+                case '\b' -> out.append("\\b");
+                case '\t' -> out.append("\\t");
+                case '\n' -> out.append("\\n");
+                case '\f' -> out.append("\\f");
+                case '\r' -> out.append("\\r");
+                default -> {
+                    if (unit < ' ' || unit > 0x7f) appendUnicodeEscape(out, unit);
+                    else out.append(unit);
+                }
+            }
+            previous = unit;
+        }
+    }
+
+    private static void appendUnicodeEscape(StringBuilder out, char unit) {
+        out.append('\\').append('u').append(HEX[unit >>> 12]).append(HEX[unit >>> 8 & 15])
+                .append(HEX[unit >>> 4 & 15]).append(HEX[unit & 15]);
     }
 
     public static String requireAscii(String source) {

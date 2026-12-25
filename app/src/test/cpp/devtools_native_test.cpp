@@ -1099,6 +1099,82 @@ static void testInheritanceCache() {
     std::puts("PASS testInheritanceCache");
 }
 
+static void testSharedBlobInheritanceCache() {
+    using namespace chromix::inheritance;
+    InheritanceCache cache;
+
+    RawRootSpec tab1;
+    tab1.secret = "tab-1";
+    tab1.flags = 0;
+    tab1.scripts.push_back({"s1", "world-1", {
+        {"", std::string("head1:")},
+        {"rt:v1", std::string("RUNTIME_SHARED_BODY")},
+        {"", std::string(":mid1:")},
+        {"pfx:a", std::string("PREFIX_A_PAYLOAD")},
+        {"", std::string(":tail1")},
+    }});
+    // Intra-batch deduplication: second script reuses rt:v1 without re-uploading bytes.
+    tab1.scripts.push_back({"s2", "", {
+        {"", std::string("head1b:")},
+        {"rt:v1", std::nullopt},
+        {"", std::string(":tail1b")},
+    }});
+    assert(cache.updateRootChunks(std::move(tab1)));
+    assert(cache.blobCount() == 2);
+
+    // Tab 2 references both existing blobs with nullopt (zero byte transfer).
+    RawRootSpec tab2;
+    tab2.secret = "tab-2";
+    tab2.flags = 0;
+    tab2.scripts.push_back({"s1", "world-1", {
+        {"", std::string("head2:")},
+        {"rt:v1", std::nullopt},
+        {"", std::string(":mid2:")},
+        {"pfx:a", std::nullopt},
+        {"", std::string(":tail2")},
+    }});
+    assert(cache.updateRootChunks(std::move(tab2)));
+    assert(cache.blobCount() == 2);
+
+    RootSpec r1, r2;
+    assert(cache.findRoot("tab-1", r1) && cache.findRoot("tab-2", r2));
+    assert(r1.scripts.size() == 2 && r2.scripts.size() == 1);
+    assert(r1.scripts[0].chunks[1].shared.get() == r1.scripts[1].chunks[1].shared.get());
+    assert(r1.scripts[0].chunks[1].shared.get() == r2.scripts[0].chunks[1].shared.get());
+    assert(r1.scripts[0].chunks[3].shared.get() == r2.scripts[0].chunks[3].shared.get());
+
+    std::string scratch;
+    assert(r1.scripts[0].sourceView(scratch) == "head1:RUNTIME_SHARED_BODY:mid1:PREFIX_A_PAYLOAD:tail1");
+    assert(r1.scripts[1].sourceView(scratch) == "head1b:RUNTIME_SHARED_BODY:tail1b");
+    assert(r2.scripts[0].sourceView(scratch) == "head2:RUNTIME_SHARED_BODY:mid2:PREFIX_A_PAYLOAD:tail2");
+
+    // Missing blob fails atomically without modifying existing roots or blobs.
+    RawRootSpec missing;
+    missing.secret = "tab-2";
+    missing.scripts.push_back({"s1", "", {{"pfx:unknown", std::nullopt}}});
+    assert(!cache.updateRootChunks(std::move(missing)));
+    RootSpec r2_after;
+    assert(cache.findRoot("tab-2", r2_after));
+    assert(r2_after.scripts[0].sourceView(scratch) == "head2:RUNTIME_SHARED_BODY:mid2:PREFIX_A_PAYLOAD:tail2");
+    assert(cache.blobCount() == 2);
+
+    // Removing tab-1 keeps blobs alive for tab-2; removing tab-2 frees all weak_ptrs.
+    r1 = {};
+    r2 = {};
+    r2_after = {};
+    cache.removeRoot("tab-1");
+    assert(cache.blobCount() == 2);
+    cache.removeRoot("tab-2");
+    assert(cache.blobCount() == 0);
+
+    // After all roots drop, referencing rt:v1 without data must return false so caller re-uploads.
+    RawRootSpec tab3;
+    tab3.secret = "tab-3";
+    tab3.scripts.push_back({"s1", "", {{"rt:v1", std::nullopt}}});
+    assert(!cache.updateRootChunks(std::move(tab3)));
+    std::puts("PASS testSharedBlobInheritanceCache");
+}
+
 // Synthetic mapped image, never executed. All addresses are offsets in the same page.
 static void testDynamicRestoreLookup() {
     alignas(4096) uint8_t page[4096]{};
@@ -1337,6 +1413,84 @@ static void testRootSpecReads() {
     assert(cleared && cleared->scripts.empty() && cleared->flags == 3);
 }
 
+static void testChunkedRootSpecReads() {
+    using namespace chromix::inheritance;
+    using Array = std::vector<const std::string*>;
+    using IntArray = std::vector<int32_t>;
+    struct Reader {
+        int failAt = 0, reads = 0, refs = 0, strings = 0;
+        bool pending = false;
+        bool fail() {
+            assert(!pending);
+            pending = ++reads == failAt;
+            return pending;
+        }
+        bool ExceptionCheck() const { return pending; }
+        void ExceptionClear() { pending = false; }
+        const char* GetStringUTFChars(const std::string* value, void*) {
+            if (fail()) return nullptr;
+            ++strings;
+            return value->c_str();
+        }
+        void ReleaseStringUTFChars(const std::string*, const char*) { --strings; }
+        int GetArrayLength(const Array* a) { return fail() ? 0 : static_cast<int>(a->size()); }
+        int GetArrayLength(const IntArray* a) { return fail() ? 0 : static_cast<int>(a->size()); }
+        int GetArrayLength(const std::string* s) { return fail() ? 0 : static_cast<int>(s->size()); }
+        const std::string* GetObjectArrayElement(const Array* a, int i) {
+            if (fail() || !a->at(static_cast<size_t>(i))) return nullptr;
+            ++refs;
+            return a->at(static_cast<size_t>(i));
+        }
+        void DeleteLocalRef(const std::string*) { --refs; }
+        void GetByteArrayRegion(const std::string* s, int offset, int size, int8_t* out) {
+            if (!fail()) std::memcpy(out, s->data() + offset, static_cast<size_t>(size));
+        }
+        void GetIntArrayRegion(const IntArray* a, int offset, int size, int32_t* out) {
+            if (!fail()) std::memcpy(out, a->data() + offset, static_cast<size_t>(size) * sizeof(int32_t));
+        }
+    };
+
+    const std::string root = "root", k1 = "k1", k2 = "k2", empty, w2 = "w2",
+            head = "h", blob_key = "rt:1", tail = "t", inline_only("a\0b", 3);
+    Array keys{&k1, &k2}, worlds{&empty, &w2};
+    IntArray counts{3, 1};
+    Array blob_keys{nullptr, &blob_key, nullptr, nullptr};
+    Array chunk_bytes{&head, nullptr, &tail, &inline_only};
+
+    auto read = [&](Reader& env) {
+        auto spec = readChunkedRootSpec<const std::string*>(
+                &env, &root, &keys, &worlds, &counts, &blob_keys, &chunk_bytes, 5);
+        assert(!env.pending && env.refs == 0 && env.strings == 0);
+        return spec;
+    };
+    Reader ok;
+    auto full = read(ok);
+    assert(full && full->flags == 5 && full->secret == root && full->scripts.size() == 2);
+    assert(full->scripts[0].chunks.size() == 3);
+    assert(full->scripts[0].chunks[0].blob_key.empty() && full->scripts[0].chunks[0].data == head);
+    assert(full->scripts[0].chunks[1].blob_key == blob_key && !full->scripts[0].chunks[1].data.has_value());
+    assert(full->scripts[0].chunks[2].blob_key.empty() && full->scripts[0].chunks[2].data == tail);
+    assert(full->scripts[1].chunks.size() == 1 && full->scripts[1].chunks[0].data == inline_only);
+
+    // Fault-inject every single JNI call to confirm zero leaked local refs/strings/exceptions.
+    for (int i = 1; i <= ok.reads; ++i) {
+        Reader failed{i};
+        assert(!read(failed) && failed.reads == i);
+    }
+
+    // Inline chunk with null bytes must be rejected.
+    chunk_bytes[0] = nullptr;
+    assert(!read(ok));
+    chunk_bytes[0] = &head;
+
+    // Mismatched chunk count sum or negative count must be rejected.
+    counts[0] = 2;
+    assert(!read(ok));
+    counts[0] = -1;
+    assert(!read(ok));
+    std::puts("PASS testChunkedRootSpecReads");
+}
+
 static void testNoteBounds() {
     uint32_t data[] = {4, 4, NT_GNU_BUILD_ID, 0x00554e47, 0x12345678};
     Elf64_Phdr headers[2]{};
@@ -1423,7 +1577,9 @@ int main() {
     testRestoreSinglePtrTailCall();
     testDownloadDecisions();
     testInheritanceCache();
+    testSharedBlobInheritanceCache();
     testRootSpecReads();
+    testChunkedRootSpecReads();
     testPageField();
     testPageRestore();
     testCookieScriptIdExtraction();

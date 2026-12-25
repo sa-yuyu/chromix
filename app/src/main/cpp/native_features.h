@@ -31,7 +31,8 @@ std::string prepare(devtools::Image& image, uintptr_t base, const std::string& b
                     verified::LocatorCache* updated = nullptr, bool* cache_hit = nullptr);
 std::string activateOnUiThread();
 void detectPageField(NativeHook hook);
-void updateRoot(JNIEnv* env, jstring secret, jobjectArray keys, jobjectArray sources, jobjectArray worlds, jint flags);
+bool updateRoot(JNIEnv* env, jstring secret, jobjectArray keys, jobjectArray worlds,
+                jintArray chunk_counts, jobjectArray chunk_blob_keys, jobjectArray chunk_bytes, jint flags);
 void removeRoot(JNIEnv* env, jstring secret);
 jobjectArray takeInherited(JNIEnv* env, jstring session);
 std::string status();

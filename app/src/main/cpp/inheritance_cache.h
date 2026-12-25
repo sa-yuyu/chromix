@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,10 +19,56 @@ namespace chromix::inheritance {
 
 constexpr uint32_t kFlagEnableFetch = 1u;
 
+struct SourceChunk {
+    std::string inline_data;
+    std::shared_ptr<const std::string> shared;
+
+    std::string_view view() const {
+        return shared ? std::string_view(*shared) : std::string_view(inline_data);
+    }
+};
+
 struct ScriptItem {
     std::string key;
     std::string source;
     std::string world_name;
+    std::vector<SourceChunk> chunks{};
+
+    bool emptySource() const {
+        if (chunks.empty()) return source.empty();
+        for (const auto& chunk : chunks) {
+            if (!chunk.view().empty()) return false;
+        }
+        return true;
+    }
+
+    std::string_view sourceView(std::string& scratch) const {
+        if (chunks.empty()) return source;
+        if (chunks.size() == 1) return chunks[0].view();
+        size_t total = 0;
+        for (const auto& chunk : chunks) total += chunk.view().size();
+        scratch.clear();
+        scratch.reserve(total);
+        for (const auto& chunk : chunks) scratch.append(chunk.view());
+        return scratch;
+    }
+};
+
+struct RawChunk {
+    std::string blob_key;
+    std::optional<std::string> data;
+};
+
+struct RawScriptItem {
+    std::string key;
+    std::string world_name;
+    std::vector<RawChunk> chunks;
+};
+
+struct RawRootSpec {
+    std::string secret;
+    uint32_t flags = 0;
+    std::vector<RawScriptItem> scripts;
 };
 
 struct RootSpec {
@@ -51,6 +99,59 @@ public:
         auto& root = roots_[spec.secret];
         spec.page = std::move(root.page);
         root = std::move(spec);
+        pruneBlobs();
+    }
+
+    // Resolves shared immutable blobs across tabs. Returns false without modifying
+    // existing state if any referenced blob_key is absent and no data was supplied.
+    bool updateRootChunks(RawRootSpec raw) {
+        RootSpec spec;
+        spec.secret = std::move(raw.secret);
+        spec.flags = raw.flags;
+        spec.scripts.reserve(raw.scripts.size());
+        std::unordered_map<std::string, std::shared_ptr<const std::string>> created;
+        for (auto& raw_item : raw.scripts) {
+            ScriptItem item;
+            item.key = std::move(raw_item.key);
+            item.world_name = std::move(raw_item.world_name);
+            if (raw_item.chunks.size() == 1 && raw_item.chunks[0].blob_key.empty()) {
+                if (!raw_item.chunks[0].data.has_value()) return false;
+                item.source = std::move(*raw_item.chunks[0].data);
+            } else {
+                item.chunks.reserve(raw_item.chunks.size());
+                for (auto& raw_chunk : raw_item.chunks) {
+                    if (raw_chunk.blob_key.empty()) {
+                        if (!raw_chunk.data.has_value()) return false;
+                        item.chunks.push_back(SourceChunk{std::move(*raw_chunk.data), {}});
+                        continue;
+                    }
+                    std::shared_ptr<const std::string> shared;
+                    if (auto it = blobs_.find(raw_chunk.blob_key); it != blobs_.end()) {
+                        shared = it->second.lock();
+                    }
+                    if (!shared) {
+                        if (auto it = created.find(raw_chunk.blob_key); it != created.end()) {
+                            shared = it->second;
+                        }
+                    }
+                    if (!shared) {
+                        if (!raw_chunk.data.has_value()) return false;
+                        shared = std::make_shared<const std::string>(std::move(*raw_chunk.data));
+                        created.emplace(raw_chunk.blob_key, shared);
+                    }
+                    item.chunks.push_back(SourceChunk{{}, std::move(shared)});
+                }
+            }
+            spec.scripts.push_back(std::move(item));
+        }
+        for (const auto& [key, ptr] : created) {
+            blobs_[key] = ptr;
+        }
+        auto& root = roots_[spec.secret];
+        spec.page = std::move(root.page);
+        root = std::move(spec);
+        pruneBlobs();
+        return true;
     }
 
     bool wantsPageSample(const std::string& secret, page_restore::Sample step) const {
@@ -70,12 +171,14 @@ public:
 
     size_t removeRoot(const std::string& secret) {
         roots_.erase(secret);
+        pruneBlobs();
         return std::erase_if(inherited_, [&](const auto& pair) {
             return pair.second.root_secret == secret;
         });
     }
 
     bool emptyRoots() const { return roots_.empty(); }
+    size_t blobCount() const { return blobs_.size(); }
 
     bool findRoot(const std::string& secret, RootSpec& out) const {
         auto it = roots_.find(secret);
@@ -124,7 +227,14 @@ private:
         });
     }
 
+    void pruneBlobs() {
+        std::erase_if(blobs_, [](const auto& pair) {
+            return pair.second.expired();
+        });
+    }
+
     std::unordered_map<std::string, RootSpec> roots_;
+    std::unordered_map<std::string, std::weak_ptr<const std::string>> blobs_;
     std::unordered_map<std::string, InheritedRecord> inherited_;
 };
 

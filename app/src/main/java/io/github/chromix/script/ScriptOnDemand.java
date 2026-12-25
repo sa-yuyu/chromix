@@ -3,6 +3,7 @@ package io.github.chromix.script;
 
 import io.github.chromix.BuildConfig;
 import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.script.ScriptEarlyRuntime.Connection;
 import io.github.chromix.script.ScriptEarlyRuntime.Prepared;
@@ -36,7 +37,13 @@ final class ScriptOnDemand {
             return;
         }
         Set<String> sent = connection.onDemandSent.computeIfAbsent(doc, ignored -> ConcurrentHashMap.newKeySet());
-        if (!sent.add(entry.id)) {
+        boolean popupPath = task.sameOriginPopup || entry.script.canRecoverPopup();
+        if (!popupPath && connection.lateDispatched.getOrDefault(doc, Set.of()).contains(entry.id)) {
+            done.accept(DeferredScript.Result.SUCCESS);
+            return;
+        }
+        String dedupKey = entry.id;
+        if (!sent.add(dedupKey)) {
             done.accept(DeferredScript.Result.SUCCESS);
             return;
         }
@@ -48,7 +55,7 @@ final class ScriptOnDemand {
                     try {
                         if (connection.disposed || cdp != connection.client || !current.getAsBoolean()
                                 || !connection.stillRunnable(entry, url) || connection.frames.mainDocument() != doc) {
-                            sent.remove(entry.id);
+                            sent.remove(dedupKey);
                             done.accept(DeferredScript.Result.NOT_SENT);
                             return;
                         }
@@ -62,7 +69,7 @@ final class ScriptOnDemand {
                         evaluation = cdp.commandAsync("", "Runtime.evaluate", args, 10000, false);
                     } catch (Exception ignored) {
                         boolean announced = doc.announced.contains(entry.id);
-                        if (!announced) sent.remove(entry.id);
+                        if (!announced) sent.remove(dedupKey);
                         done.accept(announced ? DeferredScript.Result.FAILED : DeferredScript.Result.NOT_SENT);
                         return;
                     }
@@ -74,7 +81,7 @@ final class ScriptOnDemand {
                     });
                 });
             } catch (Exception error) {
-                sent.remove(entry.id);
+                sent.remove(dedupKey);
                 done.accept(DeferredScript.Result.FAILED);
             }
             return;
@@ -125,13 +132,180 @@ final class ScriptOnDemand {
                 } catch (Exception ignored) {
                     // The send boundary above determines whether a retry is safe.
                 } finally {
-                    if (result == DeferredScript.Result.NOT_SENT) sent.remove(entry.id);
+                    if (result == DeferredScript.Result.NOT_SENT) sent.remove(dedupKey);
                     done.accept(result);
                 }
             });
         } catch (Exception error) {
-            sent.remove(entry.id);
+            sent.remove(dedupKey);
             done.accept(DeferredScript.Result.FAILED);
+        }
+    }
+
+    void dispatchLateForSession(String session) {
+        if (connection.disposed || !connection.needed()) return;
+        for (ScriptFrames.Document doc : connection.frames.sessionDocuments(session)) {
+            dispatchLate(doc);
+        }
+    }
+
+    void dispatchLate(ScriptFrames.Document doc) {
+        CdpClient cdp = connection.client;
+        if (connection.disposed || doc == null || !doc.attached || !connection.needed()
+                || cdp == null || cdp.isClosed() || connection.templates() == null) return;
+        String url = doc.url;
+        if (RemoteUrls.webUri(url) == null) return;
+        ScriptEarlyRuntime.Target target = connection.targets.get(doc.session);
+        if (target == null || !target.initialized) return;
+        boolean isTop = doc == doc.top;
+        if (!isTop && doc.top == null) return;
+        ScriptFrames.Context defaultCtx = connection.frames.defaultContext(doc);
+        Set<String> dispatched = connection.lateDispatched.computeIfAbsent(doc, ignored -> ConcurrentHashMap.newKeySet());
+        for (ScriptStore.Entry entry : store.all()) {
+            if (!entry.enabled || !entry.script.limitations.isEmpty() || entry.script.preRegisterBody()) continue;
+            if (!isTop && !entry.script.runsInSubframes()) continue;
+            if (isTop && entry.script.canRecoverPopup() && ScriptBrowser.openedWithOpener(connection.contents.get())) continue;
+            if (!store.runnable(entry, url)) continue;
+            boolean pageRealm = entry.script.pageWorld() || entry.script.autoWorld();
+            if (pageRealm && (defaultCtx == null
+                    || target.pagePrimRegistration == null
+                    || target.pageRuntimeRegistration == null)) continue;
+            if (!pageRealm && isTop && connection.onDemandSent.getOrDefault(doc, Set.of()).contains(entry.id)) continue;
+            if (!dispatched.add(entry.id)) continue;
+            try {
+                if (pageRealm) {
+                    transport.execute(() -> injectLatePage(doc, defaultCtx, entry, url, cdp, dispatched, isTop));
+                } else {
+                    transport.execute(() -> injectLateContent(doc, entry, url, cdp, dispatched, isTop));
+                }
+            } catch (RejectedExecutionException rejected) {
+                dispatched.remove(entry.id);
+            }
+        }
+    }
+
+    private void injectLatePage(ScriptFrames.Document doc, ScriptFrames.Context defaultCtx,
+            ScriptStore.Entry entry, String url, CdpClient cdp, Set<String> sent, boolean isTop) {
+        boolean keepSent = false;
+        try {
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.live(defaultCtx) || !connection.stillRunnable(entry, url)) return;
+            if (isTop && entry.script.canRecoverPopup() && doc.announced.contains(entry.id)) {
+                keepSent = true;
+                return;
+            }
+            ScriptStartupCache.CompiledPrefix prefix;
+            try {
+                prefix = connection.scripts.loadCompiledPrefix(entry, new ScriptNetwork.Cancellation());
+            } catch (Exception failure) {
+                keepSent = true;
+                if (isTop) connection.recordLatePrepError(entry.id, url, failure);
+                return;
+            }
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.live(defaultCtx) || !connection.stillRunnable(entry, url)) return;
+            if (isTop && entry.script.canRecoverPopup() && doc.announced.contains(entry.id)) {
+                keepSent = true;
+                return;
+            }
+            ScriptExclusions exclusions = store.exclusions(entry.id);
+            JSONArray disabledSites = new JSONArray(store.disabledSites(entry.id));
+            JSONObject policy = new JSONObject()
+                    .put("excludeMatch", new JSONArray(exclusions.rules))
+                    .put("disabledSites", disabledSites);
+            Prepared item = new Prepared(entry, "page");
+            item.policy = policy.toString();
+            if (entry.script.usesValues) {
+                var snapshot = store.valueSnapshot(entry);
+                item.values = snapshot.text();
+                item.valuesRevision = snapshot.revision();
+            }
+            JSONObject config = new JSONObject();
+            ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, disabledSites);
+            config.put("isIncognito", connection.incognito);
+            String source = connection.scripts.source(item, config, prefix.text(), false, false);
+            item.values = null;
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.live(defaultCtx) || !connection.stillRunnable(entry, url)) return;
+            if (isTop && entry.script.canRecoverPopup() && doc.announced.contains(entry.id)) {
+                keepSent = true;
+                return;
+            }
+            JSONObject evaluation = new JSONObject()
+                    .put("expression", source)
+                    .put("allowUnsafeEvalBlockedByCSP", true);
+            if (!defaultCtx.uniqueId.isEmpty()) evaluation.put("uniqueContextId", defaultCtx.uniqueId);
+            else evaluation.put("contextId", defaultCtx.id);
+            connection.announcements.onDemand(item);
+            keepSent = true;
+            cdp.commandAsync(defaultCtx.session, "Runtime.evaluate", evaluation, 10000, false);
+        } catch (Exception ignored) {
+            // Once dependency loading fails or evaluation is dispatched, avoid retry loops on this document.
+        } finally {
+            if (!keepSent) sent.remove(entry.id);
+        }
+    }
+
+    private void injectLateContent(ScriptFrames.Document doc, ScriptStore.Entry entry,
+            String url, CdpClient cdp, Set<String> sent, boolean isTop) {
+        boolean keepSent = false;
+        try {
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.liveDocument(doc) || !connection.stillRunnable(entry, url)) return;
+            ScriptStartupCache.CompiledPrefix prefix;
+            try {
+                prefix = connection.scripts.loadCompiledPrefix(entry, new ScriptNetwork.Cancellation());
+            } catch (Exception failure) {
+                keepSent = true;
+                if (isTop) connection.recordLatePrepError(entry.id, url, failure);
+                return;
+            }
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.liveDocument(doc) || !connection.stillRunnable(entry, url)) return;
+            ScriptExclusions exclusions = store.exclusions(entry.id);
+            JSONArray disabledSites = new JSONArray(store.disabledSites(entry.id));
+            JSONObject policy = new JSONObject()
+                    .put("excludeMatch", new JSONArray(exclusions.rules))
+                    .put("disabledSites", disabledSites);
+            Prepared item = new Prepared(entry, "content");
+            item.policy = policy.toString();
+            if (entry.script.usesValues) {
+                var snapshot = store.valueSnapshot(entry);
+                item.values = snapshot.text();
+                item.valuesRevision = snapshot.revision();
+            }
+            JSONObject config = new JSONObject();
+            ScriptPreparation.attachPolicyAndRegex(entry, config, exclusions, disabledSites);
+            config.put("isIncognito", connection.incognito);
+            String source = connection.scripts.source(item, config, prefix.text(), false, false);
+            item.values = null;
+            if (connection.disposed || cdp != connection.client || cdp.isClosed()
+                    || !connection.frames.liveDocument(doc) || !connection.stillRunnable(entry, url)) return;
+            int id = cdp.command(doc.session, "Page.createIsolatedWorld", new JSONObject()
+                    .put("frameId", doc.id)
+                    .put("worldName", "ChromeUserscripts-" + entry.id))
+                    .getInt("executionContextId");
+            ScriptFrames.Context isolated = connection.frames.context(doc.session, id);
+            for (int retry = 0; isolated == null && retry < 10; retry++) {
+                if (connection.disposed || cdp != connection.client || !connection.frames.liveDocument(doc)) return;
+                Thread.sleep(10);
+                isolated = connection.frames.context(doc.session, id);
+            }
+            if (connection.disposed || cdp != connection.client || isolated == null
+                    || isolated.document != doc || !connection.frames.live(isolated)
+                    || !connection.stillRunnable(entry, url)) return;
+            JSONObject evaluation = new JSONObject()
+                    .put("expression", source)
+                    .put("allowUnsafeEvalBlockedByCSP", true);
+            if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
+            else evaluation.put("contextId", id);
+            connection.announcements.onDemand(item);
+            keepSent = true;
+            cdp.commandAsync(doc.session, "Runtime.evaluate", evaluation, 10000, false);
+        } catch (Exception ignored) {
+            // Once dependency loading fails or evaluation is dispatched, avoid retry loops on this document.
+        } finally {
+            if (!keepSent) sent.remove(entry.id);
         }
     }
 }

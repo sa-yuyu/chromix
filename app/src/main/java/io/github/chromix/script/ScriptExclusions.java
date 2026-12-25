@@ -42,8 +42,18 @@ public final class ScriptExclusions {
 
     java.util.Map<String, int[][]> regexPrograms() {
         java.util.Map<String, int[][]> programs = new java.util.LinkedHashMap<>();
-        for (Rule rule : compiled) if (rule.regex != null) programs.put(rule.text, rule.regex.program());
+        for (Rule rule : compiled) if (rule.regex != null && rule.regex.program() != null) {
+            programs.put(rule.text, rule.regex.program());
+        }
         return programs;
+    }
+
+    java.util.Set<String> jsRegexRules() {
+        java.util.Set<String> rules = new LinkedHashSet<>();
+        for (Rule rule : compiled) if (rule.regex != null && rule.regex.usesJsRegex()) {
+            rules.add(rule.text);
+        }
+        return rules;
     }
 
     public boolean matches(String url) {
@@ -114,7 +124,7 @@ public final class ScriptExclusions {
         }
 
         boolean matches(URI uri) {
-            if (regex != null) return regex.matches(uri.toString());
+            if (regex != null) return regex.matches(uri.toString(), true);
             if (!scheme.equals("*") && !scheme.equalsIgnoreCase(uri.getScheme())) return false;
             String target = uri.getHost().toLowerCase(Locale.ROOT);
             if (!UserScript.matchHost(subdomains ? "*." + host : host, target)) return false;

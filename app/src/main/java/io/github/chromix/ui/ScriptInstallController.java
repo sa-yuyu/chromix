@@ -105,8 +105,11 @@ final class ScriptInstallController {
             } catch (Exception failure) {
                 ui.main.post(() -> {
                     if (!progress.isShowing() || !ui.alive(activity)) return;
-                    log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, R.string.could_not_download_online_script), address, failure);
-                    progress.dismiss(); ui.fileError(activity, string(activity, R.string.download_failed), ScriptUpdateController.networkError(failure));
+                    boolean validation = failure instanceof IllegalArgumentException;
+                    int logRes = validation ? R.string.could_not_install_online_script : R.string.could_not_download_online_script;
+                    log.remoteFailure(ModuleLog.Source.SCRIPT, string(activity, logRes), address, failure);
+                    progress.dismiss();
+                    ui.fileError(activity, string(activity, errorTitleRes(failure)), ScriptUpdateController.networkError(failure));
                 });
             }
         });
@@ -114,6 +117,10 @@ final class ScriptInstallController {
         progress.setOnDismissListener(dialog -> {
             task.cancel(true); onlineInstalls.remove(activity, progress);
         });
+    }
+
+    static int errorTitleRes(Exception failure) {
+        return failure instanceof IllegalArgumentException ? R.string.script_validation_failed : R.string.download_failed;
     }
 
     private Dialog showInstallPreview(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address) {

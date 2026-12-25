@@ -105,6 +105,7 @@ const globalKeys = (function makeGlobalKeys() {
   return ok ? names : globalKeysSet.toArray();
 }());
 const inheritedDesc = createNullObj();
+const urlchangeDesc = { __proto__: null, configurable: true, enumerable: true, get() {}, set(_) {} };
 
 const isChildWindowKey = key => isString(key) /* skipping Symbol as it throws on conversion */
   && (key = +key) >= 0 /* is number */
@@ -146,8 +147,9 @@ forEach([SafeEventTarget, Object], src => {
 });
 builtinGlobals = null; // eslint-disable-line no-global-assign
 
-function makeGlobalWrapper(local, grantless) {
+function makeGlobalWrapper(local, grantless, withUrlChange = false) {
   let globals = globalKeysSet; // will be copied only if modified
+  let urlchangeEnabled = Boolean(withUrlChange);
   /* Browsers may return [object Object] for Object.prototype.toString(window)
      on our `window` proxy so jQuery libs see it as a plain object and throw
      when trying to clone its recursive properties like `self` and `window`. */
@@ -158,6 +160,7 @@ function makeGlobalWrapper(local, grantless) {
     __proto__: null,
     defineProperty(_, name, desc) {
       if (name in local
+      || urlchangeEnabled && name === 'onurlchange'
       || !(_ = globalDesc[name] || updateGlobalDesc(name))
       || _.configurable) {
         if (grantless) grantless[name] = 1;
@@ -166,6 +169,12 @@ function makeGlobalWrapper(local, grantless) {
       }
     },
     deleteProperty(_, name) {
+      if (urlchangeEnabled && name === 'onurlchange') {
+        urlchangeEnabled = false;
+        const removed = delete local[name];
+        if (grantless) grantless[name] = 1;
+        return removed || true;
+      }
       if ((_ = delete local[name])
       && (_ = globalDesc[name] || updateGlobalDesc(name))
       && (_ = _.configurable)) {
@@ -180,16 +189,18 @@ function makeGlobalWrapper(local, grantless) {
     get: (_, name) => {
       if (name === 'undefined' || name === scopeSym) return;
       if ((_ = local[name]) !== undefined || name in local) return _;
-      return proxyDescribe(local, name, wrapper, events, handlers, true);
+      return proxyDescribe(local, name, wrapper, events, handlers, true, urlchangeEnabled);
     },
     getOwnPropertyDescriptor: (_, name) => describeProperty(local, name)
-      || proxyDescribe(local, name, wrapper, events, handlers),
-    has: (_, name) => name in globalDesc || name in local || updateGlobalDesc(name)
+      || proxyDescribe(local, name, wrapper, events, handlers, false, urlchangeEnabled),
+    has: (_, name) => name in globalDesc || name in local
+      || urlchangeEnabled && name === 'onurlchange'
+      || updateGlobalDesc(name)
       || grantless && (grantless[name] = 0),
-    ownKeys: () => makeOwnKeys(local, globals),
+    ownKeys: () => makeOwnKeys(local, globals, urlchangeEnabled),
     preventExtensions() {},
     set(_, name, value) {
-      if (!(name in local)) proxyDescribe(local, name, wrapper, events, handlers);
+      if (!(name in local)) proxyDescribe(local, name, wrapper, events, handlers, false, urlchangeEnabled);
       if (grantless) grantless[name] = 1;
       local[name] = value;
       return true;
@@ -198,7 +209,7 @@ function makeGlobalWrapper(local, grantless) {
   return wrapper;
 }
 
-function makeOwnKeys(local, globals) {
+function makeOwnKeys(local, globals, urlchangeEnabled) {
   /** Note that arrays can be eavesdropped via prototype setters like '0','1',...
    * on `push` and `arr[i] = 123`, as well as via getters if you read beyond
    * its length or from an unassigned `hole`. */
@@ -207,16 +218,20 @@ function makeOwnKeys(local, globals) {
   for (let i = 0, str; i < len && getOwnProp(window, str = `${i}`); i += 1) {
     if (!(str in local)) safePush(frameIndexes, str);
   }
+  const extra = urlchangeEnabled && !globals.get('onurlchange') && !S.own(local, 'onurlchange')
+    ? ['onurlchange'] : [];
   return safeConcat(
     frameIndexes,
     globals === globalKeysSet ? globalKeys : globals.toArray(),
+    extra,
     filter(reflectOwnKeys(local), key => !globals.get(key)),
   );
 }
 
-function proxyDescribe(local, name, wrapper, events, handlers, returnAsValue) {
+function proxyDescribe(local, name, wrapper, events, handlers, returnAsValue, urlchangeEnabled) {
   let known;
-  let desc = (known = globalDesc[name]) || updateGlobalDesc(name);
+  let desc = (known = globalDesc[name])
+    || (urlchangeEnabled && name === 'onurlchange' ? urlchangeDesc : updateGlobalDesc(name));
   if (!desc) return;
   desc = nullObjFrom(desc);
   let { get, set, value } = desc;
@@ -279,7 +294,7 @@ function setWindowEvent(desc, name, events, handlers, wrapper) {
       globalKeysSet.set('onurlchange', 1);
       globalDesc.onurlchange = { __proto__: null, configurable: true, enumerable: true, get() {}, set(_) {} };
     },
-    compile(source, sourceUrl, local, grantNone, topLevelAwait = false) {
+    compile(source, sourceUrl, local, grantNone, topLevelAwait = false, withUrlChange = false) {
       // VM preinject-prepare.js uses an async inner arrow only when the metadata
       // opts in. @require and user source share its scope and execution order.
       const inner = (topLevelAwait ? 'async ' : '') + '(define,module,exports)=>{\n' + source + '\n}';
@@ -289,7 +304,7 @@ function setWindowEvent(desc, name, events, handlers, wrapper) {
         const fn = new S.NativeFunction(...S.iterate(names), 'return (' + inner + ')();\n//# sourceURL=' + sourceUrl);
         return () => S.apply(fn, global, args);
       }
-      const wrapper = makeGlobalWrapper(local);
+      const wrapper = makeGlobalWrapper(local, undefined, withUrlChange);
       // VM's inner with(c) caches resolved globals and avoids repeated proxy lookups.
       S.put(local, 'c', local);
       // As in VM preinject-prepare, with(this) supplies globals; the inner arrow hides CommonJS names.

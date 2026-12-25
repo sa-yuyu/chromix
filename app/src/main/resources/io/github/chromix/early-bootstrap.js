@@ -82,7 +82,7 @@
       return false;
     })();
     return (parts[1] === '*' || toLower(parts[1]) + ':' === uProto)
-      && (!port || port === '*' || port === (uPort || (uProto === 'https:' ? '443' : '80')))
+      && (!port || port === '*' || strReplace(port, /^0+(?=\d)/, '') === (uPort || (uProto === 'https:' ? '443' : '80')))
       && hostMatch
       && glob(parts[3], uPath + uSearch);
   };
@@ -90,9 +90,15 @@
   const isRegex = rule => rule.length > 1 && startsWith(rule, '/') && endsWith(rule, '/');
   const regex = __URL_PATTERN__;
   const foldAscii = value => strReplace(value, /[A-Z]/g, letter => toLower(letter));
-  const include = rule => isRegex(rule)
-    ? regex(checkOwn(config.regexPrograms, rule) ? config.regexPrograms[rule] : null, uHref)
-    : glob(foldAscii(rule), foldAscii(uHref));
+  const ReCtor = prim && prim.RegExp ? prim.RegExp : RegExp;
+  const include = rule => {
+    if (!isRegex(rule)) return glob(foldAscii(rule), foldAscii(uHref));
+    if (checkOwn(config.regexPrograms, rule)) return regex(config.regexPrograms[rule], uHref);
+    if (config.jsRegexRules && checkOwn(config.jsRegexRules, rule)) {
+      return Boolean(reExec(new ReCtor(slice(rule, 1, -1), 'i'), uHref));
+    }
+    throw new Error('Missing URL rule program');
+  };
   try {
     if (!(arrSome(meta.matches, match) || arrSome(meta.includes, include))
         || arrSome(meta.excludeMatches, match) || arrSome(meta.excludes, include)
@@ -136,7 +142,7 @@
   }
   // CDP retains the RemoteObject. No bridge property, token or DOM event is exposed.
   apply(log, logging, [__ANNOUNCE__, pageUrl, runtime, timeOrigin]);
-  if (__PAGE_WORLD__ && prim) {
+  if (__PAGE_WORLD__ && __EARLY_MODE__ && prim) {
     prim.enqueue(stageSecret, () => runtime.start(config.environmentError || ''));
   } else {
     runtime.start(config.environmentError || '');

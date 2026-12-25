@@ -278,7 +278,8 @@
   });
   function install(script) {
     if (records.has(script.id)) return;
-    if (S.includes((script.grants || S.array([])), 'window.onurlchange')) enableUrlEvents();
+    const hasUrlChange = S.includes((script.grants || S.array([])), 'window.onurlchange');
+    if (hasUrlChange) urlEvents = true;
     const record = { __proto__: null, status: 'pending', error: '', menus: new Map(),
       fail(error) {
         this.status = 'error';
@@ -333,12 +334,13 @@
     });
     const compile = () => {
       const source = S.map((script.requires || S.array([])), text => text + '\n;\n').join('') + script.source;
-      return globals.compile(source, 'chrome-userscript-' + script.id + '.js', local, grants.has('none'), script.topLevelAwait === true);
+      return globals.compile(source, 'chrome-userscript-' + script.id + '.js', local, grants.has('none'), script.topLevelAwait === true, hasUrlChange);
     };
-    // Compile during the pre-site inspector evaluation, while the realm is clean.
+    // Compile during the inspector evaluation (pre-site or on-demand Runtime.evaluate),
+    // while CSP eval bypass is active and before async DOMContentLoaded/idle callbacks.
     // Execution still waits for the requested run-at phase.
     let compiled;
-    if (execution.early) {
+    if (execution.early || execution.compileSync) {
       try { compiled = compile(); } catch (error) { record.fail(error); return; }
     }
     let dispatched = false;

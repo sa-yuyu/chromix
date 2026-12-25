@@ -64,22 +64,57 @@ public final class ScriptEarlyRuntime {
         final ScriptStore.Entry entry;
         final String key, token, announce, fallbackAnnounce;
         final String realm;
-        String source, fallbackSource, policy, values, changes, baseSource;
+        String source, policy, values, changes, baseSource, valuesSignature;
+        boolean hasBase, hasValues;
 
         record Part(String key, String source) {}
 
+        static String digest(String value) {
+            if (value == null) return "null";
+            try {
+                byte[] bytes = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder(bytes.length * 2 + 16);
+                hex.append(value.length()).append(':');
+                for (byte b : bytes) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+                return hex.toString();
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                return value.length() + ":" + value.hashCode();
+            }
+        }
+
+        void recordValues(String value) {
+            values = value;
+            hasValues = value != null;
+            valuesSignature = digest(value);
+        }
+
+        void releaseSources() {
+            source = null;
+            baseSource = null;
+            values = null;
+        }
+
+        boolean hasBasePart() {
+            return hasBase || baseSource != null;
+        }
+
         boolean sharesBase(Prepared other) {
-            return baseSource != null && other.baseSource != null && key.equals(other.key);
+            return hasBasePart() && other.hasBasePart() && key.equals(other.key);
         }
 
         List<Part> parts() {
             Part launch = new Part(announce, source);
-            return baseSource == null ? List.of(launch) : List.of(new Part(key, baseSource), launch);
+            return !hasBasePart() ? List.of(launch) : List.of(new Part(key, baseSource), launch);
+        }
+
+        static String arguments(String announceId, String changesJson) {
+            String patch = changesJson == null ? "null" : ScriptSource.quoteAsciiJson(changesJson);
+            return "(" + JSONObject.quote(announceId) + "," + patch + ")";
         }
 
         String arguments(boolean fallback) {
-            String patch = changes == null ? "null" : ScriptSource.asciiJson(JSONObject.quote(changes));
-            return "(" + JSONObject.quote(fallback ? fallbackAnnounce : announce) + "," + patch + ")";
+            return arguments(fallback ? fallbackAnnounce : announce, changes);
         }
         // A replayed context can have applied updates since injection. Reconcile it in full.
         long valuesRevision = -1;
@@ -113,7 +148,8 @@ public final class ScriptEarlyRuntime {
         @Override public String parent() { return parent; }
         public final String session, parent;
         public final Map<String, String> registrations = new HashMap<>();
-        public String pagePrimRegistration;
+        public volatile String pagePrimRegistration;
+        public volatile String pageRuntimeRegistration;
         public volatile String pageFlushRegistration;
         public volatile boolean initialized, waitingForDebugger, nativelyInherited;
         public volatile CompletableFuture<JSONObject> childDiscovery;
@@ -151,6 +187,7 @@ public final class ScriptEarlyRuntime {
         for (Map.Entry<String, String> entry : inherited.entrySet()) {
             if ("__anchor__".equals(entry.getKey())) target.anchorRegistration = entry.getValue();
             else if ("__page_prim__".equals(entry.getKey())) target.pagePrimRegistration = entry.getValue();
+            else if ("__page_runtime__".equals(entry.getKey())) target.pageRuntimeRegistration = entry.getValue();
             else if ("__page_flush__".equals(entry.getKey())) target.pageFlushRegistration = entry.getValue();
             else target.registrations.put(entry.getKey(), entry.getValue());
         }
@@ -173,6 +210,7 @@ public final class ScriptEarlyRuntime {
         for (Target target : snapshot) {
             Set<String> identifiers = new LinkedHashSet<>(target.registrations.values());
             if (target.pagePrimRegistration != null) identifiers.add(target.pagePrimRegistration);
+            if (target.pageRuntimeRegistration != null) identifiers.add(target.pageRuntimeRegistration);
             if (target.pageFlushRegistration != null) identifiers.add(target.pageFlushRegistration);
             if (target.anchorRegistration != null) identifiers.add(target.anchorRegistration);
             for (String id : identifiers) cleanupCommand(transport, pending, target.session,
@@ -221,22 +259,21 @@ public final class ScriptEarlyRuntime {
     private final long startedAt = android.os.SystemClock.uptimeMillis();
     private final ExecutorService preparation = Executors.newFixedThreadPool(2, ReloadWorkers.named("Script-preparation"));
     private final ExecutorService transport = Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-transport"));
-    private record Demand(long scriptRevision, boolean scripts, boolean earlyFrames) { }
+    private record Demand(long scriptRevision, boolean scripts, boolean earlyFrames, boolean pageScripts) { }
     private Demand cachedDemand;
 
     private synchronized Demand demand() {
         long scriptRev = store.scriptConfigurationRevision();
         if (cachedDemand == null || cachedDemand.scriptRevision != scriptRev) {
-            boolean scripts = false, earlyFrames = false;
+            boolean scripts = false, earlyFrames = false, pageScripts = false;
             if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
                 if (!entry.enabled || !entry.script.limitations.isEmpty()) continue;
                 scripts = true;
-                if (entry.script.runsInSubframes() && entry.script.earlyRuntime()) {
-                    earlyFrames = true;
-                    break;
-                }
+                if (entry.script.runsInSubframes() && entry.script.earlyRuntime()) earlyFrames = true;
+                if (entry.script.pageWorld() || entry.script.autoWorld()) pageScripts = true;
+                if (earlyFrames && pageScripts) break;
             }
-            cachedDemand = new Demand(scriptRev, scripts, earlyFrames);
+            cachedDemand = new Demand(scriptRev, scripts, earlyFrames, pageScripts);
         }
         return cachedDemand;
     }
@@ -401,6 +438,16 @@ public final class ScriptEarlyRuntime {
         return !configChanged && valuesChanged && dirtyAgeMs >= 0 && dirtyAgeMs < VALUES_REFRESH_DEBOUNCE_MS;
     }
 
+    static boolean canRetryPreparation(boolean retryable, long retryAt, long nowMs) {
+        return retryable && nowMs >= retryAt;
+    }
+
+    static boolean shouldRefreshForWriters(boolean hasHealthyWriter, boolean retryable,
+            long retryAt, long retryAfter, long nowMs) {
+        if (nowMs < retryAfter) return false;
+        return hasHealthyWriter || canRetryPreparation(retryable, retryAt, nowMs);
+    }
+
     // Visibility can precede navigation. Only resume an already managed connection.
     void reconnectVisible(Object contents) {
         if (closed || contents == null) return;
@@ -438,7 +485,7 @@ public final class ScriptEarlyRuntime {
 
     void close() {
         closed = true; main.removeCallbacksAndMessages(null);
-        startup.expire();
+        startup.clear();
         for (Connection c : new ArrayList<>(connections)) c.dispose();
         connections.clear(); preparation.shutdownNow(); transport.shutdownNow();
     }
@@ -526,9 +573,10 @@ public final class ScriptEarlyRuntime {
         final String inheritSecret = UUID.randomUUID().toString().replace("-", "");
         final ScriptFrames frames = new ScriptFrames();
         final Map<String, Target> targets = new ConcurrentHashMap<>();
-        final ScriptRegistrations registrations = new ScriptRegistrations(targets, this::evictTarget, this::anchorSource);
+        final ScriptRegistrations registrations = new ScriptRegistrations(targets, this::evictTarget, this::anchorSource, scripts::parts);
         final Map<ScriptFrames.Context, Set<String>> fallbacks = new ConcurrentHashMap<>();
         final Map<ScriptFrames.Document, Set<String>> onDemandSent = new ConcurrentHashMap<>();
+        final Map<ScriptFrames.Document, Set<String>> lateDispatched = new ConcurrentHashMap<>();
         // Socket reader never waits for this lock. Registration updates are serialized per tab.
         final Object registrationLock = new Object();
         volatile int connectionGeneration;
@@ -536,11 +584,12 @@ public final class ScriptEarlyRuntime {
         final List<Handle> handles = new ArrayList<>();
         volatile CdpClient client;
         volatile boolean busy, disposed;
+        volatile boolean nativeRootDirty = true, lastNativeEarlyFrames, lastNativePageScripts;
         volatile String failure;
         volatile long revision = -1, appliedConfigRevision = -1, appliedValuesRevision = -1, valuesDirtySince, retryAfter;
         // A dependency failure belongs to the affected scripts. Keep its retry schedule
         // independent of transport failures and publication of healthy scripts' values.
-        private record PreparationFailure(Set<String> ids, String message, int attempts, long retryAt) {}
+        private record PreparationFailure(Set<String> ids, String message, int attempts, long retryAt, boolean retryable) {}
         private volatile PreparationFailure preparationFailure;
         volatile int disconnectStreak;
         volatile long startupDeadline;
@@ -582,9 +631,16 @@ public final class ScriptEarlyRuntime {
 
         private String diagnosticFailure() {
             if (failure != null) return failure;
+            PreparationFailure prep = preparationFailure;
+            if (prep != null) return prep.message;
             for (Target target : targets.values()) if (target.failure != null) return target.failure;
             ScriptFrames.Document document = frames.mainDocument();
             return document == null ? null : document.fallbackFailure;
+        }
+
+        void recordLatePrepError(String scriptId, String url, Throwable error) {
+            String message = error == null ? "依赖加载失败" : "依赖加载失败：" + error.getMessage();
+            engine.recordLatePrepError(contents.get(), scriptId, url, message);
         }
 
         private record Recovery(Prepared item, String frame, String url, double timeOrigin, boolean fallback) {}
@@ -612,8 +668,9 @@ public final class ScriptEarlyRuntime {
 
         private void openRoot(int generation) throws Exception {
             resetForReconnect();
-            targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
+            targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear(); lateDispatched.clear();
             announcements.clear();
+            nativeRootDirty = true;
             client = new CdpClient(tabId, message -> {
                 if (!disposed && connectionGeneration == generation) event(message);
             }, reason -> main.post(() -> {
@@ -697,6 +754,8 @@ public final class ScriptEarlyRuntime {
         private void publishValues() {
             if (closed || disposed || busy || writers.isEmpty()) return;
             PreparationFailure failed = preparationFailure;
+            long nowMs = System.currentTimeMillis();
+            boolean hasHealthyWriter = false;
             writers.removeIf(writer -> {
                 if (failed != null && failed.ids.contains(writer.earlyHandle.entry.id)) return false;
                 writer.values.publish(appliedValuesRevision, reply -> {
@@ -705,7 +764,16 @@ public final class ScriptEarlyRuntime {
                 });
                 return !writer.values.awaitingPublication();
             });
-            if (!writers.isEmpty()) refresh();
+            for (ScriptEngine.Instance writer : writers) {
+                if (failed == null || !failed.ids.contains(writer.earlyHandle.entry.id)) {
+                    hasHealthyWriter = true;
+                    break;
+                }
+            }
+            if (shouldRefreshForWriters(hasHealthyWriter, failed != null && failed.retryable,
+                    failed == null ? Long.MAX_VALUE : failed.retryAt, retryAfter, nowMs)) {
+                refresh();
+            }
         }
 
         void refresh() {
@@ -719,9 +787,10 @@ public final class ScriptEarlyRuntime {
             }
             if (busy) return;
             if (!scriptsNeeded) {
+                if (!store.allowed("global")) startup.clear();
                 if (client == null) {
                     revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                    valuesDirtySince = 0; disconnectStreak = 0; failure = null; retryAfter = 0; return;
+                    valuesDirtySince = 0; disconnectStreak = 0; failure = null; preparationFailure = null; retryAfter = 0; return;
                 }
                 busy = true;
                 preparation.execute(() -> {
@@ -729,7 +798,7 @@ public final class ScriptEarlyRuntime {
                         try {
                             disconnectIdle();
                             revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                            valuesDirtySince = 0; disconnectStreak = 0; failure = null; retryAfter = 0;
+                            valuesDirtySince = 0; disconnectStreak = 0; failure = null; preparationFailure = null; retryAfter = 0;
                         }
                         finally { busy = false; }
                     }
@@ -747,7 +816,8 @@ public final class ScriptEarlyRuntime {
             long nowMs = System.currentTimeMillis();
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
             PreparationFailure previous = configChanged ? null : preparationFailure;
-            boolean retryScripts = previous != null && nowMs >= previous.retryAt;
+            boolean retryScripts = canRetryPreparation(previous != null && previous.retryable,
+                    previous == null ? Long.MAX_VALUE : previous.retryAt, nowMs);
             if (connected && revision == next && !retryScripts && targets.values().stream().noneMatch(Target::needsRepair)) {
                 valuesDirtySince = 0;
                 return;
@@ -806,7 +876,7 @@ public final class ScriptEarlyRuntime {
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
                     Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
                     if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
-                        if (entry.enabled && entry.script.limitations.isEmpty())
+                        if (entry.enabled && entry.script.limitations.isEmpty() && entry.script.preRegisterBody())
                             selected.put(entry.id, entry);
                     }
                     List<Prepared> toInstall = new ArrayList<>();
@@ -815,8 +885,9 @@ public final class ScriptEarlyRuntime {
                         failedIds.addAll(previous.ids);
                         selected.keySet().removeAll(previous.ids);
                     }
-                    String preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    ScriptPreparation.PrepareResult preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
                     String lastFailure = null;
+                    Throwable lastRegisterError = null;
                     stage = "connect";
                     if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
                     stage = "register";
@@ -838,6 +909,7 @@ public final class ScriptEarlyRuntime {
                                     evictTarget(target);
                                 } else if (target.session.isEmpty()) {
                                     lastFailure = "早期脚本初始化失败：" + CdpErrors.message(error);
+                                    lastRegisterError = error;
                                 } else {
                                     target.failure = "iframe 状态同步失败：" + CdpErrors.message(error);
                                 }
@@ -848,9 +920,47 @@ public final class ScriptEarlyRuntime {
                             if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
                                 announcements.purge(old.entry.id);
                                 remove(old, false);
+                                nativeRootDirty = true;
                             }
                         }
                         Set<Target> flushTargets = new LinkedHashSet<>();
+                        boolean pageEnabled = demand().pageScripts;
+                        for (Target target : new ArrayList<>(targets.values())) {
+                            if (!target.initialized) continue;
+                            try {
+                                if (pageEnabled && target.pageRuntimeRegistration == null) {
+                                    target.pageRuntimeRegistration = client.scripts(target.session)
+                                            .add(CdpScriptRegistry.parameters(pageRuntimeSource(), "", true));
+                                    nativeRootDirty = true;
+                                    flushTargets.add(target);
+                                } else if (!pageEnabled && target.pageRuntimeRegistration != null) {
+                                    String oldId = target.pageRuntimeRegistration;
+                                    try {
+                                        client.scripts(target.session).removeAsync(oldId, 10000, target.session.isEmpty())
+                                                .get(11, TimeUnit.SECONDS);
+                                    } catch (Exception error) {
+                                        if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
+                                            evictTarget(target);
+                                            continue;
+                                        }
+                                        if (!CdpErrors.isAlreadyRemoved(error) || CdpErrors.isGoneTarget(error)) {
+                                            client.close();
+                                            throw error;
+                                        }
+                                    }
+                                    target.pageRuntimeRegistration = null;
+                                    nativeRootDirty = true;
+                                }
+                            } catch (Exception error) {
+                                if (client == null || client.isClosed()) throw error;
+                                if (target.session.isEmpty()) {
+                                    lastFailure = "早期脚本运行环境初始化失败：" + CdpErrors.message(error);
+                                    lastRegisterError = error;
+                                } else {
+                                    target.failure = "框架运行环境同步失败：" + CdpErrors.message(error);
+                                }
+                            }
+                        }
                         Target root = targets.get("");
                         boolean batch = opening != null && root != null && root.initialized && announcements.active().isEmpty();
                         for (Prepared item : toInstall) {
@@ -863,6 +973,7 @@ public final class ScriptEarlyRuntime {
                                         || (prior != null && item.sharesBase(prior));
                                 if (valuesOnly) {
                                     announcements.install(item);
+                                    nativeRootDirty = true;
                                     for (Target target : new ArrayList<>(targets.values())) {
                                         if (target.initialized && registrations.register(target, item, client, false)
                                                 && item.realm.equals("page")) flushTargets.add(target);
@@ -873,16 +984,22 @@ public final class ScriptEarlyRuntime {
                                         if (old.entry.sameContent(item.entry)) announcements.retire(old);
                                         else announcements.purge(old.entry.id);
                                         remove(old, valuesOnly);
+                                        nativeRootDirty = true;
                                     }
                                 }
-                                if (!valuesOnly) announcements.install(item);
+                                if (!valuesOnly) {
+                                    announcements.install(item);
+                                    nativeRootDirty = true;
+                                }
                             } catch (Exception error) {
                                 if (client == null || client.isClosed()) throw error;
                                 if (announcements.registered(item.announce)) {
                                     announcements.retire(item);
                                     remove(item, false);
+                                    nativeRootDirty = true;
                                 }
                                 lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);
+                                lastRegisterError = error;
                             }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
@@ -902,8 +1019,12 @@ public final class ScriptEarlyRuntime {
                                     // A child may have initialized before the first batch was prepared.
                                     if (registrations.register(target, item, client, batch) && item.realm.equals("page")) flushTargets.add(target);
                                 } catch (Exception error) {
-                                    if (target.session.isEmpty()) lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
-                                    else target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
+                                    if (target.session.isEmpty()) {
+                                        lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
+                                        lastRegisterError = error;
+                                    } else {
+                                        target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
+                                    }
                                 }
                             }
                         }
@@ -914,6 +1035,7 @@ public final class ScriptEarlyRuntime {
                                     evictTarget(target);
                                 } else if (target.session.isEmpty()) {
                                     lastFailure = "页面阶段初始化失败：" + CdpErrors.message(error);
+                                    lastRegisterError = error;
                                 } else {
                                     target.failure = "页面阶段初始化失败：" + CdpErrors.message(error);
                                 }
@@ -921,12 +1043,29 @@ public final class ScriptEarlyRuntime {
                         }
                         if (lastFailure == null) {
                             if (preparationError != null) {
-                                int attempts = previous == null ? 1 : previous.attempts + 1;
-                                long delay = reconnectBackoffMs(false, false, attempts);
-                                traceFailure("prepare", attempts, delay, null);
-                                preparationFailure = new PreparationFailure(Set.copyOf(failedIds), preparationError,
-                                        attempts, System.currentTimeMillis() + delay);
-                                if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
+                                long now = System.currentTimeMillis();
+                                int attempts = preparationError.attempts() > 0
+                                        ? preparationError.attempts()
+                                        : (previous == null ? 1 : previous.attempts + 1);
+                                if (!preparationError.retryable()) {
+                                    if (preparationError.reportFailure()
+                                            && (previous == null || !previous.ids.equals(failedIds) || previous.retryable)) {
+                                        traceFailure("prepare", attempts, -1L, preparationError.failure());
+                                    }
+                                    preparationFailure = new PreparationFailure(Set.copyOf(failedIds),
+                                            preparationError.message(), attempts, Long.MAX_VALUE, false);
+                                } else {
+                                    long retryAt = preparationError.retryAtMs() > 0
+                                            ? preparationError.retryAtMs()
+                                            : now + reconnectBackoffMs(false, false, attempts);
+                                    long delay = Math.max(0L, retryAt - now);
+                                    if (preparationError.reportFailure()) {
+                                        traceFailure("prepare", attempts, delay, preparationError.failure());
+                                    }
+                                    preparationFailure = new PreparationFailure(Set.copyOf(failedIds),
+                                            preparationError.message(), attempts, retryAt, true);
+                                    if (delay > 0 && delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
+                                }
                             } else if (!deferFailed) {
                                 preparationFailure = null;
                             }
@@ -935,13 +1074,13 @@ public final class ScriptEarlyRuntime {
                             appliedValuesRevision = valuesRevision;
                             valuesDirtySince = 0;
                             disconnectStreak = 0;
-                            failure = preparationFailure == null ? null : preparationFailure.message;
+                            failure = null;
                         } else {
                             revision = -1;
                             failure = lastFailure;
                             disconnectStreak++;
                             long delay = reconnectBackoffMs(false, false, disconnectStreak);
-                            traceFailure("register", disconnectStreak, delay, null);
+                            traceFailure("register", disconnectStreak, delay, lastRegisterError);
                             retryAfter = System.currentTimeMillis() + delay;
                             if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
                         }
@@ -969,7 +1108,10 @@ public final class ScriptEarlyRuntime {
                 } finally {
                     synchronized (registrationLock) {
                         if (!disposed && !needed()) disconnectIdle();
-                        else if (!disposed && client != null && !client.isClosed()) syncNativeRoot();
+                        else if (!disposed && client != null && !client.isClosed()) {
+                            syncNativeRoot();
+                            for (Prepared item : announcements.active()) item.releaseSources();
+                        }
                         if (disposed) {
                             NativeDevToolsBridge.removeRoot(inheritSecret);
                             CdpClient old = client; client = null; if (old != null) old.close();
@@ -1009,7 +1151,8 @@ public final class ScriptEarlyRuntime {
             } finally {
                 NativeDevToolsBridge.removeRoot(inheritSecret);
                 if (old != null) old.close();
-                announcements.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear();
+                preparationFailure = null;
+                announcements.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear(); lateDispatched.clear();
                 synchronized (handles) { handles.clear(); }
                 recovery.clear();
                 main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
@@ -1032,6 +1175,24 @@ public final class ScriptEarlyRuntime {
                     .replace("__PAGE_STAGE_SECRET__", JSONObject.quote(pageStageSecret));
         }
 
+        private NativeDevToolsBridge.ScriptSpec pageRuntimeSpec() {
+            String head = "/*cp:" + inheritSecret + "*/(()=>{'use strict';const g=globalThis,k="
+                    + JSONObject.quote(pagePrimKey)
+                    + ";const p=Object.prototype.hasOwnProperty.call(g,k)?g[k]:null;"
+                    + "if(!p||typeof p.setRuntime!=='function')return;"
+                    + "const r=p.readProto?p.call(p.readProto,location):location.protocol;"
+                    + "if(r!=='http:'&&r!=='https:')return;"
+                    + "p.setRuntime(" + JSONObject.quote(pageStageSecret) + ",";
+            return new NativeDevToolsBridge.ScriptSpec("__page_runtime__", List.of(
+                    NativeDevToolsBridge.ScriptSpec.Chunk.inline(head),
+                    NativeDevToolsBridge.ScriptSpec.Chunk.shared(templates.pageRuntimeKey(), templates.pageRuntimeBody()),
+                    NativeDevToolsBridge.ScriptSpec.Chunk.inline(");})();")), "");
+        }
+
+        private String pageRuntimeSource() {
+            return pageRuntimeSpec().materialize();
+        }
+
         private String pageFlushSource() {
             return templates.pageFlush()
                     .replace("__INHERIT_SECRET__", inheritSecret)
@@ -1046,22 +1207,36 @@ public final class ScriptEarlyRuntime {
         private void syncNativeRoot() {
             // Inherited registrations only cover future documents. With no early frame
             // scripts, let each CDP target install its anchor and catch up live frames.
-            if (!earlyFrames()) {
-                NativeDevToolsBridge.removeRoot(inheritSecret);
+            boolean framesEnabled = earlyFrames();
+            boolean pageEnabled = demand().pageScripts;
+            if (!framesEnabled) {
+                if (nativeRootDirty || lastNativeEarlyFrames || lastNativePageScripts) {
+                    NativeDevToolsBridge.removeRoot(inheritSecret);
+                    lastNativeEarlyFrames = false;
+                    lastNativePageScripts = false;
+                    nativeRootDirty = false;
+                }
                 return;
             }
+            if (!nativeRootDirty && lastNativeEarlyFrames && lastNativePageScripts == pageEnabled) return;
             List<NativeDevToolsBridge.ScriptSpec> specs = new ArrayList<>();
             specs.add(new NativeDevToolsBridge.ScriptSpec("__page_prim__", pagePrimSource(), ""));
+            if (pageEnabled) specs.add(pageRuntimeSpec());
             specs.add(new NativeDevToolsBridge.ScriptSpec("__anchor__", anchorSource(), "ChromeUserscripts-document"));
             for (Prepared item : announcements.active()) {
                 if (!item.entry.script.runsInSubframes()) continue;
                 String world = item.realm.equals("content") ? "ChromeUserscripts-" + item.entry.id : "";
-                for (Prepared.Part part : item.parts()) {
-                    specs.add(new NativeDevToolsBridge.ScriptSpec(part.key(), part.source(), world));
+                try {
+                    specs.addAll(scripts.nativeSpecs(item, world));
+                } catch (Exception ignored) {
+                    // Pure-CDP fallback remains active if rebuilding a released script fails.
                 }
             }
             specs.add(new NativeDevToolsBridge.ScriptSpec("__page_flush__", pageFlushSource(), ""));
             NativeDevToolsBridge.updateRoot(inheritSecret, specs);
+            lastNativeEarlyFrames = true;
+            lastNativePageScripts = pageEnabled;
+            nativeRootDirty = false;
         }
 
         private void refreshPageFlush(Target target) throws Exception {
@@ -1116,9 +1291,15 @@ public final class ScriptEarlyRuntime {
                         CdpScriptRegistry.parameters(pagePrimSource(), "", true), 10000, closeOnTimeout, null);
                 wave2.add(primFuture);
             }
+            CompletableFuture<JSONObject> pageRuntimeFuture = null;
+            if (demand().pageScripts && target.pageRuntimeRegistration == null) {
+                pageRuntimeFuture = cdp.scripts(target.session).addAsync(
+                        CdpScriptRegistry.parameters(pageRuntimeSource(), "", true), 10000, closeOnTimeout, null);
+                wave2.add(pageRuntimeFuture);
+            }
             // Seed ScriptFrames BEFORE registering the runImmediately anchor so its announcement finds the frame.
             if (frameTreeFuture != null) tree(frameTreeFuture.get(11, TimeUnit.SECONDS).getJSONObject("frameTree"), target.session);
-            // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> anchor -> flush.
+            // A fresh root has no inherited scripts to remove. The CDP writer preserves prim -> pageRuntime -> anchor -> flush.
             CompletableFuture<JSONObject> anchor = null, flush = null;
             if (target.session.isEmpty() && announcements.active().isEmpty() && target.anchorRegistration == null
                     && target.pageFlushRegistration == null) {
@@ -1130,6 +1311,7 @@ public final class ScriptEarlyRuntime {
             }
             CompletableFuture.allOf(wave2.toArray(new CompletableFuture<?>[0])).get(11, TimeUnit.SECONDS);
             if (primFuture != null) target.pagePrimRegistration = CdpScriptRegistry.identifier(primFuture.get());
+            if (pageRuntimeFuture != null) target.pageRuntimeRegistration = CdpScriptRegistry.identifier(pageRuntimeFuture.get());
             if (anchor != null) target.anchorRegistration = CdpScriptRegistry.identifier(anchor.get());
             if (flush != null) target.pageFlushRegistration = CdpScriptRegistry.identifier(flush.get());
 
@@ -1140,6 +1322,7 @@ public final class ScriptEarlyRuntime {
             }
             if (target.session.isEmpty()) syncNativeRoot();
             target.initialized = true;
+            injection.dispatchLateForSession(target.session);
         }
 
         // The writer preserves order. Keep successful identifiers even if another command fails.
@@ -1147,15 +1330,14 @@ public final class ScriptEarlyRuntime {
             for (Target target : new ArrayList<>(targets.values())) {
                 registrations.removeRegistration(target, item.announce, client, valuesOnly);
             }
-            if (item.baseSource != null && !announcements.sharedBase(item)) {
+            if (item.hasBase && !announcements.sharedBase(item)) {
                 for (Target target : new ArrayList<>(targets.values())) {
                     registrations.removeRegistration(target, item.key, client, valuesOnly);
                 }
             }
             announcements.remove(item);
-            // A late auto fallback still needs its original patch sequence.
-            item.source = item.values = item.baseSource = null;
-            if (item.fallbackSource == null) item.changes = null;
+            item.releaseSources();
+            if (!item.entry.script.autoWorld()) item.changes = null;
         }
 
         private void tree(JSONObject tree, String session) {
@@ -1178,11 +1360,14 @@ public final class ScriptEarlyRuntime {
                     Object owner = contents.get();
                     if (owner != null && !disposed) engine.onEarlyFrameRestored(owner);
                 });
-            } else if (root) {
-                main.post(() -> {
-                    Object owner = contents.get();
-                    if (owner != null && !disposed) engine.onEarlyConnected(owner);
-                });
+            } else {
+                injection.dispatchLate(frames.document(frame.id()));
+                if (root) {
+                    main.post(() -> {
+                        Object owner = contents.get();
+                        if (owner != null && !disposed) engine.onEarlyConnected(owner);
+                    });
+                }
             }
         }
 
@@ -1242,8 +1427,8 @@ public final class ScriptEarlyRuntime {
                 }
             }
             fallbacks.keySet().removeIf(context -> !frames.live(context) && !frames.archived(context));
-            ScriptFrames.Document mainDoc = frames.mainDocument();
-            onDemandSent.keySet().removeIf(doc -> doc != mainDoc);
+            onDemandSent.keySet().removeIf(doc -> !frames.liveDocument(doc) && !frames.archivedDocument(doc));
+            lateDispatched.keySet().removeIf(doc -> !frames.liveDocument(doc) && !frames.archivedDocument(doc));
             main.post(() -> { Object owner = contents.get(); if (owner != null && !disposed) engine.pruneFrames(owner); });
         }
 
@@ -1283,9 +1468,10 @@ public final class ScriptEarlyRuntime {
                         return;
                     }
                     if (!frames.live(context) || isolated == null || isolated.document != context.document) return;
+                    // Build the fallback source lazily only when the page realm actually fails.
+                    ScriptPreparation.FallbackPayload payload = scripts.fallback(item);
                     // Check the original document before evaluating any source. Context IDs may be reused.
-                    String arguments = item.entry.script.usesValues ? item.arguments(true) : "";
-                    String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + item.fallbackSource + arguments + "}";
+                    String expression = "if(performance.timeOrigin===" + timeOrigin + "){" + payload.source() + payload.arguments() + "}";
                     JSONObject evaluation = new JSONObject().put("expression", expression);
                     if (!isolated.uniqueId.isEmpty()) evaluation.put("uniqueContextId", isolated.uniqueId);
                     else evaluation.put("contextId", id);
@@ -1331,7 +1517,12 @@ public final class ScriptEarlyRuntime {
                 if (dispatchFrame(session, method, params)) return;
                 if (method.equals("Runtime.executionContextCreated")) {
                     JSONObject context = params.getJSONObject("context"), aux = context.optJSONObject("auxData");
-                    if (aux != null) frames.created(session, context.getInt("id"), aux.optString("frameId"), context.optString("uniqueId"));
+                    if (aux != null) {
+                        boolean isDefault = aux.optBoolean("isDefault");
+                        ScriptFrames.Document doc = frames.created(
+                                session, context.getInt("id"), aux.optString("frameId"), context.optString("uniqueId"), isDefault);
+                        if (isDefault && doc != null) injection.dispatchLate(doc);
+                    }
                     return;
                 }
                 if (method.equals("Runtime.executionContextsCleared")) { frames.clearSession(session); prune(); return; }
@@ -1415,13 +1606,14 @@ public final class ScriptEarlyRuntime {
                 trace.finish(true);
             }
             disposed = true; connectionGeneration++;
+            preparationFailure = null;
             for (var writer : new ArrayList<>(writers)) cancelValues(writer);
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
             scripts.cancel();
             CdpClient old = client; client = null; if (old != null) old.close();
             synchronized (handles) { handles.clear(); }
-            announcements.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemandSent.clear();
+            announcements.clear(); frames.clear(); targets.clear(); fallbacks.clear(); onDemandSent.clear(); lateDispatched.clear();
         }
     }
 }
