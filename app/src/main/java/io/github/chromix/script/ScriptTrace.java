@@ -16,7 +16,7 @@ final class ScriptTrace {
     private int generation, managed, readyGeneration = -1;
     private String visibility = "unknown", skipped = "";
     private boolean ended;
-    private boolean closing;
+    private String pendingCloseCause;
 
     boolean recovering() { return incident != 0; }
 
@@ -78,9 +78,9 @@ final class ScriptTrace {
         if (ended) return;
         if (observedLoss(generation)) return;
         disconnectedGeneration = generation;
-        // The detach notification can precede WebContents destruction by one tick.
-        if (incident == 0 && fields.equals("cause=target_closed")) {
-            closing = true;
+        // Both target_closed and renderer_gone can precede WebContents destruction by a tick.
+        if (incident == 0 && (fields.equals("cause=target_closed") || fields.equals("cause=renderer_gone"))) {
+            pendingCloseCause = fields;
             lostAt = System.nanoTime();
             log.mark(tab, "SM-DETACHED", fields);
             event(Level.DEBUG, "SM-DETACHED", "连接已断开", " " + fields);
@@ -90,10 +90,11 @@ final class ScriptTrace {
     }
 
     void needsReconnect() {
-        if (!closing) return;
-        closing = false;
+        if (pendingCloseCause == null) return;
+        String cause = pendingCloseCause;
+        pendingCloseCause = null;
         incident = log.nextTrace();
-        fault("SM-DISCONNECTED", "连接已断开", " cause=target_closed");
+        fault("SM-DISCONNECTED", "连接已断开", " " + cause);
     }
 
     void failed(String stage, int attempts, long delay, String evidence) {
@@ -136,7 +137,7 @@ final class ScriptTrace {
 
     void finish(boolean disposed) {
         if (ended) return;
-        closing = false;
+        pendingCloseCause = null;
         if (incident != 0) event(Level.INFO, "SM-END", "停止重试", " reason=" + (disposed ? "disposed" : "disabled"));
         incident = 0;
         ended = disposed;

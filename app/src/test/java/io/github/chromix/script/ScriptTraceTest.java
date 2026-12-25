@@ -18,6 +18,10 @@ public final class ScriptTraceTest {
         regular.disconnected("cause=target_closed");
         regular.finish(true);
         regular.needsReconnect();
+        var dismissed = ScriptTrace.create(log, 6, false);
+        dismissed.disconnected("cause=renderer_gone");
+        dismissed.finish(true);
+        dismissed.needsReconnect();
         assertTrue(log.isEmpty());
         var surviving = ScriptTrace.create(log, 8, false);
         surviving.lifecycle(ScriptTrace.Lifecycle.COMMIT);
@@ -29,8 +33,17 @@ public final class ScriptTraceTest {
         surviving.ready();
         assertTrue(report().contains("event=SM-COMMIT"));
         assertTrue(report().contains("code=SM-DISCONNECTED trace=1 tab=8"));
+        assertTrue(report().contains("cause=target_closed"));
         assertTrue(report().contains("code=SM-READY trace=1 tab=8"));
-        assertEquals(3, log.recent(null).size());
+        var recycled = ScriptTrace.create(log, 10, false);
+        recycled.disconnected("cause=renderer_gone");
+        recycled.needsReconnect();
+        recycled.observe(1, 1);
+        recycled.ready();
+        assertTrue(report().contains("code=SM-DISCONNECTED trace=2 tab=10"));
+        assertTrue(report().contains("cause=renderer_gone"));
+        assertTrue(report().contains("code=SM-READY trace=2 tab=10"));
+        assertEquals(5, log.recent(null).size());
     }
 
     @Test public void networkEvidenceSurvivesReportFiltering() {
