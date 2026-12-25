@@ -1,59 +1,84 @@
-# chromix
+<div align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="88" alt="chromix icon" />
+  <h1>chromix</h1>
+  <p>为 Android 版 Google Chrome 带来用户脚本、Rust 广告拦截与实用浏览器增强的 LSPosed 模块</p>
+  <p>
+    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/v/release/sa-yuyu/chromix?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
+    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/downloads/sa-yuyu/chromix/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
+    <a href="https://github.com/sa-yuyu/chromix/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/sa-yuyu/chromix/build.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <img src="https://img.shields.io/badge/Android-9%2B%20(arm64--v8a)-3DDC84?style=flat-square" alt="Android 9+" />
+    <img src="https://img.shields.io/badge/LSPosed-API%20102-6750A4?style=flat-square" alt="LSPosed API 102" />
+    <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/sa-yuyu/chromix?style=flat-square" alt="License" /></a>
+  </p>
+  <p>
+    <strong>简体中文</strong> · <a href="README.en.md">English</a>
+  </p>
+  <p>
+    <a href="https://github.com/sa-yuyu/chromix/releases">下载 APK</a> ·
+    <a href="#快速安装">快速安装</a> ·
+    <a href="#chrome-版本适配">Chrome 版本</a> ·
+    <a href="https://github.com/sa-yuyu/chromix/issues">反馈问题</a>
+  </p>
+</div>
 
-**简体中文** · [English](README.en.md)
+## 核心特性
 
-chromix 是面向 Android 版 Google Chrome 的 LSPosed 模块，提供用户脚本、广告拦截、外部下载器接管以及主页、快捷方式和网络增强。
+- **用户脚本**：基于 [Violentmonkey 2.50.0](userscripts/vendor/violentmonkey/src/injected/web) 运行时，支持打开 `.user.js` 链接一键预览安装、本地导入、语法高亮编辑与按站点开关/排除，完整支持常用 GM 接口、页面/隔离环境及同源/跨源 iframe。
+- **Rust 广告拦截**：内置 `adblock-rust` 引擎，支持网络请求过滤、移除追踪参数、CSP 注入、元素隐藏与手动选择器，并支持 [Brave Scriptlets](adblock-rust/resources/brave/README.md)；按地区自动配置内置订阅（EasyList、AdGuard Mobile Ads、默认受信任的 uBlock filters，中国大陆额外启用 AdGuard Chinese；支持自定义与手动订阅）。
+- **主页与新标签页增强**：无缝融入 Chrome 设置，支持启动时打开主页（可选保留上次标签页）、点按「＋」打开主页、仅显示手动快捷方式以及多行快捷方式（兼容构建支持超过 8 个）。
+- **外部下载器与网络控制**：可将网页下载转交 ADM、1DM、Aria2 等外部下载器；提供原生「禁用 WebRTC」（限制未代理 UDP）与「禁用 QUIC」（回退 TCP）。
+- **隐私与无痕隔离**：完全本地运行、零遥测与数据上报；无痕模式默认关闭，可按广告拦截、用户脚本、外部下载器分别启用，无痕下的拦截计数与模块日志均不落盘。
+- **备份与恢复**：一键导出用户脚本、自定义广告规则与 Chrome 设置为 ZIP，恢复前支持预览并按分区合并或覆盖。
 
-[Releases](https://github.com/sa-yuyu/chromix/releases) · [快速上手](#快速上手) · [Chrome 版本适配](#chrome-版本适配) · [脚本兼容性](#脚本兼容性) · [从源码构建](#从源码构建)
+## 快速安装
 
-## 快速上手
+**环境要求**：Android 9+（`arm64-v8a`）、LSPosed（API 102）、Google Chrome 稳定版（`com.android.chrome`）。
 
-环境要求：Android 9+（`arm64-v8a`）、LSPosed（API 102）、Google Chrome 稳定版（`com.android.chrome`）。当前最新已验收版本为 **`159.0.8154.112`**，安装前请核对[已验证版本](#chrome-版本适配)。
+1. 前往 [Releases](https://github.com/sa-yuyu/chromix/releases) 下载并安装 APK（日常推荐正式版，体验新特性可选 Pre-release）。
+2. 在 **LSPosed 管理器** 中启用 **chromix**，作用域仅勾选 **Chrome**（`com.android.chrome`）。
+3. 强行停止并重新打开 Chrome，随后在 **⋮ → 设置 → chromix** 管理全部功能；针对当前网页可点击地址栏左侧**网站控件**或右上角 **⋮**。
 
-1. 从 [Releases](https://github.com/sa-yuyu/chromix/releases) 安装正式版或 Pre-release APK。
-2. 在 **LSPosed 管理器**中启用 **chromix**，作用域仅勾选 **Chrome**（`com.android.chrome`）。
-3. 首次启用或更新模块后，强行停止并重开 Chrome。
-4. 在 **⋮ → 设置 → chromix** 管理全部功能；针对当前站点可点击地址栏左侧**网站控件**或右上角 **⋮**。
+> [!IMPORTANT]
+> **广告拦截默认关闭**。首次使用请前往 **设置 → chromix → 模块设置** 打开广告过滤开关。
 
-> **提示**：广告拦截默认关闭，使用前请在 chromix 的广告拦截设置中开启总开关。
-
-## 核心功能
-
-- **用户脚本**：支持打开 `.user.js` 链接预览安装、导入本地文件、内置高亮编辑器及按站点开关/排除。运行时复用 [Violentmonkey 2.50.0 源码](userscripts/vendor/violentmonkey/src/injected/web)，支持常用 GM 接口、页面/隔离环境及同源/跨源 iframe，限制见[脚本兼容性](#脚本兼容性)。
-- **广告拦截**：基于 adblock-rust 0.13.6，支持请求过滤、去参、CSP、元素隐藏/选择器及 [Brave 脚本资源](adblock-rust/resources/brave/README.md)。默认按系统地区启用内置订阅（EasyList、AdGuard Mobile Ads、默认受信任的 uBlock filters，中国大陆额外启用 AdGuard Chinese；可手动启用 EasyPrivacy 与 AdGuard Cookie Notices）。
-- **主页与新标签页**：先在 **⋮ → 设置 → 主页** 填写网址，再到 **chromix → 模块设置 → Chrome 设置** 配置：
-  - **启动时打开主页** / **保留上次的标签页**（开启启动主页时默认不恢复旧普通标签页，可勾选保留）
-  - **点按「＋」打开主页**（不影响无痕标签页）
-  - **仅显示手动快捷方式**（隐藏推荐站点与图钉，默认关闭）
-  - **多行快捷方式**（按屏宽自动换行，兼容构建支持超过 8 个；开关变更或 Chrome 更新后需重启生效，默认关闭）
-- **下载与网络**：支持将网页下载转交给 ADM、1DM、Aria2 等外部下载器；支持「禁用 WebRTC」（限制未代理 UDP）与「禁用 QUIC」（回退 TCP），对普通和无痕标签页均生效。**停用或卸载模块前，请先关闭这两项以恢复 Chrome 默认配置。**
-- **无痕模式**：默认关闭，可在 **模块设置 → 无痕模式** 按功能单独启用广告拦截、用户脚本或外部下载器；无痕下的拦截计数与模块日志不落盘。
-- **备份与恢复**：支持将用户脚本、广告自定义规则及 Chrome 设置导出为 ZIP，恢复前可预览并按分区合并或覆盖（保留本机内置订阅设置）。
+> [!WARNING]
+> **停用或卸载模块前**，请先在 **模块设置 → Chrome 设置** 中关闭已启用的「禁用 WebRTC」和「禁用 QUIC」，以恢复 Chrome 原生默认网络配置。
 
 ## Chrome 版本适配
 
-以下 Android Chrome 稳定版（`arm64-v8a`）已通过真机验收：
+chromix 在运行时动态定位并校验 Java 与原生入口（按构建隔离缓存，校验失败时自动回退至常规 CDP），仅面向 Android Chrome 稳定版维护适配。
+
+以下版本（`arm64-v8a`）已通过真机验收：
 
 - `159.0.8154.112`、`159.0.8154.107`、`159.0.8154.80`、`159.0.8154.58`
 - `158.0.8127.125`、`158.0.8127.107`
 
-新增适配仅面向最新稳定版，Beta/Dev 仅用于开发测试。**未列出版本不保证兼容（即使仅末位不同）。** chromix 在运行时自动定位原生入口（按构建隔离缓存），校验失败时自动回退常规 CDP。不支持拦截 WebSocket 握手阶段的 `$websocket` 规则。
+## 已知限制与常见问题
 
-## 故障排查与日志
-
-- **入口缺失或更新异常**：核对 Chrome 版本与 LSPosed 作用域，强停并重开 Chrome；可通过 **chromix 应用首页 → 打开模块设置**（Chrome 设置异常时自动回退内置页）或 **设置 → chromix → 模块设置 → 调试** 查看 **Hook 状态** 与 **模块日志**。
-- **反馈与诊断**：在 **模块日志 → ⋮ → 导出诊断报告** 导出环境、Hook 状态与事件，或在 Hook 状态页点击「复制报告」。网络请求日志（仅当前进程有效）和脚本日志（**用户脚本 → ⋮ → 脚本日志**）可按需开启，分享脚本日志前请检查隐私信息。
-
-## 脚本兼容性
+<details>
+<summary><strong>脚本兼容性与已知限制</strong></summary>
 
 - 在 Chrome `159.0.8154.107` / `159.0.8154.112` 上，保留 `window.opener` 的新窗口可能错过用户脚本的 `document-start` 注入。
 - 单脚本 GM 存储上限为 **8 MiB**（含键名和编码后的值）。
 - XHR 与 HTTP(S) 下载请求正文上限为 **16 MiB**；XHR 响应上限为 HTTP(S) **64 MiB**、`data:` 解码后 **16 MiB**。
-- 脚本下载遇到重名文件时自动重命名，暂不支持 `prompt` 和 `overwrite`。
+- 脚本下载遇到同名文件时自动重命名，暂不支持 `prompt` 和 `overwrite`。
+- 广告过滤暂不支持拦截 WebSocket 握手阶段的 `$websocket` 规则。
 
-## 从源码构建
+</details>
 
-需要 JDK 21、Android SDK、NDK 27.2.12479018 及 Rust arm64 目标。常规构建直接打包仓库中的 [GM 运行时](app/src/main/resources/io/github/chromix/userscripts/gm.js)，无需 Node.js。
+<details>
+<summary><strong>找不到入口或更新后异常？如何导出诊断报告？</strong></summary>
+
+- **入口异常**：核对 Chrome 稳定版与 LSPosed 作用域，强行停止并重开 Chrome；也可从 **chromix 应用首页 → 打开模块设置** 进入（Chrome 设置入口不可用时自动回退内置设置页）。
+- **查看日志与反馈**：在 **模块设置 → 调试** 查看 **Hook 状态**、**模块日志** 与 **网络请求日志**（仅当前进程有效）；在用户脚本页点击 **⋮ → 脚本日志** 查看脚本输出。
+- **提交 Issue**：在 **模块日志 → ⋮ → 导出诊断报告** 预览保存（或在 Hook 状态页点击「复制报告」），附带故障时间与复现步骤前往 [Issues](https://github.com/sa-yuyu/chromix/issues) 反馈；分享脚本日志前请检查隐私信息。
+
+</details>
+
+<details>
+<summary><strong>从源码构建与回归测试</strong></summary>
+
+需要 JDK 21、Android SDK、NDK 27.2.12479018 与 Rust `aarch64-linux-android` 目标。常规构建直接打包仓库中的 [GM 运行时](app/src/main/resources/io/github/chromix/userscripts/gm.js)，无需安装 Node.js。
 
 ```bash
 rustup target add aarch64-linux-android
@@ -62,8 +87,11 @@ cargo test --locked --manifest-path adblock-rust/Cargo.toml
 python3 tools/check_adblock_apk.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
-修改 [userscripts/](userscripts/) 构建输入后，按[构建与测试指南](tools/TESTING.md#updating-the-gm-runtime)重新生成脚本。真机回归由 [tools/test](tools/test) 驱动，完整范围见[脚本回归说明](tools/TESTING.md#userscript-regression)。
+修改 [userscripts/](userscripts/) 构建输入后，请按 [GM 运行时更新指南](tools/TESTING.md#updating-the-gm-runtime) 重新生成脚本。真机回归由 [tools/test](tools/test) 驱动，完整范围见 [脚本回归说明](tools/TESTING.md#userscript-regression)。
 
-## 开源许可
+</details>
 
-基于 [GNU General Public License v3.0 or later](LICENSE.txt) 开源，第三方组件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+## 致谢与开源许可
+
+- 感谢 [Violentmonkey](https://github.com/violentmonkey/violentmonkey)、[Brave / adblock-rust](https://github.com/brave/adblock-rust) 与 [LSPosed](https://github.com/LSPosed/LSPosed) 等优秀开源项目。
+- 本项目基于 [GNU General Public License v3.0 or later](LICENSE.txt) 开源，第三方组件及许可声明详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
