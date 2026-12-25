@@ -53,7 +53,9 @@ final class ScriptDetailsPage {
         titleRow.addView(titleLabels, new LinearLayout.LayoutParams(0, -2, 1));
         TextView name = ui.text(titleLabels, "", 18);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        makeSelectable(name);
         TextView authorName = ui.secondary(titleLabels, "");
+        makeSelectable(authorName);
         ui.iconAction(titleRow, Icon.EDIT, string(page.activity, R.string.edit_script), () -> {
             ScriptStore.Entry entry = detailEntry(page);
             ui.openEditor(activity, entry, entry.script.source);
@@ -62,6 +64,7 @@ final class ScriptDetailsPage {
                 ui.export(activity, detailEntry(page).script.source, "userscript.user.js", "text/javascript"));
         TextView description = ui.secondary(heading, "");
         description.setLineSpacing(0f, 1.35f);
+        makeSelectable(description);
         heading.setPadding(NativeUi.dp(context, 16), NativeUi.dp(context, 14),
                 NativeUi.dp(context, 16), NativeUi.dp(context, 14));
 
@@ -189,9 +192,6 @@ final class ScriptDetailsPage {
                     }
                     TextView url = detailRow(metadata, field[1], null);
                     url.setText(String.join("\n", shown));
-                    url.setTextIsSelectable(true);
-                    url.setFocusable(false);
-                    url.setFocusableInTouchMode(false);
                 }
             }
             metadata.setVisibility(metadata.getChildCount() == 0 ? View.GONE : View.VISIBLE);
@@ -228,8 +228,16 @@ final class ScriptDetailsPage {
         if (action != null) {
             NativeUi.selectable(row);
             row.setOnClickListener(view -> ui.attempt(context, action));
+        } else {
+            makeSelectable(value);
         }
         group.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return value;
+    }
+
+    private static void makeSelectable(TextView view) {
+        view.setTextIsSelectable(true);
+        view.setFocusable(false);
+        view.setFocusableInTouchMode(false);
     }
 }

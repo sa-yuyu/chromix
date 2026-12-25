@@ -12,13 +12,18 @@ import java.util.Locale;
 
 /** Installed metadata for the native details page; declarations are not capability promises. */
 public final class ScriptDetails {
-    /** Decode valid non-ASCII UTF-8 percent-sequences for display while preserving ASCII escapes and syntax. */
+    /** Decode valid UTF-8 non-ASCII sequences and spaces (%20) for display while preserving URL syntax. */
     public static String displayUrl(String value) {
         if (value == null || value.isEmpty() || value.indexOf('%') < 0 || value.startsWith("data:")) return value;
         StringBuilder out = new StringBuilder(value.length());
         int i = 0, len = value.length();
         while (i < len) {
             int first = percentByte(value, i);
+            if (first == 0x20) {
+                out.append(' ');
+                i += 3;
+                continue;
+            }
             if (first < 0x80) {
                 out.append(value.charAt(i++));
                 continue;
