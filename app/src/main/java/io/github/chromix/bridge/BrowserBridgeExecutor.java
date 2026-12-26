@@ -54,11 +54,55 @@ public final class BrowserBridgeExecutor implements BrowserBridgeClient.CommandH
                 return evalJson(args, "JSON.stringify((function(){var m=(document.body?document.body.innerText:'').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g)||[];return {count:m.length,items:Array.from(new Set(m)).slice(0,100)};})())");
             case "extract.phones":
                 return evalJson(args, "JSON.stringify((function(){var m=(document.body?document.body.innerText:'').match(/(?:\\+?86[- ]?)?1[3-9]\\d{9}/g)||[];return {count:m.length,items:Array.from(new Set(m)).slice(0,100)};})())");
+            case "page.observe":
+                JSONObject observed = new JSONObject();
+                observed.put("info", evalJson(args, "JSON.stringify((function(){var d=document;return {url:location.href,title:d.title,readyState:d.readyState};})())"));
+                observed.put("snapshot", snapshot(args));
+                return observed;
+            case "nav.goto":
+                return navGoto(args);
+            case "nav.back":
+                return evalJson(args, "JSON.stringify((function(){history.back();return {ok:true,via:'history.back'};})())");
+            case "nav.forward":
+                return evalJson(args, "JSON.stringify((function(){history.forward();return {ok:true,via:'history.forward'};})())");
+            case "screenshot":
+                return screenshot(args);
+            case "diag.log":
+                return new JSONObject().put("total", 0).put("lines", new JSONArray());
+            case "diag.clear":
+                return new JSONObject().put("ok", true);
             case "page.eval":
                 if (!args.optString("code").isEmpty()) return evalRaw(args, args.optString("code"));
                 throw new IllegalArgumentException("code required");
             default:
                 throw new UnsupportedOperationException("command not implemented in draft: " + command);
+        }
+    }
+
+    private JSONObject navGoto(JSONObject args) throws Exception {
+        String url = args.optString("url", "");
+        if (!url.startsWith("http://") && !url.startsWith("https://")) throw new IllegalArgumentException("only http(s)");
+        String targetId = args.optString("tabId", "");
+        try (CdpClient browser = CdpClient.browser(ignored -> {}, ignored -> {})) {
+            if (targetId.isEmpty()) targetId = firstPageTarget(browser);
+            JSONObject attached = browser.command("Target.attachToTarget", new JSONObject().put("targetId", targetId).put("flatten", true));
+            browser.command(attached.getString("sessionId"), "Page.navigate", new JSONObject().put("url", url));
+            return new JSONObject().put("ok", true).put("url", url).put("tabId", targetId);
+        }
+    }
+
+    private JSONObject screenshot(JSONObject args) throws Exception {
+        String targetId = args.optString("tabId", "");
+        try (CdpClient browser = CdpClient.browser(ignored -> {}, ignored -> {})) {
+            if (targetId.isEmpty()) targetId = firstPageTarget(browser);
+            JSONObject attached = browser.command("Target.attachToTarget", new JSONObject().put("targetId", targetId).put("flatten", true));
+            JSONObject params = new JSONObject().put("format", args.optString("format", "png"));
+            JSONObject shot = browser.command(attached.getString("sessionId"), "Page.captureScreenshot", params);
+            String b64 = shot.optString("data", "");
+            JSONObject out = new JSONObject().put("tabId", targetId).put("mime", "png").put("bytes", b64.length() * 3 / 4);
+            if (args.optBoolean("data") || args.optBoolean("raw")) out.put("base64", b64);
+            else out.put("note", "需要图像数据请加 args:{data:true}");
+            return out;
         }
     }
 
