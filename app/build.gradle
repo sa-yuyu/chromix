@@ -14,8 +14,8 @@ android {
         applicationId 'io.github.sa_yuyu.chromix'
         minSdk 28
         targetSdk 35
-        versionCode 158
-        versionName '0.4.114'
+        versionCode 159
+        versionName '0.4.115'
         def versionNameOverride = System.getenv('CHROMIX_VERSION_NAME_OVERRIDE')
         if (versionNameOverride) {
             versionName versionNameOverride
