@@ -1,6 +1,6 @@
 # 提案：内置 dsh-go-browse-use 浏览器桥接客户端
 
-> 状态：设计提案（未实现）
+> 状态：WIP 草案（设计 + 代码草案，未完成）
 > 关联：dsh-go-browse-use 0.1.x（引擎侧插件 1.14.1 / 浏览器扩展 1.15.0）
 
 ## 背景
@@ -77,3 +77,12 @@ chrome-extension:// scheme 处理，也没有扩展 service），只靠 LSPosed 
 - Chrome 进程被杀/后台冻结时轮询停止，和扩展被冻结是同一类问题。
 - 需要主线程之外跑网络（NetworkOnMainThreadException）；读取超时要 >25s。
 - 不要给网页可调；端口只绑 127.0.0.1，token 只存 Chrome 私有存储。
+
+
+## WIP 实施进度（2026-12-26）
+
+- `app/src/main/java/io/github/chromix/bridge/BrowserBridgeClient.java`：8790 协议客户端草案（长轮询/配对/result）。
+- `app/src/main/java/io/github/chromix/bridge/BrowserBridgeExecutor.java`：CDP 执行器草案，46/46 命令名有分支；部分为简化实现。
+- `ChromixModule.java`：`ChromeHostResolver.prepare` 的 resolvedStep 接 `BROWSER_BRIDGE` 开关。
+- `ChromeSettingsPage.java` + `strings.xml`：Chrome 设置 → chromix 的开关（默认关）。
+- 已通过 `./gradlew :app:compileDebugJavaWithJavac`；未做真机验证。
