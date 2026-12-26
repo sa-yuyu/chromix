@@ -41,9 +41,8 @@ public final class BrowserBridgeExecutor implements BrowserBridgeClient.CommandH
         }
     }
 
-    private JSONObject evalJson(JSONObject args, String expression)throws Exception {
-
-        return new JSONObject(evalRaw(args, expression)getString("value"));
+    private JSONObject evalJson(JSONObject args, String expression) throws Exception {
+        return new JSONObject(evalRaw(args, expression).getString("value"));
     }
 
     private JSONObject evalRaw(JSONObject args, String expression) throws Exception {
