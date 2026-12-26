@@ -14,7 +14,8 @@ public enum ChromeFlag {
     PLUS_HOMEPAGE("plusHomepage", "ui:plus_homepage", false),
     MANUAL_NTP_SHORTCUTS_ONLY("manualNtpShortcutsOnly", "ui:manual_ntp_shortcuts_only", false),
     NTP_GRID("ntpGrid", null, false),
-    APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true);
+    APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true),
+    BROWSER_BRIDGE("browserBridge", null, false);
 
     final String field;
     final String policyKey;
