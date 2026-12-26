@@ -64,6 +64,13 @@ public final class BrowserBridgeClient implements AutoCloseable {
         client.worker.start();
     }
 
+    /** Stop the current client (e.g. when the settings toggle is turned off). */
+    public static synchronized void stop() {
+        BrowserBridgeClient client = current;
+        current = null;
+        if (client != null) client.close();
+    }
+
     /** Call from the settings UI when the user pastes the 6-digit code from the dsh-go panel. */
     public static void submitPairCode(String code) {
         BrowserBridgeClient client = current;
