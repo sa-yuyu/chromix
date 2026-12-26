@@ -271,20 +271,18 @@ public final class AdBlockSession implements AutoCloseable {
                 traceFrame("attach_" + (nativeFetchEnabled ? "native" : "java") + (initial ? "_response" : ""));
             }
             CompletableFuture<?> confirmed = fetch.thenRunAsync(() -> responseFetch.initialized(initial), loop);
+            // Pipeline in FIFO order: Page.enable precedes Page.getFrameTree so no navigation event is missed,
+            // and Page.getFrameTree precedes Runtime.enable so V8 context enumeration cannot stall early resources.
             CompletableFuture<?> page = step("Page.enable", new JSONObject());
+            CompletableFuture<?> net = step("Network.enable", AdBlockCosmetics.object("maxTotalBufferSize", 1048576,
+                    "maxResourceBufferSize", 262144, "maxPostDataSize", 1));
+            CompletableFuture<?> tree = step("Page.getFrameTree", new JSONObject());
+            CompletableFuture<?> rt = step("Runtime.enable", new JSONObject());
             FrameTarget root = rootTarget;
             CompletableFuture<?> syncInherited = adoptedScripts && root != null
                     ? scripts.syncMissingFramesFrom(root.scripts)
                     : CompletableFuture.completedFuture(null);
-            preparing = page
-                    .thenComposeAsync(v -> {
-                        if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
-                        CompletableFuture<?> net = step("Network.enable", AdBlockCosmetics.object("maxTotalBufferSize", 1048576,
-                                "maxResourceBufferSize", 262144, "maxPostDataSize", 1));
-                        CompletableFuture<?> rt = step("Runtime.enable", new JSONObject());
-                        CompletableFuture<?> tree = step("Page.getFrameTree", new JSONObject());
-                        return CompletableFuture.allOf(net, rt, tree).thenApply(ignored -> tree.join());
-                    }, AdBlockSession.this::dispatch)
+            preparing = tree
                     .thenComposeAsync(v -> {
                         if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
                         frames.tree(((JSONObject) v).optJSONObject("frameTree"));
@@ -301,7 +299,7 @@ public final class AdBlockSession implements AutoCloseable {
                             if (childUrl.isEmpty()) childUrl = frames.topUrl();
                             regScripts = scripts.refreshForUrl(childUrl);
                         }
-                        return CompletableFuture.allOf(confirmed, regScripts, installStylesAsync(), syncInherited);
+                        return CompletableFuture.allOf(confirmed, page, net, rt, regScripts, installStylesAsync(), syncInherited);
                     }, AdBlockSession.this::dispatch);
             return preparing;
         }

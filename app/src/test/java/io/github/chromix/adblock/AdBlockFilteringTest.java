@@ -70,9 +70,14 @@ public final class AdBlockFilteringTest {
 
     @Test public void remoteTreeFirstMatchesWithoutWaitingAndExpiredPauseIsNotReplayed() throws Exception {
         try (Remote r = new Remote()) {
+            r.owner.generation = 1;
             r.pause("early");
             r.pastDeadline();
             assertEquals(1, r.owner.failOpenRequests);
+            var warnings = r.log.recent(ModuleLog.Source.ADBLOCK);
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0).context().contains("reason=document_timeout"));
+            assertTrue(warnings.get(0).context().contains("target=child wait=tree network=false"));
             assertTrue(r.entries().isEmpty());
             r.tree();
             assertTrue(r.entries().isEmpty());
@@ -270,8 +275,7 @@ public final class AdBlockFilteringTest {
             r.owner.loop.submit(() -> {
                 r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
                         "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
-                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
-                        "{requestId:'old-net',frameId:'top',loaderId:'topL',type:'Script'}"));
+                // Fetch pauses before Network.requestWillBeSent arrives.
                 r.filtering.paused("", new JSONObject(
                         "{requestId:'old-req',networkId:'old-net',frameId:'top',resourceType:'Script',"
                                 + "request:{url:'https://old.test/beacon.js',method:'GET'}}"), null, null);
@@ -279,12 +283,109 @@ public final class AdBlockFilteringTest {
                 r.owner.rootFrames.event("Page.frameNavigated", new JSONObject(
                         "{frame:{id:'top',url:'https://next.test/',loaderId:'topL2'}}"));
                 r.filtering.resumeEarlyResources("navigation");
+                assertEquals(0, r.wire.writes.get());
+                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'old-net',frameId:'top',loaderId:'topL',type:'Script'}"));
+                r.filtering.resumeEarlyResources("network");
                 return null;
             }).get(2, TimeUnit.SECONDS);
             r.pastDeadline();
             assertEquals(1, r.wire.writes.get());
             assertEquals(0, r.owner.failOpenRequests);
             assertTrue(r.log.recent(ModuleLog.Source.ADBLOCK).isEmpty());
+        }
+    }
+
+    @Test public void outgoingRootResourceMatchesImmediatelyDuringSlowNavigation() throws Exception {
+        RecordingCdp wire = new RecordingCdp();
+        ModuleLog log = new ModuleLog();
+        log.recording(true);
+        JSONObject config = new JSONObject().put("enabled", true)
+                .put("disabledSites", new org.json.JSONArray().put("top.test"));
+        AdBlockCounts counts = new AdBlockCounts(new AdBlockCounts.Store() {
+            @Override public long add(long delta) { return delta; }
+            @Override public void close() {}
+        }, err -> {});
+        AdBlockSession session = new AdBlockSession(1, () -> null, () -> config, log, counts.new Tab(),
+                new AdBlockPageLog(), (u, s, a) -> CompletableFuture.completedFuture(new JSONObject()));
+        try {
+            session.cdp = wire.client;
+            session.generation = 1;
+            AdBlockFiltering filtering = new AdBlockFiltering(session);
+            session.rootFrames.tree(new JSONObject("{frame:{id:'top',url:'https://top.test/',loaderId:'topL'}}"));
+            session.loop.submit(() -> {
+                session.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
+                // Order A: Network arrives before Fetch.
+                session.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'old-net-1',frameId:'top',loaderId:'topL',type:'Script'}"));
+                filtering.paused("", new JSONObject(
+                        "{requestId:'old-req-1',networkId:'old-net-1',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://old.test/a.js',method:'GET'}}"), null, null);
+                // Order B: Fetch arrives before Network.
+                filtering.paused("", new JSONObject(
+                        "{requestId:'old-req-2',networkId:'old-net-2',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://old.test/b.js',method:'GET'}}"), null, null);
+                assertEquals(1, log.query(ModuleLog.Source.ADBLOCK, null, ModuleLog.Kind.REQUEST, "", 0, 10).size());
+                session.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'old-net-2',frameId:'top',loaderId:'topL',type:'Script'}"));
+                filtering.resumeEarlyResources("network");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            // Verify decide() keeps the site-exception reason (not document-changed) while nav2 is pending.
+            RecordingSocket socket = new RecordingSocket();
+            session.loop.submit(() -> {
+                JSONObject outgoingDetails = session.rootFrames.request(new JSONObject(
+                        "{frameId:'top',networkId:'old-net-1',resourceType:'Script',"
+                                + "request:{url:'https://old.test/c.js',method:'GET'}}"));
+                filtering.match(
+                        new AdBlockRequests.RequestKey("", "old-req-3", socket),
+                        session.rootFrames, "old-net-1", "top", false, outgoingDetails, "");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            assertTrue(socket.sent.await(2, TimeUnit.SECONDS));
+            assertEquals(List.of("Fetch.continueRequest"), socket.methods);
+            CompletableFuture<Void> flushed = new CompletableFuture<>();
+            session.dispatch(() -> session.dispatch(() -> flushed.complete(null)));
+            flushed.get(2, TimeUnit.SECONDS);
+            session.loop.schedule(() -> {}, AdBlockFrames.EARLY_RESOURCE_MS + 10, TimeUnit.MILLISECONDS)
+                    .get(2, TimeUnit.SECONDS);
+            var entries = log.query(ModuleLog.Source.ADBLOCK, null, ModuleLog.Kind.REQUEST, "", 0, 10);
+            assertEquals(3, entries.size());
+            boolean sawSiteException = false;
+            for (var entry : entries) {
+                assertTrue(entry.details().contains("top.test"));
+                assertFalse(entry.details().contains("页面已变化"));
+                if (entry.details().contains("本站已设为例外")) sawSiteException = true;
+            }
+            assertTrue(sawSiteException);
+            assertEquals(0, session.failOpenRequests);
+            assertEquals(0, log.counts(ModuleLog.Source.ADBLOCK).warnings());
+            filtering.close();
+        } finally {
+            session.close();
+            session.awaitClosed();
+            counts.close();
+        }
+    }
+
+    @Test public void rootDocumentTimeoutRecordsDiagnosticFields() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.generation = 1;
+            r.owner.loop.submit(() -> {
+                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
+                r.filtering.paused("", new JSONObject(
+                        "{requestId:'unknown-req',networkId:'unknown-net',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://unknown.test/a.js',method:'GET'}}"), null, null);
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertEquals(1, r.owner.failOpenRequests);
+            var warnings = r.log.recent(ModuleLog.Source.ADBLOCK);
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0).context().contains("reason=document_timeout"));
+            assertTrue(warnings.get(0).context().contains("target=root wait=navigating network=false"));
         }
     }
 }

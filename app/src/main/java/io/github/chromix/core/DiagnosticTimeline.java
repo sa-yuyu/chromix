@@ -93,7 +93,9 @@ final class DiagnosticTimeline {
             case "retry" -> value.equals("manual") || value.equals("auto");
             case "operation" -> value.matches("unknown|COOKIE|VALUES|XHR|DOWNLOAD|NOTIFICATION(_REMOVE|_OPEN)?|CLIPBOARD|CLOSE_SELF|FOCUS_SELF|OPEN_TAB|CLOSE_TAB|ABORT");
             case "kind" -> value.equals("xhr") || value.equals("download");
-            case "timeout", "ready", "background", "reused" -> value.equals("true") || value.equals("false");
+            case "timeout", "ready", "background", "reused", "network" -> value.equals("true") || value.equals("false");
+            case "target" -> value.equals("root") || value.equals("child");
+            case "wait" -> value.matches("navigating|history|opening|tree|parent|other");
             case "pending" -> value.equals("true") || value.equals("false") || NUMBER.matcher(value).matches();
             case "attempt", "attempts", "elapsedMs", "managed", "durationMs", "generation", "delayMs", "retryMs",
                     "calls", "connects", "acquireMs", "dnsMs", "tcpMs", "tlsMs", "sendMs", "waitHeadersMs", "bodyMs",

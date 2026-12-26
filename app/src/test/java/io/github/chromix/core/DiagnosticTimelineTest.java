@@ -69,4 +69,18 @@ public class DiagnosticTimelineTest {
         assertEquals(1, log.counts().warnings());
         assertTrue(log.diagnosticReport(false, false).contains("moduleEvicted=9"));
     }
+
+    @Test public void documentTimeoutAllowlistFiltersUntrustedValues() {
+        ModuleLog log = new ModuleLog();
+        log.trace(ADBLOCK, WARN, "AD-ALLOW", 1, 7, "drop", "allow",
+                "reason=document_timeout target=root wait=navigating network=false");
+        log.trace(ADBLOCK, WARN, "AD-ALLOW", 2, 8, "drop", "allow",
+                "reason=document_timeout target=child wait=tree network=true");
+        log.trace(ADBLOCK, WARN, "AD-ALLOW", 3, 9, "drop", "allow",
+                "reason=document_timeout target=secret wait=secret network=secret");
+        String report = log.diagnosticReport(false, false);
+        assertTrue(report.contains("target=root wait=navigating network=false"));
+        assertTrue(report.contains("target=child wait=tree network=true"));
+        assertFalse(report.contains("secret"));
+    }
 }

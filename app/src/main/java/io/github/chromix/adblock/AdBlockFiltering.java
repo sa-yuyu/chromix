@@ -131,7 +131,7 @@ final class AdBlockFiltering {
                 earlyResources.remove(key);
                 if (!live(wait)) return;
                 traceWait(wait, "timeout", "release");
-                owner.failOpen("document_timeout");
+                owner.failOpen("document_timeout", timeoutFields(wait));
                 owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             }, AdBlockFrames.EARLY_RESOURCE_MS, TimeUnit.MILLISECONDS);
             Waiting wait = new Waiting(childWait ? target : null, loader,
@@ -168,6 +168,17 @@ final class AdBlockFiltering {
         FrameTarget child = wait.child;
         return !owner.closed && (child == null || !child.stopping && !child.gone
                 && owner.children.get(child.session) == child);
+    }
+
+    private String timeoutFields(Waiting wait) {
+        boolean hasNet = (wait.child != null ? wait.child.frames : owner.rootFrames)
+                .hasNetwork(wait.resource.networkId());
+        if (wait.child != null) {
+            return "target=child wait=" + (wait.child.treeReady ? "parent" : "tree")
+                    + " network=" + hasNet;
+        }
+        return "target=root wait=" + owner.rootFrames.rootWaitState(owner.initialUrl != null)
+                + " network=" + hasNet;
     }
 
     private void traceWait(Waiting wait, String event, String result) {
@@ -282,7 +293,12 @@ final class AdBlockFiltering {
         boolean trace = io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active();
         String originalReason = trace ? decision.reason() : "";
         boolean mainFrame = "main_frame".equals(item.request.optString("type"));
-        if (!item.document.equals(owner.rootFrames.requestDocument()) || (!mainFrame && item.context.topUrl().isEmpty())) decision = AdBlockDecision.allow("document-changed");
+        boolean topUnavailable = !mainFrame
+                && (item.context == owner.rootFrames
+                        ? owner.rootFrames.rootUrl().isEmpty()
+                        : item.context.topUrl().isEmpty());
+        if (!item.document.equals(owner.rootFrames.requestDocument()) || topUnavailable)
+            decision = AdBlockDecision.allow("document-changed");
         item.decision = decision;
         if (Set.of("match-timeout", "match-failed", "not-ready").contains(decision.reason())) {
             owner.failOpen(decision.reason());

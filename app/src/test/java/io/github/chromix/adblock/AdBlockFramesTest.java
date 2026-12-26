@@ -63,6 +63,46 @@ public final class AdBlockFramesTest {
         assertFalse(frames.staleRootResource("top", "new-sub"));
         assertFalse(frames.staleRootResource("top", "unknown"));
     }
+    @Test public void outgoingRootResourceMatchesCurrentDocumentDuringSlowNavigation() throws Exception {
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'nav2',frameId:'top',loaderId:'l2',type:'Document'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'old-sub',frameId:'top',loaderId:'l1',type:'Script'}"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'new-sub',frameId:'top',loaderId:'l2',type:'Script'}"));
+        assertFalse(frames.awaitingRootCommit("top", "old-sub"));
+        assertEquals("https://news.example/", frames.committedRootUrl("top", "old-sub"));
+        JSONObject outgoing = frames.request(new JSONObject("{frameId:'top',networkId:'old-sub',resourceType:'Script',"
+                + "request:{url:'https://ads.example/old.js',method:'GET'}}"));
+        assertEquals("https://news.example/", outgoing.getString("originURL"));
+        assertEquals("https://news.example/", outgoing.getString("topURL"));
+        assertTrue(frames.awaitingRootCommit("top", "new-sub"));
+        assertEquals("", frames.committedRootUrl("top", "new-sub"));
+        JSONObject incoming = frames.request(new JSONObject("{frameId:'top',networkId:'new-sub',resourceType:'Script',"
+                + "request:{url:'https://ads.example/new.js',method:'GET'}}"));
+        assertEquals("", incoming.getString("originURL"));
+        assertTrue(frames.awaitingRootCommit("top", "unknown"));
+        assertEquals("", request("top", "Script").getString("originURL"));
+    }
+    @Test public void pausedDocumentFailureWithoutNetworkRecordClearsNavigating() throws Exception {
+        frames.request(new JSONObject("{frameId:'top',networkId:'doc-no-net',resourceType:'Document',"
+                + "request:{url:'https://next.example/',method:'GET'}}"));
+        assertTrue(frames.awaitingRootCommit("top", "script"));
+        assertEquals("", frames.topUrl());
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'doc-no-net'}"));
+        assertFalse(frames.awaitingRootCommit("top", "script"));
+        assertEquals("https://news.example/", frames.topUrl());
+    }
+    @Test public void opaqueRootOrParentImmediatelyMarksInitialChildStale() throws Exception {
+        AdBlockFrames opaqueRoot = new AdBlockFrames();
+        opaqueRoot.tree(new JSONObject("{frame:{id:'top',url:'https://news.example/',loaderId:'l1',securityOrigin:'null'}}"));
+        AdBlockFrames childOfOpaqueRoot = new AdBlockFrames(opaqueRoot, "child");
+        childOfOpaqueRoot.tree(new JSONObject("{frame:{id:'child',parentId:'top',url:'https://frame.example/',loaderId:'c1'}}"));
+        assertEquals(STALE, childOfOpaqueRoot.initialResource("child", "", ""));
+
+        AdBlockFrames opaqueParent = new AdBlockFrames(frames, "mid");
+        opaqueParent.tree(new JSONObject("{frame:{id:'mid',parentId:'top',url:'https://mid.example/',loaderId:'m1',securityOrigin:'null'}}"));
+        AdBlockFrames nested = new AdBlockFrames(opaqueParent, "leaf");
+        nested.tree(new JSONObject("{frame:{id:'leaf',parentId:'mid',url:'https://leaf.example/',loaderId:'n1'}}"));
+        assertEquals(STALE, nested.initialResource("leaf", "", ""));
+    }
     @Test public void popupWithoutNetworkIdNeedsItsFirstCommittedRootAndExactAddress() throws Exception {
         String url = "https://news.example/";
         assertEquals("", new AdBlockFrames().openingDocument("top", url));

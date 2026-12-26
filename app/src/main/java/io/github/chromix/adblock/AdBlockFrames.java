@@ -142,10 +142,18 @@ final class AdBlockFrames implements CdpFrameEvents {
                     navigating.put(p.optString("frameId"), new Navigation(id, loader));
             }
             case "Network.loadingFinished", "Network.loadingFailed" -> {
-                JSONObject request = network.remove(p.optString("requestId"));
-                if ("Network.loadingFailed".equals(method) && request != null && "Document".equals(request.optString("type"))) {
-                    navigating.remove(request.optString("frameId"),
-                            new Navigation(p.optString("requestId"), request.optString("loaderId")));
+                String id = p.optString("requestId");
+                JSONObject request = network.remove(id);
+                if ("Network.loadingFailed".equals(method) && !id.isEmpty()) {
+                    if (request != null) {
+                        if ("Document".equals(request.optString("type"))) {
+                            String frameId = request.optString("frameId");
+                            Navigation current = navigating.get(frameId);
+                            if (current != null && id.equals(current.request())) navigating.remove(frameId);
+                        }
+                    } else {
+                        navigating.values().removeIf(nav -> id.equals(nav.request()));
+                    }
                 }
             }
         }
@@ -169,6 +177,14 @@ final class AdBlockFrames implements CdpFrameEvents {
     Set<String> ids() { Set<String> ids = new HashSet<>(frames.keySet()); ids.removeAll(remote); return ids; }
     String loader(String id) { CdpFrame frame = frames.get(id); return frame == null ? "" : frame.loader(); }
     String documentUrl(String id) { return stable(id) ? url(id) : ""; }
+    String rootUrl() { return parent == null ? url(root) : ""; }
+    boolean hasNetwork(String networkId) { return networkId != null && !networkId.isEmpty() && network.containsKey(networkId); }
+    String rootWaitState(boolean opening) {
+        if (navigating.containsKey(root)) return "navigating";
+        if (historyNavigation) return "history";
+        if (opening && root.isEmpty()) return "opening";
+        return "other";
+    }
     String topUrl() { return parent == null ? documentUrl(root)
             : parent.attachmentOrigin(attachedRoot).isEmpty() ? "" : parent.topUrl(); }
 
@@ -204,7 +220,9 @@ final class AdBlockFrames implements CdpFrameEvents {
     private InitialState initialAncestry() {
         if (attachmentEnded || navigating.containsKey(root) || documentSequence > 0 && root.isEmpty())
             return InitialState.STALE;
-        if (parent == null) return topUrl().isEmpty() ? InitialState.WAIT : InitialState.READY;
+        if (parent == null)
+            return !topUrl().isEmpty() ? InitialState.READY
+                    : documentSequence > 0 ? InitialState.STALE : InitialState.WAIT;
         if (parent.documentSequence > parentDocument) return InitialState.STALE;
         InitialState ancestor = parent.initialAncestry();
         if (ancestor != InitialState.READY) return ancestor;
@@ -214,32 +232,47 @@ final class AdBlockFrames implements CdpFrameEvents {
         if (edge != null && !frame.parent().isEmpty() && !edge.parent().equals(frame.parent()))
             return InitialState.STALE;
         if (!seededParent && documentSequence == 1) seededParent = parent.seedRemote(frame);
+        if (!seededParent && documentSequence == 1 && parent.frames.get(attachedRoot) == null) {
+            if (frame.parent().isEmpty()) return InitialState.STALE;
+            CdpFrame pf = parent.frames.get(frame.parent());
+            if (pf != null && ("null".equals(pf.securityOrigin()) || "://".equals(pf.securityOrigin()))
+                    && !parent.navigating.containsKey(frame.parent()))
+                return InitialState.STALE;
+        }
         if (seededParent && !parent.remote.contains(attachedRoot)) return InitialState.STALE;
+        if (documentSequence > 0 && url(root).isEmpty()) return InitialState.STALE;
         return documentUrl(root).isEmpty() || topUrl().isEmpty() ? InitialState.WAIT : InitialState.READY;
+    }
+    private boolean matchesCurrentRootLoader(String frameId, String networkId) {
+        if (parent != null || root.isEmpty() || !root.equals(frameId) || networkId.isEmpty()) return false;
+        JSONObject sent = network.get(networkId);
+        if (sent == null || !frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return false;
+        String loader = sent.optString("loaderId");
+        if (loader.isEmpty() || !loader.equals(loader(root))) return false;
+        Navigation pending = navigating.get(root);
+        return pending == null || !loader.equals(pending.loader());
     }
     boolean awaitingRootCommit(String frameId, String networkId) {
         if (parent != null || networkId.isEmpty() || root.isEmpty() || !root.equals(frameId)) return false;
-        if (navigating.containsKey(root)) return true;
+        if (navigating.containsKey(root)) return !matchesCurrentRootLoader(frameId, networkId);
         if (!historyNavigation) return false;
         // An aborted traversal may never commit. Bound the hint without suspending the outgoing page.
         if (historyStoppedAt != 0 && System.nanoTime() - historyStoppedAt >=
                 java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(EARLY_RESOURCE_MS)) return false;
-        return committedRootUrl(frameId, networkId).isEmpty();
+        return !matchesCurrentRootLoader(frameId, networkId);
     }
     // Fetch can precede both Network.requestWillBeSent and Page.frameNavigated.
     // A later commit alone is not proof that a paused subresource belongs to it.
     String committedRootUrl(String frameId, String networkId) {
-        if (parent != null || root.isEmpty() || !root.equals(frameId) || networkId.isEmpty()) return "";
-        JSONObject sent = network.get(networkId);
-        if (sent == null || !frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return "";
-        String loader = sent.optString("loaderId");
-        return !loader.isEmpty() && loader.equals(loader(root)) ? documentUrl(root) : "";
+        return matchesCurrentRootLoader(frameId, networkId) ? url(root) : "";
     }
     // Once a root navigation settles, a waiting subresource whose recorded loader belongs to an
     // older document can never match the new root document and can be released immediately.
+    // Also release immediately if a late Network event proves the paused request belongs to an opaque root.
     boolean staleRootResource(String frameId, String networkId) {
-        if (parent != null || root.isEmpty() || !root.equals(frameId)
-                || navigating.containsKey(root) || historyNavigation || networkId.isEmpty()) return false;
+        if (parent != null || root.isEmpty() || !root.equals(frameId) || networkId.isEmpty()) return false;
+        if (matchesCurrentRootLoader(frameId, networkId) && url(root).isEmpty()) return true;
+        if (navigating.containsKey(root) || historyNavigation) return false;
         JSONObject sent = network.get(networkId);
         if (sent == null) return false;
         if (!frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return true;
@@ -305,6 +338,13 @@ final class AdBlockFrames implements CdpFrameEvents {
         if (sent != null && frame != null && !"Document".equals(type)) {
             String loader = sent.optString("loaderId");
             if (!loader.isEmpty() && !loader.equals(frame.loader())) origin = "";
+        }
+        if (!"Document".equals(type) && origin.isEmpty()) {
+            String verified = committedRootUrl(id, paused.optString("networkId"));
+            if (!verified.isEmpty()) {
+                origin = verified;
+                top = verified;
+            }
         }
         return new JSONObject().put("url", request.getString("url")).put("method", request.optString("method", "GET"))
                 .put("originURL", origin).put("topURL", top).put("type", mapped);
