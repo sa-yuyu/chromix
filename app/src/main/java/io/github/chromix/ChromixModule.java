@@ -8,6 +8,8 @@ import io.github.chromix.ui.NativeScriptUi;
 import io.github.chromix.script.ScriptEngine;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.adblock.AdBlockService;
+import io.github.chromix.bridge.BrowserBridgeClient;
+import io.github.chromix.bridge.BrowserBridgeExecutor;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.HookCache;
 import io.github.chromix.host.HostReflection;
@@ -318,6 +320,11 @@ public final class ChromixModule extends XposedModule {
             resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));
             resolvedStep("NTP_SHORTCUTS", () -> NtpShortcutsPolicy.sync(store));
             resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
+            resolvedStep("BROWSER_BRIDGE", () -> {
+                if (store.chrome(ChromeFlag.BROWSER_BRIDGE)) {
+                    BrowserBridgeClient.start(application, new BrowserBridgeExecutor());
+                }
+            });
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {
                 resolvedStep("ADBLOCK_OBSERVE", () -> adblock.observeActivity(resumed));
