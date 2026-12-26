@@ -15,7 +15,7 @@
   </p>
   <p>
     <a href="https://github.com/sa-yuyu/chromix/releases">下载 APK</a> ·
-    <a href="#快速安装">快速安装</a> ·
+    <a href="#快速开始">快速开始</a> ·
     <a href="#chrome-版本适配">Chrome 版本</a> ·
     <a href="https://github.com/sa-yuyu/chromix/issues">反馈问题</a>
   </p>
@@ -30,7 +30,7 @@
 - **隐私与无痕隔离**：完全本地运行、零遥测与数据上报；无痕模式默认关闭，可按广告拦截、用户脚本、外部下载器分别启用，无痕下的拦截计数与模块日志均不落盘。
 - **备份与恢复**：一键导出用户脚本、自定义广告规则与 Chrome 设置为 ZIP，恢复前支持预览并按分区合并或覆盖。
 
-## 快速安装
+## 快速开始
 
 **环境要求**：Android 9+（`arm64-v8a`）、LSPosed（API 102）、Google Chrome 稳定版（`com.android.chrome`）。
 
