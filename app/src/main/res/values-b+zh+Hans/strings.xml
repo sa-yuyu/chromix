@@ -783,4 +783,6 @@
     <string name="log_export_single">导出此脚本日志</string>
     <string name="log_clipboard_limit">内容太长，无法复制。请缩小筛选范围或导出日志。</string>
     <string name="log_copy_failed">复制日志失败</string>
+    <string name="browser_bridge">dsh-go 浏览器桥接</string>
+    <string name="browser_bridge_summary">让 dsh-go-browse-use 插件（127.0.0.1:8790）通过 chromix 的 CDP 通道驱动这个 Chrome。默认关闭。</string>
 </resources>
