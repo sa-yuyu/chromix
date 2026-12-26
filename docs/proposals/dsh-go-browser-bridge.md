@@ -5,7 +5,7 @@
 
 ## 背景
 
-dsh-go-browse-use 的浏览器端是一个 MV3 扩展：background service worker 名
+dsh-go-browse-use 的浏览器端是一个 MV3 扩展：background service worker 向
 `http://127.0.0.1:8790` 长轮询，执行 `tabs.list` / `page.text` / `page.snapshot` /
 `page.click` 等命令。Android 版 Google Chrome 没有浏览器扩展子系统，chome 的
 用户脚本运行时（Violentmonkey / GM_*）也拿不到 `chrome.tabs`、`chrome.scripting`、
@@ -49,7 +49,7 @@ chrome-extension:// scheme 处理，也没有扩展 service），只靠 LSPosed 
   - 标签：`ChromeHost.model(ChromeUiHooks.lastResumedActivity())` 的
     `TabModel.getCount()/getTabAt(i)`、`ChromeHost.tabId(tab)`、`tab.getTitle()` 等；
     或 `CdpClient.browser()` → `Target.getTargets`。
-  - 页面：`CdpClient.browser()` → `Target.attachToTarget {flatten:true}` → 
+  - 页面：`CdpClient.browser()` → `Target.attachToTarget {flatten:true}` →
     `Runtime.evaluate {expression, awaitPromise:true, returnByValue:true}`；
     截图用 `Page.captureScreenshot`；导航 `Page.navigate` / `CdpClient.reloadTab`。
   - 复用现有 `ScriptEngine.evaluate`（private）或在同包新增页面求值入口；
