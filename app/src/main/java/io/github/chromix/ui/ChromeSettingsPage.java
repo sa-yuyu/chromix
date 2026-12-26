@@ -1,6 +1,8 @@
 package io.github.chromix.ui;
 
 import io.github.chromix.script.ChromeFlag;
+import io.github.chromix.bridge.BrowserBridgeClient;
+import io.github.chromix.bridge.BrowserBridgeExecutor;
 import io.github.chromix.R;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.NtpShortcutsPolicy;
@@ -87,6 +89,13 @@ final class ChromeSettingsPage {
                     }
                     page.refresh.run();
                 });
+        Object browserBridge = prefs.toggle(network, strings.getString(R.string.browser_bridge),
+                strings.getString(R.string.browser_bridge_summary),
+                () -> store.chrome(ChromeFlag.BROWSER_BRIDGE), value -> {
+                    store.setChrome(ChromeFlag.BROWSER_BRIDGE, value);
+                    if (value) BrowserBridgeClient.start(activity, new BrowserBridgeExecutor()); else BrowserBridgeClient.stop();
+                    page.refresh.run();
+                });
         page.refresh = () -> {
             boolean startupEnabled = store.chrome(ChromeFlag.STARTUP_NEW_TAB);
             prefs.checked(startupNewTab, startupEnabled);
@@ -104,6 +113,7 @@ final class ChromeSettingsPage {
             boolean quicDisabled = store.quicDisabled();
             prefs.checked(quic, quicDisabled);
             prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
+            prefs.checked(browserBridge, store.chrome(ChromeFlag.BROWSER_BRIDGE));
         };
     }
 
