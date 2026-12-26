@@ -33,12 +33,57 @@ public final class BrowserBridgeExecutor implements BrowserBridgeClient.CommandH
                 return evalJson(args, "JSON.stringify({selector:'html',length:document.documentElement.outerHTML.length,html:document.documentElement.outerHTML.slice(0," + args.optInt("max", 60000) + ")})");
             case "page.links":
                 return evalJson(args, "JSON.stringify((function(){var out=[];for(var e of document.querySelectorAll('a[href]')){out.push({text:(e.innerText||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,160),href:e.href});if(out.length>=300)break;}return {count:out.length,links:out};})())");
+            case "page.query":
+                return query(args);
+            case "page.snapshot":
+                return snapshot(args);
+            case "page.meta":
+                return evalJson(args, "JSON.stringify((function(){var m={};document.querySelectorAll('meta').forEach(function(e){var k=e.getAttribute('name')||e.getAttribute('property')||'';if(k)m[k]=String(e.getAttribute('content')||'').slice(0,500)});return {title:document.title,meta:m,lang:document.documentElement.lang||null};})())");
+            case "page.scroll":
+                return evalJson(args, "JSON.stringify((function(){var dy=Number(" + args.optInt("dy", 500) + ")||500;scrollBy(0,dy);return {x:scrollX,y:scrollY};})())");
+            case "page.scrollTo":
+                return evalJson(args, "JSON.stringify((function(){var e=document.querySelector(" + JSONObject.quote(args.optString("selector")) + ");if(!e)return {error:'selector not found'};e.scrollIntoView({block:'center'});return {ok:true};})())");
+            case "page.wait":
+                Thread.sleep(Math.min(Math.max(args.optInt("ms", 500), 0), 10000));
+                return new JSONObject().put("ok", true);
+            case "page.click":
+                return click(args);
+            case "page.fill":
+                return fill(args);
+            case "extract.emails":
+                return evalJson(args, "JSON.stringify((function(){var m=(document.body?document.body.innerText:'').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g)||[];return {count:m.length,items:Array.from(new Set(m)).slice(0,100)};})())");
+            case "extract.phones":
+                return evalJson(args, "JSON.stringify((function(){var m=(document.body?document.body.innerText:'').match(/(?:\\+?86[- ]?)?1[3-9]\\d{9}/g)||[];return {count:m.length,items:Array.from(new Set(m)).slice(0,100)};})())");
             case "page.eval":
                 if (!args.optString("code").isEmpty()) return evalRaw(args, args.optString("code"));
                 throw new IllegalArgumentException("code required");
             default:
                 throw new UnsupportedOperationException("command not implemented in draft: " + command);
         }
+    }
+
+    private JSONObject query(JSONObject args) throws Exception {
+        String sel = JSONObject.quote(args.optString("selector"));
+        String expr = "JSON.stringify((function(){var els=[];try{els=Array.prototype.slice.call(document.querySelectorAll(" + sel + "),0," + args.optInt("max", 50) + ")}catch(e){return JSON.stringify({error:e.message})};var items=els.map(function(e){return {tag:e.tagName.toLowerCase(),id:e.id||null,text:String(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().slice(0,200)}});return JSON.stringify({count:items.length,items:items})})())";
+        return evalJson(args, expr);
+    }
+
+    private JSONObject snapshot(JSONObject args) throws Exception {
+        String expr = "JSON.stringify((function(){var sel='a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=combobox],[role=switch],[role=option],[contenteditable=true],[onclick]';var els=Array.prototype.slice.call(document.querySelectorAll(sel),0,120);var out=[];for(var i=0;i<els.length;i++){var e=els[i];var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;var ref='e'+(out.length+1);e.setAttribute('data-bb-ref',ref);var n=(e.getAttribute('aria-label')||e.getAttribute('title')||e.innerText||e.textContent||e.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim().slice(0,120);out.push({ref:ref,role:(e.getAttribute('role')||e.tagName.toLowerCase()),name:n,href:e.href||undefined});}return JSON.stringify({count:out.length,truncated:els.length>120,items:out});})())";
+        return evalJson(args, expr);
+    }
+
+    private JSONObject click(JSONObject args) throws Exception {
+        String sel = JSONObject.quote(args.optString("selector"));
+        String expr = "JSON.stringify((function(){var q=" + sel + ";if(q.indexOf('aria-ref=')===0)q='[data-bb-ref=\\\"'+q.slice(9)+'\\\"]';var e=document.querySelector(q);if(!e)return {error:'selector not found'};e.click();return {ok:true};})())";
+        return evalJson(args, expr);
+    }
+
+    private JSONObject fill(JSONObject args) throws Exception {
+        String sel = JSONObject.quote(args.optString("selector"));
+        String val = JSONObject.quote(args.optString("value"));
+        String expr = "JSON.stringify((function(){var q=" + sel + ";if(q.indexOf('aria-ref=')===0)q='[data-bb-ref=\\\"'+q.slice(9)+'\\\"]';var e=document.querySelector(q);if(!e)return {error:'selector not found'};e.value=" + val + ";e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return {ok:true};})())";
+        return evalJson(args, expr);
     }
 
     private JSONObject evalJson(JSONObject args, String expression) throws Exception {
