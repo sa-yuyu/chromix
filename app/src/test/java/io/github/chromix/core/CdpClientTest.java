@@ -137,4 +137,30 @@ public final class CdpClientTest {
             assertFalse(locked.get(1, TimeUnit.SECONDS));
         }
     }
+
+    @Test public void oversizedEventAndOversizedResponseKeepConnectionAlive() throws Exception {
+        String ok = "{\"id\":2,\"result\":{}}";
+        byte[] okFrame = DevToolsWireTest.frameHeader(1, true, ok.length());
+        ByteArrayOutputStream tail = new ByteArrayOutputStream();
+        tail.write(okFrame);
+        tail.write(ok.getBytes(StandardCharsets.UTF_8));
+        var input = DevToolsWireTest.concat(
+                DevToolsWireTest.streamFrame(1, true,
+                        "{\"method\":\"Runtime.consoleAPICalled\",\"params\":{\"v\":\"",
+                        DevToolsWire.MAX_MESSAGE + 256L, "\"}}"),
+                DevToolsWireTest.streamFrame(1, true,
+                        "{\"id\":1,\"result\":{\"data\":\"",
+                        DevToolsWire.MAX_MESSAGE + 256L, "\"}}"),
+                new ByteArrayInputStream(tail.toByteArray()));
+        try (CdpClient client = new CdpClient(new DevToolsWire(input, new ByteArrayOutputStream()))) {
+            var oversizedCmd = client.commandAsync("", "Runtime.evaluate", new JSONObject(), 5000, false, null);
+            var validCmd = client.commandAsync("", "Page.enable", new JSONObject(), 5000, false, null);
+            client.read();
+            Throwable failure = oversizedCmd.handle((v, e) -> e).get(2, TimeUnit.SECONDS);
+            assertTrue("Expected ProtocolException, got " + failure, failure instanceof CdpErrors.ProtocolException);
+            assertEquals(-32000, ((CdpErrors.ProtocolException) failure).code);
+            assertEquals(0, validCmd.get(2, TimeUnit.SECONDS).length());
+            assertEquals("cause=eof", client.closeFields());
+        }
+    }
 }

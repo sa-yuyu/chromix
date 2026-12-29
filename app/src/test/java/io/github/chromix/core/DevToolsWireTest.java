@@ -153,4 +153,143 @@ public class DevToolsWireTest {
             assertThrows(IOException.class, () -> wire(response.getBytes()).version());
         }
     }
+
+    static byte[] frameHeader(int opcode, boolean fin, long length) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write((fin ? 128 : 0) | opcode);
+        if (length < 126) out.write((int) length);
+        else if (length <= 65535) {
+            out.write(126);
+            out.write((int) (length >>> 8));
+            out.write((int) length);
+        } else {
+            out.write(127);
+            for (int shift = 56; shift >= 0; shift -= 8) out.write((int) (length >>> shift) & 255);
+        }
+        return out.toByteArray();
+    }
+
+    static InputStream streamFrame(int opcode, boolean fin, String prefix, long padBytes, String suffix) {
+        byte[] pre = prefix.getBytes(StandardCharsets.UTF_8);
+        byte[] suf = suffix.getBytes(StandardCharsets.UTF_8);
+        long total = pre.length + padBytes + suf.length;
+        byte[] header = frameHeader(opcode, fin, total);
+        return new InputStream() {
+            int stage;
+            int offset;
+            long remaining = padBytes;
+            @Override public int read() {
+                byte[] one = new byte[1];
+                return read(one, 0, 1) < 0 ? -1 : one[0] & 255;
+            }
+            @Override public int read(byte[] b, int off, int len) {
+                if (len == 0) return 0;
+                while (true) {
+                    if (stage == 0) {
+                        if (offset < header.length) {
+                            int n = Math.min(len, header.length - offset);
+                            System.arraycopy(header, offset, b, off, n);
+                            offset += n;
+                            return n;
+                        }
+                        stage = 1; offset = 0;
+                    } else if (stage == 1) {
+                        if (offset < pre.length) {
+                            int n = Math.min(len, pre.length - offset);
+                            System.arraycopy(pre, offset, b, off, n);
+                            offset += n;
+                            return n;
+                        }
+                        stage = 2; offset = 0;
+                    } else if (stage == 2) {
+                        if (remaining > 0) {
+                            int n = (int) Math.min(len, remaining);
+                            Arrays.fill(b, off, off + n, (byte) 'x');
+                            remaining -= n;
+                            return n;
+                        }
+                        stage = 3; offset = 0;
+                    } else {
+                        if (offset < suf.length) {
+                            int n = Math.min(len, suf.length - offset);
+                            System.arraycopy(suf, offset, b, off, n);
+                            offset += n;
+                            return n;
+                        }
+                        return -1;
+                    }
+                }
+            }
+        };
+    }
+
+    static InputStream concat(InputStream... streams) {
+        return new SequenceInputStream(java.util.Collections.enumeration(Arrays.asList(streams)));
+    }
+
+    @Test public void skipsOversizedEventWithoutClosingStream() throws Exception {
+        String ok = "{\"method\":\"Page.loadEventFired\"}";
+        InputStream in = concat(
+                streamFrame(1, true, "{\"method\":\"Runtime.consoleAPICalled\",\"params\":{\"v\":\"",
+                        DevToolsWire.MAX_MESSAGE + 1024L, "\"}}"),
+                new ByteArrayInputStream(frame(1, true, ok.getBytes(StandardCharsets.UTF_8))));
+        DevToolsWire wire = new DevToolsWire(in, new ByteArrayOutputStream());
+        assertEquals(ok, wire.receive());
+        assertEquals(1, wire.skippedOversizedCount());
+    }
+
+    @Test public void skipsFragmentedOversizedEventWithInterleavedPing() throws Exception {
+        String ok = "{\"method\":\"Page.frameNavigated\"}";
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        InputStream in = concat(
+                streamFrame(1, false, "{\"method\":\"Runtime.consoleAPICalled\",\"params\":{\"v\":\"",
+                        5L * 1024 * 1024, ""),
+                new ByteArrayInputStream(frame(9, true, new byte[]{7})),
+                streamFrame(0, true, "", 4L * 1024 * 1024, "\"}}"),
+                new ByteArrayInputStream(frame(1, true, ok.getBytes(StandardCharsets.UTF_8))));
+        DevToolsWire wire = new DevToolsWire(in, output);
+        assertEquals(ok, wire.receive());
+        assertEquals(1, wire.skippedOversizedCount());
+        byte[] pong = output.toByteArray();
+        assertEquals(138, pong[0] & 255);
+        assertEquals(129, pong[1] & 255);
+        assertEquals(7, (pong[6] ^ pong[2]) & 255);
+    }
+
+    @Test public void oversizedCommandResponseReturnsProtocolErrorAndPreservesStream() throws Exception {
+        String ok = "{\"id\":9,\"result\":{}}";
+        InputStream in = concat(
+                streamFrame(1, true, "{\"id\":7,\"result\":{\"data\":\"",
+                        DevToolsWire.MAX_MESSAGE + 64L, "\"}}"),
+                streamFrame(1, true, "{\"sessionId\":\"child-1\",\"id\":8,\"result\":{\"data\":\"",
+                        DevToolsWire.MAX_MESSAGE + 64L, "\"}}"),
+                new ByteArrayInputStream(frame(1, true, ok.getBytes(StandardCharsets.UTF_8))));
+        DevToolsWire wire = new DevToolsWire(in, new ByteArrayOutputStream());
+        JSONObject rootErr = new JSONObject(wire.receive());
+        assertEquals(7, rootErr.getInt("id"));
+        assertFalse(rootErr.has("sessionId"));
+        assertEquals(-32000, rootErr.getJSONObject("error").getInt("code"));
+        JSONObject childErr = new JSONObject(wire.receive());
+        assertEquals(8, childErr.getInt("id"));
+        assertEquals("child-1", childErr.getString("sessionId"));
+        assertEquals(-32000, childErr.getJSONObject("error").getInt("code"));
+        assertEquals(ok, wire.receive());
+        assertEquals(0, wire.skippedOversizedCount());
+    }
+
+    @Test public void oversizedEventWithNestedIdIsNotTreatedAsResponse() throws Exception {
+        String ok = "{\"method\":\"Runtime.executionContextCreated\"}";
+        InputStream in = concat(
+                streamFrame(1, true, "{\"method\":\"Runtime.consoleAPICalled\",\"params\":{\"id\":99,\"v\":\"",
+                        DevToolsWire.MAX_MESSAGE + 128L, "\"}}"),
+                new ByteArrayInputStream(frame(1, true, ok.getBytes(StandardCharsets.UTF_8))));
+        DevToolsWire wire = new DevToolsWire(in, new ByteArrayOutputStream());
+        assertEquals(ok, wire.receive());
+        assertEquals(1, wire.skippedOversizedCount());
+    }
+
+    @Test public void rejectsFrameAboveHardDiscardCap() {
+        byte[] tooHuge = frameHeader(1, true, DevToolsWire.MAX_DISCARD_MESSAGE + 1L);
+        assertThrows(IOException.class, () -> wire(tooHuge).receive());
+    }
 }

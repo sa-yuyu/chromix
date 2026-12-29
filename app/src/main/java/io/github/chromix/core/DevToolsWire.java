@@ -21,10 +21,16 @@ import java.util.Map;
 /** RFC 6455 client for Chrome's authenticated local socket. No TCP listener. */
 public final class DevToolsWire {
     public static final int MAX_MESSAGE = 8 * 1024 * 1024;
+    public static final int MAX_DISCARD_MESSAGE = 256 * 1024 * 1024;
+    private static final int DISCARD_HEAD_BYTES = 512;
+    private static final int DISCARD_BUFFER_BYTES = 16 * 1024;
     private static final int MAX_REGISTRATION = 256 * 1024 * 1024;
     private final InputStream input;
     private final OutputStream output;
     private final SecureRandom random = new SecureRandom();
+    private volatile long skippedOversizedCount;
+
+    long skippedOversizedCount() { return skippedOversizedCount; }
 
     public DevToolsWire(InputStream input, OutputStream output) {
         this.input = input; this.output = output;
@@ -177,6 +183,9 @@ public final class DevToolsWire {
 
     public String receive() throws IOException {
         ByteArrayOutputStream message = null;
+        boolean discarding = false;
+        long discardedBytes = 0;
+        ByteArrayOutputStream discardHead = null;
         while (true) {
             int first = readByte(), second = readByte(), opcode = first & 15;
             boolean fin = (first & 128) != 0, control = (opcode & 8) != 0;
@@ -191,23 +200,181 @@ public final class DevToolsWire {
                     length = (length << 8) | b;
                 }
             }
-            if (length > MAX_MESSAGE || !control && message != null && length > MAX_MESSAGE - message.size()
-                    || control && (!fin || length > 125)) throw new IOException("CDP 调试消息过大或分片无效");
             if (control) {
+                if (!fin || length > 125) throw new IOException("CDP 调试控制帧无效");
                 byte[] payload = read((int) length);
                 if (opcode == 8) throw new IOException("Chrome 本地调试连接已关闭");
                 if (opcode == 9) frame(10, payload);
                 else if (opcode != 10) throw new IOException("CDP 调试控制帧无效");
                 continue;
             }
-            if (message == null) {
+            if (message == null && !discarding) {
                 if (opcode != 1) throw new IOException("CDP 调试消息类型无效");
-                if (fin) return utf8(read((int) length));
-                message = new ByteArrayOutputStream((int) length);
-            } else if (opcode != 0) throw new IOException("CDP 调试消息类型无效");
-            message.write(read((int) length));
-            if (fin) return utf8(message.toByteArray());
+            } else if (opcode != 0) {
+                throw new IOException("CDP 调试消息类型无效");
+            }
+            long buffered = discarding ? discardedBytes : (message == null ? 0L : message.size());
+            if (length > MAX_DISCARD_MESSAGE - buffered) throw new IOException("CDP 调试消息超过上限");
+            if (!discarding && length <= MAX_MESSAGE - buffered) {
+                if (message == null && fin) return utf8(read((int) length));
+                if (message == null) message = new ByteArrayOutputStream((int) length);
+                message.write(read((int) length));
+                if (fin) return utf8(message.toByteArray());
+                continue;
+            }
+            if (!discarding) {
+                discarding = true;
+                discardHead = new ByteArrayOutputStream(DISCARD_HEAD_BYTES);
+                if (message != null) {
+                    byte[] prior = message.toByteArray();
+                    discardHead.write(prior, 0, Math.min(prior.length, DISCARD_HEAD_BYTES));
+                    discardedBytes = prior.length;
+                    message = null;
+                }
+            }
+            drain(length, discardHead);
+            discardedBytes += length;
+            if (!fin) continue;
+            byte[] head = discardHead.toByteArray();
+            discarding = false;
+            discardedBytes = 0;
+            discardHead = null;
+            String synthetic = oversizedResponse(head);
+            if (synthetic != null) return synthetic;
+            skippedOversizedCount++;
         }
+    }
+
+    private void drain(long length, ByteArrayOutputStream head) throws IOException {
+        if (length <= 0) return;
+        byte[] buffer = new byte[(int) Math.min(length, DISCARD_BUFFER_BYTES)];
+        long remaining = length;
+        while (remaining > 0) {
+            int want = (int) Math.min(remaining, buffer.length);
+            int count = input.read(buffer, 0, want);
+            if (count < 0) throw new EOFException("Chrome 本地调试响应不完整");
+            if (head != null && head.size() < DISCARD_HEAD_BYTES) {
+                head.write(buffer, 0, Math.min(count, DISCARD_HEAD_BYTES - head.size()));
+            }
+            remaining -= count;
+        }
+    }
+
+    /** Synthesizes a CDP error response if the discarded message starts like a top-level response. */
+    static String oversizedResponse(byte[] head) {
+        if (head == null || head.length == 0) return null;
+        String text = new String(head, StandardCharsets.UTF_8);
+        int[] pos = {0};
+        skipWs(text, pos);
+        if (pos[0] >= text.length() || text.charAt(pos[0]) != '{') return null;
+        pos[0]++;
+        Integer id = null;
+        String sessionId = "";
+        while (true) {
+            skipWs(text, pos);
+            if (pos[0] >= text.length()) break;
+            char ch = text.charAt(pos[0]);
+            if (ch == '}') break;
+            String key = parseJsonString(text, pos, 64);
+            if (key == null) break;
+            skipWs(text, pos);
+            if (pos[0] >= text.length() || text.charAt(pos[0]) != ':') break;
+            pos[0]++;
+            skipWs(text, pos);
+            if ("method".equals(key)) return null;
+            if ("params".equals(key) || "result".equals(key) || "error".equals(key)) break;
+            if ("id".equals(key)) {
+                Integer parsed = parsePositiveInt(text, pos);
+                if (parsed == null) return null;
+                id = parsed;
+            } else if ("sessionId".equals(key)) {
+                String parsed = parseJsonString(text, pos, 128);
+                if (parsed == null) return null;
+                sessionId = parsed;
+            } else {
+                break;
+            }
+            skipWs(text, pos);
+            if (pos[0] >= text.length()) break;
+            char next = text.charAt(pos[0]);
+            if (next == ',') {
+                pos[0]++;
+                continue;
+            }
+            break;
+        }
+        if (id == null) return null;
+        try {
+            JSONObject reply = new JSONObject()
+                    .put("id", id.intValue())
+                    .put("error", new JSONObject().put("code", -32000).put("message", "CDP 响应超过大小限制"));
+            if (!sessionId.isEmpty()) reply.put("sessionId", sessionId);
+            return reply.toString();
+        } catch (JSONException impossible) {
+            return null;
+        }
+    }
+
+    private static void skipWs(String s, int[] pos) {
+        while (pos[0] < s.length()) {
+            char c = s.charAt(pos[0]);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') pos[0]++;
+            else break;
+        }
+    }
+
+    private static Integer parsePositiveInt(String s, int[] pos) {
+        int start = pos[0];
+        long value = 0;
+        while (pos[0] < s.length()) {
+            char c = s.charAt(pos[0]);
+            if (c < '0' || c > '9') break;
+            value = value * 10 + (c - '0');
+            if (value > Integer.MAX_VALUE) return null;
+            pos[0]++;
+        }
+        if (pos[0] == start || value <= 0) return null;
+        if (pos[0] < s.length()) {
+            char after = s.charAt(pos[0]);
+            if (after == '.' || after == 'e' || after == 'E') return null;
+        }
+        return (int) value;
+    }
+
+    private static String parseJsonString(String s, int[] pos, int maxLen) {
+        if (pos[0] >= s.length() || s.charAt(pos[0]) != '"') return null;
+        pos[0]++;
+        StringBuilder out = new StringBuilder();
+        while (pos[0] < s.length()) {
+            char c = s.charAt(pos[0]++);
+            if (c == '"') return out.toString();
+            if (c < 0x20 || out.length() >= maxLen) return null;
+            if (c == '\\') {
+                if (pos[0] >= s.length()) return null;
+                char esc = s.charAt(pos[0]++);
+                switch (esc) {
+                    case '"', '\\', '/' -> out.append(esc);
+                    case 'b' -> out.append('\b');
+                    case 'f' -> out.append('\f');
+                    case 'n' -> out.append('\n');
+                    case 'r' -> out.append('\r');
+                    case 't' -> out.append('\t');
+                    case 'u' -> {
+                        if (pos[0] + 4 > s.length()) return null;
+                        try {
+                            out.append((char) Integer.parseInt(s.substring(pos[0], pos[0] + 4), 16));
+                            pos[0] += 4;
+                        } catch (NumberFormatException bad) {
+                            return null;
+                        }
+                    }
+                    default -> { return null; }
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return null;
     }
 
     private int readByte() throws IOException {
