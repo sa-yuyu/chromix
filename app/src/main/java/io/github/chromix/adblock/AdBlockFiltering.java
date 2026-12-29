@@ -189,6 +189,23 @@ final class AdBlockFiltering {
                 !frames.topUrl().isEmpty(), "", result);
     }
 
+    void onNetworkEnded(String session, String networkId) {
+        if (earlyResources.isEmpty() || networkId == null || networkId.isEmpty()) return;
+        var iterator = earlyResources.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            Waiting wait = entry.getValue();
+            RequestKey key = entry.getKey();
+            if (!key.session().equals(session) || !networkId.equals(wait.resource.networkId())) continue;
+            iterator.remove();
+            wait.resource.timeout().cancel(false);
+            if (!live(wait)) continue;
+            traceWait(wait, "ended", "release");
+            owner.release(key.session(), "Fetch.continueRequest",
+                    AdBlockCosmetics.object("requestId", key.id()), 1500, false);
+        }
+    }
+
     void resumeEarlyResources(String trigger) throws Exception {
         if (earlyResources.isEmpty()) return;
         var iterator = earlyResources.entrySet().iterator();

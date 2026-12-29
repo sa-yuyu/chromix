@@ -365,6 +365,20 @@ public final class AdBlockFramesTest {
         assertTrue(cross.topUrl().isEmpty());
     }
 
+    @Test public void settledOpaqueRootMarksUnknownWaitingResourceStale() throws Exception {
+        assertFalse(frames.staleRootResource("top", "unknown"));
+        frames.event("Network.requestWillBeSent", new JSONObject("{requestId:'nav2',frameId:'top',loaderId:'l2',type:'Document'}"));
+        assertFalse(frames.staleRootResource("top", "unknown"));
+        frames.event("Network.loadingFailed", new JSONObject("{requestId:'nav2'}"));
+        assertFalse(frames.staleRootResource("top", "unknown"));
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'top',navigationType:'historyDifferentDocument'}"));
+        assertFalse(frames.staleRootResource("top", "unknown"));
+        frames.event("Page.frameNavigated", new JSONObject("{frame:{id:'top',url:'about:blank',loaderId:'l3',securityOrigin:'://'}}"));
+        assertTrue(frames.staleRootResource("top", "unknown"));
+        frames.event("Page.frameStartedNavigating", new JSONObject("{frameId:'top',navigationType:'historyDifferentDocument'}"));
+        assertFalse(frames.staleRootResource("top", "unknown"));
+    }
+
     @Test public void swapBackRestoresLocalOwnership() throws Exception {
         child(frames, "cross", "top", "https://cross.example/");
         assertFalse(frames.ids().contains("cross"));

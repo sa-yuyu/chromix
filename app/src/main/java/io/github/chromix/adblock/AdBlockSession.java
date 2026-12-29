@@ -706,7 +706,12 @@ public final class AdBlockSession implements AutoCloseable {
                     case "Page.frameNavigated" -> filtering.resumeEarlyResources("navigation");
                     case "Page.frameAttached", "Page.frameDetached", "Page.navigatedWithinDocument" ->
                             filtering.resumeEarlyResources("frame");
-                    case "Network.requestWillBeSent", "Network.loadingFailed" -> filtering.resumeEarlyResources("network");
+                    case "Network.requestWillBeSent" -> filtering.resumeEarlyResources("network");
+                    case "Network.loadingFailed" -> {
+                        filtering.onNetworkEnded(session, params.optString("requestId"));
+                        filtering.resumeEarlyResources("network");
+                    }
+                    case "Network.loadingFinished" -> filtering.onNetworkEnded(session, params.optString("requestId"));
                 }
                 if ((method.startsWith("Page.frame") || method.equals("Page.navigatedWithinDocument")))
                     for (FrameTarget nested : children.values()) if (nested != target && !nested.stopping) nested.styles.tick();

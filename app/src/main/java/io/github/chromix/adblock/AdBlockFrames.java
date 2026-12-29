@@ -273,6 +273,7 @@ final class AdBlockFrames implements CdpFrameEvents {
         if (parent != null || root.isEmpty() || !root.equals(frameId) || networkId.isEmpty()) return false;
         if (matchesCurrentRootLoader(frameId, networkId) && url(root).isEmpty()) return true;
         if (navigating.containsKey(root) || historyNavigation) return false;
+        if (url(root).isEmpty()) return true;
         JSONObject sent = network.get(networkId);
         if (sent == null) return false;
         if (!frameId.equals(sent.optString("frameId")) || "Document".equals(sent.optString("type"))) return true;

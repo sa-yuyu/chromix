@@ -388,4 +388,48 @@ public final class AdBlockFilteringTest {
             assertTrue(warnings.get(0).context().contains("target=root wait=navigating network=false"));
         }
     }
+
+    @Test public void settledOpaqueRootReleasesUnknownEarlyResourceWithoutTimeout() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.generation = 1;
+            r.owner.loop.submit(() -> {
+                r.owner.rootFrames.event("Page.frameStartedNavigating", new JSONObject(
+                        "{frameId:'top',navigationType:'historyDifferentDocument'}"));
+                r.filtering.paused("", new JSONObject(
+                        "{requestId:'opaque-req',networkId:'opaque-net',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://ads.test/a.js',method:'GET'}}"), null, null);
+                assertEquals(0, r.wire.writes.get());
+                r.owner.rootFrames.event("Page.frameNavigated", new JSONObject(
+                        "{frame:{id:'top',url:'about:blank',loaderId:'topL2',securityOrigin:'://'}}"));
+                r.filtering.resumeEarlyResources("navigation");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertEquals(1, r.wire.writes.get());
+            assertEquals(0, r.owner.failOpenRequests);
+            assertTrue(r.log.recent(ModuleLog.Source.ADBLOCK).isEmpty());
+        }
+    }
+
+    @Test public void canceledEarlyResourceReleasesWithoutTimeout() throws Exception {
+        try (Remote r = new Remote()) {
+            r.owner.generation = 1;
+            r.owner.loop.submit(() -> {
+                r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
+                r.filtering.paused("", new JSONObject(
+                        "{requestId:'old-req',networkId:'old-net',frameId:'top',resourceType:'Script',"
+                                + "request:{url:'https://old.test/a.js',method:'GET'}}"), null, null);
+                assertEquals(0, r.wire.writes.get());
+                r.owner.rootFrames.event("Network.loadingFailed", new JSONObject("{requestId:'old-net'}"));
+                r.filtering.onNetworkEnded("", "old-net");
+                r.filtering.resumeEarlyResources("network");
+                return null;
+            }).get(2, TimeUnit.SECONDS);
+            r.pastDeadline();
+            assertEquals(1, r.wire.writes.get());
+            assertEquals(0, r.owner.failOpenRequests);
+            assertTrue(r.log.recent(ModuleLog.Source.ADBLOCK).isEmpty());
+        }
+    }
 }
