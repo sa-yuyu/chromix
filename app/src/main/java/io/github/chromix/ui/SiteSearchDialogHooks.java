@@ -41,9 +41,12 @@ final class SiteSearchDialogHooks {
     private static final String ADD_PREF_KEY = "chromix_add_search_engine";
     private static final String SECTION_KEY = "custom_search_engine_section";
     private static final String LIST_KEY = "custom_search_engine_item_list";
+    private static final String SITE_LIST_KEY = "custom_site_search_item_list";
 
     private static volatile boolean installed;
     private static final Set<Object> alignedRows = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<Object> siteSearchListPrefs = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<ViewGroup> watchedSiteLists = Collections.newSetFromMap(new WeakHashMap<>());
     private static final WeakHashMap<View, SavedIconMetrics> savedMetrics = new WeakHashMap<>();
     private static final WeakHashMap<Object, WeakReference<Object>> siteSearchAddFragments = new WeakHashMap<>();
     private static final Set<Class<?>> hookedAddRunnableClasses = new HashSet<>();
@@ -162,6 +165,8 @@ final class SiteSearchDialogHooks {
 
                         Object screen = ChromeHostResolver.call("settings_screen", fragment);
                         if (screen == null) return;
+                        Object siteListPref = ChromeHostResolver.call("preference_find", screen, SITE_LIST_KEY);
+                        if (siteListPref != null) siteSearchListPrefs.add(siteListPref);
                         Object section = ChromeHostResolver.call("preference_find", screen, SECTION_KEY);
                         if (section == null) return;
                         if (ChromeHostResolver.call("preference_find", section, ADD_PREF_KEY) != null) return;
@@ -213,11 +218,21 @@ final class SiteSearchDialogHooks {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     boolean ours = alignedRows.contains(call.thisObject);
-                    if (!ours && savedMetrics.isEmpty()) return;
+                    boolean siteList = siteSearchListPrefs.contains(call.thisObject);
+                    if (!ours && !siteList && savedMetrics.isEmpty() && watchedSiteLists.isEmpty()) return;
                     try {
                         Object holder = call.args.length > 0 ? call.args[0] : null;
                         Object rawItem = holder == null ? null : holderItemView.get(holder);
                         if (!(rawItem instanceof View itemView)) return;
+                        if (siteList) {
+                            if (rawItem instanceof ViewGroup recycler) {
+                                attachSiteSearchAddRelabeler(recycler);
+                            }
+                            return;
+                        }
+                        if (rawItem instanceof ViewGroup group && watchedSiteLists.remove(group)) {
+                            group.setOnHierarchyChangeListener(null);
+                        }
                         if (!ours && !savedMetrics.containsKey(itemView)) return;
                         String pkg = itemView.getContext().getPackageName();
                         int frameId = itemView.getResources().getIdentifier("icon_frame", "id", pkg);
@@ -289,6 +304,63 @@ final class SiteSearchDialogHooks {
             installed = true;
         } catch (Throwable failure) {
             HookStatus.failed(ADD_ID, failure);
+        }
+    }
+
+    private static void attachSiteSearchAddRelabeler(ViewGroup recycler) {
+        if (watchedSiteLists.add(recycler)) {
+            recycler.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                @Override public void onChildViewAdded(View parent, View child) {
+                    try {
+                        relabelSiteSearchAddRow(child);
+                    } catch (Throwable failure) {
+                        HookStatus.error(ADD_ID, failure);
+                    }
+                }
+
+                @Override public void onChildViewRemoved(View parent, View child) {}
+            });
+        }
+        for (int i = 0; i < recycler.getChildCount(); i++) {
+            relabelSiteSearchAddRow(recycler.getChildAt(i));
+        }
+    }
+
+    static boolean matchesAddSiteRowShape(int childCount, boolean firstIsImage, int firstId,
+            boolean secondIsText, boolean hasActionIcon, boolean hasName, boolean hasFavicon) {
+        return childCount == 2 && firstIsImage && firstId == View.NO_ID && secondIsText
+                && !hasActionIcon && !hasName && !hasFavicon;
+    }
+
+    private static void relabelSiteSearchAddRow(View child) {
+        if (!(child instanceof ViewGroup row)) return;
+        Context ctx = child.getContext();
+        if (ctx == null) return;
+        String pkg = ctx.getPackageName();
+        var res = ctx.getResources();
+        int textId = res.getIdentifier("text", "id", pkg);
+        if (textId == 0) return;
+        int actionIconId = res.getIdentifier("action_icon", "id", pkg);
+        int nameId = res.getIdentifier("name", "id", pkg);
+        int faviconId = res.getIdentifier("favicon", "id", pkg);
+        int count = row.getChildCount();
+        View first = count >= 1 ? row.getChildAt(0) : null;
+        View second = count >= 2 ? row.getChildAt(1) : null;
+        View textView = row.findViewById(textId);
+        boolean matches = matchesAddSiteRowShape(
+                count,
+                first instanceof ImageView,
+                first == null ? 0 : first.getId(),
+                second instanceof TextView && second == textView,
+                actionIconId != 0 && row.findViewById(actionIconId) != null,
+                nameId != 0 && row.findViewById(nameId) != null,
+                faviconId != 0 && row.findViewById(faviconId) != null);
+        if (!matches) return;
+        TextView tv = (TextView) textView;
+        String label = ModuleStrings.string(ctx, R.string.add_site_search);
+        CharSequence current = tv.getText();
+        if (!label.equals(current == null ? null : current.toString())) {
+            tv.setText(label);
         }
     }
 
