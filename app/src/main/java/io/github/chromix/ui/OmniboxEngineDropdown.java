@@ -172,7 +172,7 @@ final class OmniboxEngineDropdown {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         for (Engine engine : engines) {
-            boolean isActive = hasActive ? engine.keyword().equals(normalizedActive) : engine.isDefault();
+            boolean isActive = hasActive ? engine.keyword().equalsIgnoreCase(normalizedActive) : engine.isDefault();
             list.addView(buildEngineRow(themed, engine, isActive, currentGen, c,
                     defaultBadge, activeDesc, defaultDesc));
         }

@@ -117,6 +117,8 @@ final class ChromeSearchEngineHooks {
             Field resultMatches = ChromeHostResolver.requireField("omnibox_matches");
             Field matchKeyword = ChromeHostResolver.requireField("omnibox_match_keyword");
             Field siteKeyword = ChromeHostResolver.requireField("omnibox_site_keyword");
+            Field siteFullName = ChromeHostResolver.requireField("omnibox_site_full_name");
+            Field siteStarterId = ChromeHostResolver.requireField("omnibox_site_starter_id");
             Field inputCurrentUrl = ChromeHostResolver.requireField("omnibox_input_current_url");
             Field inputZeroSuggest = ChromeHostResolver.requireField("omnibox_input_zero_suggest");
             Field controllerNativePtr = ChromeHostResolver.requireField("omnibox_controller_native_ptr");
@@ -165,6 +167,7 @@ final class ChromeSearchEngineHooks {
                     statusMedModel, statusMedContext, statusMedUrlFocus,
                     statusMedDefaultIcon, statusMedSiteIcon, statusMedFuseboxClick,
                     statusMedSession, statusSessionInput,
+                    inputGetSite, siteKeyword, siteFullName, siteStarterId,
                     iconDrawableCtor, iconBitmapCtor, iconBitmapField, iconDrawableField, iconTintField,
                     clickKey, iconKey, modelGet, modelSet);
 
@@ -290,6 +293,16 @@ final class ChromeSearchEngineHooks {
                         SessionHolder holder = sessionsByMediator.get(med);
                         if (holder != null) holder.onSessionChanged(med, null);
                     }
+                }
+            });
+
+            // Clear any temporary default-search engine once Chrome enters native site-search mode.
+            HookInstaller.method(inputSetSite, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
+                    if (call.args.length < 1 || call.args[0] == null) return;
+                    SessionHolder holder = findHolderByInput(call.thisObject);
+                    if (holder != null) holder.onSiteSearchEntered();
                 }
             });
 
@@ -517,12 +530,70 @@ final class ChromeSearchEngineHooks {
         }
     }
 
+    record SiteSearchInfo(String keyword, String fullName, int starterPackId) {
+        boolean isStarterPack() {
+            return starterPackId != 0 || (keyword != null && keyword.startsWith("@"));
+        }
+
+        String displayName() {
+            if (fullName != null && !fullName.trim().isEmpty()) return fullName.trim();
+            return keyword == null ? "" : keyword.trim();
+        }
+    }
+
+    enum StatusIconChoice {
+        USE_NATIVE_SITE_ICON,
+        KEEP_HOST_ICON,
+        RESOLVE_ENGINE,
+        SITE_MONOGRAM
+    }
+
+    record IconPlan(StatusIconChoice choice, Engine engine, String monogramLabel, String cacheKeyword) {}
+
+    static Engine findEngineByKeyword(List<Engine> engines, String keyword) {
+        if (engines == null || keyword == null || keyword.isEmpty()) return null;
+        for (Engine engine : engines) {
+            if (engine != null && keyword.equals(engine.keyword())) return engine;
+        }
+        for (Engine engine : engines) {
+            if (engine != null && keyword.equalsIgnoreCase(engine.keyword())) return engine;
+        }
+        return null;
+    }
+
+    static IconPlan planStatusIcon(SiteSearchInfo site, boolean hasNativeSiteIcon,
+            Engine tempEngine, Engine defaultEngine, List<Engine> engines) {
+        if (site != null) {
+            if (hasNativeSiteIcon) {
+                return new IconPlan(StatusIconChoice.USE_NATIVE_SITE_ICON, null, "", site.keyword());
+            }
+            if (site.isStarterPack()) {
+                return new IconPlan(StatusIconChoice.KEEP_HOST_ICON, null, "", site.keyword());
+            }
+            Engine matched = findEngineByKeyword(engines, site.keyword());
+            if (matched != null) {
+                return new IconPlan(StatusIconChoice.RESOLVE_ENGINE, matched,
+                        matched.displayName(), matched.keyword());
+            }
+            return new IconPlan(StatusIconChoice.SITE_MONOGRAM, null,
+                    site.displayName(), site.keyword());
+        }
+        Engine target = tempEngine != null ? tempEngine : defaultEngine;
+        if (target == null) {
+            return new IconPlan(StatusIconChoice.KEEP_HOST_ICON, null, "", "");
+        }
+        return new IconPlan(StatusIconChoice.RESOLVE_ENGINE, target,
+                target.displayName(), target.keyword());
+    }
+
     private static final class StatusBridge {
         private final NativeScriptUi ui;
         private final Method statusMedUpdate, statusMedSetClick, statusMedVisibility;
         private final Field statusMedModel, statusMedContext, statusMedUrlFocus;
         private final Field statusMedDefaultIcon, statusMedSiteIcon, statusMedFuseboxClick;
         private final Field statusMedSession, statusSessionInput;
+        private final Method inputGetSite;
+        private final Field siteKeyword, siteFullName, siteStarterId;
         private final Constructor<?> iconDrawableCtor, iconBitmapCtor;
         private final Field iconBitmapField, iconDrawableField, iconTintField;
         private final Object clickKey, iconKey;
@@ -532,6 +603,7 @@ final class ChromeSearchEngineHooks {
                 Method statusMedVisibility, Field statusMedModel, Field statusMedContext,
                 Field statusMedUrlFocus, Field statusMedDefaultIcon, Field statusMedSiteIcon,
                 Field statusMedFuseboxClick, Field statusMedSession, Field statusSessionInput,
+                Method inputGetSite, Field siteKeyword, Field siteFullName, Field siteStarterId,
                 Constructor<?> iconDrawableCtor, Constructor<?> iconBitmapCtor,
                 Field iconBitmapField, Field iconDrawableField, Field iconTintField,
                 Object clickKey, Object iconKey, Method modelGet, Method modelSet) {
@@ -547,6 +619,10 @@ final class ChromeSearchEngineHooks {
             this.statusMedFuseboxClick = statusMedFuseboxClick;
             this.statusMedSession = statusMedSession;
             this.statusSessionInput = statusSessionInput;
+            this.inputGetSite = inputGetSite;
+            this.siteKeyword = siteKeyword;
+            this.siteFullName = siteFullName;
+            this.siteStarterId = siteStarterId;
             this.iconDrawableCtor = iconDrawableCtor;
             this.iconBitmapCtor = iconBitmapCtor;
             this.iconBitmapField = iconBitmapField;
@@ -589,8 +665,21 @@ final class ChromeSearchEngineHooks {
                 holder.syncProfileIfNeeded();
                 if (!holder.canSwitch()) return;
 
-                Engine active = holder.activeEngine();
-                Object resolved = active == null ? null : resolveIcon(holder, statusMed, ctx, active);
+                SiteSearchInfo site = readSiteInfo(holder.input);
+                if (site != null) {
+                    holder.onSiteSearchEntered();
+                }
+                Object nativeSiteIcon = site != null ? statusMedSiteIcon.get(statusMed) : null;
+                IconPlan plan = planStatusIcon(site, nativeSiteIcon != null,
+                        holder.tempEngine, holder.defaultEngine(), holder.engines);
+                Object resolved = switch (plan.choice()) {
+                    case USE_NATIVE_SITE_ICON -> nativeSiteIcon;
+                    case KEEP_HOST_ICON -> null;
+                    case RESOLVE_ENGINE -> resolveEngineIcon(holder, statusMed, ctx, plan.engine(),
+                            site == null && holder.tempEngine == null && plan.engine().isDefault());
+                    case SITE_MONOGRAM -> resolveSiteMonogram(holder, ctx,
+                            plan.cacheKeyword(), plan.monogramLabel());
+                };
                 updatingStatus = true;
                 try {
                     if (resolved != null) modelSet.invoke(model, iconKey, resolved);
@@ -601,6 +690,21 @@ final class ChromeSearchEngineHooks {
                 }
             } catch (Throwable failure) {
                 HookStatus.error(BAR_ID, failure);
+            }
+        }
+
+        private SiteSearchInfo readSiteInfo(Object input) {
+            if (input == null) return null;
+            try {
+                Object siteData = inputGetSite.invoke(input);
+                if (siteData == null) return null;
+                String kw = siteKeyword.get(siteData) instanceof String s ? s : "";
+                if (kw.isEmpty()) return null;
+                String fullName = siteFullName.get(siteData) instanceof String s ? s : "";
+                int starterId = siteStarterId.getInt(siteData);
+                return new SiteSearchInfo(kw, fullName, starterId);
+            } catch (Throwable ignored) {
+                return null;
             }
         }
 
@@ -622,13 +726,13 @@ final class ChromeSearchEngineHooks {
             return null;
         }
 
-        private Object resolveIcon(SessionHolder holder, Object statusMed, Context ctx, Engine engine)
-                throws Exception {
-            Object candidate = holder.tempEngine != null
-                    ? null
-                    : (engine.isDefault() ? statusMedDefaultIcon.get(statusMed) : statusMedSiteIcon.get(statusMed));
-            if (!isMonochromeFallback(candidate)) {
-                return candidate;
+        private Object resolveEngineIcon(SessionHolder holder, Object statusMed, Context ctx,
+                Engine engine, boolean allowDefaultHostIcon) throws Exception {
+            if (allowDefaultHostIcon) {
+                Object candidate = statusMedDefaultIcon.get(statusMed);
+                if (!isMonochromeFallback(candidate)) {
+                    return candidate;
+                }
             }
             Bitmap builtIn = SearchEnginePolicy.builtInIcon(engine.templateUrl());
             if (builtIn != null && !builtIn.isRecycled()) {
@@ -639,10 +743,24 @@ final class ChromeSearchEngineHooks {
                 return iconBitmapCtor.newInstance(cached);
             }
             holder.ensureIconFetched(engine, statusMed);
+            return buildMonogramIcon(holder, ctx, engine.displayName());
+        }
+
+        private Object resolveSiteMonogram(SessionHolder holder, Context ctx,
+                String cacheKeyword, String label) throws Exception {
+            Bitmap cached = holder.dropdown.cachedIcon(cacheKeyword);
+            if (cached != null) {
+                return iconBitmapCtor.newInstance(cached);
+            }
+            return buildMonogramIcon(holder, ctx, label);
+        }
+
+        private Object buildMonogramIcon(SessionHolder holder, Context ctx, String label)
+                throws Exception {
             Context drawCtx = ctx != null ? ctx : holder.activityRef.get();
             int sizePx = drawCtx != null ? NativeUi.dp(drawCtx, 20) : 60;
             Drawable mono = OmniboxEngineDropdown.MonogramDrawable.tonal(
-                    drawCtx, SearchEnginePolicy.isOffTheRecord(holder.profile), engine.displayName(), sizePx);
+                    drawCtx, SearchEnginePolicy.isOffTheRecord(holder.profile), label, sizePx);
             return iconDrawableCtor.newInstance(mono);
         }
 
@@ -812,26 +930,24 @@ final class ChromeSearchEngineHooks {
             return null;
         }
 
+        void onSiteSearchEntered() {
+            if (tempEngine != null) {
+                clearTempEngine(false);
+            }
+        }
+
         String tempKeyword() {
             return tempEngine != null && tempEngine.keyword() != null ? tempEngine.keyword() : "";
         }
 
-        Engine activeEngine() {
-            if (tempEngine != null) return tempEngine;
-            String activeKw = activeKeyword();
-            if (!activeKw.isEmpty()) {
-                for (Engine engine : engines) {
-                    if (activeKw.equals(engine.keyword())) return engine;
-                }
-            }
-            return defaultEngine();
-        }
-
         String activeKeyword() {
-            if (tempEngine != null) return tempKeyword();
-            if (input == null) return "";
-            try { return readSiteKeyword(inputGetSite.invoke(input)); }
-            catch (Throwable ignored) { return ""; }
+            if (input != null) {
+                try {
+                    String siteKw = readSiteKeyword(inputGetSite.invoke(input));
+                    if (!siteKw.isEmpty()) return siteKw;
+                } catch (Throwable ignored) {}
+            }
+            return tempKeyword();
         }
 
         void onIconClicked(View anchor) {

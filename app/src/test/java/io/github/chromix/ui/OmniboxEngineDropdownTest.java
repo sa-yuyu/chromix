@@ -2,7 +2,12 @@
 package io.github.chromix.ui;
 
 import io.github.chromix.R;
+import io.github.chromix.host.SearchEnginePolicy.Engine;
+import io.github.chromix.ui.ChromeSearchEngineHooks.IconPlan;
+import io.github.chromix.ui.ChromeSearchEngineHooks.SiteSearchInfo;
+import io.github.chromix.ui.ChromeSearchEngineHooks.StatusIconChoice;
 import io.github.chromix.ui.SiteSearchDialogHooks.ValidationError;
+import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -119,5 +124,72 @@ public final class OmniboxEngineDropdownTest {
                 ChromeSettingsPage.customSearchEnginesSummary(idStr, true, true, true));
         assertEquals(String.valueOf(R.string.enabled),
                 ChromeSettingsPage.customSearchEnginesSummary(idStr, true, true, false));
+    }
+
+    @Test public void plansStatusIconForSiteSearchStarterPacksAndTempEngines() {
+        Engine google = new Engine("google.com", "Google", true, true, false, null);
+        Engine baidu = new Engine("baidu.com", "百度", false, true, false, null);
+        Engine bing = new Engine("bing.com", "Bing", false, true, false, null);
+        List<Engine> engines = List.of(google, baidu, bing);
+
+        // 1. Starter Packs (@gemini, @history, and '@'-prefixed custom with starterPackId=0):
+        // always trust non-null native site icon; never fall back to default engine when absent.
+        SiteSearchInfo gemini = new SiteSearchInfo("@gemini", "Gemini", 4);
+        assertEquals(StatusIconChoice.USE_NATIVE_SITE_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(gemini, true, bing, google, engines).choice());
+        assertEquals(StatusIconChoice.KEEP_HOST_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(gemini, false, bing, google, engines).choice());
+
+        SiteSearchInfo history = new SiteSearchInfo("@历史记录", "历史记录", 2);
+        assertEquals(StatusIconChoice.USE_NATIVE_SITE_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(history, true, null, google, engines).choice());
+        assertEquals(StatusIconChoice.KEEP_HOST_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(history, false, null, google, engines).choice());
+
+        SiteSearchInfo atCustom = new SiteSearchInfo("@custom", "Custom", 0);
+        assertEquals(StatusIconChoice.KEEP_HOST_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(atCustom, false, null, google, engines).choice());
+
+        // 2. Unlisted / Category-2 auto-discovered site search:
+        // trust native site icon when available, otherwise draw monogram from fullName/keyword.
+        SiteSearchInfo douban = new SiteSearchInfo("douban.com", "豆瓣(手机版)", 0);
+        assertEquals(StatusIconChoice.USE_NATIVE_SITE_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(douban, true, bing, google, engines).choice());
+        IconPlan doubanMono = ChromeSearchEngineHooks.planStatusIcon(douban, false, bing, google, engines);
+        assertEquals(StatusIconChoice.SITE_MONOGRAM, doubanMono.choice());
+        assertEquals("豆瓣(手机版)", doubanMono.monogramLabel());
+        assertEquals("douban.com", doubanMono.cacheKeyword());
+
+        SiteSearchInfo blankName = new SiteSearchInfo("example.org", "  ", 0);
+        IconPlan blankMono = ChromeSearchEngineHooks.planStatusIcon(blankName, false, null, google, engines);
+        assertEquals(StatusIconChoice.SITE_MONOGRAM, blankMono.choice());
+        assertEquals("example.org", blankMono.monogramLabel());
+
+        // 3. Listed website search (exact and case-insensitive keyword matching):
+        SiteSearchInfo baiduSite = new SiteSearchInfo("baidu.com", "百度", 0);
+        assertEquals(StatusIconChoice.USE_NATIVE_SITE_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(baiduSite, true, bing, google, engines).choice());
+        IconPlan baiduPlan = ChromeSearchEngineHooks.planStatusIcon(baiduSite, false, bing, google, engines);
+        assertEquals(StatusIconChoice.RESOLVE_ENGINE, baiduPlan.choice());
+        assertSame(baidu, baiduPlan.engine());
+
+        SiteSearchInfo baiduUpper = new SiteSearchInfo("BAIDU.COM", "百度", 0);
+        IconPlan baiduUpperPlan = ChromeSearchEngineHooks.planStatusIcon(baiduUpper, false, null, google, engines);
+        assertEquals(StatusIconChoice.RESOLVE_ENGINE, baiduUpperPlan.choice());
+        assertSame(baidu, baiduUpperPlan.engine());
+        assertNull(ChromeSearchEngineHooks.findEngineByKeyword(engines, ""));
+        assertNull(ChromeSearchEngineHooks.findEngineByKeyword(engines, "unknown.test"));
+
+        // 4. Normal / temporary default-search mode (site == null):
+        IconPlan tempPlan = ChromeSearchEngineHooks.planStatusIcon(null, false, bing, google, engines);
+        assertEquals(StatusIconChoice.RESOLVE_ENGINE, tempPlan.choice());
+        assertSame(bing, tempPlan.engine());
+
+        IconPlan defaultPlan = ChromeSearchEngineHooks.planStatusIcon(null, false, null, google, engines);
+        assertEquals(StatusIconChoice.RESOLVE_ENGINE, defaultPlan.choice());
+        assertSame(google, defaultPlan.engine());
+
+        assertEquals(StatusIconChoice.KEEP_HOST_ICON,
+                ChromeSearchEngineHooks.planStatusIcon(null, false, null, null, engines).choice());
     }
 }
