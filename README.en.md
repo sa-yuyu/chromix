@@ -26,9 +26,10 @@
 - **Userscripts**: Powered by the [Violentmonkey 2.50.0](userscripts/vendor/violentmonkey/src/injected/web) runtime with `.user.js` install preview, local import, syntax-highlighted editor, per-site toggles/exclusions, common GM APIs, page/isolated worlds, and same/cross-origin iframe support.
 - **Rust Ad Blocking**: Built-in `adblock-rust` engine for network filtering, query-parameter stripping, CSP injection, cosmetic hiding with an element picker, and [Brave scriptlets](adblock-rust/resources/brave/README.md). Auto-selects regional built-in lists on first setup (EasyList, AdGuard Mobile Ads, trusted-by-default uBlock filters, plus AdGuard Chinese in CN; custom and manual lists supported).
 - **Homepage & New Tab Enhancements**: Native Chrome settings integration for opening your homepage on startup (optionally keeping previous tabs) or via the **+** button, showing only manually added shortcuts, and multi-row shortcuts (supports >8 shortcuts on compatible builds).
+- **Custom Search Engines**: Unlocks Chrome’s native search engine and site search manager (with an integrated **+ Add search engine** entry and default-engine reset), plus an address bar icon dropdown for temporary default-search switching while preserving native site-search icons.
 - **External Downloaders & Network Controls**: Forward web downloads to external managers such as ADM, 1DM, or Aria2, and toggle native **Disable WebRTC** (blocks non-proxied UDP) and **Disable QUIC** (falls back to TCP).
 - **Privacy & Incognito Isolation**: Runs entirely locally with zero telemetry. Incognito mode is off by default and can be enabled per feature (ad blocking, userscripts, external downloader) without persisting incognito block counts or module logs.
-- **Backup & Restore**: Export userscripts, custom ad rules, and Chrome settings into a ZIP archive with previewable section-level merge or replace restore.
+- **Backup & Restore**: Export userscripts, custom ad rules, custom search engines, and Chrome settings into a ZIP archive with previewable section-level merge or replace restore.
 
 ## Quick start
 
