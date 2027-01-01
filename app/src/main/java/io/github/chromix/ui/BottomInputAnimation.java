@@ -14,8 +14,7 @@ final class BottomInputAnimation implements ViewTreeObserver.OnPreDrawListener, 
     private final View field;
     private final ViewTreeObserver tree;
     private final int[] position = new int[2];
-    private int previousIme;
-    private int previousY;
+    private final Opening opening;
 
     static void watch(View field) {
         if (Build.VERSION.SDK_INT < 30 || !field.isAttachedToWindow()
@@ -30,8 +29,7 @@ final class BottomInputAnimation implements ViewTreeObserver.OnPreDrawListener, 
         this.field = field;
         tree = field.getViewTreeObserver();
         field.getLocationInWindow(position);
-        previousY = position[1];
-        previousIme = imeHeight();
+        opening = new Opening(imeHeight(), position[1]);
     }
 
     private int imeHeight() {
@@ -45,14 +43,42 @@ final class BottomInputAnimation implements ViewTreeObserver.OnPreDrawListener, 
             return true;
         }
         int ime = imeHeight();
-        if (previousIme > 0 && ime > 0) return true;
+        if (opening.settled(ime)) return true;
         field.getLocationInWindow(position);
-        // Android reports the final insets before the first animation progress callback.
-        // Chrome can lay out at that final offset for one frame, then return to the bottom.
-        boolean jump = prematureOffset(previousIme, ime, previousY - position[1], field.getHeight());
-        previousIme = ime;
-        previousY = position[1];
-        return !jump;
+        return opening.shouldDraw(ime, position[1], field.getHeight());
+    }
+
+    static final class Opening {
+        // At most one target-layout frame and two initial navigation-inset frames.
+        // Never wait indefinitely for a keyboard that stops or cancels its animation.
+        private static final int MAX_DEFERRED_FRAMES = 3;
+        private int previousIme;
+        private int stableY;
+        private int remaining;
+
+        Opening(int ime, int y) {
+            previousIme = ime;
+            stableY = y;
+        }
+
+        boolean settled(int ime) {
+            return previousIme > 0 && ime > 0 && remaining == 0;
+        }
+
+        boolean shouldDraw(int ime, int y, int fieldHeight) {
+            // Chrome can apply the final keyboard offset first, then drop the navigation
+            // bar inset before the keyboard reaches it. Keep the original edge for both.
+            boolean jump = prematureOffset(previousIme, ime, stableY - y, fieldHeight);
+            if (previousIme == 0 && ime > 0) remaining = MAX_DEFERRED_FRAMES;
+            previousIme = ime;
+            if (ime > 0 && remaining > 0 && (jump || y > stableY)) {
+                remaining--;
+                return false;
+            }
+            remaining = 0;
+            stableY = y;
+            return true;
+        }
     }
 
     static boolean prematureOffset(int previousIme, int ime, int rise, int fieldHeight) {

@@ -91,6 +91,17 @@ public final class OmniboxEngineDropdownTest {
         assertEquals("?", OmniboxEngineDropdown.monogram(null));
     }
 
+    @Test public void compactMenuUsesMeasuredRowsAndLeavesTheEditorClear() {
+        assertTrue(OmniboxEngineDropdown.needsHorizontalList(204, 157, 156, 156));
+        assertTrue(OmniboxEngineDropdown.needsHorizontalList(468, 157, 156, 156));
+        assertFalse(OmniboxEngineDropdown.needsHorizontalList(469, 157, 156, 156));
+        assertTrue(OmniboxEngineDropdown.needsHorizontalList(469, 157, 156, 180));
+        assertFalse(OmniboxEngineDropdown.needsHorizontalList(313, 157, 156, 0));
+        int top = OmniboxEngineDropdown.resolvePopupY(395, 577, 152, 577, 156, 13);
+        assertTrue(top >= 152);
+        assertEquals(395 - 13, top + 156);
+    }
+
     @Test public void clampsPopupWidthToBounds() {
         assertEquals(624, OmniboxEngineDropdown.resolvePopupWidth(300, 624, 780, 1080, 48));
         assertEquals(700, OmniboxEngineDropdown.resolvePopupWidth(700, 624, 780, 1080, 48));

@@ -26,6 +26,7 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -165,13 +166,8 @@ final class OmniboxEngineDropdown {
         });
         card.setClipToOutline(true);
 
-        ScrollView scroll = new ScrollView(themed);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout list = new LinearLayout(themed);
         list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         for (Engine engine : engines) {
             boolean isActive = hasActive ? engine.keyword().equalsIgnoreCase(normalizedActive) : engine.isDefault();
@@ -193,18 +189,42 @@ final class OmniboxEngineDropdown {
         int chromeHeight = dividerHeight + footer.getMeasuredHeight();
         int spaceBelow = Math.max(0, visibleFrame.bottom - anchorBottom - gapPx - edgePx);
         int spaceAbove = Math.max(0, anchorTop - visibleFrame.top - gapPx - edgePx);
-        int maxPopupHeight = Math.max(dp(themed, 120), Math.max(spaceBelow, spaceAbove));
-        int maxListHeight = Math.max(dp(themed, 48), maxPopupHeight - chromeHeight);
-
+        int available = Math.max(spaceAbove, spaceBelow);
+        int popupHeight;
         list.measure(widthSpec, unspec);
-        int scrollHeight = Math.min(list.getMeasuredHeight(), maxListHeight);
-        card.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, scrollHeight));
-        card.addView(divider, divLp);
-        card.addView(footer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        int popupHeight = chromeHeight + scrollHeight;
+        if (needsHorizontalList(available, chromeHeight, list.getChildAt(0).getMeasuredHeight(),
+                list.getChildCount() > 1 ? list.getChildAt(1).getMeasuredHeight() : 0)) {
+            // The keyboard can leave room for only one row. Share that row with
+            // the management action and scroll all items along the wider axis.
+            list.setOrientation(LinearLayout.HORIZONTAL);
+            list.setGravity(Gravity.CENTER_VERTICAL);
+            for (int i = 0; i < list.getChildCount(); i++) {
+                list.getChildAt(i).getLayoutParams().width = popupWidth;
+            }
+            list.addView(divider, new LinearLayout.LayoutParams(dividerHeight, ViewGroup.LayoutParams.MATCH_PARENT));
+            list.addView(footer, new LinearLayout.LayoutParams(popupWidth, ViewGroup.LayoutParams.WRAP_CONTENT));
+            HorizontalScrollView strip = new HorizontalScrollView(themed);
+            strip.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            strip.addView(list, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            list.measure(unspec, unspec);
+            popupWidth = Math.min(list.getMeasuredWidth(), visibleWidth - 2 * marginPx);
+            popupHeight = Math.min(available, list.getMeasuredHeight());
+            if (popupWidth <= 0 || popupHeight <= 0) return;
+            card.addView(strip, new LinearLayout.LayoutParams(popupWidth, popupHeight));
+        } else {
+            ScrollView scroll = new ScrollView(themed);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            scroll.addView(list, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            int scrollHeight = Math.min(list.getMeasuredHeight(), available - chromeHeight);
+            card.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scrollHeight));
+            card.addView(divider, divLp);
+            card.addView(footer, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            popupHeight = chromeHeight + scrollHeight;
+        }
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(c.surface);
         cardBg.setCornerRadius(radiusPx);
@@ -264,6 +284,10 @@ final class OmniboxEngineDropdown {
             }
             return true;
         };
+    }
+
+    static boolean needsHorizontalList(int available, int footer, int firstRow, int secondRow) {
+        return available < footer + firstRow + secondRow;
     }
 
     private int estimateMenuWidth(Context themed, List<Engine> engines,

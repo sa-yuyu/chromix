@@ -6,6 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class BottomAddressBarHooksTest {
+    @Test public void keyboardOpeningDoesNotDipBelowTheOriginalBar() {
+        var opening = new BottomInputAnimation.Opening(0, 1046);
+        assertFalse(opening.shouldDraw(703, 395, 182));
+        assertFalse(opening.shouldDraw(703, 1098, 182));
+        assertFalse(opening.shouldDraw(703, 1060, 182));
+        assertTrue(opening.shouldDraw(703, 980, 182));
+        assertTrue(opening.settled(703));
+        assertFalse(opening.settled(0));
+        assertTrue(opening.shouldDraw(0, 1046, 182));
+        assertFalse(opening.shouldDraw(703, 1098, 182));
+        assertTrue(opening.shouldDraw(703, 1030, 182));
+    }
+
+    @Test public void stalledOrCancelledKeyboardCannotBlockDrawing() {
+        var opening = new BottomInputAnimation.Opening(0, 1046);
+        for (int i = 0; i < 3; i++) assertFalse(opening.shouldDraw(703, 1098, 182));
+        assertTrue(opening.settled(703));
+        assertTrue(opening.shouldDraw(703, 1098, 182));
+        assertTrue(opening.shouldDraw(0, 1046, 182));
+        assertFalse(opening.shouldDraw(703, 395, 182));
+        assertTrue(opening.shouldDraw(0, 1046, 182));
+        assertTrue(opening.shouldDraw(703, 990, 182));
+    }
+
     @Test public void defersOnlyThePrematureKeyboardHeightJump() {
         assertTrue(BottomInputAnimation.prematureOffset(0, 1100, 1040, 150));
         // A settled keyboard, regular animation steps, hiding, and small insets must draw.
