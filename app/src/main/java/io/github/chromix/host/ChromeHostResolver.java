@@ -241,7 +241,7 @@ public final class ChromeHostResolver {
             return new int[0];
         }
     }
-    private static AccessibleObject bind(ChromeDexIndex.Member member, ClassLoader loader) throws ReflectiveOperationException {
+    static AccessibleObject bind(ChromeDexIndex.Member member, ClassLoader loader) throws ReflectiveOperationException {
         Class<?> owner = type(member.owner(), loader);
         if (member.isField()) {
             Field field = HostReflection.declaredField(owner, member.name());

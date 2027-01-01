@@ -16,6 +16,7 @@ import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.SplitStartup;
+import io.github.chromix.host.BottomBarStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.chromix.host.StartupNewTab;
@@ -220,6 +221,7 @@ public final class ChromixModule extends XposedModule {
         List<HookHandle> added = new ArrayList<>();
         List<String> addedIds = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
+        resolvedStep("BOTTOM_BAR_STARTUP", () -> BottomBarStartup.install(application, loader));
         if (startupNavigation != null) try {
             startupReload.install(loader);
             startupNavigation.install(loader);

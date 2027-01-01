@@ -832,6 +832,7 @@
     <string name="search_engine_keyword_invalid">快捷字词不能为空，不能含空格或以 @ 开头</string>
     <string name="search_engine_keyword_exists">该快捷字词已存在</string>
     <string name="search_engine_url_invalid">请输入以 http:// 或 https:// 开头且包含 %s 的网址</string>
+    <string name="hook_bottom_bar_activation">显示原生底部工具栏设置</string>
     <string name="hook_bottom_bar_layout">底部工具栏槽位与样式</string>
     <string name="hook_bottom_bar_nav_sync">底部工具栏导航状态同步</string>
     <string name="hook_bottom_bar_top_hide">顶部返回与三点菜单隐藏</string>
@@ -839,7 +840,8 @@
     <string name="bottom_toolbar">底部工具栏</string>
     <string name="bottom_toolbar_custom">启用增强底部工具栏</string>
     <string name="bottom_toolbar_custom_summary">后退、前进、主页、标签页和双排滑动菜单</string>
-    <string name="bottom_toolbar_enable_native_hint">请先在 Chrome 设置 → 外观 → 底部工具栏中开启</string>
+    <string name="bottom_toolbar_enable_native_hint">在 Chrome 设置 → 外观 → 工具栏中开启底栏</string>
+    <string name="bottom_toolbar_restart">请重启 Chrome 以应用底栏设置</string>
     <string name="bottom_toolbar_top_group">顶部工具栏</string>
     <string name="bottom_toolbar_hide_top_back">隐藏顶部返回箭头</string>
     <string name="bottom_toolbar_hide_top_back_summary">原生底栏激活时隐藏外侧和地址栏内侧的返回箭头</string>

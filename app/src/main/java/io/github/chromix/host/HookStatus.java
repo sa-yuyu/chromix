@@ -106,6 +106,7 @@ public final class HookStatus {
         define("omnibox_engine_bar", HookStatus.Group.OMNIBOX, "搜索框搜索引擎快切栏", io.github.chromix.R.string.hook_omnibox_engine_bar);
         define("omnibox_engine_enter", HookStatus.Group.OMNIBOX, "快切栏极速回车兜底", io.github.chromix.R.string.hook_omnibox_engine_enter);
         define("omnibox_site_search_add", HookStatus.Group.OMNIBOX, "原生搜索引擎添加入口", io.github.chromix.R.string.hook_omnibox_site_search_add);
+        define("bottom_bar_activation", HookStatus.Group.BOTTOM_BAR, "显示原生底部工具栏设置", io.github.chromix.R.string.hook_bottom_bar_activation);
         define("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, "底部工具栏槽位与样式", io.github.chromix.R.string.hook_bottom_bar_layout);
         define("bottom_bar_nav_sync", HookStatus.Group.BOTTOM_BAR, "底部工具栏导航状态同步", io.github.chromix.R.string.hook_bottom_bar_nav_sync);
         define("bottom_bar_top_hide", HookStatus.Group.BOTTOM_BAR, "顶部返回与三点菜单隐藏", io.github.chromix.R.string.hook_bottom_bar_top_hide);

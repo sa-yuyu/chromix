@@ -14,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import io.github.chromix.R;
+import io.github.chromix.host.BottomBarStartup;
 import io.github.chromix.script.BottomToolbarConfig;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
@@ -92,6 +93,7 @@ final class BottomBarSettingsPage {
     }
 
     static String summary(Context context, boolean enabled) {
+        if (BottomBarStartup.awaitingCache()) return string(context, R.string.bottom_toolbar_restart);
         return string(context, enabled ? R.string.enabled : R.string.off);
     }
 
@@ -112,7 +114,8 @@ final class BottomBarSettingsPage {
                 });
 
         Object nativeHint = prefs.row(prefs.screen,
-                strings.getString(R.string.bottom_toolbar_enable_native_hint),
+                strings.getString(BottomBarStartup.awaitingCache()
+                        ? R.string.bottom_toolbar_restart : R.string.bottom_toolbar_enable_native_hint),
                 "", null);
 
         Object topGroup = prefs.category(strings.getString(R.string.bottom_toolbar_top_group));
@@ -142,10 +145,10 @@ final class BottomBarSettingsPage {
                 MENU_ORDER_ROUTE);
         page.refresh = () -> {
             boolean customOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
-            boolean nativeOn = ChromeBottomBarHooks.isNativeBottomBarEnabled(activity);
 
             prefs.checked(master, customOn);
-            prefs.choiceVisible(nativeHint, !nativeOn);
+            prefs.choiceVisible(nativeHint, BottomBarStartup.awaitingCache()
+                    || !ChromeBottomBarHooks.isNativeBottomBarEnabled(activity));
 
             boolean hideBackOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK);
             boolean hideMenuOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU);

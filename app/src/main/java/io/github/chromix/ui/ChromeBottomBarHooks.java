@@ -41,7 +41,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
-/** Customizes Chrome's native BottomBarView when enabled by the user, without forcing AndroidBottomBar. */
+/** Customizes the native BottomBarView after Chrome has selected its layout. */
 final class ChromeBottomBarHooks {
     private static final String ID_LAYOUT = "bottom_bar_layout";
     private static final String ID_NAV = "bottom_bar_nav_sync";

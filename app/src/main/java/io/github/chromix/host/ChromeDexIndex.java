@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 52;
+    public static final int SCHEMA = 54;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -105,7 +105,8 @@ public final class ChromeDexIndex {
             "status_icon_res_field", "status_icon_tint_field",
             "status_prop_click_key", "status_prop_icon_key",
             "status_model_get", "status_binder_bind",
-            "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout",
+            "bottom_bar_enabled", "bottom_bar_eligible", "bottom_bar_user_enabled",
+            "bottom_bar_tablet", "bottom_bar_automotive", "bottom_bar_show_toggle", "bottom_bar_inflate", "bottom_bar_layout",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
             "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
             "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
@@ -122,7 +123,7 @@ public final class ChromeDexIndex {
             "menu_key_checked", "menu_key_icon_show_badge", "menu_key_icon_no_tint",
             "menu_key_additional_icons",
             "activity_root_ui", "root_ui_menu_coord", "menu_coord_delegate",
-            "app_menu_delegate_dismiss", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added"};
+            "app_menu_delegate_dismiss", "app_menu_delegate_model_list", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added"};
 
     public record JniTarget(Member method, int switchNum) {
         public String encode() { return method.encode() + "|" + switchNum; }

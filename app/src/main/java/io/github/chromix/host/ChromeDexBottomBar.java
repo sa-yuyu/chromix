@@ -58,17 +58,56 @@ final class ChromeDexBottomBar {
     }
 
     private void discoverBottomBarCore() {
+        index.resolve("bottom_bar_user_enabled", () -> unique(index.anchored(ANCHOR_BOTTOM_BAR_ENABLED),
+                m -> !instance(m) && signature(m, "Z")
+                        && references(m).stream().anyMatch(r -> r.getName().equals("readBoolean"))));
         index.resolve("bottom_bar_enabled", () -> {
-            List<Method> refs = index.anchored(ANCHOR_BOTTOM_BAR_ENABLED);
-            Method prefGetter = unique(refs, m -> !instance(m) && signature(m, "Z")
-                    && references(m).stream().anyMatch(r -> r.getName().equals("readBoolean")));
-            String owner = prefGetter.getDefiningClass();
+            Member prefGetter = index.require("bottom_bar_user_enabled");
+            String owner = prefGetter.owner();
             return unique(index.methods(owner), m -> !instance(m) && signature(m, "Z", CONTEXT)
                     && !strings(m).contains(ANCHOR_BOTTOM_BAR_ENABLED)
                     && references(m).stream().anyMatch(r -> r.getDefiningClass().equals(owner)
-                            && r.getName().equals(prefGetter.getName()) && signature(r, "Z"))
+                            && r.getName().equals(prefGetter.name()) && signature(r, "Z"))
                     && references(m).stream().anyMatch(r -> r.getDefiningClass().equals(owner)
                             && !r.getName().equals(m.getName()) && signature(r, "Z", CONTEXT)));
+        });
+
+        index.resolve("bottom_bar_eligible", () -> {
+            Member enabled = index.require("bottom_bar_enabled");
+            Method eligible = index.referenced(index.implementation(enabled),
+                    r -> r.getDefiningClass().equals(enabled.owner()) && signature(r, "Z", CONTEXT));
+            // Only override the known tablet / automotive / CachedFlag decision.
+            var calls = references(eligible);
+            if (instance(eligible) || calls.size() != 3
+                    || !calls.get(0).getDefiningClass().equals("Lorg/chromium/ui/base/DeviceFormFactor;")
+                    || !signature(calls.get(0), "Z", CONTEXT)
+                    || !calls.get(1).getDefiningClass().equals("Lorg/chromium/base/DeviceInfo;")
+                    || !signature(calls.get(1), "Z") || !signature(calls.get(2), "Z")) {
+                throw new IllegalStateException("Unknown bottom bar eligibility checks");
+            }
+            return eligible;
+        });
+        index.resolve("bottom_bar_tablet", () -> index.referenced(
+                index.implementation(index.require("bottom_bar_eligible")),
+                r -> r.getDefiningClass().equals("Lorg/chromium/ui/base/DeviceFormFactor;")));
+        index.resolve("bottom_bar_automotive", () -> index.referenced(
+                index.implementation(index.require("bottom_bar_eligible")),
+                r -> r.getDefiningClass().equals("Lorg/chromium/base/DeviceInfo;")));
+
+        index.resolve("bottom_bar_show_toggle", () -> {
+            Member eligible = index.require("bottom_bar_eligible");
+            Method appearance = unique(index.methods("Lorg/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment;"), m ->
+                    strings(m).contains("bottom_bar_switch")
+                    && references(m).stream().anyMatch(r -> r.getDefiningClass().equals(eligible.owner())
+                            && r.getName().equals(eligible.name()) && signature(r, "Z", CONTEXT)));
+            return unique(index.methods(eligible.owner()), m -> {
+                if (instance(m) || !signature(m, "Z", CONTEXT)) return false;
+                var calls = references(m);
+                return calls.size() == 2 && calls.get(0).getDefiningClass().equals(eligible.owner())
+                        && calls.get(0).getName().equals(eligible.name()) && signature(calls.get(0), "Z", CONTEXT)
+                        && !calls.get(1).getDefiningClass().equals(eligible.owner()) && signature(calls.get(1), "Z")
+                        && references(appearance).contains(m);
+            });
         });
 
         index.resolve("bottom_bar_inflate", () -> index.named(BOTTOM_BAR_VIEW, "onFinishInflate", "V"));
@@ -326,6 +365,12 @@ final class ChromeDexBottomBar {
                             "Landroid/view/Choreographer;".equals(r.getDefiningClass())
                                     && "getInstance".equals(r.getName())
                                     && signature(r, "Landroid/view/Choreographer;")));
+        });
+        index.resolveField("app_menu_delegate_model_list", () -> {
+            Member build = index.require("menu_build");
+            String base = index.definition(build.owner()).getSuperclass();
+            return uniqueField(index.fields(base), f -> !staticField(f) && f.getType().equals(build.result())
+                    && f instanceof org.jf.dexlib2.iface.Field field && (field.getAccessFlags() & 0x10) == 0);
         });
         index.resolveField("app_menu_delegate_readaloud_pos", () -> {
             String base = index.definition(index.require("menu_build").owner()).getSuperclass();
