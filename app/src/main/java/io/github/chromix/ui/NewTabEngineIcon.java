@@ -83,6 +83,13 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
                 && ui.alive(owner) && applies.getAsBoolean();
     }
 
+    static void restoreVisibility(View slot, ImageView image) {
+        if (slot.getVisibility() != View.VISIBLE) slot.setVisibility(View.VISIBLE);
+        if (slot.getAlpha() != 1f) slot.setAlpha(1f);
+        if (image.getVisibility() != View.VISIBLE) image.setVisibility(View.VISIBLE);
+        if (image.getAlpha() != 1f) image.setAlpha(1f);
+    }
+
     @Override public boolean onPreDraw() {
         if (field.hasFocus() || field.length() != 0) {
             detach();
@@ -96,7 +103,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
         if (locationBar != null && locationBar.getTranslationX() != 0f) locationBar.setTranslationX(0f);
         if (image.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
         if (glyph == null) {
-            NewTabAddressBar.restoreVisibility(slot, image);
+            restoreVisibility(slot, image);
         } else {
             if (slot.getVisibility() != View.VISIBLE) slot.setVisibility(View.VISIBLE);
             if (slot.getAlpha() != 1f) slot.setAlpha(1f);
@@ -166,13 +173,15 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
         }
     }
 
-    void checkSelection() {
-        if (keyword.isEmpty() && (dropdown == null || !dropdown.isShowing())) return;
-        if (current()) return;
-        dismiss();
-        keyword = "";
-        select.accept(null);
-        if (idle()) load();
+    void checkSelection(boolean reloadDefault) {
+        if (!keyword.isEmpty() || (dropdown != null && dropdown.isShowing())) {
+            if (current()) return;
+            dismiss();
+            keyword = "";
+            select.accept(null);
+            reloadDefault = true;
+        }
+        if (reloadDefault && idle()) load();
     }
 
     void open() {

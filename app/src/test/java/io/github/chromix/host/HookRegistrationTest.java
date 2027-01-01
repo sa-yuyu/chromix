@@ -58,6 +58,23 @@ public final class HookRegistrationTest {
         assertEquals(java.util.Arrays.asList("loader", "loader"), framework.ids);
         assertEquals("入口不可用", HookStatus.entry("loader").state);
     }
+    @Test public void menuConstructorAndMethodRollBackAndCanRetryTogether() throws Exception {
+        Framework framework = new Framework();
+        framework.failSecond = true;
+        HookInstaller.initialize(framework.api);
+        String id = "bottom_bar_menu_sheet";
+        var callback = new HookInstaller.Callback(id) {};
+        var hooks = new java.util.LinkedHashMap<Executable, HookInstaller.Callback>();
+        hooks.put(Host.class.getDeclaredConstructor(), callback);
+        hooks.put(Host.class.getDeclaredMethod("event", int.class), callback);
+        assertThrows(IllegalStateException.class, () -> HookInstaller.group(hooks));
+        assertEquals(1, framework.removed);
+        assertFalse(HookStatus.isInstalled(id));
+        assertEquals(2, HookInstaller.group(hooks).size());
+        assertTrue(HookStatus.isInstalled(id));
+        assertEquals(4, framework.attempts);
+    }
+
     @Test public void missingClassIsReportedAgainstItsLogicalHook() {
         Framework framework = new Framework(); HookInstaller.initialize(framework.api);
         assertThrows(HostReflection.Failure.class, () -> HookInstaller.find("missing.chrome.Host",

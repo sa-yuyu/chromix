@@ -210,13 +210,16 @@ final class OmniboxEngineDropdown {
             cardBg.setStroke(Math.max(1, dp(themed, 1) / 2), c.stroke);
         }
 
-        PopupWindow window = new PopupWindow(card, popupWidth, popupHeight, false);
+        // An idle NTP has no input session to preserve. Let the popup consume
+        // Back there, while a focused omnibox must retain its keyboard.
+        boolean editing = anchor.getRootView().findFocus() instanceof android.widget.EditText;
+        PopupWindow window = new PopupWindow(card, popupWidth, popupHeight, !editing);
         window.setBackgroundDrawable(cardBg);
         window.setElevation(dp(themed, 4));
         window.setClippingEnabled(true);
         window.setOutsideTouchable(true);
         window.setTouchable(true);
-        window.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+        window.setInputMethodMode(editing ? PopupWindow.INPUT_METHOD_NEEDED : PopupWindow.INPUT_METHOD_NOT_NEEDED);
         WeakReference<View> anchorRef = new WeakReference<>(anchor);
         window.setOnDismissListener(() -> {
             lastDismissUptime = SystemClock.uptimeMillis();

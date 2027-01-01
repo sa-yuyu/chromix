@@ -36,11 +36,7 @@ public final class BottomBarStartup {
                 return;
             }
             var members = state.dex().members();
-            Method eligible = bind(members, "bottom_bar_eligible", loader);
-            Method showToggle = bind(members, "bottom_bar_show_toggle", loader);
-            Method tablet = bind(members, "bottom_bar_tablet", loader);
-            Method automotive = bind(members, "bottom_bar_automotive", loader);
-            installRollout(eligible, showToggle, tablet, automotive);
+            installRollout(key -> bind(members, key, loader));
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(ID, failure);
         }
@@ -49,17 +45,22 @@ public final class BottomBarStartup {
     public static void onHostReady() {
         if (!awaitingCache) return;
         try {
-            installRollout(ChromeHostResolver.require("bottom_bar_eligible"),
-                    ChromeHostResolver.require("bottom_bar_show_toggle"),
-                    ChromeHostResolver.require("bottom_bar_tablet"),
-                    ChromeHostResolver.require("bottom_bar_automotive"));
+            installRollout(ChromeHostResolver::require);
             awaitingCache = false;
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(ID, failure);
         }
     }
 
-    private static void installRollout(Method eligible, Method showToggle, Method tablet, Method automotive) {
+    private interface Lookup {
+        Method require(String key) throws ReflectiveOperationException;
+    }
+
+    private static void installRollout(Lookup lookup) throws ReflectiveOperationException {
+        Method eligible = lookup.require("bottom_bar_eligible");
+        Method showToggle = lookup.require("bottom_bar_show_toggle");
+        Method tablet = lookup.require("bottom_bar_tablet");
+        Method automotive = lookup.require("bottom_bar_automotive");
         // Chrome still owns Chrome.BottomBar.Enabled and activity recreation.
         var rollout = new HookInstaller.Callback(ID) {
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {

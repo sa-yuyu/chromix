@@ -33,21 +33,9 @@ final class BottomSuggestionStyle {
             View row = list.getChildAt(i);
             left = Math.min(left, row.getLeft());
             right = Math.max(right, row.getRight());
-            ViewOutlineProvider provider = row.getOutlineProvider();
-            if (provider instanceof Flipped flipped) provider = flipped.original;
-            if ((radius == 0 || row.getClipToOutline()) && provider != null
-                    && provider != ViewOutlineProvider.BACKGROUND) {
-                outline.setEmpty();
-                provider.getOutline(row, outline);
-                if (outline.getRadius() > 0 && outline.getRect(bounds)) {
-                    radius = outline.getRadius();
-                    if (row.getClipToOutline() && bounds.top + bounds.bottom != row.getHeight()
-                            && !(row.getOutlineProvider() instanceof Flipped)) {
-                        Flipped flipped = new Flipped(provider);
-                        row.setOutlineProvider(flipped);
-                        row.addOnAttachStateChangeListener(flipped);
-                    }
-                }
+            if (radius == 0 || row.getClipToOutline()) {
+                float rowRadius = prepareOutline(row);
+                if (rowRadius > 0) radius = rowRadius;
             }
             // Chrome cuts a strip from the bottom of each row except the last.
             // In reverse layout only touching neighbours share a divider.
@@ -67,6 +55,21 @@ final class BottomSuggestionStyle {
             canvas.clipPath(viewport);
         }
         return true;
+    }
+
+    private float prepareOutline(View row) {
+        ViewOutlineProvider provider = row.getOutlineProvider();
+        if (provider == null || provider == ViewOutlineProvider.BACKGROUND) return 0;
+        outline.setEmpty();
+        provider.getOutline(row, outline);
+        if (outline.getRadius() <= 0 || !outline.getRect(bounds)) return 0;
+        if (row.getClipToOutline() && !(provider instanceof Flipped)
+                && bounds.top + bounds.bottom != row.getHeight()) {
+            Flipped flipped = new Flipped(provider);
+            row.setOutlineProvider(flipped);
+            row.addOnAttachStateChangeListener(flipped);
+        }
+        return outline.getRadius();
     }
 
     void restore(ViewGroup list) {

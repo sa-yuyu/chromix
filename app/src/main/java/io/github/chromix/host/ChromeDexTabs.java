@@ -19,9 +19,24 @@ final class ChromeDexTabs {
     ChromeDexTabs(ChromeDexIndex index) { this.index = index; }
 
     void discover() {
-        index.resolve("tabs_button_layout", () -> index.named(
-                "Lorg/chromium/chrome/browser/toolbar/top/ToggleTabStackButton;",
-                "onLayout", "V", "Z", "I", "I", "I", "I"));
+        // Chrome can lay out the button before initializeWithNative assigns its
+        // listeners. R8 inlines ToggleTabStackButtonCoordinator into ToolbarManager.
+        index.resolve("tabs_button_init", () -> {
+            Method startup = unique(index.anchored(ChromeDexBottomBar.ANCHOR_POSITION_STARTUP),
+                    m -> instance(m) && signature(m, "V"));
+            return unique(index.methods(startup.getDefiningClass()), m -> {
+                if (!instance(m) || !m.getReturnType().equals("V") || m.getName().equals("<init>")
+                        || fieldReferences(m, "iget-object").stream().noneMatch(field ->
+                                field.getType().equals("Lorg/chromium/chrome/browser/toolbar/top/ToggleTabStackButton;"))) {
+                    return false;
+                }
+                var calls = references(m);
+                return calls.stream().anyMatch(call -> call.getName().equals("setOnClickListener")
+                        && signature(call, "V", "Landroid/view/View$OnClickListener;"))
+                        && calls.stream().anyMatch(call -> call.getName().equals("setOnLongClickListener")
+                        && signature(call, "V", "Landroid/view/View$OnLongClickListener;"));
+            });
+        });
         // Chrome inlines showTabSwitcherFromSwipe into ToolbarSwipeHandler.onSwipeUpdated.
         index.resolve("tabs_toolbar_swipe", () -> unique(index.anchored("MobileToolbarSwipeOpenStackView"),
                 m -> instance(m) && signature(m, "V", "Landroid/view/MotionEvent;", "F", "F", "F", "F")));

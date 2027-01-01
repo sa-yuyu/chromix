@@ -55,8 +55,6 @@ final class ChromeBottomBarHooks {
     private static final int SLOT_NEW_TAB = 4;
 
     private static volatile boolean installed;
-    private static boolean toolbarInstalled;
-    private static boolean menuInstalled;
     private static volatile boolean navSyncScheduled;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -74,8 +72,6 @@ final class ChromeBottomBarHooks {
     private static volatile boolean menuReady;
 
     private ChromeBottomBarHooks() {}
-
-    static boolean isInstalled() { return installed; }
 
     static boolean isNativeBottomBarEnabled(Context context) {
         if (context == null || !ChromeHostResolver.has("bottom_bar_enabled")) return false;
@@ -115,7 +111,7 @@ final class ChromeBottomBarHooks {
         if (!installed || activeUi == null || activity == null) return;
         MAIN.post(() -> {
             if (!activeUi.alive(activity)) return;
-            refreshActivity(activity, activeUi);
+            scanActivityViews(activity, activeUi);
             NewTabAddressBar.resume(activity);
         });
     }
@@ -149,33 +145,27 @@ final class ChromeBottomBarHooks {
         activeUi = ui;
         boolean toolbar = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
         boolean address = ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
-        if (!toolbarInstalled) {
-            if (toolbar) {
-                toolbarInstalled = true;
-                installLayoutGroup(ui);
-                installNavSyncGroup(ui);
-                installTopHideGroup(ui);
-            } else {
-                HookStatus.disabled(ID_LAYOUT);
-                HookStatus.disabled(ID_NAV);
-                HookStatus.disabled(ID_TOP_HIDE);
+        if (toolbar) {
+            if (!layoutReady) installLayoutGroup(ui);
+            if (!navReady) installNavSyncGroup(ui);
+            if (!topHideReady) {
+                if (layoutReady && navReady) installTopHideGroup(ui);
+                else HookStatus.failed(ID_TOP_HIDE, new IllegalStateException("Bottom navigation unavailable"));
             }
+        } else {
+            if (!layoutReady) HookStatus.disabled(ID_LAYOUT);
+            if (!navReady) HookStatus.disabled(ID_NAV);
+            if (!topHideReady) HookStatus.disabled(ID_TOP_HIDE);
         }
-        boolean firstAddressInstall = address && !BottomAddressBarHooks.installed();
-        if (address) BottomAddressBarHooks.install(ui);
-        else if (!BottomAddressBarHooks.installed()) BottomAddressBarHooks.disabled();
-        if (!menuInstalled) {
+        boolean firstAddressInstall = BottomAddressBarHooks.install(ui, address);
+        if (!menuReady) {
             if ((toolbar && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU))
                     || (address && ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU))) {
-                menuInstalled = true;
                 installMenuDelegateGroup();
-            } else {
-                HookStatus.disabled(ID_MENU);
-            }
+            } else HookStatus.disabled(ID_MENU);
         }
-        if (!toolbar && !address) return;
-        installed = true;
-        if (layoutReady || navReady || topHideReady || menuReady || BottomAddressBarHooks.installed()) {
+        installed = layoutReady || BottomAddressBarHooks.needsRefresh();
+        if (installed && (toolbar || address)) {
             Log.i(ChromixPolicy.LOG_TAG, "US_BOTTOM_BAR_HOOKS layout=" + layoutReady
                     + " nav=" + navReady + " topHide=" + topHideReady + " menu=" + menuReady);
             Activity resumed = ChromeUiHooks.lastResumedActivity();
@@ -223,29 +213,6 @@ final class ChromeBottomBarHooks {
             }
             for (View lb : new ArrayList<>(locationBars.keySet())) {
                 if (hideBack && isNativeBottomBarEnabled(lb.getContext())) {
-                    safely(() -> ChromeHostResolver.call("location_bar_set_back_visible", lb, false));
-                }
-            }
-        }
-    }
-
-    private static void refreshActivity(Activity activity, NativeScriptUi ui) {
-        scanActivityViews(activity, ui);
-        for (BarState state : new ArrayList<>(bars.values())) {
-            if (unwrapActivity(state.bar.getContext()) == activity) {
-                applySlots(state, ui);
-                syncNavForState(state, ui);
-            }
-        }
-        if (topHideReady) {
-            boolean hideBack = shouldHideTopBack(activity, ui);
-            for (View tb : new ArrayList<>(toolbars.keySet())) {
-                if (unwrapActivity(tb.getContext()) == activity) {
-                    safely(() -> ChromeHostResolver.call("toolbar_phone_update_menu", tb));
-                }
-            }
-            for (View lb : new ArrayList<>(locationBars.keySet())) {
-                if (unwrapActivity(lb.getContext()) == activity && hideBack) {
                     safely(() -> ChromeHostResolver.call("location_bar_set_back_visible", lb, false));
                 }
             }
@@ -341,7 +308,7 @@ final class ChromeBottomBarHooks {
                     int slotId = (Integer) hook.args[0];
                     boolean visible = Boolean.TRUE.equals(hook.args[1]);
                     state.nativeRequestedVisible.put(slotId, visible);
-                    if (ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && isNativeBottomBarEnabled(bar.getContext())) {
+                    if (state.customized && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && isNativeBottomBarEnabled(bar.getContext())) {
                         // Keep Chrome from reviving hidden native slots or hiding our active reused slot.
                         hook.setResult(null);
                     }
@@ -389,7 +356,7 @@ final class ChromeBottomBarHooks {
             });
             group.put(iphShow, new AltCallback(ID_LAYOUT) {
                 @Override protected void beforeCall(HookInstaller.Call hook) {
-                    if (ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)) {
+                    if (navReady && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)) {
                         hook.setResult(null);
                     }
                 }
@@ -495,7 +462,7 @@ final class ChromeBottomBarHooks {
         try {
             Constructor<?> ctor = ChromeHostResolver.requireConstructor("app_menu_delegate_ctor");
             Method extras = ChromeHostResolver.require("app_menu_item_extras");
-            HookInstaller.method(ctor, new AltCallback(ID_MENU) {
+            HookInstaller.group(Map.of(ctor, new AltCallback(ID_MENU) {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || hook.args.length == 0 || !(hook.args[0] instanceof Context ctx)) return;
                     Activity activity = unwrapActivity(ctx);
@@ -503,12 +470,11 @@ final class ChromeBottomBarHooks {
                         delegatesByActivity.put(activity, new WeakReference<>(hook.thisObject));
                     }
                 }
-            });
-            HookInstaller.method(extras, new AltCallback(ID_MENU) {
+            }, extras, new AltCallback(ID_MENU) {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     // Passive callback to verify menu delegate health even if ctor ran before resolver ready.
                 }
-            });
+            }));
             menuReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_MENU, failure);
@@ -551,13 +517,13 @@ final class ChromeBottomBarHooks {
     private static void applySlots(BarState state, NativeScriptUi ui) {
         LinearLayout bar = state.bar;
         Context ctx = bar.getContext();
-        boolean customOn = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && isNativeBottomBarEnabled(ctx);
+        boolean customOn = navReady && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && isNativeBottomBarEnabled(ctx);
         if (!customOn) {
             restoreNativeOrder(state);
             return;
         }
         boolean replaceTabs = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_TABS);
-        boolean customMenu = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU);
+        boolean customMenu = menuReady && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU);
         if (state.customized && state.replaceTabs == replaceTabs && state.customMenu == customMenu) return;
         if (state.customized) restoreNativeOrder(state);
         state.replaceTabs = replaceTabs;

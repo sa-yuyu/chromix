@@ -142,6 +142,10 @@ public final class HookStatus {
         Target point = new Target(id, method); get(id).targets.add(point); return point;
     }
     static synchronized void registered(Target point, Check check) { point.check = check; }
+    /** Registration state only. Callback health is reported separately. */
+    public static synchronized boolean isInstalled(String id) {
+        return get(id).phase == Phase.ACTIVE;
+    }
     static synchronized void installed(String id) {
         Mutable value = get(id);
         // A one-shot startup hook may have already retired during registration.

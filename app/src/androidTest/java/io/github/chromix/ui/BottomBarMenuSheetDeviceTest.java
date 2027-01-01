@@ -132,7 +132,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 slot.setAlpha(0f);
                 image.setVisibility(View.GONE);
                 image.setAlpha(0f);
-                NewTabAddressBar.restoreVisibility(slot, image);
+                NewTabEngineIcon.restoreVisibility(slot, image);
                 assertEquals(View.VISIBLE, slot.getVisibility());
                 assertEquals(View.VISIBLE, image.getVisibility());
                 assertEquals(1f, slot.getAlpha(), 0f);

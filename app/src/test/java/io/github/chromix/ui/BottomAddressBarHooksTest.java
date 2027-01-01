@@ -7,9 +7,16 @@ import static org.junit.Assert.*;
 
 public final class BottomAddressBarHooksTest {
     @Test public void shortListsKeepHorizontalAlignmentAndAnchorAtBottom() {
-        assertEquals(Gravity.START | Gravity.BOTTOM, BottomAddressBarHooks.bottomGravity(-1));
-        assertEquals(Gravity.END | Gravity.BOTTOM, BottomAddressBarHooks.bottomGravity(Gravity.END | Gravity.TOP));
-        assertEquals(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, BottomAddressBarHooks.bottomGravity(Gravity.CENTER));
+        assertEquals(Gravity.START | Gravity.BOTTOM, BottomSuggestions.bottomGravity(-1));
+        assertEquals(Gravity.END | Gravity.BOTTOM, BottomSuggestions.bottomGravity(Gravity.END | Gravity.TOP));
+        assertEquals(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, BottomSuggestions.bottomGravity(Gravity.CENTER));
+    }
+
+    @Test public void unsupportedPositionSignatureIsLeftAlone() {
+        Object[] args = {true, true, false, true, false, false, false, false, false, 1};
+        Object[] original = args.clone();
+        BottomAddressBarHooks.adjustPosition(args, true);
+        assertArrayEquals(original, args);
     }
 
     @Test public void editingOnlyOverridesFocusWithBottomPreferenceAndOptIn() {

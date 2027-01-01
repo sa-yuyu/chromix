@@ -20,7 +20,7 @@ public final class ChromeDexBottomBarTest {
             "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
             "address_suggestions_manager", "address_suggestions_reverse",
             "address_suggestions_divider", "address_suggestions_divider_height",
-            "address_menu_show", "tabs_button_layout", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
+            "address_menu_show", "tabs_button_init", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
             "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
             "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
@@ -110,6 +110,8 @@ public final class ChromeDexBottomBarTest {
         assertEquals("Landroidx/recyclerview/widget/RecyclerView;", divider.parameters().get(1));
         assertEquals(divider.owner(), members.get("address_suggestions_divider_height").owner());
         assertEquals("I", members.get("address_suggestions_divider_height").result());
+        assertEquals(members.get("address_controller").owner(), members.get("tabs_button_init").owner());
+        assertFalse(members.get("tabs_button_init").isStatic());
         assertEquals("J2", members.get("address_toolbar_manager").name());
         assertEquals(members.get("address_toolbar_manager").result(), members.get("address_controller").owner());
         assertEquals("L2", members.get("address_controller").name());
@@ -132,7 +134,8 @@ public final class ChromeDexBottomBarTest {
         assertEquals("c", members.get("address_ntp_inline").name());
         assertEquals("Lww0;", members.get("address_menu_show").owner());
         assertEquals("a", members.get("address_menu_show").name());
-        assertEquals("onLayout", members.get("tabs_button_layout").name());
+        assertEquals("l", members.get("tabs_button_init").name());
+        assertEquals("Landroid/view/View$OnClickListener;", members.get("tabs_button_init").parameters().get(3));
         assertEquals("Lwse;", members.get("tabs_toolbar_swipe").owner());
         assertEquals("r", members.get("tabs_toolbar_swipe").name());
         assertEquals("Lxse;", members.get("tabs_show_layout").owner());

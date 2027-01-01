@@ -26,7 +26,10 @@ final class NewTabAddressBar {
     static final String ID = "bottom_address_content";
     private static final WeakHashMap<TextView, NewTabAddressBar> active = new WeakHashMap<>();
 
-    private static Policy installedPolicy;
+    private static volatile Policy installedPolicy;
+
+    static boolean installed() { return installedPolicy != null; }
+
     private final WeakReference<TextView> url;
     private final String hint;
     private static final WeakHashMap<Activity, Selection> selections = new WeakHashMap<>();
@@ -64,8 +67,7 @@ final class NewTabAddressBar {
         for (NewTabAddressBar state : active.values()) {
             NewTabEngineIcon icon = state.icon.get();
             if (icon != null && icon.owner == owner && icon.idle()) {
-                icon.checkSelection();
-                icon.load();
+                icon.checkSelection(true);
             }
         }
     }
@@ -141,6 +143,13 @@ final class NewTabAddressBar {
                 || !toolbar.isAttachedToWindow() || !toolbar.isShown()) return;
         Object model = policy.toolbarProvider.get(toolbar);
         if (model == null || policy.locationProvider.get(bar) != model || !policy.applies(model)) return;
+        // A deferred tab restore will run Chrome's own update. Repair only an
+        // already positioned toolbar that missed the position hook.
+        if (bar.isLaidOut()) {
+            int[] position = new int[2];
+            bar.getLocationInWindow(position);
+            if (position[1] >= bar.getRootView().getHeight() / 2) return;
+        }
         Method managerGetter = ChromeHostResolver.require("address_toolbar_manager");
         if (!managerGetter.getDeclaringClass().isInstance(owner)) return;
         Object manager = managerGetter.invoke(owner);
@@ -152,12 +161,7 @@ final class NewTabAddressBar {
         ChromeHostResolver.call("address_reposition", controller, false);
         refresh.invoke(toolbar);
         bar.requestLayout();
-        Object coordinator = ChromeHostResolver.get("address_status_coordinator", bar);
-        if (coordinator == null) return;
-        Object status = ChromeHostResolver.get("address_status_mediator", coordinator);
-        if (status != null && policy.statusProvider.get(status) == model && !policy.focused.getBoolean(status)) {
-            policy.refreshEngine.invoke(status, 0);
-        }
+        // bindEngine refreshes the native status once after the layout pass.
     }
 
     static boolean idleEngine(Object status) throws ReflectiveOperationException {
@@ -178,7 +182,6 @@ final class NewTabAddressBar {
         final Field buttonSpec = ChromeHostResolver.requireField("address_button_spec");
         final Field identityDisc = ChromeHostResolver.requireField("address_identity_disc");
         final ThreadLocal<Boolean> hideIdlePlus = new ThreadLocal<>();
-        final WeakHashMap<Object, WeakReference<Object>> statusByProvider = new WeakHashMap<>();
         final Method showEngine = ChromeHostResolver.require("address_show_engine");
         final Method refreshEngine = ChromeHostResolver.require("status_med_update");
         final Field statusProvider = ChromeHostResolver.requireField("address_status_provider");
@@ -214,12 +217,6 @@ final class NewTabAddressBar {
             Boolean previous = hideIdlePlus.get();
             Object provider = statusProvider.get(call.thisObject);
             boolean hide = !focused.getBoolean(call.thisObject) && applies(provider);
-            if (hide) {
-                WeakReference<Object> ref = statusByProvider.get(provider);
-                if (ref == null || ref.get() != call.thisObject) {
-                    statusByProvider.put(provider, new WeakReference<>(call.thisObject));
-                }
-            }
             if (hide == Boolean.TRUE.equals(previous)) return;
             // A nested update for another omnibox must use its own focus and tab.
             call.cleanup = () -> {
@@ -261,9 +258,17 @@ final class NewTabAddressBar {
             field.postOnAnimation(() -> {
                 if (state.icon.get() != binding || !binding.idle()) return;
                 try {
-                    WeakReference<Object> ref = statusByProvider.get(model);
-                    Object status = ref == null ? null : ref.get();
-                    if (idle(status)) refreshEngine.invoke(status, 0);
+                    // Resolve against the currently attached bar. A recreated view
+                    // can share the same model with a stale status mediator.
+                    if (ChromeHostResolver.has("address_status_coordinator")
+                            && ChromeHostResolver.has("address_status_mediator")) {
+                        Object coordinator = ChromeHostResolver.get("address_status_coordinator", bar);
+                        Object status = coordinator == null ? null
+                                : ChromeHostResolver.get("address_status_mediator", coordinator);
+                        if (status != null && statusProvider.get(status) == model && idle(status)) {
+                            refreshEngine.invoke(status, 0);
+                        }
+                    }
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                     HookStatus.error(ID, failure);
                 }
@@ -293,7 +298,7 @@ final class NewTabAddressBar {
                 if (icon == null || !icon.attached()) {
                     bindEngine(state, field, (View) call.thisObject, model);
                 } else {
-                    icon.checkSelection();
+                    icon.checkSelection(false);
                 }
                 state.update();
                 // Called on both focus changes and measurement. Keep Chrome's native
@@ -305,13 +310,6 @@ final class NewTabAddressBar {
                 throw failure;
             }
         }
-    }
-
-    static void restoreVisibility(View slot, ImageView image) {
-        if (slot.getVisibility() != View.VISIBLE) slot.setVisibility(View.VISIBLE);
-        if (slot.getAlpha() != 1f) slot.setAlpha(1f);
-        if (image.getVisibility() != View.VISIBLE) image.setVisibility(View.VISIBLE);
-        if (image.getAlpha() != 1f) image.setAlpha(1f);
     }
 
     NewTabAddressBar(TextView url, String hint) {
@@ -328,7 +326,7 @@ final class NewTabAddressBar {
         // Centering skips Chrome's NTP translation cleanup on the last blur frame.
         if (field.getTranslationX() != 0f) field.setTranslationX(0f);
         if (field.getScrollX() != 0) field.scrollTo(0, field.getScrollY());
-        if (!hintChanged && !TextUtils.equals(field.getHint(), hint)) {
+        if (!TextUtils.equals(field.getHint(), hint)) {
             previousHint = field.getHint();
             hintChanged = true;
             field.setHint(hint);
@@ -357,7 +355,6 @@ final class NewTabAddressBar {
     }
 
     static void clear() {
-        if (installedPolicy != null) installedPolicy.statusByProvider.clear();
         for (NewTabAddressBar state : active.values()) state.restore();
         active.clear();
         selections.clear();

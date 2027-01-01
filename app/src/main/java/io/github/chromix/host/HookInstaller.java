@@ -152,7 +152,7 @@ public final class HookInstaller {
             return register(executable, callback);
         });
     }
-    public static Set<HookHandle> group(java.util.Map<Method, Callback> methods) {
+    public static Set<HookHandle> group(java.util.Map<? extends Executable, Callback> methods) {
         Callback first = methods.values().iterator().next();
         return install(first, methods.keySet().toString(), () -> {
             Set<HookHandle> handles = new LinkedHashSet<>();
