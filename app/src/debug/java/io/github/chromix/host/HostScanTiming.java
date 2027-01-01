@@ -8,6 +8,8 @@ import java.util.function.LongSupplier;
 
 /** One resolver run. Ownership passes from the worker to the main thread via Handler.post. */
 final class HostScanTiming {
+    static void startup(String event) { Log.i("Chromix", "HOST_INIT " + event); }
+
     private final LongSupplier clock;
     private final StringBuilder stages = new StringBuilder();
     private final long start;

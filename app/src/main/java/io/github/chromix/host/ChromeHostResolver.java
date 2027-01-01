@@ -21,6 +21,21 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ChromeHostResolver {
     private static final long FIRST_DRAW_LIMIT_MS = 5000;
     private static volatile long firstDrawDeadline;
+    private static StartupInitialization startup;
+
+    public static void prepareFirstDraw(Context context) {
+        HookStatus.disabled("startup_frame");
+        HookStatus.disabled(StartupInitialization.ID);
+        if (!ChromixPolicy.PACKAGE.equals(context.getPackageName()) || startup != null) return;
+        startup = new StartupInitialization(new Handler(Looper.getMainLooper()));
+        startup.prefetch(context);
+    }
+
+    public static void deferInitialization(Class<?> tab) {
+        long until = firstDrawDeadline;
+        if (until != 0 && startup != null) startup.install(tab, until);
+    }
+
     private static volatile boolean ready;
     private static volatile boolean capacityDetected;
     private static volatile boolean siteSearchDetected;
@@ -124,6 +139,7 @@ public final class ChromeHostResolver {
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();
         HostScanTiming timing = new HostScanTiming();
+        Handler main = new Handler(Looper.getMainLooper());
         ReloadWorkers.thread(() -> {
             timing.mark("dispatch");
             Map<String, AccessibleObject> methods = new LinkedHashMap<>();
@@ -147,7 +163,9 @@ public final class ChromeHostResolver {
                 if (refresh) {
                     // Hashing the full APK can itself outlast the first frame. Share one
                     // deadline across windows, including recreation during discovery.
-                    if (!cached) firstDrawDeadline = SystemClock.uptimeMillis() + FIRST_DRAW_LIMIT_MS;
+                    if (!cached && stableChrome()) {
+                        firstDrawDeadline = SystemClock.uptimeMillis() + FIRST_DRAW_LIMIT_MS;
+                    }
                     fingerprint = HookCache.fingerprint(cache.apks);
                     timing.mark("fingerprint");
                     if (!cached) {
@@ -155,7 +173,6 @@ public final class ChromeHostResolver {
                         timing.mark("contentRead");
                         cached = state != null && bindAll(state.dex(), loader, methods, resolvedJni, errors, true);
                         timing.mark("contentBind");
-                        if (cached) firstDrawDeadline = 0;
                     }
                     if (!cached) {
                         var dex = ChromeDexIndex.scan(cache.apks, timing.dexSteps());
@@ -193,13 +210,16 @@ public final class ChromeHostResolver {
                 siteSearchCtorOrder = resolvedCtorOrder;
                 failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
                 timing.mark("finalizeBindings");
-                new Handler(Looper.getMainLooper()).post(() -> {
+                main.post(() -> {
                     timing.mark("mainQueue");
                     ready = true;
                     try {
                         complete.run();
                     } finally {
                         firstDrawDeadline = 0;
+                        var current = startup;
+                        startup = null;
+                        if (current != null) current.complete();
                         timing.finish();
                     }
                 });

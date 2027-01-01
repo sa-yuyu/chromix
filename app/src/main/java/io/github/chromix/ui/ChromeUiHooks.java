@@ -57,9 +57,14 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
-                if (!ChromeHostResolver.ready() && ChromixPolicy.PACKAGE.equals(a.getPackageName())
+                if (!ChromeHostResolver.ready()
+                        && ChromixPolicy.PACKAGE.equals(a.getPackageName())
                         && "org.chromium.chrome.browser.ChromeTabbedActivity".equals(a.getClass().getName())) {
-                    safely(() -> firstDraw.watch(a));
+                    safely(() -> ChromeHostResolver.deferInitialization(a.getClass()));
+                    safely(() -> {
+                        firstDraw.watch(a.getWindow().getDecorView());
+                        firstDraw.enableFirstFrame();
+                    });
                 }
                 safely(() -> ChromeQrScan.resumed(a, ui));
                 safely(() -> NtpShortcutsPolicy.resumed(a));
@@ -77,6 +82,7 @@ public final class ChromeUiHooks {
             public void onActivityStopped(Activity a) {}
             public void onActivitySaveInstanceState(Activity a, Bundle b) { safely(() -> ui.saveHostState(a, b)); }
             public void onActivityDestroyed(Activity a) {
+                safely(() -> firstDraw.release(a.getWindow().peekDecorView()));
                 safely(() -> ChromeQrScan.destroyed(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityDestroyed(a));
                 safely(() -> ChromeBottomBarHooks.onActivityDestroyed(a));

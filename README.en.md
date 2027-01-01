@@ -71,6 +71,7 @@ The following builds (`arm64-v8a`) have passed device verification:
 <details>
 <summary><strong>Missing controls, troubleshooting & diagnostic reports</strong></summary>
 
+- **The first launch after an update can take longer.** When Chrome needs a new scan, chromix tries to delay tab restoration and opening external links for up to five seconds while it scans and installs hooks. A chromix startup screen may appear during this time. If the wait expires, startup continues while the scan finishes in the background. Later launches usually reuse the cached results.
 - **Missing entry or post-update issues**: Confirm your Chrome Stable build and LSPosed scope, then force-stop and reopen Chrome. You can also launch settings from **chromix app home → Module settings** (falls back to a built-in page if Chrome’s settings entry is unavailable).
 - **Logs & status**: Check **Hook status**, **Module log**, and **Network request log** (current process only) under **Module settings → Debugging**, or view script output via **Userscripts → ⋮ → Script log**.
 - **Filing an issue**: Export a report via **Module log → ⋮ → Export diagnostic report** (or tap **Copy report** on the Hook status page) and attach the timestamp and repro steps on [Issues](https://github.com/sa-yuyu/chromix/issues). Review script logs for private data before sharing.

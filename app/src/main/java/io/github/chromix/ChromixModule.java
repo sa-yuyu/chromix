@@ -91,6 +91,7 @@ public final class ChromixModule extends XposedModule {
                     @Override protected void beforeCall(HookInstaller.Call hook) {
                         Context context = (Context) hook.args[0];
                         if (!ChromixPolicy.isBrowser(context.getPackageName())) return;
+                        ChromeHostResolver.prepareFirstDraw(context);
                         store = new ScriptStore(context);
                         SearchEnginePolicy.applyPendingWebDataReset(context, store);
                         ChromeCommandLineFeatures.prepare(context, store);

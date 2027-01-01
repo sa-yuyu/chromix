@@ -1,114 +1,145 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
-import android.app.Activity;
-import android.content.Intent;
-import android.os.Build;
+import android.content.Context;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
-import java.lang.ref.WeakReference;
+import io.github.chromix.R;
+
+import java.util.IdentityHashMap;
 import java.util.function.LongSupplier;
 
-/** Main thread only. Leave Chrome's own draw blockers and navigation untouched. */
-final class StartupDrawGate implements ViewTreeObserver.OnPreDrawListener, Runnable {
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static io.github.chromix.ui.NativeUi.dp;
+
+/** Main thread only. Cover the window without cancelling Chrome's first draw. */
+final class StartupDrawGate implements Runnable {
     private final Handler main;
     private final LongSupplier deadline;
-    private WeakReference<View> decor = new WeakReference<>(null);
-    private boolean waiting;
-    private Runnable clearSplash;
-    private Runnable removeSplash;
+    private final IdentityHashMap<FrameLayout, Screen> screens = new IdentityHashMap<>();
+    private Runnable removeHook;
 
     StartupDrawGate(Handler main, LongSupplier deadline) {
         this.main = main;
         this.deadline = deadline;
     }
 
-    void watch(Activity activity) {
-        Intent intent = activity.getIntent();
-        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())) {
-            // External navigations need the first render to finish early script setup.
-            // On older Android versions leave the external launch unobstructed.
-            if (Build.VERSION.SDK_INT >= 31 && deadline.getAsLong() > SystemClock.uptimeMillis()) {
-                run();
-                Splash.install(activity, this);
-            }
-            return;
-        }
-        watch(activity.getWindow().getDecorView());
-    }
-
-    @androidx.annotation.RequiresApi(31)
-    private static final class Splash {
-        static void install(Activity activity, StartupDrawGate gate) {
-            var screen = activity.getSplashScreen();
-            View owner = activity.getWindow().getDecorView();
-            screen.setOnExitAnimationListener(view -> {
-                if (gate.decor.get() != owner || gate.deadline.getAsLong() <= SystemClock.uptimeMillis()) {
-                    view.remove();
-                    return;
-                }
-                view.setClickable(true);
-                gate.removeSplash = view::remove;
-            });
-            gate.decor = new WeakReference<>(owner);
-            gate.clearSplash = screen::clearOnExitAnimationListener;
-            gate.waiting = gate.main.postAtTime(gate, gate.deadline.getAsLong());
-            if (!gate.waiting) gate.run();
-        }
-    }
-
-    void watch(View view) {
-        if (decor.get() == view) return;
-        run();
-        view.getViewTreeObserver().addOnPreDrawListener(this);
-        decor = new WeakReference<>(view);
-    }
-
-    void release(View view) {
-        if (decor.get() == view) run();
-    }
-
-    @Override public boolean onPreDraw() {
-        // Resolve at draw time: the worker may finish checking the cache after onResume.
+    void watch(View decor) {
         long until = deadline.getAsLong();
-        if (decor.get() == null || until <= SystemClock.uptimeMillis()) {
-            run();
-            return true;
+        if (!(decor instanceof FrameLayout root) || until <= SystemClock.uptimeMillis()
+                || screens.containsKey(root)) return;
+        Screen screen = new Screen(root.getContext());
+        if (screens.isEmpty() && !main.postAtTime(this, until)) return;
+        screens.put(root, screen);
+        root.addView(screen, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        View content = root.findViewById(android.R.id.content);
+        if (content != null) {
+            screen.content = content;
+            screen.previous = content.getImportantForAccessibility();
+            content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
-        if (!waiting) {
-            waiting = main.postAtTime(this, until);
-            if (!waiting) {
-                run();
-                return true;
-            }
+    }
+
+    void enableFirstFrame() {
+        if (screens.isEmpty() || removeHook != null) return;
+        removeHook = StartupFrame.install(this);
+    }
+
+    // Chrome may cancel drawing until the active tab exists. Allow just the
+    // initial covered frame. Later frames retain every host listener's decision.
+    boolean coveredFirstFrame(ViewTreeObserver tree) {
+        if (deadline.getAsLong() <= SystemClock.uptimeMillis()) return false;
+        for (var entry : screens.entrySet()) {
+            FrameLayout root = entry.getKey();
+            Screen screen = entry.getValue();
+            if (root.getViewTreeObserver() != tree || !screen.isShown() || !screen.claimFirstFrame(root)) continue;
+            main.post(this::removeIfDrawn);
+            return true;
         }
         return false;
     }
 
+    private void removeIfDrawn() {
+        if (removeHook == null) return;
+        for (Screen screen : screens.values()) if (!screen.drawn) return;
+        removeHook.run();
+        removeHook = null;
+    }
+
+    void release(View decor) {
+        Screen screen = screens.remove(decor);
+        if (screen == null) return;
+        if (screens.isEmpty()) main.removeCallbacks(this);
+        removeIfDrawn();
+        View content = screen.content;
+        if (content != null
+                && content.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
+            content.setImportantForAccessibility(screen.previous);
+        ((FrameLayout) decor).removeView(screen);
+    }
+
     @Override public void run() {
-        View view = decor.get();
-        decor.clear();
-        if (waiting) main.removeCallbacks(this);
-        boolean redraw = waiting;
-        waiting = false;
-        if (clearSplash != null) {
-            Runnable clear = clearSplash;
-            Runnable remove = removeSplash;
-            clearSplash = removeSplash = null;
-            try {
-                clear.run();
-            } finally {
-                if (remove != null) remove.run();
+        for (View root : screens.keySet().toArray(new View[0])) release(root);
+    }
+
+    static final class Screen extends LinearLayout {
+        View content;
+        int previous;
+        private boolean drawn;
+
+        boolean claimFirstFrame(FrameLayout root) {
+            if (drawn || !isOpaque() || getParent() != root
+                    || root.getChildAt(root.getChildCount() - 1) != this
+                    || getLeft() != 0 || getTop() != 0 || getAlpha() != 1f
+                    || !getMatrix().isIdentity() || getClipBounds() != null || getAnimation() != null
+                    || root.getScrollX() != 0 || root.getScrollY() != 0
+                    || getWidth() == 0 || getWidth() != root.getWidth()
+                    || getHeight() == 0 || getHeight() != root.getHeight()) return false;
+            // Child order alone does not account for elevated host views.
+            for (int i = 0; i < root.getChildCount() - 1; i++) {
+                View sibling = root.getChildAt(i);
+                if (sibling.getVisibility() == VISIBLE && sibling.getZ() > getZ()) return false;
             }
-            return;
+            drawn = true;
+            return true;
         }
-        if (view == null) return;
-        // The floating observer is merged into the window's observer on attachment.
-        ViewTreeObserver tree = view.getViewTreeObserver();
-        if (tree.isAlive()) tree.removeOnPreDrawListener(this);
-        if (redraw) view.invalidate();
+
+        Screen(Context host) {
+            super(NativeUi.settingsContext(host));
+            Context context = getContext();
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            setBackgroundColor(NativeUi.panelSurface(context));
+            int margin = dp(context, UiMetrics.DIALOG_PADDING);
+            setPadding(margin, 0, margin, 0);
+            setClickable(true);
+            setElevation(dp(context, 24));
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ImageView logo = new ImageView(context);
+            logo.setImageDrawable(ModuleStrings.forHost(host).getDrawable(R.mipmap.ic_launcher, null));
+            logo.setBackground(NativeUi.shape(context, NativeUi.panelSurface(context), UiMetrics.GROUP_RADIUS));
+            logo.setClipToOutline(true);
+            logo.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int size = dp(context, 80);
+            addView(logo, size, size);
+
+            TextView status = new TextView(context);
+            status.setText(ModuleStrings.string(host, R.string.startup_preparing));
+            status.setTextColor(NativeUi.color(context, android.R.attr.textColorPrimary));
+            status.setTextSize(UiMetrics.INPUT);
+            status.setGravity(Gravity.CENTER);
+            status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+            status.setPadding(0, margin, 0, dp(context, UiMetrics.ROW_VERTICAL));
+            addView(status, WRAP_CONTENT, WRAP_CONTENT);
+        }
     }
 }

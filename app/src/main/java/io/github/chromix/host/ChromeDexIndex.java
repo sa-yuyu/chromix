@@ -190,21 +190,23 @@ public final class ChromeDexIndex {
     static Result scan(List<File> apks, Consumer<String> steps) throws IOException {
         ChromeDexIndex index = new ChromeDexIndex();
         index.steps = steps;
-        for (File apk : apks) {
-            var container = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault());
-            for (String entry : container.getDexEntryNames()) {
-                var dex = container.getEntry(entry);
-                if (dex == null) throw new IOException("Missing dex entry");
-                var dexFile = dex.getDexFile();
-                for (ClassDef definition : dexFile.getClasses()) {
-                    if (index.classes.putIfAbsent(definition.getType(), definition) != null)
-                        throw new IOException("Duplicate host class definition");
-                }
-            }
-        }
+        for (File apk : apks) index.readClasses(apk);
         index.step("classes");
         return index.discover();
     }
+    void readClasses(File apk) throws IOException {
+        var container = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault());
+        for (String entry : container.getDexEntryNames()) {
+            var dex = container.getEntry(entry);
+            if (dex == null) throw new IOException("Missing dex entry");
+            var dexFile = dex.getDexFile();
+            for (ClassDef definition : dexFile.getClasses()) {
+                if (classes.putIfAbsent(definition.getType(), definition) != null)
+                    throw new IOException("Duplicate host class definition");
+            }
+        }
+    }
+
     // Also used by fixtures with renamed classes/methods, without any Android runtime.
     public static Result scanClasses(Collection<? extends ClassDef> definitions) {
         ChromeDexIndex index = new ChromeDexIndex();
