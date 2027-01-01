@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 55;
+    public static final int SCHEMA = 68;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -37,6 +37,15 @@ public final class ChromeDexIndex {
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
     public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+            "address_regular_ntp", "address_toolbar_provider", "address_model_private", "address_model_url",
+            "address_is_ntp", "address_optional", "address_button_spec", "address_identity_disc",
+            "address_center", "address_url_view", "address_location_provider", "address_classification",
+            "address_regular_context", "address_status_provider", "address_show_engine",
+            "address_top_preference", "address_transition", "address_ntp_inline",
+            "address_menu_show", "tabs_button_layout", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
+            "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
+            "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
+            "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
@@ -107,7 +116,7 @@ public final class ChromeDexIndex {
             "status_prop_click_key", "status_prop_icon_key",
             "status_model_get", "status_binder_bind",
             "bottom_bar_enabled", "bottom_bar_eligible", "bottom_bar_user_enabled",
-            "bottom_bar_tablet", "bottom_bar_automotive", "bottom_bar_show_toggle", "bottom_bar_inflate", "bottom_bar_layout", "hub_toolbar_inflate",
+            "bottom_bar_tablet", "bottom_bar_automotive", "bottom_bar_show_toggle", "bottom_bar_inflate", "bottom_bar_layout",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
             "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
             "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
@@ -284,6 +293,9 @@ public final class ChromeDexIndex {
             "SearchEngine_ManualChange", "OmniboxSiteSearch",
             "), is managed=",
             "custom_search_engine_item_list",
+            ChromeDexBottomBar.ANCHOR_POSITION_STARTUP, ChromeDexBottomBar.ANCHOR_POSITION_CHANGED,
+            "MobileUsingMenuBySwButtonTap", "MobileToolbarSwipeOpenStackView",
+            "incognitoReauthPending", "incognito.incognito_reauthentication", "UpdateTabGroupColors", "CloseGroup",
             ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_ENABLED,
             ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_IPH);
     private List<Method> cachedActivityMethods;

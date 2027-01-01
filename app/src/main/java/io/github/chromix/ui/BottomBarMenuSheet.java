@@ -93,19 +93,21 @@ final class BottomBarMenuSheet {
     }
 
     static void show(Activity activity, NativeScriptUi ui, LinearLayout bar) {
-        if (!ui.alive(activity)) return;
+        if (ui.alive(activity) && !tryShow(activity, ui, bar)) {
+            Toast.makeText(activity, ModuleStrings.string(activity, R.string.unavailable), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    static boolean tryShow(Activity activity, NativeScriptUi ui, LinearLayout bar) {
+        if (!ui.alive(activity)) return false;
         if (isShowing(activity)) {
             dismissActive();
-            return;
+            return true;
         }
         dismissActive();
 
         Object delegate = ChromeBottomBarHooks.menuDelegate(activity);
-        if (delegate == null) {
-            Toast.makeText(activity, ModuleStrings.forHost(activity).getString(R.string.unavailable),
-                    Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (delegate == null) return false;
 
         List<MenuEntry> liveEntries;
         boolean incognito = false;
@@ -121,9 +123,7 @@ final class BottomBarMenuSheet {
                     break;
                 }
             }
-            Toast.makeText(activity, ModuleStrings.forHost(activity).getString(R.string.unavailable),
-                    Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
 
         if (!incognito && !liveEntries.isEmpty()) {
@@ -197,7 +197,7 @@ final class BottomBarMenuSheet {
         // in screen coordinates, without including the card's animated translation.
         int[] location = new int[2];
         card.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (!bar.isShown() || bar.getHeight() == 0) return;
+            if (bar == null || !bar.isShown() || bar.getHeight() == 0) return;
             root.getLocationOnScreen(location);
             int rootY = location[1];
             bar.getLocationOnScreen(location);
@@ -251,7 +251,7 @@ final class BottomBarMenuSheet {
         if (!NativeUi.showDialog(activity, dialog)) {
             activeDialog = null;
             activeActivity = null;
-            return;
+            return false;
         }
         if (window != null) {
             WindowManager.LayoutParams lp = window.getAttributes();
@@ -270,6 +270,7 @@ final class BottomBarMenuSheet {
             card.animate().alpha(1f).translationY(0f)
                     .setDuration(160).setInterpolator(new DecelerateInterpolator()).start();
         }
+        return true;
     }
 
     static FrameLayout buildActions(Context ctx, NativeUi material, HorizontalSnapPager pager,
@@ -284,21 +285,27 @@ final class BottomBarMenuSheet {
         return actions;
     }
 
-    /** Keep the last three controls aligned with the host independently of the page grid. */
+    static FrameLayout tabActions(Context ctx, LinearLayout bar) {
+        return new ToolbarActions(ctx, bar, 0, 2, 4);
+    }
+
+    /** Align controls with Chrome's slots. Without explicit indices, use the trailing slots. */
     private static final class ToolbarActions extends FrameLayout {
+        private final int[] slots;
         private final LinearLayout bar;
         private final int[] location = new int[2];
         private final int[] starts = new int[BottomToolbarConfig.SLOT_COUNT];
         private boolean measuredSlots;
 
-        ToolbarActions(Context ctx, LinearLayout bar) {
+        ToolbarActions(Context ctx, LinearLayout bar, int... slots) {
             super(ctx);
             this.bar = bar;
+            this.slots = slots;
             setMinimumHeight(NativeUi.dp(ctx, 48));
         }
 
         private boolean hasFiveSlots() {
-            if (bar.getWidth() == 0 || bar.getChildCount() < BottomToolbarConfig.SLOT_COUNT) return false;
+            if (bar == null || bar.getWidth() == 0 || bar.getChildCount() < BottomToolbarConfig.SLOT_COUNT) return false;
             for (int i = 0; i < BottomToolbarConfig.SLOT_COUNT; i++) {
                 View slot = bar.getChildAt(i);
                 if (slot.getVisibility() != VISIBLE || slot.getWidth() == 0) return false;
@@ -308,19 +315,19 @@ final class BottomBarMenuSheet {
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec);
-            int height = resolveSize(Math.max(getMinimumHeight(), bar.getHeight()), heightSpec);
+            int height = resolveSize(Math.max(getMinimumHeight(), bar == null ? 0 : bar.getHeight()), heightSpec);
             setMeasuredDimension(width, height);
             measuredSlots = hasFiveSlots();
             int count = BottomToolbarConfig.SLOT_COUNT;
             for (int i = 0; i < getChildCount(); i++) {
-                int slotIndex = count - getChildCount() + i;
+                int slotIndex = slots.length == 0 ? count - getChildCount() + i : slots[i];
                 int slotWidth;
                 if (measuredSlots) {
                     View slot = bar.getChildAt(slotIndex);
                     starts[i] = slot.getLeft();
                     slotWidth = slot.getWidth();
                 } else {
-                    // Use equal widths until Chrome has measured all five buttons.
+                    // The bottom address bar has no slots. Also use equal widths before layout.
                     int column = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? count - 1 - slotIndex : slotIndex;
                     starts[i] = width * column / count;
                     slotWidth = width * (column + 1) / count - starts[i];
@@ -670,13 +677,23 @@ final class BottomBarMenuSheet {
     }
 
     private static List<MenuEntry> ensureSyntheticEntries(Activity activity, List<MenuEntry> out) {
+        boolean hasHome = false;
         boolean hasUserscripts = false;
         boolean hasAdblock = false;
         for (MenuEntry entry : out) {
+            if ("homepage_menu_id".equals(entry.stableKey())) hasHome = true;
             if (BottomToolbarConfig.SYNTHETIC_USERSCRIPTS.equals(entry.stableKey())) hasUserscripts = true;
             if (BottomToolbarConfig.SYNTHETIC_ADBLOCK.equals(entry.stableKey())) hasAdblock = true;
         }
         Resources strings = ModuleStrings.forHost(activity);
+        // Chrome can omit Home from the menu while the toolbar still offers it.
+        if (!hasHome) {
+            int home = ChromeBottomBarHooks.hostId(activity, "homepage_menu_id");
+            if (home != 0) {
+                out.add(new MenuEntry(home, "homepage_menu_id", strings.getString(R.string.bottom_bar_action_home),
+                        new ChromeUiIcon(activity, Icon.HOME, 24), true, false, false, false, false, null));
+            }
+        }
         if (!hasUserscripts) {
             out.add(new MenuEntry(
                     BottomToolbarConfig.MENU_ID_USERSCRIPTS,
@@ -696,7 +713,7 @@ final class BottomBarMenuSheet {
         return out;
     }
 
-    private static void attachDragDismiss(Context ctx, View handle, View card, Dialog dialog) {
+    static void attachDragDismiss(Context ctx, View handle, View card, Dialog dialog) {
         int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         int threshold = NativeUi.dp(ctx, 72);
         handle.setOnTouchListener(new View.OnTouchListener() {

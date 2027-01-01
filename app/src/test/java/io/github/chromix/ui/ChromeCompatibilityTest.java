@@ -86,4 +86,29 @@ public final class ChromeCompatibilityTest {
         assertTrue(enabled("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, false, false,
                 flag -> flag == ChromeFlag.BOTTOM_TOOLBAR_CUSTOM));
     }
+
+    @Test public void bottomControlsCanBeEnabledIndependently() {
+        var group = HookStatus.Group.BOTTOM_BAR;
+        for (int mask = 0; mask < 64; mask++) {
+            var flags = java.util.EnumSet.noneOf(ChromeFlag.class);
+            ChromeFlag[] options = { ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, ChromeFlag.BOTTOM_ADDRESS_CUSTOM,
+                    ChromeFlag.BOTTOM_TOOLBAR_TABS, ChromeFlag.BOTTOM_TOOLBAR_MENU,
+                    ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU };
+            for (int i = 0; i < options.length; i++) if ((mask & (1 << i)) != 0) flags.add(options[i]);
+            boolean toolbar = (mask & 1) != 0;
+            boolean address = (mask & 2) != 0;
+            boolean toolbarMenu = toolbar && (mask & 8) != 0;
+            boolean addressTabs = address && (mask & 16) != 0;
+            boolean addressMenu = address && (mask & 32) != 0;
+            java.util.function.Predicate<ChromeFlag> on = flags::contains;
+            assertEquals(toolbar, enabled("bottom_bar_layout", group, false, false, on));
+            assertEquals(toolbar, enabled("bottom_bar_top_hide", group, false, false, on));
+            assertEquals(address, enabled("bottom_address_content", group, false, false, on));
+            assertEquals(address, enabled("bottom_address_ntp", group, false, false, on));
+            assertEquals(addressTabs, enabled("bottom_address_tabs", group, false, false, on));
+            assertEquals(addressTabs, enabled("bottom_address_swipe", group, false, false, on));
+            assertEquals(addressMenu, enabled("bottom_address_menu", group, false, false, on));
+            assertEquals(toolbarMenu || addressMenu, enabled("bottom_bar_menu_sheet", group, false, false, on));
+        }
+    }
 }

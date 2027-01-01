@@ -36,7 +36,9 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
             "chrome.qrScan", "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic",
-            "chrome.bottomToolbarCustom", "chrome.bottomToolbarHideTopBack", "chrome.bottomToolbarHideTopMenu");
+            "chrome.bottomAddressCustom", "chrome.bottomAddressTabs", "chrome.bottomAddressMenu",
+            "chrome.bottomToolbarCustom", "chrome.bottomToolbarTabs", "chrome.bottomToolbarMenu",
+            "chrome.bottomToolbarHideTopBack", "chrome.bottomToolbarHideTopMenu");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
     private final Context context;
@@ -344,6 +346,26 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.disableQuic" -> {
                 if (value != null) store.setQuicDisabled(value);
                 yield store.quicDisabled();
+            }
+            case "chrome.bottomToolbarTabs" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_TABS, value);
+                yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_TABS);
+            }
+            case "chrome.bottomToolbarMenu" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_MENU, value);
+                yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU);
+            }
+            case "chrome.bottomAddressTabs" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_ADDRESS_TABS, value);
+                yield store.chrome(ChromeFlag.BOTTOM_ADDRESS_TABS);
+            }
+            case "chrome.bottomAddressMenu" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_ADDRESS_MENU, value);
+                yield store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU);
+            }
+            case "chrome.bottomAddressCustom" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM, value);
+                yield store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
             }
             case "chrome.bottomToolbarCustom" -> {
                 if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, value);

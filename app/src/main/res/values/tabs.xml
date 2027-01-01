@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tabs_regular">Tabs</string>
+    <string name="tabs_private">Private</string>
+    <string name="tabs_groups">Groups</string>
+    <string name="tabs_new">New tab</string>
+    <string name="tabs_new_private">New incognito tab</string>
+    <string name="tabs_new_group">New group</string>
+    <string name="tabs_new_in_group">New tab in group</string>
+    <string name="tabs_native">Open Chrome tab switcher</string>
+    <string name="tabs_dismiss">Dismiss tab switcher</string>
+    <string name="tabs_back_groups">Back to groups</string>
+    <string name="tabs_more">More tab options</string>
+    <string name="tabs_close_group">Close group</string>
+    <string name="tabs_confirm_group">Close “%1$s” and all its tabs?</string>
+    <string name="tabs_close">Close %1$s</string>
+    <string name="tabs_close_all">Close all</string>
+    <plurals name="tabs_confirm_regular">
+        <item quantity="one">Close %1$d ungrouped tab?</item>
+        <item quantity="other">Close all %1$d ungrouped tabs?</item>
+    </plurals>
+    <plurals name="tabs_confirm_private">
+        <item quantity="one">Close %1$d incognito tab?</item>
+        <item quantity="other">Close all %1$d incognito tabs?</item>
+    </plurals>
+    <string name="tabs_empty">No open tabs</string>
+    <string name="tabs_empty_private">No incognito tabs</string>
+    <string name="tabs_empty_groups">No tab groups</string>
+    <string name="tabs_group_name">Group name</string>
+    <plurals name="tabs_count">
+        <item quantity="one">%1$d tab</item>
+        <item quantity="other">%1$d tabs</item>
+    </plurals>
+    <string name="tabs_options">Options for %1$s</string>
+    <string name="tabs_edit_group">Edit group</string>
+    <string name="tabs_group_name_required">Enter a group name</string>
+    <string-array name="tabs_group_colors">
+        <item>Gray</item>
+        <item>Blue</item>
+        <item>Red</item>
+        <item>Yellow</item>
+        <item>Green</item>
+        <item>Pink</item>
+        <item>Purple</item>
+        <item>Cyan</item>
+        <item>Orange</item>
+    </string-array>
+    <string name="tabs_ungroup">Ungroup and keep tabs</string>
+    <string name="tabs_group_actions">Group actions</string>
+    <string name="tabs_close_all_groups">Close all groups</string>
+    <plurals name="tabs_confirm_all_groups">
+        <item quantity="one">Close %1$d group and its tabs in this window? Ungrouped and incognito tabs will stay open.</item>
+        <item quantity="other">Close all %1$d groups and their tabs in this window? Ungrouped and incognito tabs will stay open.</item>
+    </plurals>
+    <string name="tabs_by_name">By name</string>
+    <string name="tabs_by_count">By tab count</string>
+    <string name="tabs_locked">Open incognito tabs in Chrome</string>
+</resources>

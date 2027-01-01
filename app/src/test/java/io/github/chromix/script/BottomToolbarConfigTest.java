@@ -22,7 +22,7 @@ public final class BottomToolbarConfigTest {
 
     @Test public void defaultPageOneShowsExactTenPriorityItemsWithoutToolbarDuplicates() {
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
-                REGULAR_PAGE_LIVE, s -> s, List.of(), Set.of());
+                REGULAR_PAGE_LIVE, s -> s, List.of(), BottomToolbarConfig.defaults().menuHidden());
         assertEquals(List.of("bookmark_this_page_id", "all_bookmarks_menu_id"), merged.subList(0, 2));
         assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER, merged.subList(0, 10));
         assertFalse(merged.contains("back_menu_id"));
@@ -48,6 +48,24 @@ public final class BottomToolbarConfigTest {
         assertFalse(merged.contains("translate_id"));
         assertFalse(merged.contains("back_menu_id"));
         assertTrue(merged.contains("new_tab_menu_id"));
+    }
+
+    @Test public void defaultHiddenActionsCanBeEnabledAndStayEnabledAfterRestore() throws Exception {
+        List<String> actions = List.of("back_menu_id", "forward_menu_id", "homepage_menu_id", "help_id");
+        assertEquals(Set.copyOf(actions), BottomToolbarConfig.defaults().menuHidden());
+        BottomToolbarConfig legacy = BottomToolbarConfig.fromStorage(
+                new JSONObject().put("bottomMenuHidden", new JSONArray()).toString());
+        assertEquals(BottomToolbarConfig.defaults(), legacy);
+        for (int mask = 0; mask < 16; mask++) {
+            var hidden = new java.util.LinkedHashSet<String>();
+            for (int i = 0; i < actions.size(); i++) if ((mask & (1 << i)) != 0) hidden.add(actions.get(i));
+            BottomToolbarConfig config = new BottomToolbarConfig(actions, hidden);
+            JSONObject data = config.toJson().put("disableWebRtc", false);
+            assertEquals(config, BottomToolbarConfig.fromStorage(data.toString()));
+            assertEquals(hidden, ChromeBackup.parse(data).bottomMenuHidden());
+            assertEquals(actions.stream().filter(key -> !hidden.contains(key)).toList(),
+                    BottomToolbarConfig.mergeMenuItems(actions, key -> key, config.menuOrder(), config.menuHidden()));
+        }
     }
 
     @Test public void duplicateAliasesCanonicalizeToSingleEntry() {
@@ -119,18 +137,38 @@ public final class BottomToolbarConfigTest {
         assertEquals(1, pages.get(2).size());
     }
 
+    @Test public void tabsAndMenusAreOptInAndBackedUpSeparately() throws Exception {
+        ChromeFlag[] flags = { ChromeFlag.BOTTOM_TOOLBAR_TABS, ChromeFlag.BOTTOM_TOOLBAR_MENU,
+                ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU };
+        JSONObject data = new JSONObject().put("disableWebRtc", false)
+                .put("bottomToolbarCustom", true).put("bottomAddressCustom", true);
+        for (ChromeFlag flag : flags) {
+            assertFalse(flag.defaultValue);
+            assertFalse(ChromeBackup.parse(data).flags().containsKey(flag));
+        }
+        for (int mask = 0; mask < 16; mask++) {
+            for (int i = 0; i < flags.length; i++) data.put(flags[i].field, (mask & (1 << i)) != 0);
+            ChromeBackup backup = ChromeBackup.parse(data);
+            for (int i = 0; i < flags.length; i++) {
+                assertEquals(Boolean.valueOf((mask & (1 << i)) != 0), backup.flags().get(flags[i]));
+            }
+        }
+    }
+
     @Test public void backupPreservesOldBackupsAndRejectsMalformedBottomToolbarData() throws Exception {
         JSONObject old = new JSONObject().put("disableWebRtc", false);
         ChromeBackup parsedOld = ChromeBackup.parse(old);
         assertNull(parsedOld.bottomMenuOrder());
         assertNull(parsedOld.bottomMenuHidden());
         assertFalse(parsedOld.flags().containsKey(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM));
+        assertFalse(parsedOld.flags().containsKey(ChromeFlag.BOTTOM_ADDRESS_CUSTOM));
         assertFalse(parsedOld.flags().containsKey(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK));
         assertFalse(parsedOld.flags().containsKey(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
 
         JSONObject valid = new JSONObject()
                 .put("disableWebRtc", false)
                 .put("bottomToolbarCustom", true)
+                .put("bottomAddressCustom", false)
                 .put("bottomToolbarHideTopBack", true)
                 .put("bottomToolbarHideTopMenu", false)
                 .put("bottomToolbarSlots", new JSONArray(List.of("back", "forward", "home", "tab_switcher", "menu")))
@@ -138,10 +176,12 @@ public final class BottomToolbarConfigTest {
                 .put("bottomMenuHidden", new JSONArray(List.of("bookmark_this_page_menu_id")));
         ChromeBackup parsed = ChromeBackup.parse(valid);
         assertEquals(Boolean.TRUE, parsed.flags().get(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM));
+        assertEquals(Boolean.FALSE, parsed.flags().get(ChromeFlag.BOTTOM_ADDRESS_CUSTOM));
         assertEquals(Boolean.TRUE, parsed.flags().get(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK));
         assertEquals(Boolean.FALSE, parsed.flags().get(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
         assertEquals(List.of("preferences_id", "share_menu_id"), parsed.bottomMenuOrder());
-        assertEquals(Set.of("bookmark_this_page_id"), parsed.bottomMenuHidden());
+        assertEquals(Set.of("bookmark_this_page_id", "back_menu_id", "forward_menu_id",
+                "homepage_menu_id", "help_id"), parsed.bottomMenuHidden());
 
         assertEquals(parsed, ChromeBackup.parse(valid.put("bottomToolbarSlots", "obsolete")));
         valid.remove("bottomToolbarSlots");

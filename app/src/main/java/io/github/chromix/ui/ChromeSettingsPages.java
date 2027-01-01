@@ -283,7 +283,8 @@ final class ChromeSettingsPages {
             case "hooks" -> R.string.hooks;
             case "backups" -> R.string.backups;
             case "search_engine_settings" -> R.string.custom_search_engines;
-            case "bottom_toolbar_settings" -> R.string.bottom_toolbar;
+            case BottomBarSettingsPage.TOOLBAR_ROUTE -> R.string.bottom_toolbar;
+            case BottomBarSettingsPage.ADDRESS_ROUTE -> R.string.bottom_address;
             case BottomBarSettingsPage.MENU_ORDER_ROUTE -> R.string.bottom_menu_order;
             case "editor" -> hasScriptId ? R.string.edit_script : R.string.install_script;
             default -> R.string.app_name;

@@ -72,6 +72,7 @@ public final class ChromeUiHooks {
                 safely(() -> ChromeQrScan.paused(a));
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
+                safely(() -> TabSheet.dismissIfActivity(a));
             }
             public void onActivityStopped(Activity a) {}
             public void onActivitySaveInstanceState(Activity a, Bundle b) { safely(() -> ui.saveHostState(a, b)); }

@@ -31,6 +31,9 @@ final class ChromeDexBottomBar {
     static final String VIEW_STUB = "Landroid/view/ViewStub;";
     static final String IMAGE_BUTTON = "Landroid/widget/ImageButton;";
 
+    static final String ANCHOR_POSITION_STARTUP = "Android.ToolbarPosition.PositionAtStartup";
+    static final String ANCHOR_POSITION_CHANGED = "Android.ToolbarPosition.PositionPrefChanged";
+    private static final String ADDRESS_PREF = "Lorg/chromium/chrome/browser/toolbar/settings/AddressBarPreference;";
     static final String ANCHOR_BOTTOM_BAR_ENABLED = "Chrome.BottomBar.Enabled";
     static final String ANCHOR_BOTTOM_BAR_IPH = "IPH_AndroidBottomBarEducationTooltips";
 
@@ -53,8 +56,152 @@ final class ChromeDexBottomBar {
         discoverBottomBarCore();
         discoverBottomBarHost();
         discoverTopToolbarHiding();
+        discoverAddressPosition();
         discoverTabNavigation();
+        new ChromeDexTabs(index).discover();
         discoverAppMenuDelegate();
+    }
+
+    private void discoverAddressPosition() {
+        // ToolbarPhone.isLocationBarShownInGeneralNtp checks the current navigation
+        // URL and excludes private tabs, even when the NTP search box is detached.
+        index.resolve("address_regular_ntp", () -> unique(index.methods(TOOLBAR_PHONE), m -> {
+            if (!instance(m) || !signature(m, "Z")) return false;
+            var calls = references(m);
+            return calls.size() == 3 && calls.get(0).getName().equals("isIncognito")
+                    && signature(calls.get(0), "Z") && signature(calls.get(1), GURL)
+                    && calls.get(1).getDefiningClass().equals(calls.get(0).getDefiningClass())
+                    && signature(calls.get(2), "Z", GURL);
+        }));
+        discoverAddressContent();
+        index.resolve("address_top_preference", () -> {
+            Method changed = unique(index.anchored(ANCHOR_POSITION_CHANGED), m -> instance(m)
+                    && m.getName().equals("onSharedPreferenceChanged")
+                    && signature(m, "V", "Landroid/content/SharedPreferences;", "Ljava/lang/String;")
+                    && strings(m).contains("Chrome.Toolbar.TopAnchored"));
+            Method top = index.referenced(changed, r -> r.getDefiningClass().equals(changed.getDefiningClass())
+                    && signature(r, "Z"));
+            if (instance(top) || references(top).stream().noneMatch(r ->
+                    ADDRESS_PREF.equals(r.getDefiningClass()) && signature(r, "Z"))) {
+                throw new IllegalStateException("Unknown address bar preference");
+            }
+            return top;
+        });
+        index.resolve("address_transition", () -> {
+            Member top = index.require("address_top_preference");
+            // Both updateCurrentPosition and shouldShowToolbarOnTop (swipe direction)
+            // must consult the same preference and calculateStateTransition implementation.
+            var methods = index.methods(top.owner());
+            Method transition = unique(methods, m -> !instance(m)
+                    && signature(m, "I", "Z", "Z", "Z", "Z", "Z", "Z", "Z", "Z", "I")
+                    && references(m).stream().anyMatch(r -> ADDRESS_PREF.equals(r.getDefiningClass())
+                            && signature(r, "I")));
+            unique(methods, m -> instance(m) && signature(m, "V", "Z")
+                    && references(m).contains(transition) && references(m).contains(index.implementation(top)));
+            unique(methods, m -> !instance(m) && signature(m, "Z", TAB)
+                    && references(m).contains(transition) && references(m).contains(index.implementation(top)));
+            return transition;
+        });
+        index.resolve("address_ntp_inline", () -> {
+            Method top = index.implementation(index.require("address_top_preference"));
+            Method init = unique(index.anchored(ANCHOR_POSITION_STARTUP), m ->
+                    instance(m) && signature(m, "V") && references(m).contains(top));
+            // The NTP manager supplies isLocationBarShownInNtp both at toolbar startup
+            // and when the phone toolbar decides whether to merge with the search box.
+            Method inline = index.referenced(init, r -> signature(r, "Z")
+                    && fieldReferences(init, "iget-object").stream().anyMatch(f ->
+                            f.getType().equals(r.getDefiningClass())
+                            && !f.getDefiningClass().equals(init.getDefiningClass()))
+                    && index.methods(r.getDefiningClass()).stream()
+                            .anyMatch(m -> strings(m).contains("ntp_voice_search_button_clicked")));
+            if (!instance(inline) || fieldReferences(inline, "iget-boolean").size() != 3) {
+                throw new IllegalStateException("Unknown NTP inline address bar");
+            }
+            return inline;
+        });
+    }
+
+    private void discoverAddressContent() {
+        // LocationBarModel implements both ToolbarDataProvider and LocationBarDataProvider.
+        // Read its original URL directly, independently of the toolbar's visual state.
+        index.resolve("address_model_private", () -> index.referenced(addressMethod("address_regular_ntp"),
+                r -> r.getName().equals("isIncognito") && signature(r, "Z")));
+        index.resolve("address_model_url", () -> index.referenced(addressMethod("address_regular_ntp"),
+                r -> signature(r, GURL)));
+        index.resolve("address_is_ntp", () -> index.referenced(addressMethod("address_regular_ntp"),
+                r -> signature(r, "Z", GURL)));
+        index.resolveField("address_toolbar_provider", () -> uniqueField(
+                fieldReferences(addressMethod("address_regular_ntp"), "iget-object"),
+                f -> f.getType().equals(index.require("address_model_url").owner())));
+
+        index.resolve("address_optional", () -> {
+            Method visuals = unique(index.methods(TOOLBAR_PHONE), m -> instance(m) && signature(m, "V")
+                    && strings(m).contains("ToolbarPhone.updateVisualsForLocationBarState")
+                    && references(m).contains(addressMethod("address_regular_ntp")));
+            return unique(index.methods(TOOLBAR_PHONE), m -> {
+                if (!instance(m) || !m.getReturnType().equals("V") || m.getParameterTypes().size() != 1
+                        || !references(visuals).contains(m)) return false;
+                String data = m.getParameterTypes().get(0).toString();
+                return data.startsWith("L") && fieldReferences(m, "iput-object").stream().anyMatch(f ->
+                        f.getDefiningClass().equals(TOOLBAR_PHONE) && f.getType().equals(data)
+                                && fieldReferences(visuals, "iget-object").contains(f))
+                        && references(m).stream().anyMatch(r -> signature(r, "V", data, "Z"));
+            });
+        });
+        index.resolveField("address_button_spec", () -> uniqueField(
+                fieldReferences(addressMethod("address_optional"), "iget-object"),
+                f -> f.getDefiningClass().equals(index.require("address_optional").parameters().get(0))));
+        index.resolveField("address_identity_disc", () -> uniqueField(
+                fieldReferences(addressMethod("address_optional"), "iget-boolean"),
+                f -> f.getDefiningClass().equals(index.require("address_button_spec").result())));
+
+        index.resolve("address_center", () -> {
+            Method measure = index.named(LOCATION_BAR_PHONE, "onMeasure", "V", "I", "I");
+            Method center = index.referenced(measure, r -> LOCATION_BAR_PHONE.equals(r.getDefiningClass())
+                    && signature(r, "Z"));
+            var calls = references(center);
+            if (!instance(center) || !calls.contains(addressMethod("bottom_bar_enabled"))
+                    || calls.stream().noneMatch(r -> r.getName().equals("hasFocus") && signature(r, "Z"))
+                    || calls.stream().noneMatch(r -> signature(r, "Z", GURL))) {
+                throw new IllegalStateException("Unknown phone address centering policy");
+            }
+            return center;
+        });
+        index.resolve("address_classification", () -> index.referenced(addressMethod("address_center"),
+                r -> signature(r, "I", "Z")));
+        index.resolve("address_regular_context", () -> index.referenced(addressMethod("address_center"),
+                r -> signature(r, "Z", "I")));
+        index.resolveField("address_location_provider", () -> uniqueField(
+                fieldReferences(addressMethod("address_center"), "iget-object"),
+                f -> f.getType().equals(index.require("address_classification").owner())));
+        index.resolveField("address_url_view", () -> uniqueField(
+                fieldReferences(addressMethod("address_center"), "iget-object"),
+                f -> !fieldMatches(f, index.require("address_location_provider"))
+                        && f.getType().startsWith("Lorg/chromium/chrome/browser/omnibox/UrlBar")));
+
+        index.resolve("address_show_engine", () -> {
+            Method update = addressMethod("status_med_update");
+            Method plus = addressMethod("status_fusebox_enabled");
+            Method search = addressMethod("status_med_search_icon");
+            Method shouldDisplay = index.referenced(search, r -> update.getDefiningClass().equals(r.getDefiningClass())
+                    && signature(r, "Z"));
+            // Only suppress the NTP plus if this host can fall through to the
+            // same search icon check used by the native icon renderer.
+            var calls = references(update);
+            if (Collections.frequency(calls, plus) != 1 || calls.indexOf(shouldDisplay) <= calls.indexOf(plus)) {
+                throw new IllegalStateException("Unknown NTP icon selection order");
+            }
+            return shouldDisplay;
+        });
+        index.resolveField("address_status_provider", () -> {
+            var reads = fieldReferences(addressMethod("address_show_engine"), "iget-object");
+            return uniqueField(fieldReferences(addressMethod("status_med_update"), "iget-object"),
+                    f -> f.getType().equals(index.require("address_location_provider").result()) && reads.contains(f));
+        });
+    }
+
+    private Method addressMethod(String key) {
+        return index.implementation(index.require(key));
     }
 
     private void discoverBottomBarCore() {
@@ -110,8 +257,6 @@ final class ChromeDexBottomBar {
             });
         });
 
-        index.resolve("hub_toolbar_inflate", () -> index.named(
-                "Lorg/chromium/chrome/browser/hub/HubToolbarView;", "onFinishInflate", "V"));
         index.resolve("bottom_bar_inflate", () -> index.named(BOTTOM_BAR_VIEW, "onFinishInflate", "V"));
         index.resolve("bottom_bar_layout", () -> unique(index.methods(BOTTOM_BAR_VIEW),
                 m -> instance(m) && signature(m, "V", CONTEXT)));
@@ -351,6 +496,12 @@ final class ChromeDexBottomBar {
     }
 
     private void discoverAppMenuDelegate() {
+        // AppMenuButtonHelperImpl.showAppMenu is shared by touch, keyboard and accessibility.
+        index.resolve("address_menu_show", () -> unique(index.anchored("MobileUsingMenuBySwButtonTap"),
+                m -> instance(m) && signature(m, "Z", VIEW, "Z")
+                        && index.fields(MENU_BUTTON).stream().anyMatch(f -> !staticField(f)
+                                && f.getType().equals(m.getDefiningClass()))
+                        && references(m).stream().anyMatch(r -> signature(r, "Z", VIEW, "Z", "Z"))));
         index.resolve("app_menu_delegate_ctor", () -> {
             String base = index.definition(index.require("menu_build").owner()).getSuperclass();
             if (base == null) throw new IllegalStateException("Menu delegate superclass missing");

@@ -10,8 +10,17 @@ import static org.junit.Assert.*;
 
 public final class ChromeDexBottomBarTest {
     private static final List<String> BOTTOM_BAR_KEYS = List.of(
+            "address_regular_ntp", "address_toolbar_provider", "address_model_private", "address_model_url",
+            "address_is_ntp", "address_optional", "address_button_spec", "address_identity_disc",
+            "address_center", "address_url_view", "address_location_provider", "address_classification",
+            "address_regular_context", "address_status_provider", "address_show_engine",
+            "address_top_preference", "address_transition", "address_ntp_inline",
+            "address_menu_show", "tabs_button_layout", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
+            "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
+            "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
+            "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
             "bottom_bar_eligible", "bottom_bar_user_enabled", "bottom_bar_tablet", "bottom_bar_automotive",
-            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout", "hub_toolbar_inflate",
+            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
             "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
             "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
@@ -51,6 +60,56 @@ public final class ChromeDexBottomBarTest {
         assertEquals("c", result.members().get("bottom_bar_enabled").name());
         assertTrue(result.members().get("bottom_bar_enabled").isStatic());
         var members = result.members();
+        assertEquals("a0", members.get("address_toolbar_provider").name());
+        assertEquals("isIncognito", members.get("address_model_private").name());
+        assertEquals("k", members.get("address_model_url").name());
+        assertEquals("Lseu;", members.get("address_is_ntp").owner());
+        assertEquals("l", members.get("address_is_ntp").name());
+        assertEquals("w0", members.get("address_optional").name());
+        assertEquals("d", members.get("address_button_spec").name());
+        assertEquals("s", members.get("address_identity_disc").name());
+        assertEquals(ChromeDexBottomBar.LOCATION_BAR_PHONE, members.get("address_center").owner());
+        assertEquals("R", members.get("address_center").name());
+        assertEquals("t0", members.get("address_url_view").name());
+        assertEquals("y0", members.get("address_location_provider").name());
+        assertEquals("q", members.get("address_classification").name());
+        assertEquals("Lfxi;", members.get("address_regular_context").owner());
+        assertEquals("b", members.get("address_regular_context").name());
+        assertEquals(members.get("status_med_update").owner(), members.get("address_status_provider").owner());
+        assertEquals(members.get("address_location_provider").result(), members.get("address_status_provider").result());
+        assertEquals("Ltdb;", members.get("status_fusebox_enabled").owner());
+        assertEquals("a", members.get("status_fusebox_enabled").name());
+        assertTrue(members.get("status_fusebox_enabled").isStatic());
+        assertEquals("g", members.get("status_med_search_icon").name());
+        assertEquals("Z", members.get("address_status_provider").name());
+        assertEquals(members.get("status_med_update").owner(), members.get("address_show_engine").owner());
+        assertEquals("j", members.get("address_show_engine").name());
+        assertEquals("Z", members.get("address_show_engine").result());
+        assertFalse(members.get("address_show_engine").isStatic());
+        assertEquals(ChromeDexBottomBar.TOOLBAR_PHONE, members.get("address_regular_ntp").owner());
+        assertEquals("R0", members.get("address_regular_ntp").name());
+        var transition = members.get("address_transition");
+        assertEquals("Lhet;", transition.owner());
+        assertEquals("a", transition.name());
+        assertTrue(transition.isStatic());
+        assertEquals(List.of("Z", "Z", "Z", "Z", "Z", "Z", "Z", "Z", "I"), transition.parameters());
+        assertEquals(transition.owner(), members.get("address_top_preference").owner());
+        assertEquals("b", members.get("address_top_preference").name());
+        assertEquals("Ld7i;", members.get("address_ntp_inline").owner());
+        assertEquals("c", members.get("address_ntp_inline").name());
+        assertEquals("Lww0;", members.get("address_menu_show").owner());
+        assertEquals("a", members.get("address_menu_show").name());
+        assertEquals("onLayout", members.get("tabs_button_layout").name());
+        assertEquals("Lwse;", members.get("tabs_toolbar_swipe").owner());
+        assertEquals("r", members.get("tabs_toolbar_swipe").name());
+        assertEquals("Lxse;", members.get("tabs_show_layout").owner());
+        assertEquals("b", members.get("tabs_show_layout").name());
+        assertEquals(ChromeDexIndex.TABBED, members.get("tabs_layout_manager").owner());
+        assertEquals(members.get("tabs_show_layout").owner(), members.get("tabs_layout_manager").result());
+        // In this archive g is hideTabGroups, f is allowUndo. Using the wrong one can delete saved groups.
+        assertEquals(members.get("tabs_build").owner(), members.get("tabs_hide_groups").owner());
+        assertEquals("g", members.get("tabs_hide_groups").name());
+        assertTrue(members.get("tabs_hide_groups").isField());
         assertEquals("b", members.get("bottom_bar_eligible").name());
         assertEquals("d", members.get("bottom_bar_user_enabled").name());
         assertEquals("k", members.get("bottom_bar_show_toggle").name());
@@ -61,8 +120,6 @@ public final class ChromeDexBottomBarTest {
         assertEquals("Lcy0;", modelList.owner());
         assertEquals("l", modelList.name());
         assertEquals(members.get("menu_build").result(), modelList.result());
-        assertEquals("onFinishInflate", members.get("hub_toolbar_inflate").name());
-        assertEquals("Lorg/chromium/chrome/browser/hub/HubToolbarView;", members.get("hub_toolbar_inflate").owner());
         assertEquals("onFinishInflate", result.members().get("bottom_bar_inflate").name());
         assertEquals("<init>", result.members().get("app_menu_delegate_ctor").name());
         assertEquals("Landroid/os/Bundle;", result.members().get("app_menu_item_extras").result());

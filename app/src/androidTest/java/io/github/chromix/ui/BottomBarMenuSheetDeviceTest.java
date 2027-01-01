@@ -12,6 +12,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import io.github.chromix.R;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +52,190 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
 
     private static ViewGroup pages(LinearLayout grid) {
         return (ViewGroup) ((HorizontalScrollView) grid.getChildAt(0)).getChildAt(0);
+    }
+
+    public void testTabActionsAlignWithFirstMiddleAndLastToolbarButtons() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.ENGLISH, true, 1.3f);
+            LinearLayout bar = new LinearLayout(ctx);
+            int width = NativeUi.dp(ctx, 320);
+            int height = NativeUi.dp(ctx, 56);
+            int exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY);
+            int exactHeight = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY);
+            var actions = BottomBarMenuSheet.tabActions(ctx, bar);
+            for (int i = 0; i < 3; i++) actions.addView(new View(ctx));
+            for (boolean measured : new boolean[]{false, true}) {
+                if (measured) {
+                    bar.setPadding(NativeUi.dp(ctx, 8), 0, NativeUi.dp(ctx, 8), 0);
+                    for (int i = 0; i < 5; i++) bar.addView(new View(ctx), new LinearLayout.LayoutParams(0, -1, 1));
+                    bar.measure(exactWidth, exactHeight);
+                    bar.layout(0, 0, width, height);
+                    actions.requestLayout();
+                }
+                actions.measure(exactWidth, exactHeight);
+                actions.layout(0, 0, width, height);
+                for (int i = 0; i < 3; i++) {
+                    View button = actions.getChildAt(i);
+                    assertEquals(measured ? bar.getChildAt(i * 2).getLeft() : width * (i * 2) / 5, button.getLeft());
+                    assertEquals(measured ? bar.getChildAt(i * 2).getRight() : width * (i * 2 + 1) / 5, button.getRight());
+                    assertTrue(button.getWidth() >= NativeUi.dp(ctx, 48));
+                    assertEquals(height, button.getHeight());
+                }
+            }
+        });
+    }
+
+    public void testBottomAddressBarUsesVisibleRowAndEqualActionWidths() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
+            FrameLayout root = new FrameLayout(ctx);
+            View button = new View(ctx);
+            View address = new View(ctx);
+            root.addView(button);
+            root.addView(address);
+            root.layout(0, 0, 800, 1200);
+            button.layout(700, 0, 800, 100);
+            address.layout(0, 10, 700, 90);
+            assertFalse(BottomAddressBarHooks.atBottom(button, address));
+            button.layout(700, 1050, 800, 1150);
+            assertFalse(BottomAddressBarHooks.atBottom(button, address));
+            address.layout(0, 1060, 700, 1140);
+            assertTrue(BottomAddressBarHooks.atBottom(button, address));
+            assertFalse(BottomAddressBarHooks.atBottom(button, null));
+            address.layout(0, 1200, 700, 1300);
+            assertFalse(BottomAddressBarHooks.atBottom(button, address));
+
+            var actions = BottomBarMenuSheet.tabActions(ctx, null);
+            for (int i = 0; i < 3; i++) actions.addView(new View(ctx));
+            int height = NativeUi.dp(ctx, 56);
+            actions.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            actions.layout(0, 0, 800, height);
+            for (int i = 0; i < 3; i++) {
+                assertEquals(i * 320, actions.getChildAt(i).getLeft());
+                assertEquals(160, actions.getChildAt(i).getWidth());
+                assertEquals(height, actions.getChildAt(i).getHeight());
+            }
+        });
+    }
+
+    public void testNewTabEngineVisibilityRecoversAfterBlur() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
+            FrameLayout slot = new FrameLayout(ctx);
+            android.widget.ImageView image = new android.widget.ImageView(ctx);
+            slot.addView(image);
+            int[] clicks = {0};
+            slot.setOnClickListener(v -> clicks[0]++);
+            for (int i = 0; i < 2; i++) {
+                slot.setVisibility(View.GONE);
+                slot.setAlpha(0f);
+                image.setVisibility(View.GONE);
+                image.setAlpha(0f);
+                NewTabAddressBar.restoreVisibility(slot, image);
+                assertEquals(View.VISIBLE, slot.getVisibility());
+                assertEquals(View.VISIBLE, image.getVisibility());
+                assertEquals(1f, slot.getAlpha(), 0f);
+                assertEquals(1f, image.getAlpha(), 0f);
+                assertTrue(slot.performClick());
+            }
+            assertEquals(2, clicks[0]);
+        });
+    }
+
+    public void testNewTabGlyphSurvivesNativeDrawableClearAndReleasesOnDetach() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.ENGLISH, true, 1f);
+            FrameLayout slot = new FrameLayout(ctx);
+            FrameLayout locationBar = new FrameLayout(ctx);
+            locationBar.addView(slot);
+            locationBar.layout(156, 0, 968, 182);
+            FrameLayout container = new FrameLayout(ctx);
+            android.widget.ImageView image = new android.widget.ImageView(ctx);
+            TextView field = new TextView(ctx);
+            container.addView(image);
+            slot.addView(container);
+            slot.layout(0, 0, 120, 120);
+            container.layout(0, 0, 120, 120);
+            image.layout(10, 10, 110, 110);
+            NewTabEngineIcon binding = new NewTabEngineIcon(null, null, field, slot, container, image,
+                    () -> true, ignored -> {});
+            binding.attach();
+            GradientDrawable glyph = new GradientDrawable();
+            binding.draw(glyph);
+            for (int i = 0; i < 2; i++) {
+                locationBar.setTranslationX(i == 0 ? -149f : 149f);
+                image.setImageDrawable(null);
+                image.setAlpha(1f);
+                slot.setAlpha(0f);
+                slot.setVisibility(View.GONE);
+                binding.onPreDraw();
+                assertEquals(156f, locationBar.getX(), 0f);
+                assertFalse(glyph.getBounds().isEmpty());
+                assertEquals(60, glyph.getBounds().centerX());
+                assertEquals(1f, slot.getAlpha(), 0f);
+                assertEquals(View.VISIBLE, slot.getVisibility());
+                assertEquals(0f, image.getAlpha(), 0f);
+                assertFalse(field.hasFocus());
+            }
+            binding.detach();
+            assertEquals(1f, image.getAlpha(), 0f);
+            assertFalse(binding.attached());
+        });
+    }
+
+    public void testNewTabAddressBarRestoresHintAndClearsBlurOffset() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1f);
+                TextView url = new TextView(ctx);
+                url.setFocusableInTouchMode(true);
+                url.setHint("original");
+                String hint = ctx.getString(R.string.bottom_address_hint);
+                NewTabAddressBar state = new NewTabAddressBar(url, hint);
+                state.update();
+                state.update();
+                assertEquals(hint, url.getHint().toString());
+                assertTrue(url.requestFocus());
+                url.setTranslationX(25f);
+                state.update();
+                assertEquals("original", url.getHint().toString());
+                assertEquals(25f, url.getTranslationX(), 0f);
+                url.clearFocus();
+                url.scrollTo(73, 0);
+                state.update();
+                assertEquals(0f, url.getTranslationX(), 0f);
+                assertEquals(0, url.getScrollX());
+                assertEquals(hint, url.getHint().toString());
+                url.setText("query");
+                url.setTranslationX(-10f);
+                state.update();
+                assertEquals("query", url.getText().toString());
+                assertEquals("original", url.getHint().toString());
+                assertEquals(-10f, url.getTranslationX(), 0f);
+                url.setText("");
+                state.update();
+                state.restore();
+                assertEquals("original", url.getHint().toString());
+                state.update();
+                url.setHint("updated");
+                state.update();
+                state.restore();
+                assertEquals("updated", url.getHint().toString());
+            }
+        });
+    }
+
+    public void testSeparateBottomSettingsAndSharedMenuEditor() {
+        assertEquals(R.string.bottom_toolbar, ChromeSettingsPages.titleResource("bottom_toolbar_settings", false));
+        assertEquals(R.string.bottom_address, ChromeSettingsPages.titleResource("bottom_address_settings", false));
+        assertEquals(R.string.bottom_menu_order,
+                ChromeSettingsPages.titleResource(BottomBarSettingsPage.MENU_ORDER_ROUTE, false));
+        for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+            Context ctx = context(locale, false, 1f);
+            assertFalse(ctx.getString(R.string.bottom_toolbar).equals(ctx.getString(R.string.bottom_address)));
+            assertFalse(ctx.getString(R.string.bottom_menu_shared_summary).isEmpty());
+        }
     }
 
     public void testSinglePageKeepsActionsAndEditorWithoutIndicator() throws Throwable {

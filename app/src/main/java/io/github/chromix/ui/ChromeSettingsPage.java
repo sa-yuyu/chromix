@@ -68,17 +68,8 @@ final class ChromeSettingsPage {
                     store.setChrome(ChromeFlag.APP_MENU_ENTRY, value);
                     page.refresh.run();
                 });
-        Object bottomToolbar = prefs.linkToggle(entries,
-                strings.getString(R.string.bottom_toolbar),
-                "",
-                () -> ui.pages.open(activity, "bottom_toolbar_settings"),
-                () -> store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM),
-                value -> {
-                    store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, value);
-                    if (value) ChromeBottomBarHooks.installIfNeeded(ui);
-                    ChromeBottomBarHooks.refreshAll(ui);
-                    page.refresh.run();
-                });
+        Object bottomToolbar = BottomBarSettingsPage.entry(ui, page, prefs, entries, false);
+        Object bottomAddress = BottomBarSettingsPage.entry(ui, page, prefs, entries, true);
         Object omnibox = prefs.category(strings.getString(R.string.omnibox));
         if (ui.omniboxHistoryAvailable) {
             prefs.toggle(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.hide_history_summary),
@@ -129,8 +120,10 @@ final class ChromeSettingsPage {
             prefs.checked(pageInfoEntry, store.chrome(ChromeFlag.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.chrome(ChromeFlag.APP_MENU_ENTRY));
             boolean bottomOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
+            boolean addressOn = store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
+            prefs.summary(bottomToolbar, BottomBarSettingsPage.toolbarSummary(activity, bottomOn));
             prefs.checked(bottomToolbar, bottomOn);
-            prefs.summary(bottomToolbar, BottomBarSettingsPage.summary(activity, bottomOn));
+            prefs.checked(bottomAddress, addressOn);
             boolean customOn = store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES);
             prefs.checked(customEngines, customOn);
             prefs.summary(customEngines, customSearchEnginesSummary(strings::getString,

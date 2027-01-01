@@ -54,8 +54,18 @@ public final class ModuleStringsDeviceTest extends AndroidTestCase {
             var strings = ModuleStrings.forHost(host);
             assertSame(strings, ModuleStrings.forHost(host));
             assertEquals(locale, strings.getConfiguration().getLocales().get(0));
+            assertEquals(locale.equals(Locale.ENGLISH) ? "1 tab" : "1 个标签页",
+                    strings.getQuantityString(R.plurals.tabs_count, 1, 1));
+            assertEquals(locale.equals(Locale.ENGLISH) ? "Close all 2 incognito tabs?" : "关闭全部 2 个无痕标签页？",
+                    strings.getQuantityString(R.plurals.tabs_confirm_private, 2, 2));
+            assertTrue(strings.getQuantityString(R.plurals.tabs_confirm_all_groups, 2, 2)
+                    .contains(locale.equals(Locale.ENGLISH) ? "2 groups" : "2 个分组"));
             for (int id : new int[]{R.string.userscripts, R.string.adblock, R.string.module_settings,
-                    R.string.chrome_settings, R.string.backups, R.string.module_log}) {
+                    R.string.chrome_settings, R.string.backups, R.string.module_log, R.string.tabs_private,
+                    R.string.tabs_groups, R.string.tabs_new_group, R.string.tabs_ungroup,
+                    R.string.tabs_dismiss, R.string.tabs_more, R.string.tabs_back_groups,
+                    R.string.tabs_close_group, R.string.tabs_confirm_group, R.string.tabs_group_actions,
+                    R.string.tabs_close_all_groups}) {
                 assertEquals(host.getString(id), strings.getString(id));
             }
         }

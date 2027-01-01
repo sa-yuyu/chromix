@@ -19,7 +19,12 @@ public enum ChromeFlag {
     MANUAL_NTP_SHORTCUTS_ONLY("manualNtpShortcutsOnly", "ui:manual_ntp_shortcuts_only", false),
     NTP_GRID("ntpGrid", null, false),
     APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true),
+    BOTTOM_ADDRESS_CUSTOM("bottomAddressCustom", null, false),
     BOTTOM_TOOLBAR_CUSTOM("bottomToolbarCustom", null, false),
+    BOTTOM_TOOLBAR_TABS("bottomToolbarTabs", null, false),
+    BOTTOM_TOOLBAR_MENU("bottomToolbarMenu", null, false),
+    BOTTOM_ADDRESS_TABS("bottomAddressTabs", null, false),
+    BOTTOM_ADDRESS_MENU("bottomAddressMenu", null, false),
     BOTTOM_TOOLBAR_HIDE_TOP_BACK("bottomToolbarHideTopBack", "ui:bottom_toolbar_hide_top_back", true),
     BOTTOM_TOOLBAR_HIDE_TOP_MENU("bottomToolbarHideTopMenu", "ui:bottom_toolbar_hide_top_menu", true);
 

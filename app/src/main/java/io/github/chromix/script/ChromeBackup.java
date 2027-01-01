@@ -40,8 +40,8 @@ record ChromeBackup(Map<ChromeFlag, Boolean> flags, String downloader,
         List<String> bottomOrder = data.has(BottomToolbarConfig.BACKUP_ORDER)
                 ? BottomToolbarConfig.parseKeysStrict(data.get(BottomToolbarConfig.BACKUP_ORDER), BottomToolbarConfig.BACKUP_ORDER) : null;
         Set<String> bottomHidden = data.has(BottomToolbarConfig.BACKUP_HIDDEN)
-                ? Set.copyOf(BottomToolbarConfig.parseKeysStrict(
-                        data.get(BottomToolbarConfig.BACKUP_HIDDEN), BottomToolbarConfig.BACKUP_HIDDEN)) : null;
+                ? Set.copyOf(BottomToolbarConfig.readHidden(data, BottomToolbarConfig.parseKeysStrict(
+                        data.get(BottomToolbarConfig.BACKUP_HIDDEN), BottomToolbarConfig.BACKUP_HIDDEN))) : null;
         return new ChromeBackup(Map.copyOf(flags), downloader, bottomOrder, bottomHidden);
     }
 

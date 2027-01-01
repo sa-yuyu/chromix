@@ -59,6 +59,7 @@ final class ChromeSearchEngineHooks {
 
     static void onActivityPaused(Activity activity) {
         if (activity == null) return;
+        NewTabAddressBar.pause(activity);
         for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) {
             if (holder.owns(activity)) holder.onActivityPaused();
         }
@@ -238,7 +239,7 @@ final class ChromeSearchEngineHooks {
                     if (!(call.args[1] instanceof View statusView)) return;
                     try {
                         Object listener = modelGet.invoke(call.args[0], clickKey);
-                        if (listener instanceof SwitcherClickListener) {
+                        if (listener instanceof EngineClick) {
                             a11yOverridden.put(statusView, Boolean.TRUE);
                             statusView.setContentDescription(
                                     ModuleStrings.string(statusView.getContext(), R.string.switch_search_engine));
@@ -413,7 +414,7 @@ final class ChromeSearchEngineHooks {
         }
     }
 
-    private static boolean switcherEnabled(NativeScriptUi ui) {
+    static boolean switcherEnabled(NativeScriptUi ui) {
         return ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
                 && ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)
                 && SearchEnginePolicy.isActive();
@@ -517,7 +518,13 @@ final class ChromeSearchEngineHooks {
         return ChromeUiHooks.lastResumedActivity();
     }
 
-    private static final class SwitcherClickListener implements View.OnClickListener {
+    static boolean hasEngineClick(View slot) {
+        return a11yOverridden.containsKey(slot);
+    }
+
+    private interface EngineClick extends View.OnClickListener {}
+
+    private static final class SwitcherClickListener implements EngineClick {
         private final WeakReference<SessionHolder> holderRef;
 
         SwitcherClickListener(SessionHolder holder) {
@@ -646,21 +653,16 @@ final class ChromeSearchEngineHooks {
                 Object model = statusMedModel.get(statusMed);
                 if (model == null) return;
                 boolean urlHasFocus = statusMedUrlFocus.getBoolean(statusMed);
-                SessionHolder holder = findHolderForStatus(statusMed, activity);
-
-                if (!urlHasFocus) {
-                    // Leave unfocused NTP '+' and unfocused webpage Site Controls untouched.
-                    return;
-                }
-
                 Object currentClick = modelGet.invoke(model, clickKey);
                 Object fuseboxClick = statusMedFuseboxClick.get(statusMed);
-                boolean replaceable = currentClick == null
-                        || currentClick instanceof SwitcherClickListener
+                boolean replaceable = currentClick == null || currentClick instanceof EngineClick
                         || (fuseboxClick != null && currentClick == fuseboxClick);
-                if (!replaceable) {
+                if (!replaceable) return;
+                if (!urlHasFocus) {
+                    if (NewTabAddressBar.idleEngine(statusMed)) bindIdleEngine(statusMed, currentClick);
                     return;
                 }
+                SessionHolder holder = findHolderForStatus(statusMed, activity);
                 if (holder == null) return;
                 holder.syncProfileIfNeeded();
                 if (!holder.canSwitch()) return;
@@ -690,6 +692,22 @@ final class ChromeSearchEngineHooks {
                 }
             } catch (Throwable failure) {
                 HookStatus.error(BAR_ID, failure);
+            }
+        }
+
+        private void bindIdleEngine(Object status, Object currentClick) throws Exception {
+            if (currentClick instanceof IdleEngineClick) return;
+            updatingStatus = true;
+            try {
+                statusMedSetClick.invoke(status, new IdleEngineClick());
+            } finally {
+                updatingStatus = false;
+            }
+        }
+
+        private final class IdleEngineClick implements EngineClick {
+            @Override public void onClick(View anchor) {
+                NewTabAddressBar.openSwitcher(anchor);
             }
         }
 
@@ -776,6 +794,40 @@ final class ChromeSearchEngineHooks {
         }
     }
 
+    static void confirmDefault(NativeScriptUi ui, Activity activity, Object service, Engine engine, Runnable onChanged) {
+        if (service == null || engine.isDefault()) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (SearchEnginePolicy.isDefaultSearchManaged(service)) {
+            Toast.makeText(activity, ModuleStrings.string(activity, R.string.search_engine_managed_hint),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Dialog dialog = ui.dialog(activity, ModuleStrings.string(activity, R.string.set_default_engine_title), false);
+        Context ctx = dialog.getContext();
+        LinearLayout box = NativeUi.dialogContainer(ctx);
+        box.addView(NativeUi.dialogTitle(ctx,
+                ModuleStrings.forHost(activity).getString(R.string.set_default_engine_prompt, engine.displayName()), false),
+                new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+        actionsLp.topMargin = NativeUi.dp(ctx, 20);
+        Button cancel = ui.material.tonalButton(ctx);
+        cancel.setText(ModuleStrings.string(activity, R.string.cancel));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        Button confirm = ui.material.button(ctx, true);
+        confirm.setText(ModuleStrings.string(activity, R.string.set_as_default));
+        confirm.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (SearchEnginePolicy.setDefaultSearchEngine(service, engine.keyword())) {
+                onChanged.run();
+            }
+        });
+        actions.addView(cancel);
+        actions.addView(confirm);
+        box.addView(actions, actionsLp);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
+    }
+
     private static final class SessionHolder {
         private final NativeScriptUi ui;
         private final WeakReference<Activity> activityRef;
@@ -801,6 +853,7 @@ final class ChromeSearchEngineHooks {
         private List<Engine> engines = List.of();
         private boolean sessionActive;
         private Engine tempEngine;
+        private NewTabAddressBar.Selection selection;
         private CharSequence savedHint;
         private boolean hintOverridden;
         private WeakReference<TextView> watchedUrlBar = new WeakReference<>(null);
@@ -870,6 +923,7 @@ final class ChromeSearchEngineHooks {
             this.input = newInput;
             this.sessionActive = newInput != null;
             if (!sessionActive) {
+                selection = null;
                 clearTempEngine(false);
                 savedHint = null;
                 dropdown.dismiss();
@@ -877,6 +931,7 @@ final class ChromeSearchEngineHooks {
                 return;
             }
             if (inputChanged) {
+                selection = NewTabAddressBar.takeSelection(activityRef.get());
                 clearTempEngine(false);
                 savedHint = null;
                 captureHintIfNeeded();
@@ -1024,6 +1079,19 @@ final class ChromeSearchEngineHooks {
         private void reloadEngines() {
             if (service == null) return;
             engines = SearchEnginePolicy.loadEngines(service);
+            if (selection != null && !engines.isEmpty()) {
+                NewTabAddressBar.Selection pending = selection;
+                selection = null;
+                try {
+                    if (sessionActive && canSwitch() && !SearchEnginePolicy.isOffTheRecord(profile)
+                            && inputGetSite.invoke(input) == null) {
+                        Engine selected = pending.resolve(activityRef.get(), engines);
+                        if (selected != null) setTempEngine(selected);
+                    }
+                } catch (Exception | LinkageError failure) {
+                    HookStatus.error(BAR_ID, failure);
+                }
+            }
             if (tempEngine != null) {
                 String kw = tempKeyword();
                 Engine matched = null;
@@ -1065,6 +1133,7 @@ final class ChromeSearchEngineHooks {
                 SearchEnginePolicy.removeObserver(service, observer);
             }
             observer = null;
+            service = null;
         }
 
         private void handleSelect(Engine engine, boolean wasActive) {
@@ -1214,45 +1283,16 @@ final class ChromeSearchEngineHooks {
         }
 
         private void handleLongPress(Engine engine) {
-            if (service == null || engine.isDefault()) return;
-            Activity activity = activityRef.get();
-            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-            if (SearchEnginePolicy.isDefaultSearchManaged(service)) {
-                Toast.makeText(activity, ModuleStrings.string(activity, R.string.search_engine_managed_hint),
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Dialog dialog = ui.dialog(activity, ModuleStrings.string(activity, R.string.set_default_engine_title), false);
-            Context ctx = dialog.getContext();
-            LinearLayout box = NativeUi.dialogContainer(ctx);
-            box.addView(NativeUi.dialogTitle(ctx,
-                    ModuleStrings.forHost(activity).getString(R.string.set_default_engine_prompt, engine.displayName()), false),
-                    new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout actions = NativeUi.dialogActions(ctx, false);
-            LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
-            actionsLp.topMargin = NativeUi.dp(ctx, 20);
-            Button cancel = ui.material.tonalButton(ctx);
-            cancel.setText(ModuleStrings.string(activity, R.string.cancel));
-            cancel.setOnClickListener(v -> dialog.dismiss());
-            Button confirm = ui.material.button(ctx, true);
-            confirm.setText(ModuleStrings.string(activity, R.string.set_as_default));
-            confirm.setOnClickListener(v -> {
-                dialog.dismiss();
-                if (SearchEnginePolicy.setDefaultSearchEngine(service, engine.keyword())) {
-                    clearTempEngine(false);
-                    savedHint = null;
-                    try {
-                        if (input != null && inputGetSite.invoke(input) != null) {
-                            inputSetSite.invoke(input, (Object) null);
-                        }
-                    } catch (Throwable ignored) {}
-                    reloadEngines();
-                }
+            confirmDefault(ui, activityRef.get(), service, engine, () -> {
+                clearTempEngine(false);
+                savedHint = null;
+                try {
+                    if (input != null && inputGetSite.invoke(input) != null) {
+                        inputSetSite.invoke(input, (Object) null);
+                    }
+                } catch (Throwable ignored) {}
+                reloadEngines();
             });
-            actions.addView(cancel);
-            actions.addView(confirm);
-            box.addView(actions, actionsLp);
-            NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
         }
 
         private void handleManage() {

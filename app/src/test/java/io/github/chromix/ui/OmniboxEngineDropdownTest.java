@@ -7,12 +7,34 @@ import io.github.chromix.ui.ChromeSearchEngineHooks.IconPlan;
 import io.github.chromix.ui.ChromeSearchEngineHooks.SiteSearchInfo;
 import io.github.chromix.ui.ChromeSearchEngineHooks.StatusIconChoice;
 import io.github.chromix.ui.SiteSearchDialogHooks.ValidationError;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OmniboxEngineDropdownTest {
+    @Test public void idleChoiceIsBoundToTheOriginalTab() {
+        Object tab = new Object();
+        Engine alternate = new Engine("one", "One", false, false, true, null);
+        var choice = new NewTabAddressBar.Selection(new WeakReference<>(tab), new WeakReference<>(null), "one");
+        assertSame(alternate, choice.match(tab, List.of(alternate)));
+        assertNull(choice.match(new Object(), List.of(alternate)));
+        choice.tab().clear();
+        assertNull(choice.match(tab, List.of(alternate)));
+        assertNull(choice.match(null, List.of(alternate)));
+    }
+
+    @Test public void idleChoiceResolvesAgainstLiveEnginesAndSkipsTheDefault() {
+        Object tab = new Object();
+        var choice = new NewTabAddressBar.Selection(new WeakReference<>(tab), new WeakReference<>(null), "one");
+        Engine other = new Engine("two", "Two", false, false, true, null);
+        Engine nowDefault = new Engine("one", "One", true, false, true, null);
+        assertNull(choice.match(tab, List.of(other)));
+        assertNull(choice.match(tab, List.of(other, nowDefault)));
+        assertNull(choice.match(tab, List.of()));
+    }
+
     @Test public void hidesWhenDisabledInactiveSingleEngineOrHubSearch() {
         assertTrue(OmniboxEngineDropdown.shouldShow(true, true, 7, 3, true));
         assertFalse(OmniboxEngineDropdown.shouldShow(false, true, 7, 3, true));

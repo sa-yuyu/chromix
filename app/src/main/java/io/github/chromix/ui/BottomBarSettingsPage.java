@@ -27,6 +27,8 @@ import java.util.Set;
 
 /** Settings and accessible menu-order editor for the custom bottom toolbar. */
 final class BottomBarSettingsPage {
+    static final String TOOLBAR_ROUTE = "bottom_toolbar_settings";
+    static final String ADDRESS_ROUTE = "bottom_address_settings";
     static final String MENU_ORDER_ROUTE = "bottom_menu_order";
 
     private BottomBarSettingsPage() {}
@@ -43,7 +45,10 @@ final class BottomBarSettingsPage {
             "find_in_page_id",
             "reader_mode_menu_id",
             "universal_install",
-            "help_id");
+            "help_id",
+            "back_menu_id",
+            "forward_menu_id",
+            "homepage_menu_id");
 
     static Icon fallbackMenuIcon(String key) {
         return switch (key) {
@@ -92,71 +97,86 @@ final class BottomBarSettingsPage {
         };
     }
 
-    static String summary(Context context, boolean enabled) {
-        if (BottomBarStartup.awaitingCache()) return string(context, R.string.bottom_toolbar_restart);
-        return string(context, enabled ? R.string.enabled : R.string.off);
+    static String toolbarSummary(Context context, boolean enabled) {
+        if (enabled && BottomBarStartup.awaitingCache()) return string(context, R.string.bottom_toolbar_restart);
+        return "";
     }
 
-    static void buildSettings(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs) {
+    static Object entry(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs,
+            Object group, boolean address) {
+        ChromeFlag flag = address ? ChromeFlag.BOTTOM_ADDRESS_CUSTOM : ChromeFlag.BOTTOM_TOOLBAR_CUSTOM;
+        return prefs.linkToggle(group, string(page.activity, address ? R.string.bottom_address : R.string.bottom_toolbar),
+                "", () -> ui.pages.open(page.activity, address ? ADDRESS_ROUTE : TOOLBAR_ROUTE),
+                () -> ui.store.chrome(flag), value -> setFlag(ui, page, flag, value));
+    }
+
+    private static void setFlag(NativeScriptUi ui, ChromeSettingsPages.Page page, ChromeFlag flag, boolean value) {
+        ui.store.setChrome(flag, value);
+        if (value) ChromeBottomBarHooks.install(ui);
+        ChromeBottomBarHooks.refreshAll(ui);
+        page.refresh.run();
+    }
+
+    private static Object toggle(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs,
+            Object group, ChromeFlag flag, int title, int summary) {
+        return prefs.toggle(group, string(page.activity, title), summary == 0 ? "" : string(page.activity, summary),
+                () -> ui.store.chrome(flag), value -> setFlag(ui, page, flag, value));
+    }
+
+    static void buildAddressSettings(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs) {
+        build(ui, page, prefs, true);
+    }
+
+    static void buildToolbarSettings(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs) {
+        build(ui, page, prefs, false);
+    }
+
+    private static void build(NativeScriptUi ui, ChromeSettingsPages.Page page, NativePreferences prefs,
+            boolean address) {
         Activity activity = page.activity;
-        var strings = ModuleStrings.forHost(activity);
         ScriptStore store = ui.store;
+        ChromeFlag masterFlag = address ? ChromeFlag.BOTTOM_ADDRESS_CUSTOM : ChromeFlag.BOTTOM_TOOLBAR_CUSTOM;
+        ChromeFlag tabsFlag = address ? ChromeFlag.BOTTOM_ADDRESS_TABS : ChromeFlag.BOTTOM_TOOLBAR_TABS;
+        ChromeFlag menuFlag = address ? ChromeFlag.BOTTOM_ADDRESS_MENU : ChromeFlag.BOTTOM_TOOLBAR_MENU;
+        Object master = toggle(ui, page, prefs, prefs.screen, masterFlag,
+                address ? R.string.bottom_address_custom : R.string.bottom_toolbar_custom,
+                address ? R.string.bottom_address_custom_summary : 0);
+        Object features = prefs.category(string(activity, R.string.features));
+        Object tabs = toggle(ui, page, prefs, features, tabsFlag, R.string.bottom_replace_tabs,
+                address ? R.string.bottom_address_tabs_summary : 0);
+        Object menu = toggle(ui, page, prefs, features, menuFlag, R.string.bottom_custom_menu, 0);
+        Object order = prefs.link(features, string(activity, R.string.bottom_menu_order),
+                string(activity, R.string.bottom_menu_shared_summary), MENU_ORDER_ROUTE);
 
-        Object master = prefs.toggle(prefs.screen,
-                strings.getString(R.string.bottom_toolbar_custom),
-                strings.getString(R.string.bottom_toolbar_custom_summary),
-                () -> store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM),
-                value -> {
-                    store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, value);
-                    if (value) ChromeBottomBarHooks.installIfNeeded(ui);
-                    ChromeBottomBarHooks.refreshAll(ui);
-                    page.refresh.run();
-                });
-
-        Object nativeHint = prefs.row(prefs.screen,
-                strings.getString(BottomBarStartup.awaitingCache()
-                        ? R.string.bottom_toolbar_restart : R.string.bottom_toolbar_enable_native_hint),
-                "", null);
-
-        Object topGroup = prefs.category(strings.getString(R.string.bottom_toolbar_top_group));
-        Object hideBack = prefs.toggle(topGroup,
-                strings.getString(R.string.bottom_toolbar_hide_top_back),
-                strings.getString(R.string.bottom_toolbar_hide_top_back_summary),
-                () -> store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK),
-                value -> {
-                    store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK, value);
-                    ChromeBottomBarHooks.refreshAll(ui);
-                    page.refresh.run();
-                });
-        Object hideMenu = prefs.toggle(topGroup,
-                strings.getString(R.string.bottom_toolbar_hide_top_menu),
-                strings.getString(R.string.bottom_toolbar_hide_top_menu_summary),
-                () -> store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU),
-                value -> {
-                    store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU, value);
-                    ChromeBottomBarHooks.refreshAll(ui);
-                    page.refresh.run();
-                });
-
-        Object menuGroup = prefs.category(strings.getString(R.string.bottom_toolbar_menu_group));
-        Object orderLink = prefs.link(menuGroup,
-                strings.getString(R.string.bottom_menu_order),
-                strings.getString(R.string.bottom_menu_order_summary),
-                MENU_ORDER_ROUTE);
+        Runnable refreshTop = () -> {};
+        if (!address) {
+            Object top = prefs.category(string(activity, R.string.bottom_toolbar_top_group));
+            Object back = toggle(ui, page, prefs, top, ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK,
+                    R.string.bottom_toolbar_hide_top_back, 0);
+            Object more = toggle(ui, page, prefs, top, ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU,
+                    R.string.bottom_toolbar_hide_top_menu, 0);
+            refreshTop = () -> {
+                boolean enabled = store.chrome(masterFlag);
+                prefs.checked(back, store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK));
+                prefs.checked(more, store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
+                prefs.enabled(back, enabled);
+                prefs.enabled(more, enabled);
+                int hint = enabled && BottomBarStartup.awaitingCache() ? R.string.bottom_toolbar_restart
+                        : enabled && !ChromeBottomBarHooks.isNativeBottomBarEnabled(activity)
+                                ? R.string.bottom_toolbar_enable_native_hint : R.string.bottom_toolbar_custom_summary;
+                prefs.summary(master, string(activity, hint));
+            };
+        }
+        Runnable toolbarOptions = refreshTop;
         page.refresh = () -> {
-            boolean customOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
-
-            prefs.checked(master, customOn);
-            prefs.choiceVisible(nativeHint, BottomBarStartup.awaitingCache()
-                    || !ChromeBottomBarHooks.isNativeBottomBarEnabled(activity));
-
-            boolean hideBackOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK);
-            boolean hideMenuOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU);
-            prefs.checked(hideBack, hideBackOn);
-            prefs.enabled(hideBack, customOn);
-            prefs.checked(hideMenu, hideMenuOn);
-            prefs.enabled(hideMenu, customOn);
-            prefs.enabled(orderLink, customOn);
+            boolean enabled = store.chrome(masterFlag);
+            prefs.checked(master, enabled);
+            prefs.checked(tabs, store.chrome(tabsFlag));
+            prefs.checked(menu, store.chrome(menuFlag));
+            prefs.enabled(tabs, enabled);
+            prefs.enabled(menu, enabled);
+            prefs.enabled(order, enabled && store.chrome(menuFlag));
+            toolbarOptions.run();
         };
     }
 
@@ -186,37 +206,26 @@ final class BottomBarSettingsPage {
             contents.setOrientation(LinearLayout.VERTICAL);
             scroll.addView(contents, new ScrollView.LayoutParams(-1, -2));
 
-            LinearLayout header = new LinearLayout(context);
-            header.setOrientation(LinearLayout.HORIZONTAL);
-            header.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-1, -2);
-            headerLp.bottomMargin = NativeUi.dp(context, 12);
-
-            TextView hint = new TextView(context);
-            hint.setText(string(context, R.string.bottom_menu_order_summary));
-            hint.setTextSize(13);
-            hint.setTextColor(NativeUi.color(context, android.R.attr.textColorSecondary));
-            header.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            Button reset = ui.material.compactOutlinedButton(context);
-            reset.setText(string(context, R.string.bottom_menu_reset_order));
-            reset.setOnClickListener(v -> {
-                try {
-                    ui.store.saveBottomToolbarConfig(BottomToolbarConfig.defaults());
-                    loadState();
-                    render();
-                } catch (Exception failure) {
-                    ui.toast(activity, string(context, R.string.could_not_save_settings));
-                }
-            });
-            LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(-2, -2);
-            resetLp.setMarginStart(NativeUi.dp(context, 8));
-            header.addView(reset, resetLp);
-            contents.addView(header, headerLp);
-
             listContainer = new LinearLayout(context);
             listContainer.setOrientation(LinearLayout.VERTICAL);
             contents.addView(listContainer, new LinearLayout.LayoutParams(-1, -2));
+
+            Button reset = ui.material.compactOutlinedButton(context);
+            reset.setText(string(context, R.string.bottom_menu_reset_order));
+            reset.setOnClickListener(v -> ui.confirm(activity, string(context, R.string.bottom_menu_reset_confirm),
+                    null, string(context, R.string.restore), string(context, R.string.cancel), () -> {
+                        try {
+                            ui.store.saveBottomToolbarConfig(BottomToolbarConfig.defaults());
+                            loadState();
+                            render();
+                        } catch (Exception failure) {
+                            ui.toast(activity, string(context, R.string.could_not_save_settings));
+                        }
+                    }));
+            LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(-2, -2);
+            resetLp.topMargin = NativeUi.dp(context, 16);
+            resetLp.gravity = Gravity.CENTER_HORIZONTAL;
+            contents.addView(reset, resetLp);
 
             root = NativeScriptUi.settingsFrame(context, scroll, (left, right) ->
                     contents.setPadding(left, NativeUi.dp(context, 12), right, NativeUi.dp(context, 24)));
@@ -262,32 +271,24 @@ final class BottomBarSettingsPage {
             }
         }
 
-        private void persist() {
+        private boolean persist() {
             try {
                 ui.store.saveBottomToolbarConfig(new BottomToolbarConfig(order, hidden));
+                return true;
             } catch (Exception failure) {
                 ui.toast(activity, string(context, R.string.could_not_save_settings));
+                return false;
             }
         }
 
         private void render() {
             listContainer.removeAllViews();
-            int visibleRank = 0;
             int total = order.size();
             for (int i = 0; i < total; i++) {
                 final int index = i;
                 String key = order.get(i);
-                boolean inBar = BottomToolbarConfig.TOOLBAR_MENU_KEYS.contains(key);
-                boolean shown = !inBar && !hidden.contains(key);
+                boolean shown = !hidden.contains(key);
                 String title = labelForKey(key);
-
-                String subtitle = "";
-                if (inBar) {
-                    subtitle = string(context, R.string.bottom_menu_already_in_bar);
-                } else if (shown && visibleRank < 10) {
-                    subtitle = string(context, R.string.bottom_menu_page_one_badge);
-                }
-                if (shown) visibleRank++;
 
                 LinearLayout row = new LinearLayout(context);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -298,26 +299,13 @@ final class BottomBarSettingsPage {
                 row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), i, total));
                 row.setClipToOutline(true);
 
-                LinearLayout copy = new LinearLayout(context);
-                copy.setOrientation(LinearLayout.VERTICAL);
                 TextView titleView = new TextView(context);
                 titleView.setText(title);
                 titleView.setTextSize(15);
                 titleView.setSingleLine(true);
                 titleView.setEllipsize(TextUtils.TruncateAt.END);
-                titleView.setTextColor(inBar
-                        ? NativeUi.color(context, android.R.attr.textColorSecondary)
-                        : NativeUi.color(context, android.R.attr.textColorPrimary));
-                copy.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-
-                if (!subtitle.isEmpty()) {
-                    TextView subView = new TextView(context);
-                    subView.setText(subtitle);
-                    subView.setTextSize(12);
-                    subView.setTextColor(inBar ? NativeUi.warning(context) : NativeUi.accent(context));
-                    copy.addView(subView, new LinearLayout.LayoutParams(-1, -2));
-                }
-                row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+                titleView.setTextColor(NativeUi.color(context, android.R.attr.textColorPrimary));
+                row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 int btnSize = NativeUi.dp(context, 48);
                 Button up = ui.material.iconButton(context);
@@ -336,16 +324,15 @@ final class BottomBarSettingsPage {
 
                 CompoundButton toggle = ui.material.toggle(context);
                 toggle.setChecked(shown);
-                toggle.setEnabled(!inBar);
                 toggle.setContentDescription(String.format(string(context, R.string.bottom_menu_show_item), title));
-                if (!inBar) {
-                    toggle.setOnCheckedChangeListener((button, checked) -> {
-                        if (checked) hidden.remove(key);
-                        else hidden.add(key);
-                        persist();
+                toggle.setOnCheckedChangeListener((button, checked) -> {
+                    if (checked) hidden.remove(key);
+                    else hidden.add(key);
+                    if (!persist()) {
+                        loadState();
                         render();
-                    });
-                }
+                    }
+                });
                 LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(-2, -2);
                 toggleLp.setMarginStart(NativeUi.dp(context, 4));
                 row.addView(toggle, toggleLp);
@@ -360,7 +347,7 @@ final class BottomBarSettingsPage {
             if (from < 0 || to < 0 || from >= order.size() || to >= order.size() || from == to) return;
             String moved = order.remove(from);
             order.add(to, moved);
-            persist();
+            if (!persist()) loadState();
             render();
         }
 

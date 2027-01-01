@@ -6,6 +6,14 @@ import static io.github.chromix.script.ChromeFlag.*;
 import static org.junit.Assert.*;
 
 public final class ChromeBackupTest {
+    @Test public void qrScannerIsOptInAndOlderBackupsLeaveItUntouched() throws Exception {
+        assertFalse(QR_SCAN.defaultValue);
+        JSONObject data = new JSONObject().put("disableWebRtc", false);
+        assertFalse(ChromeBackup.parse(data).flags().containsKey(QR_SCAN));
+        assertEquals(Boolean.TRUE, ChromeBackup.parse(data.put("qrScan", true)).flags().get(QR_SCAN));
+        assertEquals(Boolean.FALSE, ChromeBackup.parse(data.put("qrScan", false)).flags().get(QR_SCAN));
+    }
+
     @Test public void legacySelectionOnlySuppliesAbsentSwitch() throws Exception {
         JSONObject data = new JSONObject().put("disableWebRtc", true);
         assertEquals(1, ChromeBackup.parse(data).flags().size());

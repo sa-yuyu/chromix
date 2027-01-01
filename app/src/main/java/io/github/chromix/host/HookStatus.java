@@ -108,9 +108,13 @@ public final class HookStatus {
         define("omnibox_site_search_add", HookStatus.Group.OMNIBOX, "原生搜索引擎添加入口", io.github.chromix.R.string.hook_omnibox_site_search_add);
         define("bottom_bar_activation", HookStatus.Group.BOTTOM_BAR, "显示原生底部工具栏设置", io.github.chromix.R.string.hook_bottom_bar_activation);
         define("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, "底部工具栏槽位与样式", io.github.chromix.R.string.hook_bottom_bar_layout);
-        define("hub_toolbar_inflate", HookStatus.Group.BOTTOM_BAR, "标签管理操作栏置底", io.github.chromix.R.string.hook_hub_toolbar_inflate);
         define("bottom_bar_nav_sync", HookStatus.Group.BOTTOM_BAR, "底部工具栏导航状态同步", io.github.chromix.R.string.hook_bottom_bar_nav_sync);
         define("bottom_bar_top_hide", HookStatus.Group.BOTTOM_BAR, "顶部返回与三点菜单隐藏", io.github.chromix.R.string.hook_bottom_bar_top_hide);
+        define("bottom_address_content", HookStatus.Group.BOTTOM_BAR, "新标签页地址栏按钮和提示", io.github.chromix.R.string.hook_bottom_address_content);
+        define("bottom_address_ntp", HookStatus.Group.BOTTOM_BAR, "新标签页保持底部地址栏", io.github.chromix.R.string.hook_bottom_address_ntp);
+        define("bottom_address_menu", HookStatus.Group.BOTTOM_BAR, "底部地址栏菜单", io.github.chromix.R.string.hook_bottom_address_menu);
+        define("bottom_address_tabs", HookStatus.Group.BOTTOM_BAR, "底部地址栏标签按钮", io.github.chromix.R.string.hook_bottom_address_tabs);
+        define("bottom_address_swipe", HookStatus.Group.BOTTOM_BAR, "底部地址栏上滑", io.github.chromix.R.string.hook_bottom_address_swipe);
         define("bottom_bar_menu_sheet", HookStatus.Group.BOTTOM_BAR, "双排滑动菜单委托", io.github.chromix.R.string.hook_bottom_bar_menu_sheet);
         define("settings_title_view", HookStatus.Group.SETTINGS, "自定义页面标题", io.github.chromix.R.string.hook_settings_title_view);
         define("settings_view", HookStatus.Group.SETTINGS, "自定义页面创建", io.github.chromix.R.string.hook_settings_view);

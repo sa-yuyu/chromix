@@ -30,8 +30,11 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     static final String BACKUP_ORDER = "bottomMenuOrder";
     static final String BACKUP_HIDDEN = "bottomMenuHidden";
 
-    public static final Set<String> TOOLBAR_MENU_KEYS = Set.of(
-            "back_menu_id", "forward_menu_id", "homepage_menu_id");
+    // Older editors never allowed these actions to be shown. Distinguish legacy
+    // empty lists from an explicit choice to show everything in the new editor.
+    private static final String VISIBILITY_VERSION = "bottomMenuVisibilityVersion";
+    private static final Set<String> DEFAULT_HIDDEN = Set.of(
+            "back_menu_id", "forward_menu_id", "homepage_menu_id", "help_id");
 
     /** Exact Page-1 priority 10 items (2 rows x 5 columns, left-to-right, top-to-bottom). */
     public static final List<String> DEFAULT_MENU_ORDER = List.of(
@@ -62,7 +65,13 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     }
 
     public static BottomToolbarConfig defaults() {
-        return new BottomToolbarConfig(List.of(), Set.of());
+        return new BottomToolbarConfig(List.of(), DEFAULT_HIDDEN);
+    }
+
+    static Set<String> readHidden(JSONObject data, List<String> keys) {
+        Set<String> hidden = new LinkedHashSet<>(keys);
+        if (data.optInt(VISIBILITY_VERSION, 0) == 0) hidden.addAll(DEFAULT_HIDDEN);
+        return hidden;
     }
 
     public static String canonicalKey(String rawKey) {
@@ -80,7 +89,7 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     public static <T> List<T> mergeMenuItemsWithPlaceholders(List<T> live, Function<T, String> keyExtractor,
             List<String> userOrder, Set<String> userHidden,
             Function<String, T> fallbackFactory) {
-        Set<String> excluded = new LinkedHashSet<>(TOOLBAR_MENU_KEYS);
+        Set<String> excluded = new LinkedHashSet<>();
         if (userHidden != null) {
             for (String raw : userHidden) {
                 String canon = canonicalKey(raw);
@@ -135,6 +144,7 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
 
     public JSONObject toJson() throws JSONException {
         return new JSONObject()
+                .put(VISIBILITY_VERSION, 1)
                 .put(BACKUP_ORDER, new JSONArray(menuOrder))
                 .put(BACKUP_HIDDEN, new JSONArray(menuHidden));
     }
@@ -148,7 +158,7 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
             List<String> order = obj.has(BACKUP_ORDER) && obj.get(BACKUP_ORDER) instanceof JSONArray arr
                     ? parseKeysLenient(arr) : List.of();
             Set<String> hidden = obj.has(BACKUP_HIDDEN) && obj.get(BACKUP_HIDDEN) instanceof JSONArray arr
-                    ? new LinkedHashSet<>(parseKeysLenient(arr)) : Set.of();
+                    ? readHidden(obj, parseKeysLenient(arr)) : DEFAULT_HIDDEN;
             return new BottomToolbarConfig(order, hidden);
         } catch (JSONException ignored) {
             return defaults();

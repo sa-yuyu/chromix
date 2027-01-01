@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tabs_regular">标签页</string>
+    <string name="tabs_private">无痕</string>
+    <string name="tabs_groups">分组</string>
+    <string name="tabs_new">新建标签页</string>
+    <string name="tabs_new_private">新建无痕标签页</string>
+    <string name="tabs_new_group">新建分组</string>
+    <string name="tabs_new_in_group">在组内新建</string>
+    <string name="tabs_native">打开 Chrome 原生标签管理</string>
+    <string name="tabs_dismiss">收起标签管理</string>
+    <string name="tabs_back_groups">返回分组列表</string>
+    <string name="tabs_more">更多标签选项</string>
+    <string name="tabs_close_group">关闭分组</string>
+    <string name="tabs_confirm_group">关闭“%1$s”及其中的所有标签页？</string>
+    <string name="tabs_close">关闭 %1$s</string>
+    <string name="tabs_close_all">全部关闭</string>
+    <plurals name="tabs_confirm_regular">
+        <item quantity="other">关闭全部 %1$d 个未分组标签页？</item>
+    </plurals>
+    <plurals name="tabs_confirm_private">
+        <item quantity="other">关闭全部 %1$d 个无痕标签页？</item>
+    </plurals>
+    <string name="tabs_empty">暂无标签页</string>
+    <string name="tabs_empty_private">暂无无痕标签页</string>
+    <string name="tabs_empty_groups">暂无分组</string>
+    <string name="tabs_group_name">分组名称</string>
+    <plurals name="tabs_count">
+        <item quantity="other">%1$d 个标签页</item>
+    </plurals>
+    <string name="tabs_options">%1$s 的分组选项</string>
+    <string name="tabs_edit_group">编辑分组</string>
+    <string name="tabs_group_name_required">请输入分组名称</string>
+    <string-array name="tabs_group_colors">
+        <item>灰色</item>
+        <item>蓝色</item>
+        <item>红色</item>
+        <item>黄色</item>
+        <item>绿色</item>
+        <item>粉色</item>
+        <item>紫色</item>
+        <item>青色</item>
+        <item>橙色</item>
+    </string-array>
+    <string name="tabs_ungroup">取消分组并保留标签</string>
+    <string name="tabs_group_actions">分组操作</string>
+    <string name="tabs_close_all_groups">关闭全部分组</string>
+    <plurals name="tabs_confirm_all_groups">
+        <item quantity="other">关闭当前窗口的全部 %1$d 个分组及其中的标签页？未分组和无痕标签页会保留。</item>
+    </plurals>
+    <string name="tabs_by_name">按名称</string>
+    <string name="tabs_by_count">按标签数量</string>
+    <string name="tabs_locked">前往 Chrome 查看无痕标签页</string>
+</resources>
