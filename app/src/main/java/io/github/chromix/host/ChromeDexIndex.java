@@ -17,6 +17,7 @@ import org.jf.dexlib2.iface.reference.StringReference;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
@@ -167,8 +168,19 @@ public final class ChromeDexIndex {
     static final String NAVIGATION_CONTROLLER =
             "Lorg/chromium/content/browser/framehost/NavigationControllerImpl;";
 
+    private Consumer<String> steps;
+
+    private void step(String name) {
+        if (steps != null) steps.accept(name);
+    }
+
     public static Result scan(List<File> apks) throws IOException {
+        return scan(apks, null);
+    }
+
+    static Result scan(List<File> apks, Consumer<String> steps) throws IOException {
         ChromeDexIndex index = new ChromeDexIndex();
+        index.steps = steps;
         for (File apk : apks) {
             var container = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault());
             for (String entry : container.getDexEntryNames()) {
@@ -181,6 +193,7 @@ public final class ChromeDexIndex {
                 }
             }
         }
+        index.step("classes");
         return index.discover();
     }
     // Also used by fixtures with renamed classes/methods, without any Android runtime.
@@ -197,25 +210,44 @@ public final class ChromeDexIndex {
         ChromeDexStartup startup = new ChromeDexStartup(this);
 
         startup.discoverStartup();
+        step("startup");
         navigation.discoverWarmup();
+        step("warmup");
         navigation.discoverTabs();
+        step("tabs");
         navigation.discoverFrameIdentity();
+        step("frameIdentity");
         new ChromeDexPorts(this).discover();
+        step("ports");
         settings.discoverSettingsHost();
+        step("settingsHost");
         navigation.discoverNavigation();
+        step("navigation");
         navigation.discoverFrameObservers();
+        step("frameObservers");
         navigation.discoverScriptInstallation();
+        step("scriptInstallation");
         settings.discoverSettingsLifecycle();
+        step("settingsLifecycle");
         settings.discoverPreferences();
+        step("preferences");
         menu.discoverAppMenu();
+        step("appMenu");
         // Download discovery depends on the menu click handler.
         menu.discoverDownloads();
+        step("downloads");
         menu.discoverPageInfo();
+        step("pageInfo");
         settings.discoverProfilePreferences();
+        step("profilePreferences");
         suggestions.discoverNtpShortcuts();
+        step("ntpShortcuts");
         suggestions.discoverOmnibox();
+        step("omnibox");
         new ChromeDexSearchEngines(this).discover();
+        step("searchEngines");
         new ChromeDexBottomBar(this).discover();
+        step("bottomBar");
         // The disk cache requires an explicit result even for a skipped discovery group.
         for (String key : KEYS) if (!resolved.containsKey(key)) failures.putIfAbsent(key, "Host entry unavailable");
         for (String key : ChromeDexSearchEngines.JNI_KEYS) if (!resolvedJni.containsKey(key)) failures.putIfAbsent(key, "Host JNI entry unavailable");
@@ -249,12 +281,15 @@ public final class ChromeDexIndex {
             " did not call through to super.onPause()",
             " did not call through to super.onDestroyView()",
             "MobileMenuDefaultBrowserPromoShown",
-            "SearchEngine_ManualChange",
+            "SearchEngine_ManualChange", "OmniboxSiteSearch",
             "), is managed=",
             "custom_search_engine_item_list",
             ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_ENABLED,
             ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_IPH);
     private List<Method> cachedActivityMethods;
+    private RuntimeException indexFailure;
+    private final ChromeDexSearchEngines.Candidates search = new ChromeDexSearchEngines.Candidates();
+    final List<ClassDef> bottomBarOwners = new ArrayList<>();
     final List<Method> tileLimitCandidates = new ArrayList<>();
     final List<Method> downloadDelegates = new ArrayList<>();
 
@@ -262,28 +297,63 @@ public final class ChromeDexIndex {
         indexMethods();
         return stringIndex.getOrDefault(text, List.of());
     }
+    ChromeDexSearchEngines.Candidates search() {
+        indexMethods();
+        return search;
+    }
     void indexMethods() {
-        if (stringIndex == null) {
-            stringIndex = new HashMap<>();
-            for (ClassDef type : classes.values()) for (Method method : type.getMethods()) {
-                if (method.getImplementation() == null) continue;
-                if (method.getName().equals("downloadUrl") && instance(method) && signature(method, "V", STRING))
-                    downloadDelegates.add(method);
-                if (!instance(method) && signature(method, "Z", "Ljava/util/List;"))
-                    tileLimitCandidates.add(method);
-                Set<String> matched = null;
-                for (Instruction instruction : method.getImplementation().getInstructions()) {
-                    if (instruction instanceof ReferenceInstruction ref && ref.getReference() instanceof StringReference sr) {
-                        String value = sr.getString();
-                        if (ANCHORS.contains(value)) {
-                            if (matched == null) matched = new HashSet<>(2);
-                            if (matched.add(value)) stringIndex.computeIfAbsent(value, ignored -> new ArrayList<>()).add(method);
-                        }
-                    }
+        // Discovery rules recover independently. Never let a later rule infer
+        // uniqueness from the prefix of a failed traversal.
+        if (indexFailure != null) throw indexFailure;
+        if (stringIndex != null) return;
+        step("indexStart");
+        stringIndex = new HashMap<>();
+        try {
+            for (ClassDef type : classes.values()) {
+                boolean hasBar = false;
+                for (Field field : type.getInstanceFields()) {
+                    String fieldType = field.getType();
+                    if (ChromeDexBottomBar.BOTTOM_BAR_VIEW.equals(fieldType)) hasBar = true;
+                    search.recordField(type, fieldType);
                 }
+                if (hasBar) bottomBarOwners.add(type);
+                for (Method method : type.getMethods()) indexMethod(method);
             }
+        } catch (RuntimeException failure) {
+            indexFailure = failure;
+            throw failure;
+        } finally {
+            step("indexMethods");
         }
     }
+    private void indexMethod(Method method) {
+        // Signature-only rules must also see native and abstract methods.
+        search.recordSignature(method);
+        var body = method.getImplementation();
+        if (body == null) return;
+        if (method.getName().equals("downloadUrl") && instance(method) && signature(method, "V", STRING))
+            downloadDelegates.add(method);
+        if (!instance(method) && signature(method, "Z", "Ljava/util/List;"))
+            tileLimitCandidates.add(method);
+        Set<String> matched = null;
+        boolean categoryCall = false;
+        for (Instruction instruction : body.getInstructions()) {
+            if (!(instruction instanceof ReferenceInstruction ref)) continue;
+            var reference = ref.getReference();
+            if (reference instanceof StringReference sr) {
+                String value = sr.getString();
+                if (ANCHORS.contains(value)) {
+                    if (matched == null) matched = new HashSet<>(2);
+                    if (matched.add(value)) stringIndex.computeIfAbsent(value, ignored -> new ArrayList<>()).add(method);
+                }
+            } else if (reference instanceof MethodReference call && !categoryCall
+                    && ChromeDexSearchEngines.isCategoryCall(call)) {
+                categoryCall = true;
+            }
+        }
+        if (categoryCall && instance(method) && signature(method, "V")) search.categoryCallers.add(method);
+    }
+
     static boolean branchesOnResult(Iterator<? extends Instruction> code) {
         if (!code.hasNext() || !(code.next() instanceof OneRegisterInstruction result)
                 || result.getOpcode() != Opcode.MOVE_RESULT || !code.hasNext()) return false;

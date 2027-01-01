@@ -83,6 +83,55 @@ final class ChromeDexSearchEngines {
             "site_search_cat_list"
     };
 
+    // Only retain narrow candidates for this scan. Dependency and uniqueness checks
+    // stay in the individual rules below, after the shared DEX pass is complete.
+    static final class Candidates {
+        final List<Method> factories = new ArrayList<>();
+        final List<Method> fusebox = new ArrayList<>();
+        final List<Method> dialogInitializers = new ArrayList<>();
+        final List<Method> dialogBuilders = new ArrayList<>();
+        final List<Method> saveActions = new ArrayList<>();
+        final List<Method> categoryCallers = new ArrayList<>();
+        final Set<String> binders = new LinkedHashSet<>();
+        final Set<ClassDef> urlOwners = new LinkedHashSet<>();
+        final List<String> statusMediators = new ArrayList<>();
+
+        void recordField(ClassDef owner, String type) {
+            if (TURL.equals(type)) urlOwners.add(owner);
+            if (SEARCH_ENGINE_SERVICE.equals(type) && !statusMediators.contains(owner.getType())) {
+                for (var field : owner.getInstanceFields()) {
+                    if (COOKIE_CONTROLS.equals(field.getType())) {
+                        statusMediators.add(owner.getType());
+                        break;
+                    }
+                }
+            }
+        }
+
+        void recordSignature(Method method) {
+            String result = method.getReturnType();
+            if (!instance(method)) {
+                if (TURL_SERVICE.equals(result) && signature(method, TURL_SERVICE, PROFILE)) factories.add(method);
+                if ("Z".equals(result) && signature(method, "Z", PROFILE, TURL_SERVICE)) fusebox.add(method);
+            } else if (PROPERTY.equals(result)) {
+                dialogBuilders.add(method);
+            }
+            if (!"V".equals(result)) return;
+            var params = method.getParameterTypes();
+            if (params.size() == 2 && PROPERTY.contentEquals(params.get(0)) && STATUS_VIEW.contentEquals(params.get(1)))
+                binders.add(method.getDefiningClass());
+            if (params.size() != 3 || !instance(method) || method.getImplementation() == null) return;
+            if (PROPERTY.contentEquals(params.get(0)) && TURL.contentEquals(params.get(2))) dialogInitializers.add(method);
+            if (STRING.contentEquals(params.get(0)) && STRING.contentEquals(params.get(1))
+                    && STRING.contentEquals(params.get(2))) saveActions.add(method);
+        }
+    }
+
+    static boolean isCategoryCall(MethodReference call) {
+        return "OIJ".equals(call.getName()) && "LJ/N;".equals(call.getDefiningClass())
+                && signature(call, "Ljava/lang/Object;", "I", "I", "J");
+    }
+
     private final ChromeDexIndex index;
 
     ChromeDexSearchEngines(ChromeDexIndex index) {
@@ -103,24 +152,22 @@ final class ChromeDexSearchEngines {
     private void discoverFeatureFlag() {
         index.resolveField("site_search_flag_field", () -> {
             List<FieldReference> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!m.getName().equals("<clinit>") || m.getImplementation() == null) continue;
-                    var code = instructions(m);
-                    for (int i = 0; i < code.size(); i++) {
-                        if (!(code.get(i) instanceof ReferenceInstruction ref)
-                                || !(ref.getReference() instanceof StringReference sr)
-                                || !"OmniboxSiteSearch".equals(sr.getString())) continue;
-                        // Expect const-string "OmniboxSiteSearch", invoke-static factory, move-result-object, sput-object field.
-                        int end = Math.min(code.size(), i + 6);
-                        for (int j = i + 1; j < end; j++) {
-                            Instruction insn = code.get(j);
-                            if (insn.getOpcode() == Opcode.SPUT_OBJECT
-                                    && insn instanceof ReferenceInstruction fref
-                                    && fref.getReference() instanceof FieldReference field) {
-                                found.add(field);
-                                break;
-                            }
+            for (Method m : index.anchored("OmniboxSiteSearch")) {
+                if (!m.getName().equals("<clinit>")) continue;
+                var code = instructions(m);
+                for (int i = 0; i < code.size(); i++) {
+                    if (!(code.get(i) instanceof ReferenceInstruction ref)
+                            || !(ref.getReference() instanceof StringReference sr)
+                            || !"OmniboxSiteSearch".equals(sr.getString())) continue;
+                    // Expect const-string "OmniboxSiteSearch", invoke-static factory, move-result-object, sput-object field.
+                    int end = Math.min(code.size(), i + 6);
+                    for (int j = i + 1; j < end; j++) {
+                        Instruction insn = code.get(j);
+                        if (insn.getOpcode() == Opcode.SPUT_OBJECT
+                                && insn instanceof ReferenceInstruction fref
+                                && fref.getReference() instanceof FieldReference field) {
+                            found.add(field);
+                            break;
                         }
                     }
                 }
@@ -134,15 +181,7 @@ final class ChromeDexSearchEngines {
     }
 
     private void discoverTemplateUrlService() {
-        index.resolve("turl_factory_get", () -> {
-            List<Method> candidates = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) && signature(m, TURL_SERVICE, PROFILE)) candidates.add(m);
-                }
-            }
-            return unique(candidates, m -> true);
-        });
+        index.resolve("turl_factory_get", () -> unique(index.search().factories, m -> true));
         index.resolveField("turl_service_native_ptr", () ->
                 uniqueField(index.fields(TURL_SERVICE), f -> !staticField(f) && "J".equals(f.getType())));
         index.resolve("turl_service_run_loaded", () ->
@@ -284,19 +323,12 @@ final class ChromeDexSearchEngines {
         index.resolve("site_search_jni_ptr_get", () -> {
             String holder = index.require("site_search_cat_ptr_field").owner();
             Map<String, Method> found = new LinkedHashMap<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) || !signature(m, "V") || m.getImplementation() == null) continue;
-                    boolean readsHolder = fieldReferences(m, "iget-object").stream().anyMatch(f -> holder.equals(f.getType()));
-                    boolean callsOij = references(m).stream().anyMatch(r -> "LJ/N;".equals(r.getDefiningClass())
-                            && "OIJ".equals(r.getName()) && signature(r, "Ljava/lang/Object;", "I", "I", "J"));
-                    if (readsHolder && callsOij) {
-                        for (MethodReference r : references(m)) {
-                            if (signature(r, "J", JNI_PTR)) {
-                                Method target = index.named(r.getDefiningClass(), r.getName(), "J", JNI_PTR);
-                                found.put(Member.of(target, true).encode(), target);
-                            }
-                        }
+            for (Method m : index.search().categoryCallers) {
+                if (!readsHolder(m, holder)) continue;
+                for (MethodReference r : references(m)) {
+                    if (signature(r, "J", JNI_PTR)) {
+                        Method target = index.named(r.getDefiningClass(), r.getName(), "J", JNI_PTR);
+                        found.put(Member.of(target, true).encode(), target);
                     }
                 }
             }
@@ -306,27 +338,21 @@ final class ChromeDexSearchEngines {
             String holder = index.require("site_search_cat_ptr_field").owner();
             List<JniTarget> found = new ArrayList<>();
             Set<Integer> categoriesSeen = new HashSet<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) || !signature(m, "V") || m.getImplementation() == null) continue;
-                    boolean readsHolder = fieldReferences(m, "iget-object").stream().anyMatch(f -> holder.equals(f.getType()));
-                    if (!readsHolder) continue;
-                    var code = instructions(m);
-                    for (int i = 0; i < code.size(); i++) {
-                        if (!(code.get(i) instanceof ReferenceInstruction ref)
-                                || !(ref.getReference() instanceof MethodReference call)
-                                || !"LJ/N;".equals(call.getDefiningClass())
-                                || !"OIJ".equals(call.getName())
-                                || !signature(call, "Ljava/lang/Object;", "I", "I", "J")) continue;
-                        int[] args = callArgs(code.get(i));
-                        if (args.length < 4) continue;
-                        Integer sw = constInt(code, i, args[0]);
-                        Integer cat = constInt(code, i, args[1]);
-                        if (sw != null && cat != null) {
-                            categoriesSeen.add(cat);
-                            JniTarget t = new JniTarget(Member.of(call, true), sw);
-                            if (found.stream().noneMatch(e -> e.encode().equals(t.encode()))) found.add(t);
-                        }
+            for (Method m : index.search().categoryCallers) {
+                if (!readsHolder(m, holder)) continue;
+                var code = instructions(m);
+                for (int i = 0; i < code.size(); i++) {
+                    if (!(code.get(i) instanceof ReferenceInstruction ref)
+                            || !(ref.getReference() instanceof MethodReference call)
+                            || !isCategoryCall(call)) continue;
+                    int[] args = callArgs(code.get(i));
+                    if (args.length < 4) continue;
+                    Integer sw = constInt(code, i, args[0]);
+                    Integer cat = constInt(code, i, args[1]);
+                    if (sw != null && cat != null) {
+                        categoriesSeen.add(cat);
+                        JniTarget t = new JniTarget(Member.of(call, true), sw);
+                        if (found.stream().noneMatch(e -> e.encode().equals(t.encode()))) found.add(t);
                     }
                 }
             }
@@ -336,24 +362,21 @@ final class ChromeDexSearchEngines {
         });
     }
 
+    private static boolean readsHolder(Method method, String holder) {
+        return fieldReferences(method, "iget-object").stream().anyMatch(f -> holder.equals(f.getType()));
+    }
+
+    private static List<JniTarget> addCalls(Method method, Member nativePtr) {
+        return findJniCalls(method, nativePtr, "LJ/N;", "ZJOOO",
+                new String[]{"Z", "I", "J", "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;"}, 0, 1);
+    }
+
     private void discoverSiteSearchDialog() {
         index.resolve("turl_native_ptr", () -> index.named(TURL, "getNativePtr", "J"));
         index.resolve("site_search_dialog_init", () -> {
             Member nativePtr = index.require("turl_service_native_ptr");
-            List<Method> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) || m.getImplementation() == null) continue;
-                    if (!"V".equals(m.getReturnType()) || m.getParameterTypes().size() != 3) continue;
-                    if (!PROPERTY.equals(m.getParameterTypes().get(0).toString())
-                            || !TURL.equals(m.getParameterTypes().get(2).toString())) continue;
-                    if (!findJniCalls(m, nativePtr, "LJ/N;", "OJJ",
-                            new String[]{"Ljava/lang/Object;", "I", "J", "J"}, 0, 1).isEmpty()) {
-                        found.add(m);
-                    }
-                }
-            }
-            return unique(found, m -> true);
+            return unique(index.search().dialogInitializers, m -> !findJniCalls(m, nativePtr, "LJ/N;", "OJJ",
+                    new String[]{"Ljava/lang/Object;", "I", "J", "J"}, 0, 1).isEmpty());
         });
         index.resolveField("site_search_dialog_service", () -> {
             String mediator = index.require("site_search_dialog_init").owner();
@@ -361,15 +384,7 @@ final class ChromeDexSearchEngines {
         });
         index.resolve("site_search_dialog_build", () -> {
             String mediator = index.require("site_search_dialog_init").owner();
-            List<Method> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (instance(m) && signature(m, PROPERTY, "Landroid/view/View;", mediator, "I", "I")) {
-                        found.add(m);
-                    }
-                }
-            }
-            return unique(found, m -> true);
+            return unique(index.search().dialogBuilders, m -> signature(m, PROPERTY, "Landroid/view/View;", mediator, "I", "I"));
         });
         index.resolveJni("turl_jni_display_url", () -> {
             Method init = index.implementation(index.require("site_search_dialog_init"));
@@ -381,15 +396,8 @@ final class ChromeDexSearchEngines {
             String saveAction = index.require("site_search_dialog_init").parameters().get(1);
             Member nativePtr = index.require("turl_service_native_ptr");
             List<JniTarget> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                if (!index.implementsType(cls.getType(), saveAction)) continue;
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) || m.getImplementation() == null
-                            || !signature(m, "V", STRING, STRING, STRING)) continue;
-                    found.addAll(findJniCalls(m, nativePtr, "LJ/N;", "ZJOOO",
-                            new String[]{"Z", "I", "J", "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;"},
-                            0, 1));
-                }
+            for (Method m : index.search().saveActions) {
+                if (index.implementsType(m.getDefiningClass(), saveAction)) found.addAll(addCalls(m, nativePtr));
             }
             return uniqueJni(found);
         });
@@ -397,15 +405,8 @@ final class ChromeDexSearchEngines {
             String dialogCoord = index.require("site_search_dialog_build").owner();
             Member nativePtr = index.require("turl_service_native_ptr");
             List<JniTarget> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                boolean hasCoord = false;
-                boolean hasTurl = false;
-                for (FieldReference f : index.fields(cls.getType())) {
-                    if (staticField(f)) continue;
-                    if (dialogCoord.equals(f.getType())) hasCoord = true;
-                    if (TURL.equals(f.getType())) hasTurl = true;
-                }
-                if (!hasCoord || !hasTurl) continue;
+            for (ClassDef cls : index.search().urlOwners) {
+                if (index.fields(cls.getType()).stream().noneMatch(f -> !staticField(f) && dialogCoord.equals(f.getType()))) continue;
                 for (Method m : cls.getMethods()) {
                     if (m.getImplementation() == null) continue;
                     found.addAll(findJniCalls(m, nativePtr, "LJ/N;", "ZJO",
@@ -417,20 +418,8 @@ final class ChromeDexSearchEngines {
         index.resolve("site_search_dialog_add_save", () -> {
             String saveAction = index.require("site_search_dialog_init").parameters().get(1);
             Member nativePtr = index.require("turl_service_native_ptr");
-            List<Method> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                if (!index.implementsType(cls.getType(), saveAction)) continue;
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) || m.getImplementation() == null
-                            || !signature(m, "V", STRING, STRING, STRING)) continue;
-                    if (!findJniCalls(m, nativePtr, "LJ/N;", "ZJOOO",
-                            new String[]{"Z", "I", "J", "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;"},
-                            0, 1).isEmpty()) {
-                        found.add(m);
-                    }
-                }
-            }
-            return unique(found, m -> true);
+            return unique(index.search().saveActions, m -> index.implementsType(m.getDefiningClass(), saveAction)
+                    && !addCalls(m, nativePtr).isEmpty());
         });
         index.resolveField("site_search_dialog_title_key", () -> {
             Method build = index.implementation(index.require("site_search_dialog_build"));
@@ -778,15 +767,7 @@ final class ChromeDexSearchEngines {
     }
 
     private void discoverStatusBar() {
-        index.resolve("status_fusebox_enabled", () -> {
-            List<Method> found = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                for (Method m : cls.getMethods()) {
-                    if (!instance(m) && signature(m, "Z", PROFILE, TURL_SERVICE)) found.add(m);
-                }
-            }
-            return unique(found, m -> true);
-        });
+        index.resolve("status_fusebox_enabled", () -> unique(index.search().fusebox, m -> true));
         index.resolve("status_med_update", () -> {
             String med = findStatusMediatorType();
             return unique(index.methods(med), m -> instance(m) && signature(m, "V", "I"));
@@ -925,37 +906,17 @@ final class ChromeDexSearchEngines {
         });
         index.resolve("status_binder_bind", () -> {
             Member clickKey = index.require("status_prop_click_key");
-            List<ClassDef> binders = new ArrayList<>();
-            for (ClassDef cls : index.classes.values()) {
-                boolean hasStaticBind = false;
-                for (Method m : cls.getMethods()) {
-                    if (signature(m, "V", PROPERTY, STATUS_VIEW)) {
-                        hasStaticBind = true;
-                        break;
-                    }
-                }
-                if (hasStaticBind) binders.add(cls);
-            }
+            Set<String> binders = index.search().binders;
             if (binders.size() != 1)
                 throw new IllegalStateException("Expected one StatusViewBinder class, found " + binders.size());
-            return unique(index.methods(binders.get(0).getType()), m -> instance(m)
+            return unique(index.methods(binders.iterator().next()), m -> instance(m)
                     && signature(m, "V", "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;")
                     && fieldReferences(m, "sget-object").stream().anyMatch(f -> fieldMatches(f, clickKey)));
         });
     }
 
     private String findStatusMediatorType() {
-        List<String> found = new ArrayList<>();
-        for (ClassDef cls : index.classes.values()) {
-            boolean hasDse = false;
-            boolean hasCookieControls = false;
-            for (FieldReference f : index.fields(cls.getType())) {
-                if (staticField(f)) continue;
-                if (SEARCH_ENGINE_SERVICE.equals(f.getType())) hasDse = true;
-                if (COOKIE_CONTROLS.equals(f.getType())) hasCookieControls = true;
-            }
-            if (hasDse && hasCookieControls) found.add(cls.getType());
-        }
+        List<String> found = index.search().statusMediators;
         if (found.size() != 1)
             throw new IllegalStateException("Expected one StatusMediator class, found " + found.size());
         return found.get(0);

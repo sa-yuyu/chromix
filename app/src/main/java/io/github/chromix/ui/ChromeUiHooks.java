@@ -34,6 +34,13 @@ public final class ChromeUiHooks {
     private static volatile java.lang.ref.WeakReference<Activity> lastResumed = new java.lang.ref.WeakReference<>(null);
     private ChromeUiHooks() {}
 
+    private static final StartupDrawGate firstDraw = new StartupDrawGate(
+            new android.os.Handler(android.os.Looper.getMainLooper()), ChromeHostResolver::firstDrawDeadline);
+
+    public static void releaseStartupDraw() {
+        safely(firstDraw::run);
+    }
+
     public static Activity lastResumedActivity() {
         Activity activity = lastResumed.get();
         return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
@@ -50,6 +57,10 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
+                if (!ChromeHostResolver.ready() && ChromixPolicy.PACKAGE.equals(a.getPackageName())
+                        && "org.chromium.chrome.browser.ChromeTabbedActivity".equals(a.getClass().getName())) {
+                    safely(() -> firstDraw.watch(a));
+                }
                 safely(() -> ChromeQrScan.resumed(a, ui));
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> ChromeBottomBarHooks.onActivityResumed(a));
@@ -57,6 +68,7 @@ public final class ChromeUiHooks {
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
+                safely(() -> firstDraw.release(a.getWindow().peekDecorView()));
                 safely(() -> ChromeQrScan.paused(a));
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));

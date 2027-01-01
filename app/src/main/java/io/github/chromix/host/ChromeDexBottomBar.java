@@ -151,7 +151,8 @@ final class ChromeDexBottomBar {
             if (cached[0] != null) return;
             List<HostMatch> matches = new ArrayList<>();
             Map<String, FieldReference> coords = new LinkedHashMap<>();
-            for (ClassDef def : index.classes.values()) {
+            index.indexMethods();
+            for (ClassDef def : index.bottomBarOwners) {
                 if (!index.methods(def.getType()).stream().anyMatch(m -> instance(m)
                         && m.getName().equals("destroy") && signature(m, "V"))) continue;
                 List<FieldReference> barFields = new ArrayList<>();
@@ -162,8 +163,8 @@ final class ChromeDexBottomBar {
             }
             for (ClassDef def : index.classes.values()) {
                 List<FieldReference> hostCoordFields = new ArrayList<>();
-                for (FieldReference f : index.fields(def.getType())) {
-                    if (!staticField(f) && coords.containsKey(f.getType())) hostCoordFields.add(f);
+                for (FieldReference f : def.getInstanceFields()) {
+                    if (coords.containsKey(f.getType())) hostCoordFields.add(f);
                 }
                 if (hostCoordFields.size() != 1) continue;
                 FieldReference coordField = hostCoordFields.get(0);
@@ -392,30 +393,16 @@ final class ChromeDexBottomBar {
             if (chain[0] != null) return;
             String delegateBase = index.definition(index.require("menu_build").owner()).getSuperclass();
             if (delegateBase == null) throw new IllegalStateException("Menu delegate superclass missing");
-            Map<String, FieldReference> menuCoords = new LinkedHashMap<>();
-            for (ClassDef def : index.classes.values()) {
-                List<FieldReference> delegates = new ArrayList<>();
-                boolean hasContext = false;
-                for (FieldReference f : index.fields(def.getType())) {
-                    if (staticField(f)) continue;
-                    if (delegateBase.equals(f.getType())) delegates.add(f);
-                    if (CONTEXT.equals(f.getType())) hasContext = true;
-                }
-                if (delegates.size() == 1 && hasContext) {
-                    menuCoords.put(def.getType(), delegates.get(0));
-                }
-            }
             List<CoordChain> matches = new ArrayList<>();
             for (FieldReference rootField : index.hierarchyFields(TABBED)) {
                 if (staticField(rootField) || !index.classes.containsKey(rootField.getType())) continue;
-                List<FieldReference> coordFields = new ArrayList<>();
-                for (FieldReference f : index.fields(rootField.getType())) {
-                    if (!staticField(f) && menuCoords.containsKey(f.getType())) coordFields.add(f);
+                List<CoordChain> chains = new ArrayList<>();
+                for (FieldReference field : index.definition(rootField.getType()).getInstanceFields()) {
+                    if (!index.classes.containsKey(field.getType())) continue;
+                    FieldReference delegate = menuDelegate(field.getType(), delegateBase);
+                    if (delegate != null) chains.add(new CoordChain(rootField, field, delegate));
                 }
-                if (coordFields.size() == 1) {
-                    FieldReference coordField = coordFields.get(0);
-                    matches.add(new CoordChain(rootField, coordField, menuCoords.get(coordField.getType())));
-                }
+                if (chains.size() == 1) matches.add(chains.get(0));
             }
             if (matches.size() != 1) {
                 throw new IllegalStateException("Expected one RootUiCoordinator menu chain, found " + matches.size());
@@ -509,5 +496,19 @@ final class ChromeDexBottomBar {
             return out;
         }
         return new int[0];
+    }
+
+    // Only coordinators reachable from the activity can participate in this chain.
+    private FieldReference menuDelegate(String type, String delegateBase) {
+        FieldReference delegate = null;
+        boolean hasContext = false;
+        for (FieldReference field : index.definition(type).getInstanceFields()) {
+            if (delegateBase.equals(field.getType())) {
+                if (delegate != null) return null;
+                delegate = field;
+            }
+            if (CONTEXT.equals(field.getType())) hasContext = true;
+        }
+        return hasContext ? delegate : null;
     }
 }

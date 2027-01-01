@@ -6,6 +6,7 @@ import io.github.chromix.core.ReloadWorkers;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import io.github.chromix.host.HookCache.CachedState;
 
 import java.io.*;
@@ -18,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** One generation's immutable bindings. Expensive APK analysis never runs on Chrome's UI thread. */
 public final class ChromeHostResolver {
+    private static final long FIRST_DRAW_LIMIT_MS = 5000;
+    private static volatile long firstDrawDeadline;
     private static volatile boolean ready;
     private static volatile boolean capacityDetected;
     private static volatile boolean siteSearchDetected;
@@ -33,6 +36,7 @@ public final class ChromeHostResolver {
     public record JniBinding(Method method, int switchNum) {}
 
     public static boolean ready() { return ready; }
+    public static long firstDrawDeadline() { return firstDrawDeadline; }
     static boolean capacityDetected() { return capacityDetected; }
     static boolean siteSearchDetected() { return siteSearchDetected; }
     static boolean stableChrome() { return ChromixPolicy.PACKAGE.equals(hostPackage); }
@@ -119,7 +123,9 @@ public final class ChromeHostResolver {
     }
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();
+        HostScanTiming timing = new HostScanTiming();
         ReloadWorkers.thread(() -> {
+            timing.mark("dispatch");
             Map<String, AccessibleObject> methods = new LinkedHashMap<>();
             Map<String, JniBinding> resolvedJni = new LinkedHashMap<>();
             int[] resolvedCtorOrder = new int[0];
@@ -127,30 +133,47 @@ public final class ChromeHostResolver {
             Map<String, Integer> resolvedTheme = Map.of();
             try {
                 HookCache cache = HookCache.open(context);
+                timing.mark("open");
                 CachedState state = cache.current();
+                timing.mark("fastRead");
                 boolean cached = state != null && bindAll(state.dex(), loader, methods, resolvedJni, errors, true);
+                timing.mark("fastBind");
                 File base = new File(context.getApplicationInfo().sourceDir);
                 boolean refresh = !cached || state.capacityBuild() == null || state.siteSearchBuild() == null
                         || (!state.capacityBuild().isEmpty() && !NtpCapacity.current(base, state.capacityBuild()))
                         || (!state.siteSearchBuild().isEmpty() && !NtpCapacity.current(base, state.siteSearchBuild()));
+                timing.mark("nativeCheck");
                 String fingerprint = cache.fastKey;
                 if (refresh) {
+                    // Hashing the full APK can itself outlast the first frame. Share one
+                    // deadline across windows, including recreation during discovery.
+                    if (!cached) firstDrawDeadline = SystemClock.uptimeMillis() + FIRST_DRAW_LIMIT_MS;
                     fingerprint = HookCache.fingerprint(cache.apks);
+                    timing.mark("fingerprint");
                     if (!cached) {
                         state = cache.byContent(fingerprint);
+                        timing.mark("contentRead");
                         cached = state != null && bindAll(state.dex(), loader, methods, resolvedJni, errors, true);
+                        timing.mark("contentBind");
+                        if (cached) firstDrawDeadline = 0;
                     }
                     if (!cached) {
-                        state = new CachedState(ChromeDexIndex.scan(cache.apks), ChromeThemeAttrs.scan(cache.apks));
+                        var dex = ChromeDexIndex.scan(cache.apks, timing.dexSteps());
+                        timing.mark("dexResult");
+                        state = new CachedState(dex, ChromeThemeAttrs.scan(cache.apks));
+                        timing.mark("theme");
                         bindAll(state.dex(), loader, methods, resolvedJni, errors, false);
+                        timing.mark("bind");
                     }
                     boolean needCapacity = stableChrome() && methods.containsKey("ntp_under_limit");
                     boolean needSiteSearch = stableChrome() && methods.containsKey("site_search_flag_enabled");
                     NtpCapacity.ScanResult elf = (needCapacity || needSiteSearch) ? NtpCapacity.scanAll(base) : NtpCapacity.ScanResult.EMPTY;
+                    timing.mark("nativeScan");
                     String capacity = needCapacity ? elf.capacityBuild() : "";
                     String siteSearch = needSiteSearch ? elf.siteSearchBuild() : "";
                     state = new CachedState(state.dex(), state.themeAttrs(), capacity, siteSearch);
                     cache.publish(fingerprint, state);
+                    timing.mark("publish");
                 }
                 resolvedCtorOrder = parseCtorOrder(state.dex().siteSearchCtorOrder());
                 resolvedTheme = state.themeAttrs();
@@ -169,9 +192,16 @@ public final class ChromeHostResolver {
                 bindings = Map.copyOf(methods); jniBindings = Map.copyOf(resolvedJni);
                 siteSearchCtorOrder = resolvedCtorOrder;
                 failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
+                timing.mark("finalizeBindings");
                 new Handler(Looper.getMainLooper()).post(() -> {
+                    timing.mark("mainQueue");
                     ready = true;
-                    complete.run();
+                    try {
+                        complete.run();
+                    } finally {
+                        firstDrawDeadline = 0;
+                        timing.finish();
+                    }
                 });
             }
         }, "Chrome-host-resolver").start();
