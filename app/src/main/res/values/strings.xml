@@ -835,6 +835,7 @@
     <string name="search_engine_url_invalid">Enter an http:// or https:// URL containing %s</string>
     <string name="hook_bottom_bar_activation">Show the native bottom toolbar setting</string>
     <string name="hook_bottom_bar_layout">Bottom toolbar layout and theme</string>
+    <string name="hook_hub_toolbar_inflate">Move tab switcher controls to the bottom</string>
     <string name="hook_bottom_bar_nav_sync">Bottom toolbar navigation state sync</string>
     <string name="hook_bottom_bar_top_hide">Hide top back and menu buttons</string>
     <string name="hook_bottom_bar_menu_sheet">Swipeable menu delegate</string>

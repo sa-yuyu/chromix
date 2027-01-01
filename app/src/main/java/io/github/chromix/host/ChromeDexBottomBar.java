@@ -110,6 +110,8 @@ final class ChromeDexBottomBar {
             });
         });
 
+        index.resolve("hub_toolbar_inflate", () -> index.named(
+                "Lorg/chromium/chrome/browser/hub/HubToolbarView;", "onFinishInflate", "V"));
         index.resolve("bottom_bar_inflate", () -> index.named(BOTTOM_BAR_VIEW, "onFinishInflate", "V"));
         index.resolve("bottom_bar_layout", () -> unique(index.methods(BOTTOM_BAR_VIEW),
                 m -> instance(m) && signature(m, "V", CONTEXT)));

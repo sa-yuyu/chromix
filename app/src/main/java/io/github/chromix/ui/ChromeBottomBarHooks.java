@@ -155,6 +155,7 @@ final class ChromeBottomBarHooks {
         }
         installed = true;
         installLayoutGroup(ui);
+        installHubToolbar(ui);
         installNavSyncGroup(ui);
         installTopHideGroup(ui);
         installMenuDelegateGroup();
@@ -176,6 +177,7 @@ final class ChromeBottomBarHooks {
             MAIN.post(() -> refreshAll(ui));
             return;
         }
+        TabHubLayout.refreshAll();
         for (BarState state : new ArrayList<>(bars.values())) {
             applySlots(state, ui);
             syncNavForState(state, ui);
@@ -230,6 +232,14 @@ final class ChromeBottomBarHooks {
         if (barClass == null && tbClass == null && lbClass == null) return;
         boolean hideBack = shouldHideTopBack(activity, ui);
         walkViews(decor, barClass, tbClass, lbClass, hideBack, ui);
+        if (ChromeHostResolver.has("hub_toolbar_inflate")) {
+            safely(() -> {
+                if (TabHubLayout.findHostView(decor, "hub_toolbar") instanceof LinearLayout toolbar
+                        && ChromeHostResolver.require("hub_toolbar_inflate").getDeclaringClass().isInstance(toolbar)) {
+                    observeHubToolbar(toolbar, ui);
+                }
+            });
+        }
     }
 
     private static void walkViews(View view, Class<?> barClass, Class<?> tbClass, Class<?> lbClass,
@@ -264,9 +274,31 @@ final class ChromeBottomBarHooks {
 
     private static void disableAll() {
         HookStatus.disabled(ID_LAYOUT);
+        HookStatus.disabled("hub_toolbar_inflate");
         HookStatus.disabled(ID_NAV);
         HookStatus.disabled(ID_TOP_HIDE);
         HookStatus.disabled(ID_MENU);
+    }
+
+    private static void observeHubToolbar(LinearLayout toolbar, NativeScriptUi ui) {
+        TabHubLayout.observe(toolbar, () -> ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)
+                && isNativeBottomBarEnabled(toolbar.getContext()));
+    }
+
+    private static void installHubToolbar(NativeScriptUi ui) {
+        String id = "hub_toolbar_inflate";
+        try {
+            HookInstaller.method(ChromeHostResolver.require(id), new AltCallback(id) {
+                @Override protected void afterCall(HookInstaller.Call hook) {
+                    if (!hook.hasThrowable() && hook.thisObject instanceof LinearLayout toolbar) {
+                        observeHubToolbar(toolbar, ui);
+                    }
+                }
+            });
+        } catch (Throwable failure) {
+            HookStatus.failed(id, failure);
+            log(failure);
+        }
     }
 
     private static void installLayoutGroup(NativeScriptUi ui) {

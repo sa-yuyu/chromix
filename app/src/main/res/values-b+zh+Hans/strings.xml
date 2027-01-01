@@ -834,6 +834,7 @@
     <string name="search_engine_url_invalid">请输入以 http:// 或 https:// 开头且包含 %s 的网址</string>
     <string name="hook_bottom_bar_activation">显示原生底部工具栏设置</string>
     <string name="hook_bottom_bar_layout">底部工具栏槽位与样式</string>
+    <string name="hook_hub_toolbar_inflate">标签管理操作栏置底</string>
     <string name="hook_bottom_bar_nav_sync">底部工具栏导航状态同步</string>
     <string name="hook_bottom_bar_top_hide">顶部返回与三点菜单隐藏</string>
     <string name="hook_bottom_bar_menu_sheet">双排滑动菜单委托</string>

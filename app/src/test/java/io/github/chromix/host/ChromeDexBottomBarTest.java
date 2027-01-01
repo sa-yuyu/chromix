@@ -11,7 +11,7 @@ import static org.junit.Assert.*;
 public final class ChromeDexBottomBarTest {
     private static final List<String> BOTTOM_BAR_KEYS = List.of(
             "bottom_bar_eligible", "bottom_bar_user_enabled", "bottom_bar_tablet", "bottom_bar_automotive",
-            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout",
+            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout", "hub_toolbar_inflate",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
             "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
             "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
@@ -61,6 +61,8 @@ public final class ChromeDexBottomBarTest {
         assertEquals("Lcy0;", modelList.owner());
         assertEquals("l", modelList.name());
         assertEquals(members.get("menu_build").result(), modelList.result());
+        assertEquals("onFinishInflate", members.get("hub_toolbar_inflate").name());
+        assertEquals("Lorg/chromium/chrome/browser/hub/HubToolbarView;", members.get("hub_toolbar_inflate").owner());
         assertEquals("onFinishInflate", result.members().get("bottom_bar_inflate").name());
         assertEquals("<init>", result.members().get("app_menu_delegate_ctor").name());
         assertEquals("Landroid/os/Bundle;", result.members().get("app_menu_item_extras").result());
