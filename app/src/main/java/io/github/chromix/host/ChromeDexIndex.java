@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 50;
+    public static final int SCHEMA = 52;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -104,7 +104,25 @@ public final class ChromeDexIndex {
             "status_icon_bitmap_field", "status_icon_drawable_field",
             "status_icon_res_field", "status_icon_tint_field",
             "status_prop_click_key", "status_prop_icon_key",
-            "status_model_get", "status_binder_bind"};
+            "status_model_get", "status_binder_bind",
+            "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout",
+            "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
+            "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
+            "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
+            "bottom_bar_host_attach", "bottom_bar_host_notify",
+            "bottom_bar_host_coordinator", "bottom_bar_coord_view",
+            "bottom_bar_iph_show",
+            "toolbar_phone_show_back", "toolbar_phone_menu_ctrl",
+            "toolbar_phone_update_menu", "menu_btn_set_visible",
+            "location_bar_set_back_visible",
+            "activity_tab_set",
+            "tab_can_go_back", "tab_go_back", "tab_can_go_forward", "tab_go_forward",
+            "app_menu_delegate_ctor", "app_menu_item_extras",
+            "menu_key_title_condensed", "menu_key_enabled", "menu_key_checkable",
+            "menu_key_checked", "menu_key_icon_show_badge", "menu_key_icon_no_tint",
+            "menu_key_additional_icons",
+            "activity_root_ui", "root_ui_menu_coord", "menu_coord_delegate",
+            "app_menu_delegate_dismiss", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added"};
 
     public record JniTarget(Member method, int switchNum) {
         public String encode() { return method.encode() + "|" + switchNum; }
@@ -196,6 +214,7 @@ public final class ChromeDexIndex {
         suggestions.discoverNtpShortcuts();
         suggestions.discoverOmnibox();
         new ChromeDexSearchEngines(this).discover();
+        new ChromeDexBottomBar(this).discover();
         // The disk cache requires an explicit result even for a skipped discovery group.
         for (String key : KEYS) if (!resolved.containsKey(key)) failures.putIfAbsent(key, "Host entry unavailable");
         for (String key : ChromeDexSearchEngines.JNI_KEYS) if (!resolvedJni.containsKey(key)) failures.putIfAbsent(key, "Host JNI entry unavailable");
@@ -231,7 +250,9 @@ public final class ChromeDexIndex {
             "MobileMenuDefaultBrowserPromoShown",
             "SearchEngine_ManualChange",
             "), is managed=",
-            "custom_search_engine_item_list");
+            "custom_search_engine_item_list",
+            ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_ENABLED,
+            ChromeDexBottomBar.ANCHOR_BOTTOM_BAR_IPH);
     private List<Method> cachedActivityMethods;
     final List<Method> tileLimitCandidates = new ArrayList<>();
     final List<Method> downloadDelegates = new ArrayList<>();

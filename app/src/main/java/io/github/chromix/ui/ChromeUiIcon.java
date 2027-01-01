@@ -83,7 +83,7 @@ final class ChromeUiIcon extends Drawable {
         return icon;
     }
 
-    private ChromeUiIcon(Context context, Icon name, int sizeDp) {
+    ChromeUiIcon(Context context, Icon name, int sizeDp) {
         size = Math.round(sizeDp * context.getResources().getDisplayMetrics().density);
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.8f);
         paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
@@ -193,6 +193,43 @@ final class ChromeUiIcon extends Drawable {
                 path.addCircle(12, 8, 0.8f, Path.Direction.CW);
             }
             case ADD -> { line(5, 12, 19, 12); line(12, 5, 12, 19); }
+            case FORWARD -> { line(5, 12, 19, 12); line(12, 5, 19, 12, 12, 19); }
+            case TAB_SWITCHER -> path.addRoundRect(5, 5, 19, 19, 3, 3, Path.Direction.CW);
+            case MENU -> { line(4, 7, 20, 7); line(4, 12, 20, 12); line(4, 17, 20, 17); }
+            case BOOKMARK -> { line(6, 4, 18, 4, 18, 20, 12, 16, 6, 20); path.close(); }
+            case HISTORY -> {
+                path.addCircle(12, 12, 8, Path.Direction.CW);
+                line(12, 7.5f, 12, 12, 15.5f, 14);
+            }
+            case SHARE -> {
+                path.addCircle(18, 5, 2.3f, Path.Direction.CW);
+                path.addCircle(6, 12, 2.3f, Path.Direction.CW);
+                path.addCircle(18, 19, 2.3f, Path.Direction.CW);
+                line(8, 10.8f, 16, 6.2f);
+                line(8, 13.2f, 16, 17.8f);
+            }
+            case CHECK -> line(5, 12.5f, 10, 17.5f, 19, 7);
+            case ARROW_UP -> { line(12, 19, 12, 5); line(6, 11, 12, 5, 18, 11); }
+            case ARROW_DOWN -> { line(12, 5, 12, 19); line(6, 13, 12, 19, 18, 13); }
+            case DRAG_HANDLE -> { line(5, 9, 19, 9); line(5, 15, 19, 15); }
+            case STAR -> {
+                line(12, 3.2f, 14.7f, 8.7f, 20.8f, 9.6f, 16.4f, 13.9f, 17.4f, 19.9f,
+                        12, 17.0f, 6.6f, 19.9f, 7.6f, 13.9f, 3.2f, 9.6f, 9.3f, 8.7f);
+                path.close();
+            }
+            case TRANSLATE -> {
+                line(3.5f, 6.5f, 12.5f, 6.5f);
+                line(8, 4, 8, 6.5f);
+                line(10.8f, 6.5f, 6.2f, 14.2f, 4, 16.2f);
+                line(5.8f, 10.2f, 10.8f, 15.2f);
+                line(12.2f, 20, 16.2f, 10, 20.2f, 20);
+                line(13.6f, 16.6f, 18.8f, 16.6f);
+            }
+            case DESKTOP -> {
+                path.addRoundRect(3, 4, 21, 16, 2, 2, Path.Direction.CW);
+                line(12, 16, 12, 20);
+                line(8, 20, 16, 20);
+            }
         }
     }
 

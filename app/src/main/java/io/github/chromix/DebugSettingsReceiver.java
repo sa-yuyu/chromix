@@ -35,7 +35,8 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             "chrome.hideSearchHistory", "chrome.customSearchEngines", "chrome.omniboxEngineBar",
             "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
             "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
-            "chrome.disableWebRtc", "chrome.disableQuic");
+            "chrome.disableWebRtc", "chrome.disableQuic",
+            "chrome.bottomToolbarCustom", "chrome.bottomToolbarHideTopBack", "chrome.bottomToolbarHideTopMenu");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
     private final String instance = UUID.randomUUID().toString();
     private final Context context;
@@ -339,6 +340,18 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.disableQuic" -> {
                 if (value != null) store.setQuicDisabled(value);
                 yield store.quicDisabled();
+            }
+            case "chrome.bottomToolbarCustom" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, value);
+                yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
+            }
+            case "chrome.bottomToolbarHideTopBack" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK, value);
+                yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK);
+            }
+            case "chrome.bottomToolbarHideTopMenu" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU, value);
+                yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU);
             }
             default -> throw new IllegalArgumentException("unknown setting");
         };

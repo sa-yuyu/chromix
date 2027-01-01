@@ -81,5 +81,8 @@ public final class ChromeCompatibilityTest {
         assertTrue(enabled("download_delegate", HookStatus.Group.DOWNLOAD, false, false,
                 flag -> flag == ChromeFlag.CONFIRM_DOWNLOAD));
         assertFalse(enabled("page_info", HookStatus.Group.PAGE_INFO, true, true, flag -> false));
+        assertFalse(enabled("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, true, true, flag -> false));
+        assertTrue(enabled("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, false, false,
+                flag -> flag == ChromeFlag.BOTTOM_TOOLBAR_CUSTOM));
     }
 }

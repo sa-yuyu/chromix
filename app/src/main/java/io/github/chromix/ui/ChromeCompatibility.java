@@ -112,6 +112,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                 default -> on.test(ChromeFlag.HIDE_SEARCH_HISTORY);
             };
             case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY);
+            case BOTTOM_BAR -> on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
             case PAGE_INFO -> on.test(ChromeFlag.PAGE_INFO_ENTRY);
             case DOWNLOAD_HOME -> on.test(ChromeFlag.DOWNLOADER_ENABLED);
             case DOWNLOAD -> on.test(ChromeFlag.DOWNLOADER_ENABLED) || on.test(ChromeFlag.CONFIRM_DOWNLOAD);

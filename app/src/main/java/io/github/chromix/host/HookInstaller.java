@@ -78,7 +78,7 @@ public final class HookInstaller {
             return false;
         }
         protected void beforeCall(Call call) throws Throwable { }
-        boolean alternativeEntry() { return false; }
+        protected boolean alternativeEntry() { return false; }
         protected void afterCall(Call call) throws Throwable { }
         @Override public final Object intercept(XposedInterface.Chain chain) throws Throwable {
             return intercept(chain, null);
@@ -152,7 +152,7 @@ public final class HookInstaller {
             return register(executable, callback);
         });
     }
-    static Set<HookHandle> group(java.util.Map<Method, Callback> methods) {
+    public static Set<HookHandle> group(java.util.Map<Method, Callback> methods) {
         Callback first = methods.values().iterator().next();
         return install(first, methods.keySet().toString(), () -> {
             Set<HookHandle> handles = new LinkedHashSet<>();

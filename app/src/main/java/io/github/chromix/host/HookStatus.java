@@ -5,7 +5,7 @@ import java.util.*;
 /** Read-only entry-point checks and observed callback outcomes, never an installation counter. */
 public final class HookStatus {
     public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
-    public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, SETTINGS, INSTALL, DOWNLOAD, DOWNLOAD_HOME }
+    public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, BOTTOM_BAR, SETTINGS, INSTALL, DOWNLOAD, DOWNLOAD_HOME }
     private enum Phase { WAITING, RESTART, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
     public interface Check { void run() throws Throwable; }
     public static final class Target {
@@ -106,6 +106,10 @@ public final class HookStatus {
         define("omnibox_engine_bar", HookStatus.Group.OMNIBOX, "搜索框搜索引擎快切栏", io.github.chromix.R.string.hook_omnibox_engine_bar);
         define("omnibox_engine_enter", HookStatus.Group.OMNIBOX, "快切栏极速回车兜底", io.github.chromix.R.string.hook_omnibox_engine_enter);
         define("omnibox_site_search_add", HookStatus.Group.OMNIBOX, "原生搜索引擎添加入口", io.github.chromix.R.string.hook_omnibox_site_search_add);
+        define("bottom_bar_layout", HookStatus.Group.BOTTOM_BAR, "底部工具栏槽位与样式", io.github.chromix.R.string.hook_bottom_bar_layout);
+        define("bottom_bar_nav_sync", HookStatus.Group.BOTTOM_BAR, "底部工具栏导航状态同步", io.github.chromix.R.string.hook_bottom_bar_nav_sync);
+        define("bottom_bar_top_hide", HookStatus.Group.BOTTOM_BAR, "顶部返回与三点菜单隐藏", io.github.chromix.R.string.hook_bottom_bar_top_hide);
+        define("bottom_bar_menu_sheet", HookStatus.Group.BOTTOM_BAR, "双排滑动菜单委托", io.github.chromix.R.string.hook_bottom_bar_menu_sheet);
         define("settings_title_view", HookStatus.Group.SETTINGS, "自定义页面标题", io.github.chromix.R.string.hook_settings_title_view);
         define("settings_view", HookStatus.Group.SETTINGS, "自定义页面创建", io.github.chromix.R.string.hook_settings_view);
         define("settings_view_created", HookStatus.Group.SETTINGS, "自定义页面就绪", io.github.chromix.R.string.hook_settings_view_created); define("settings_save", HookStatus.Group.SETTINGS, "页面状态保存", io.github.chromix.R.string.hook_settings_save);

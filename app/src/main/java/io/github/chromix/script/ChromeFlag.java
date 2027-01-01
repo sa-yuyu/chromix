@@ -17,7 +17,10 @@ public enum ChromeFlag {
     PLUS_HOMEPAGE("plusHomepage", "ui:plus_homepage", false),
     MANUAL_NTP_SHORTCUTS_ONLY("manualNtpShortcutsOnly", "ui:manual_ntp_shortcuts_only", false),
     NTP_GRID("ntpGrid", null, false),
-    APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true);
+    APP_MENU_ENTRY("appMenuEntry", "ui:app_menu_entry", true),
+    BOTTOM_TOOLBAR_CUSTOM("bottomToolbarCustom", null, false),
+    BOTTOM_TOOLBAR_HIDE_TOP_BACK("bottomToolbarHideTopBack", "ui:bottom_toolbar_hide_top_back", true),
+    BOTTOM_TOOLBAR_HIDE_TOP_MENU("bottomToolbarHideTopMenu", "ui:bottom_toolbar_hide_top_menu", true);
 
     final String field;
     final String policyKey;

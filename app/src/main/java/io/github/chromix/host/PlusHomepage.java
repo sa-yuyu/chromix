@@ -83,7 +83,7 @@ public final class PlusHomepage {
     }
 
     private static final class Click extends HookInstaller.Callback {
-        @Override boolean alternativeEntry() { return true; }
+        @Override protected boolean alternativeEntry() { return true; }
         Click() { super(ID); }
 
         @Override protected void beforeCall(HookInstaller.Call call) throws Exception {

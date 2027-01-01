@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.script;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Immutable configuration, deduplication, canonical aliasing and pagination rules for the custom bottom toolbar. */
+public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden) {
+    public static final int SLOT_COUNT = 5;
+    public static final int MAX_KEYS = 200;
+    public static final int MAX_KEY_LENGTH = 128;
+    public static final int MAX_TITLE_LENGTH = 120;
+    public static final int MAX_CATALOG_ENTRIES = 120;
+    public static final int MAX_JSON_BYTES = 64 * 1024;
+
+    public static final String SYNTHETIC_USERSCRIPTS = "chromix_userscripts";
+    public static final String SYNTHETIC_ADBLOCK = "chromix_adblock";
+    public static final int MENU_ID_USERSCRIPTS = 0x00cf0101;
+    public static final int MENU_ID_ADBLOCK = 0x00cf0102;
+
+    static final String BACKUP_ORDER = "bottomMenuOrder";
+    static final String BACKUP_HIDDEN = "bottomMenuHidden";
+
+    public static final Set<String> TOOLBAR_MENU_KEYS = Set.of(
+            "back_menu_id", "forward_menu_id", "homepage_menu_id");
+
+    /** Exact Page-1 priority 10 items (2 rows x 5 columns, left-to-right, top-to-bottom). */
+    public static final List<String> DEFAULT_MENU_ORDER = List.of(
+            "bookmark_this_page_id",
+            "all_bookmarks_menu_id",
+            "open_history_menu_id",
+            "downloads_menu_id",
+            "translate_id",
+            SYNTHETIC_USERSCRIPTS,
+            SYNTHETIC_ADBLOCK,
+            "share_menu_id",
+            "request_desktop_site_id",
+            "preferences_id");
+
+    public static final Set<String> DEFAULT_MENU_KEY_SET = Set.copyOf(DEFAULT_MENU_ORDER);
+
+    private static final Map<String, String> ALIASES = Map.of(
+            "bookmark_this_page_menu_id", "bookmark_this_page_id",
+            "request_desktop_site_check_id", "request_desktop_site_id",
+            "auto_dark_web_contents_check_id", "auto_dark_web_contents_id",
+            "settings_menu_id", "preferences_id");
+
+    public record CatalogEntry(String key, String title) {}
+
+    public BottomToolbarConfig {
+        menuOrder = List.copyOf(sanitizeKeyList(menuOrder));
+        menuHidden = Collections.unmodifiableSet(new LinkedHashSet<>(sanitizeKeyList(menuHidden)));
+    }
+
+    public static BottomToolbarConfig defaults() {
+        return new BottomToolbarConfig(List.of(), Set.of());
+    }
+
+    public static String canonicalKey(String rawKey) {
+        if (rawKey == null) return "";
+        String trimmed = rawKey.trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_KEY_LENGTH) return "";
+        return ALIASES.getOrDefault(trimmed, trimmed);
+    }
+
+    public static <T> List<T> mergeMenuItems(List<T> live, Function<T, String> keyExtractor,
+            List<String> userOrder, Set<String> userHidden) {
+        return mergeMenuItemsWithPlaceholders(live, keyExtractor, userOrder, userHidden, null);
+    }
+
+    public static <T> List<T> mergeMenuItemsWithPlaceholders(List<T> live, Function<T, String> keyExtractor,
+            List<String> userOrder, Set<String> userHidden,
+            Function<String, T> fallbackFactory) {
+        Set<String> excluded = new LinkedHashSet<>(TOOLBAR_MENU_KEYS);
+        if (userHidden != null) {
+            for (String raw : userHidden) {
+                String canon = canonicalKey(raw);
+                if (!canon.isEmpty()) excluded.add(canon);
+            }
+        }
+        Map<String, T> byKey = new LinkedHashMap<>();
+        if (live != null) {
+            for (T item : live) {
+                if (item == null) continue;
+                String canon = canonicalKey(keyExtractor.apply(item));
+                if (canon.isEmpty()) continue;
+                byKey.putIfAbsent(canon, item);
+            }
+        }
+        List<String> baseOrder = (userOrder == null || userOrder.isEmpty()) ? DEFAULT_MENU_ORDER : userOrder;
+        List<T> out = new ArrayList<>(byKey.size() + baseOrder.size());
+        Set<String> emitted = new LinkedHashSet<>();
+        for (String raw : baseOrder) {
+            String canon = canonicalKey(raw);
+            if (canon.isEmpty() || excluded.contains(canon)) continue;
+            T item = byKey.get(canon);
+            if (item == null && fallbackFactory != null) {
+                item = fallbackFactory.apply(canon);
+            }
+            if (item != null && emitted.add(canon)) out.add(item);
+        }
+        for (Map.Entry<String, T> entry : byKey.entrySet()) {
+            String canon = entry.getKey();
+            if (!excluded.contains(canon) && emitted.add(canon)) {
+                out.add(entry.getValue());
+            }
+        }
+        return out;
+    }
+
+    /** 2x5 on regular phone width and normal font scale; 2x4 on narrow screens (<340dp) or large font (>=1.3x). */
+    public static int gridColumns(float widthDp, float fontScale) {
+        return (widthDp < 340f || fontScale >= 1.3f) ? 4 : 5;
+    }
+
+    public static <T> List<List<T>> paginate(List<T> items, int cols) {
+        if (items == null || items.isEmpty()) return List.of();
+        int safeCols = Math.max(1, cols);
+        int perPage = safeCols * 2;
+        List<List<T>> pages = new ArrayList<>((items.size() + perPage - 1) / perPage);
+        for (int i = 0; i < items.size(); i += perPage) {
+            pages.add(List.copyOf(items.subList(i, Math.min(items.size(), i + perPage))));
+        }
+        return pages;
+    }
+
+    public JSONObject toJson() throws JSONException {
+        return new JSONObject()
+                .put(BACKUP_ORDER, new JSONArray(menuOrder))
+                .put(BACKUP_HIDDEN, new JSONArray(menuHidden));
+    }
+
+    public static BottomToolbarConfig fromStorage(String payload) {
+        if (payload == null || payload.isEmpty() || payload.length() > MAX_JSON_BYTES) {
+            return defaults();
+        }
+        try {
+            JSONObject obj = new JSONObject(payload);
+            List<String> order = obj.has(BACKUP_ORDER) && obj.get(BACKUP_ORDER) instanceof JSONArray arr
+                    ? parseKeysLenient(arr) : List.of();
+            Set<String> hidden = obj.has(BACKUP_HIDDEN) && obj.get(BACKUP_HIDDEN) instanceof JSONArray arr
+                    ? new LinkedHashSet<>(parseKeysLenient(arr)) : Set.of();
+            return new BottomToolbarConfig(order, hidden);
+        } catch (JSONException ignored) {
+            return defaults();
+        }
+    }
+
+    public static List<String> parseKeysStrict(Object raw, String field) throws JSONException {
+        if (!(raw instanceof JSONArray arr) || arr.length() > MAX_KEYS) {
+            throw new IllegalArgumentException("底部菜单配置无效：" + field);
+        }
+        List<String> out = new ArrayList<>(arr.length());
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < arr.length(); i++) {
+            Object item = arr.get(i);
+            if (!(item instanceof String rawKey)) {
+                throw new IllegalArgumentException("底部菜单项必须是字符串：" + field);
+            }
+            String canon = canonicalKey(rawKey);
+            if (canon.isEmpty()) {
+                throw new IllegalArgumentException("底部菜单项键名无效：" + field);
+            }
+            if (seen.add(canon)) out.add(canon);
+        }
+        return List.copyOf(out);
+    }
+
+    public static List<CatalogEntry> parseCatalog(String payload) {
+        if (payload == null || payload.isEmpty() || payload.length() > MAX_JSON_BYTES) return List.of();
+        try {
+            JSONArray arr = new JSONArray(payload);
+            List<CatalogEntry> out = new ArrayList<>(Math.min(arr.length(), MAX_CATALOG_ENTRIES));
+            Set<String> seen = new LinkedHashSet<>();
+            for (int i = 0; i < arr.length() && out.size() < MAX_CATALOG_ENTRIES; i++) {
+                if (!(arr.get(i) instanceof JSONObject obj)) continue;
+                String key = canonicalKey(obj.optString("k", ""));
+                String title = sanitizeTitle(obj.optString("t", ""));
+                if (!key.isEmpty() && !title.isEmpty() && seen.add(key)) {
+                    out.add(new CatalogEntry(key, title));
+                }
+            }
+            return List.copyOf(out);
+        } catch (JSONException ignored) {
+            return List.of();
+        }
+    }
+
+    public static String encodeCatalog(Map<String, String> entries) throws JSONException {
+        JSONArray arr = new JSONArray();
+        Set<String> seen = new LinkedHashSet<>();
+        if (entries != null) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                if (arr.length() >= MAX_CATALOG_ENTRIES) break;
+                String key = canonicalKey(entry.getKey());
+                String title = sanitizeTitle(entry.getValue());
+                if (key.isEmpty() || title.isEmpty() || !seen.add(key)) continue;
+                arr.put(new JSONObject().put("k", key).put("t", title));
+            }
+        }
+        return arr.toString();
+    }
+
+    public static String mergeCatalogPayload(String existingPayload, Map<String, String> incoming) throws JSONException {
+        Map<String, String> merged = new LinkedHashMap<>();
+        for (CatalogEntry entry : parseCatalog(existingPayload)) {
+            merged.put(entry.key(), entry.title());
+        }
+        if (incoming != null) {
+            for (Map.Entry<String, String> entry : incoming.entrySet()) {
+                String key = canonicalKey(entry.getKey());
+                String title = sanitizeTitle(entry.getValue());
+                if (!key.isEmpty() && !title.isEmpty()) merged.put(key, title);
+            }
+        }
+        return encodeCatalog(merged);
+    }
+
+    private static String sanitizeTitle(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace('\n', ' ').replace('\r', ' ').trim();
+        if (cleaned.length() > MAX_TITLE_LENGTH) cleaned = cleaned.substring(0, MAX_TITLE_LENGTH);
+        return cleaned;
+    }
+
+    private static List<String> sanitizeKeyList(Iterable<String> raw) {
+        if (raw == null) return List.of();
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (out.size() >= MAX_KEYS) break;
+            String canon = canonicalKey(item);
+            if (!canon.isEmpty() && seen.add(canon)) out.add(canon);
+        }
+        return out;
+    }
+
+    private static List<String> parseKeysLenient(JSONArray arr) {
+        List<String> out = new ArrayList<>(Math.min(arr.length(), MAX_KEYS));
+        for (int i = 0; i < arr.length() && out.size() < MAX_KEYS; i++) {
+            Object item = arr.opt(i);
+            if (item instanceof String key) out.add(key);
+        }
+        return out;
+    }
+}

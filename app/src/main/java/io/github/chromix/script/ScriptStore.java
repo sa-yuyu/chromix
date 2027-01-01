@@ -277,6 +277,24 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return settings.consumePendingSearchEngineReset();
     }
 
+    public BottomToolbarConfig bottomToolbarConfig() {
+        return settings.bottomToolbarConfig();
+    }
+
+    public synchronized void saveBottomToolbarConfig(BottomToolbarConfig config) throws JSONException {
+        settings.saveBottomToolbarConfig(config);
+    }
+
+    public List<BottomToolbarConfig.CatalogEntry> bottomMenuCatalog() {
+        return settings.bottomMenuCatalog();
+    }
+
+    public synchronized void updateBottomMenuCatalog(java.util.Map<String, String> entries, boolean incognito)
+            throws JSONException {
+        if (incognito) return;
+        settings.updateBottomMenuCatalog(entries, false);
+    }
+
     public enum RestoreMode { REPLACE, MERGE }
 
     public record DataOverview(int scriptCount, long scriptBytes, int subscriptionCount,
