@@ -6,6 +6,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class BottomAddressBarHooksTest {
+    @Test public void defersOnlyThePrematureKeyboardHeightJump() {
+        assertTrue(BottomInputAnimation.prematureOffset(0, 1100, 1040, 150));
+        // A settled keyboard, regular animation steps, hiding, and small insets must draw.
+        assertFalse(BottomInputAnimation.prematureOffset(1100, 1100, 1040, 150));
+        assertFalse(BottomInputAnimation.prematureOffset(0, 1100, 170, 150));
+        assertFalse(BottomInputAnimation.prematureOffset(1100, 0, -1040, 150));
+        assertFalse(BottomInputAnimation.prematureOffset(0, 60, 60, 150));
+        assertFalse(BottomInputAnimation.prematureOffset(0, 0, 1040, 150));
+    }
+
     @Test public void shortListsKeepHorizontalAlignmentAndAnchorAtBottom() {
         assertEquals(Gravity.START | Gravity.BOTTOM, BottomSuggestions.bottomGravity(-1));
         assertEquals(Gravity.END | Gravity.BOTTOM, BottomSuggestions.bottomGravity(Gravity.END | Gravity.TOP));

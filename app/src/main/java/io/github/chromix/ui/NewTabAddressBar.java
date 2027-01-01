@@ -124,6 +124,9 @@ final class NewTabAddressBar {
                         @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                             if (!call.hasThrowable() && policy.urlView.get(call.thisObject) instanceof TextView field) {
                                 policy.updateLocation(call, field);
+                                if (field.hasFocus() && BottomSuggestions.enabled(ui) && policy.enabled()) {
+                                    BottomInputAnimation.watch(field);
+                                }
                             }
                         }
                     }));

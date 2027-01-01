@@ -24,6 +24,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -212,7 +214,8 @@ final class OmniboxEngineDropdown {
 
         // An idle NTP has no input session to preserve. Let the popup consume
         // Back there, while a focused omnibox must retain its keyboard.
-        boolean editing = anchor.getRootView().findFocus() instanceof android.widget.EditText;
+        View focus = anchor.getRootView().findFocus();
+        boolean editing = focus instanceof EditText;
         PopupWindow window = new PopupWindow(card, popupWidth, popupHeight, !editing);
         window.setBackgroundDrawable(cardBg);
         window.setElevation(dp(themed, 4));
@@ -221,7 +224,11 @@ final class OmniboxEngineDropdown {
         window.setTouchable(true);
         window.setInputMethodMode(editing ? PopupWindow.INPUT_METHOD_NEEDED : PopupWindow.INPUT_METHOD_NOT_NEEDED);
         WeakReference<View> anchorRef = new WeakReference<>(anchor);
+        ViewTreeObserver tree = anchor.getViewTreeObserver();
+        ViewTreeObserver.OnPreDrawListener watch = focus instanceof EditText editor
+                ? watchEditor(editor, anchor, anchorTop, window) : null;
         window.setOnDismissListener(() -> {
+            if (watch != null && tree.isAlive()) tree.removeOnPreDrawListener(watch);
             lastDismissUptime = SystemClock.uptimeMillis();
             lastDismissAnchor = anchorRef;
             if (popup == window) {
@@ -239,9 +246,24 @@ final class OmniboxEngineDropdown {
         popup = window;
         try {
             window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
+            if (watch != null && tree.isAlive()) tree.addOnPreDrawListener(watch);
         } catch (RuntimeException ignored) {
             popup = null;
         }
+    }
+
+    // A non-focusable popup receives neither IME edits nor Back when it hides the keyboard.
+    // Check the final text after Chrome has applied autocomplete and composing spans.
+    static ViewTreeObserver.OnPreDrawListener watchEditor(EditText editor, View anchor, int top, PopupWindow window) {
+        String initial = editor.getText().toString();
+        int[] position = new int[2];
+        return () -> {
+            anchor.getLocationOnScreen(position);
+            if (!editor.hasFocus() || position[1] != top || !initial.contentEquals(editor.getText())) {
+                window.dismiss();
+            }
+            return true;
+        };
     }
 
     private int estimateMenuWidth(Context themed, List<Engine> engines,
