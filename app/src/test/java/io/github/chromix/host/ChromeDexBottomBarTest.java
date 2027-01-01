@@ -15,6 +15,11 @@ public final class ChromeDexBottomBarTest {
             "address_center", "address_url_view", "address_location_provider", "address_classification",
             "address_regular_context", "address_status_provider", "address_show_engine",
             "address_top_preference", "address_transition", "address_ntp_inline",
+            "address_toolbar_manager", "address_controller", "address_reposition", "address_refresh_visuals",
+            "address_status_coordinator", "address_status_mediator",
+            "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
+            "address_suggestions_manager", "address_suggestions_reverse",
+            "address_suggestions_divider", "address_suggestions_divider_height",
             "address_menu_show", "tabs_button_layout", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
             "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
@@ -88,6 +93,34 @@ public final class ChromeDexBottomBarTest {
         assertFalse(members.get("address_show_engine").isStatic());
         assertEquals(ChromeDexBottomBar.TOOLBAR_PHONE, members.get("address_regular_ntp").owner());
         assertEquals("R0", members.get("address_regular_ntp").name());
+        assertEquals("onMeasure", members.get("address_suggestions_measure").name());
+        assertEquals("onTouchEvent", members.get("address_suggestions_touch").name());
+        assertEquals(members.get("address_suggestions_measure").owner(),
+                members.get("address_suggestions_list").owner());
+        assertEquals(members.get("address_suggestions_list").result(),
+                members.get("address_suggestions_manager").owner());
+        assertEquals("K1", members.get("address_suggestions_manager").name());
+        assertEquals("Landroidx/recyclerview/widget/LinearLayoutManager;",
+                members.get("address_suggestions_reverse").owner());
+        assertEquals("t", members.get("address_suggestions_reverse").name());
+        assertEquals("Z", members.get("address_suggestions_reverse").result());
+        var divider = members.get("address_suggestions_divider");
+        assertEquals("Lgvq;", divider.owner());
+        assertEquals("Landroid/graphics/Canvas;", divider.parameters().get(0));
+        assertEquals("Landroidx/recyclerview/widget/RecyclerView;", divider.parameters().get(1));
+        assertEquals(divider.owner(), members.get("address_suggestions_divider_height").owner());
+        assertEquals("I", members.get("address_suggestions_divider_height").result());
+        assertEquals("J2", members.get("address_toolbar_manager").name());
+        assertEquals(members.get("address_toolbar_manager").result(), members.get("address_controller").owner());
+        assertEquals("L2", members.get("address_controller").name());
+        assertEquals(members.get("address_controller").result(), members.get("address_transition").owner());
+        assertEquals(members.get("address_controller").result(), members.get("address_reposition").owner());
+        assertEquals("f", members.get("address_reposition").name());
+        assertEquals(List.of("Z"), members.get("address_reposition").parameters());
+        assertEquals("U", members.get("address_refresh_visuals").name());
+        assertEquals(ChromeDexBottomBar.TOOLBAR_PHONE, members.get("address_refresh_visuals").owner());
+        assertEquals(members.get("address_status_coordinator").result(), members.get("address_status_mediator").owner());
+        assertEquals(members.get("status_med_update").owner(), members.get("address_status_mediator").result());
         var transition = members.get("address_transition");
         assertEquals("Lhet;", transition.owner());
         assertEquals("a", transition.name());

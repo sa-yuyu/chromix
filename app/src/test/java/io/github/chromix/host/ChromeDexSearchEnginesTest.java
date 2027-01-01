@@ -28,6 +28,14 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 public final class ChromeDexSearchEnginesTest {
+    @Test public void temporaryEngineRequiresActivePolicyOrValidatedFirstScan() {
+        assertTrue(SearchEnginePolicy.switcherReady(true, true, false, true));
+        assertTrue(SearchEnginePolicy.switcherReady(false, true, true, true));
+        assertFalse(SearchEnginePolicy.switcherReady(false, true, true, false));
+        assertFalse(SearchEnginePolicy.switcherReady(false, true, false, true));
+        assertFalse(SearchEnginePolicy.switcherReady(false, false, true, true));
+    }
+
     private static final String DIR = "chrome-apks/com.android.chrome/159.0.8154.112/815411204-arm64-v8a";
 
     private static File resolve(String name) {

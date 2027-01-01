@@ -96,6 +96,16 @@ public final class SearchEnginePolicy {
     public static boolean isEnabled() { return enabled; }
     public static boolean isActive() { return active; }
 
+    // Temporary keyword queries use the existing autocomplete controller. They
+    // don't need the native site-search settings flag, which is fixed at startup.
+    public static boolean switcherReady() {
+        return switcherReady(active, enabled, awaitingScan, ChromeHostResolver.siteSearchDetected());
+    }
+
+    static boolean switcherReady(boolean active, boolean enabled, boolean awaitingScan, boolean detected) {
+        return enabled && (active || (awaitingScan && detected));
+    }
+
     public static void install(ScriptStore store, ClassLoader loader) {
         if (!enabled) {
             active = false;

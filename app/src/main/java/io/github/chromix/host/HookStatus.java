@@ -113,6 +113,7 @@ public final class HookStatus {
         define("bottom_bar_nav_sync", HookStatus.Group.BOTTOM_BAR, "底部工具栏导航状态同步", io.github.chromix.R.string.hook_bottom_bar_nav_sync);
         define("bottom_bar_top_hide", HookStatus.Group.BOTTOM_BAR, "顶部返回与三点菜单隐藏", io.github.chromix.R.string.hook_bottom_bar_top_hide);
         define("bottom_address_content", HookStatus.Group.BOTTOM_BAR, "新标签页地址栏按钮和提示", io.github.chromix.R.string.hook_bottom_address_content);
+        define("bottom_address_input", HookStatus.Group.BOTTOM_BAR, "底部输入框建议顺序", io.github.chromix.R.string.hook_bottom_address_input);
         define("bottom_address_ntp", HookStatus.Group.BOTTOM_BAR, "新标签页保持底部地址栏", io.github.chromix.R.string.hook_bottom_address_ntp);
         define("bottom_address_menu", HookStatus.Group.BOTTOM_BAR, "底部地址栏菜单", io.github.chromix.R.string.hook_bottom_address_menu);
         define("bottom_address_tabs", HookStatus.Group.BOTTOM_BAR, "底部地址栏标签按钮", io.github.chromix.R.string.hook_bottom_address_tabs);

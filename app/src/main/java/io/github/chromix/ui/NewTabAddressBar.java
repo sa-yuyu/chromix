@@ -131,6 +131,35 @@ final class NewTabAddressBar {
         }
     }
 
+    static void refreshAfterScan(Activity owner) throws ReflectiveOperationException {
+        Policy policy = installedPolicy;
+        if (policy == null || !policy.enabled()) return;
+        View toolbar = owner.findViewById(ChromeBottomBarHooks.hostId(owner, "toolbar"));
+        View bar = owner.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar"));
+        if (!policy.toolbarProvider.getDeclaringClass().isInstance(toolbar)
+                || !policy.locationProvider.getDeclaringClass().isInstance(bar) || bar.hasFocus()
+                || !toolbar.isAttachedToWindow() || !toolbar.isShown()) return;
+        Object model = policy.toolbarProvider.get(toolbar);
+        if (model == null || policy.locationProvider.get(bar) != model || !policy.applies(model)) return;
+        Method managerGetter = ChromeHostResolver.require("address_toolbar_manager");
+        if (!managerGetter.getDeclaringClass().isInstance(owner)) return;
+        Object manager = managerGetter.invoke(owner);
+        if (manager == null) return;
+        Object controller = ChromeHostResolver.get("address_controller", manager);
+        Method refresh = ChromeHostResolver.require("address_refresh_visuals");
+        if (controller == null || !refresh.getDeclaringClass().isInstance(toolbar)) return;
+        // false means a state update, not a long-press preference change.
+        ChromeHostResolver.call("address_reposition", controller, false);
+        refresh.invoke(toolbar);
+        bar.requestLayout();
+        Object coordinator = ChromeHostResolver.get("address_status_coordinator", bar);
+        if (coordinator == null) return;
+        Object status = ChromeHostResolver.get("address_status_mediator", coordinator);
+        if (status != null && policy.statusProvider.get(status) == model && !policy.focused.getBoolean(status)) {
+            policy.refreshEngine.invoke(status, 0);
+        }
+    }
+
     static boolean idleEngine(Object status) throws ReflectiveOperationException {
         Policy policy = installedPolicy;
         return policy != null && policy.idle(status);

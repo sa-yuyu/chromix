@@ -14,6 +14,7 @@ import org.jf.dexlib2.iface.instruction.TwoRegisterInstruction;
 import org.jf.dexlib2.iface.reference.FieldReference;
 import org.jf.dexlib2.iface.reference.MethodReference;
 import org.jf.dexlib2.iface.reference.StringReference;
+import org.jf.dexlib2.iface.reference.TypeReference;
 import static io.github.chromix.host.ChromeDexIndex.*;
 
 /** Offline DEX discovery for Chrome's native BottomBarView, top bar controls, Tab nav and AppMenu delegate. */
@@ -57,9 +58,101 @@ final class ChromeDexBottomBar {
         discoverBottomBarHost();
         discoverTopToolbarHiding();
         discoverAddressPosition();
+        discoverAddressRefresh();
+        discoverSuggestions();
         discoverTabNavigation();
         new ChromeDexTabs(index).discover();
         discoverAppMenuDelegate();
+    }
+
+    // Reapply Chrome's own position and visual state if the first toolbar was
+    // initialized before the APK scan completed. No synthetic preference changes.
+    private void discoverAddressRefresh() {
+        index.resolve("address_reposition", () -> {
+            Method transition = addressMethod("address_transition");
+            Method top = addressMethod("address_top_preference");
+            return unique(index.methods(transition.getDefiningClass()), m -> instance(m)
+                    && signature(m, "V", "Z") && references(m).contains(transition) && references(m).contains(top));
+        });
+        index.resolveField("address_controller", () -> {
+            Method update = addressMethod("address_reposition");
+            Method init = unique(index.anchored(ANCHOR_POSITION_STARTUP), m -> instance(m)
+                    && signature(m, "V") && references(m).contains(update));
+            return uniqueField(fieldReferences(init, "iput-object"), f ->
+                    f.getDefiningClass().equals(init.getDefiningClass())
+                            && f.getType().equals(update.getDefiningClass()));
+        });
+        index.resolve("address_toolbar_manager", () -> {
+            String manager = index.require("address_controller").owner();
+            return unique(index.hierarchyMethods(TABBED), m -> instance(m) && signature(m, manager)
+                    && references(m).stream().anyMatch(r -> r.getName().equals("get")
+                            && signature(r, "Ljava/lang/Object;")));
+        });
+        index.resolve("address_refresh_visuals", () -> {
+            var methods = index.methods(TOOLBAR_PHONE);
+            Method visuals = unique(methods, m -> instance(m) && signature(m, "V")
+                    && strings(m).contains("ToolbarPhone.updateVisualsForLocationBarState")
+                    && references(m).contains(addressMethod("address_regular_ntp")));
+            // ToolbarPhone.onTabOrModelChanged guards against treating a visual
+            // refresh as the start of a navigation from the NTP to a web page.
+            return unique(methods, m -> {
+                if (!instance(m) || !signature(m, "V") || !references(m).contains(visuals)) return false;
+                var writes = fieldReferences(m, "iput-boolean");
+                return writes.size() == 3 && writes.get(1).equals(writes.get(2))
+                        && !writes.get(0).equals(writes.get(1)) && references(m).size() == 2;
+            });
+        });
+        index.resolveField("address_status_coordinator", () -> {
+            String layout = index.require("address_url_view").owner();
+            String mediator = index.require("status_med_update").owner();
+            return uniqueField(index.fields(layout), f -> !staticField(f) && f.getType().startsWith("L")
+                    && index.classes.containsKey(f.getType()) && index.fields(f.getType()).stream()
+                            .anyMatch(child -> !staticField(child) && child.getType().equals(mediator)));
+        });
+        index.resolveField("address_status_mediator", () ->
+                uniqueField(index.fields(index.require("address_status_coordinator").result()), f ->
+                        !staticField(f) && f.getType().equals(index.require("status_med_update").owner())));
+    }
+
+    private void discoverSuggestions() {
+        String dropdown = "Lorg/chromium/chrome/browser/omnibox/suggestions/OmniboxSuggestionsDropdown;";
+        String linear = "Landroidx/recyclerview/widget/LinearLayoutManager;";
+        String container = "Lorg/chromium/chrome/browser/omnibox/suggestions/OmniboxSuggestionsContainer;";
+        index.resolve("address_suggestions_measure", () -> index.named(container, "onMeasure", "V", "I", "I"));
+        index.resolve("address_suggestions_touch", () ->
+                index.named(container, "onTouchEvent", "Z", "Landroid/view/MotionEvent;"));
+        index.resolveField("address_suggestions_list", () -> uniqueField(index.fields(container),
+                field -> !staticField(field) && dropdown.equals(field.getType())));
+        index.resolveField("address_suggestions_manager", () -> uniqueField(index.fields(dropdown),
+                field -> !staticField(field) && index.implementsType(field.getType(), linear)));
+        // R8 inlines setReverseLayout. Trace the reverseLayout parameter of the
+        // AndroidX constructor, distinct from stackFromEnd and shouldReverseLayout.
+        index.resolveField("address_suggestions_reverse", () ->
+                parameterStore(index.named(linear, "<init>", "V", CONTEXT, "I", "Z"), 2));
+        // Of the dropdown's decorations only SuggestionHorizontalDivider subtracts
+        // rectangles from the canvas. R8 inlines its constructor and shouldDrawDivider.
+        index.resolve("address_suggestions_divider", () -> {
+            Method constructor = index.named(dropdown, "<init>", "V", CONTEXT, "Landroid/util/AttributeSet;");
+            Set<Method> candidates = new HashSet<>();
+            for (Instruction insn : constructor.getImplementation().getInstructions()) {
+                if (insn.getOpcode() == Opcode.NEW_INSTANCE && insn instanceof ReferenceInstruction ref
+                        && ref.getReference() instanceof TypeReference type && index.classes.containsKey(type.getType())) {
+                    candidates.addAll(index.methods(type.getType()));
+                }
+            }
+            String canvas = "Landroid/graphics/Canvas;";
+            return unique(candidates, m -> instance(m) && m.getReturnType().equals("V")
+                    && m.getParameterTypes().size() == 3 && canvas.equals(m.getParameterTypes().get(0))
+                    && "Landroidx/recyclerview/widget/RecyclerView;".equals(m.getParameterTypes().get(1))
+                    && references(m).stream().anyMatch(call -> canvas.equals(call.getDefiningClass())
+                            && call.getName().equals("clipRect")
+                            && signature(call, "Z", "F", "F", "F", "F", "Landroid/graphics/Region$Op;")));
+        });
+        index.resolveField("address_suggestions_divider_height", () -> {
+            Method draw = addressMethod("address_suggestions_divider");
+            return uniqueField(fieldReferences(draw, "iget"), f -> f.getDefiningClass().equals(draw.getDefiningClass())
+                    && f.getType().equals("I"));
+        });
     }
 
     private void discoverAddressPosition() {

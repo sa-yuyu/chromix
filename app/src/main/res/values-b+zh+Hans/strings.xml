@@ -841,9 +841,12 @@
     <string name="hook_bottom_bar_top_hide">顶部返回与三点菜单隐藏</string>
     <string name="hook_bottom_address_content">新标签页地址栏按钮和提示</string>
     <string name="bottom_address_hint">搜索或输入网址</string>
+    <string name="hook_bottom_address_input">底部输入框建议顺序</string>
     <string name="hook_bottom_address_ntp">新标签页保持底部地址栏</string>
     <string name="hook_bottom_address_menu">底部地址栏菜单</string>
     <string name="bottom_address">底部地址栏</string>
+    <string name="bottom_address_input">输入框置底</string>
+    <string name="bottom_address_input_summary">输入时，地址栏紧贴键盘上方，搜索建议向上展开</string>
     <string name="bottom_address_custom">增强底部地址栏</string>
     <string name="bottom_address_custom_summary">地址栏设在底部时，新标签页也会显示地址栏</string>
     <string name="bottom_replace_tabs">替换标签管理</string>

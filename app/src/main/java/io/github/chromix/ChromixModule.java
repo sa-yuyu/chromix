@@ -320,6 +320,7 @@ public final class ChromixModule extends XposedModule {
             error("UI_LIFECYCLE", failure);
         }
         ChromeHostResolver.prepare(application, loader, () -> {
+            resolvedStep("BOTTOM_BAR_READY", BottomBarStartup::onHostReady);
             resolvedStep("STARTUP_READY", startupReload::onHostReady);
             resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
             resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));

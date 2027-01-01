@@ -137,16 +137,16 @@ public final class BottomToolbarConfigTest {
         assertEquals(1, pages.get(2).size());
     }
 
-    @Test public void tabsAndMenusAreOptInAndBackedUpSeparately() throws Exception {
+    @Test public void bottomBarFeaturesAreOptInAndBackedUpSeparately() throws Exception {
         ChromeFlag[] flags = { ChromeFlag.BOTTOM_TOOLBAR_TABS, ChromeFlag.BOTTOM_TOOLBAR_MENU,
-                ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU };
+                ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU, ChromeFlag.BOTTOM_ADDRESS_INPUT };
         JSONObject data = new JSONObject().put("disableWebRtc", false)
                 .put("bottomToolbarCustom", true).put("bottomAddressCustom", true);
         for (ChromeFlag flag : flags) {
             assertFalse(flag.defaultValue);
             assertFalse(ChromeBackup.parse(data).flags().containsKey(flag));
         }
-        for (int mask = 0; mask < 16; mask++) {
+        for (int mask = 0; mask < (1 << flags.length); mask++) {
             for (int i = 0; i < flags.length; i++) data.put(flags[i].field, (mask & (1 << i)) != 0);
             ChromeBackup backup = ChromeBackup.parse(data);
             for (int i = 0; i < flags.length; i++) {

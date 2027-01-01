@@ -842,9 +842,12 @@
     <string name="hook_bottom_bar_top_hide">Hide top back and menu buttons</string>
     <string name="hook_bottom_address_content">New tab address bar buttons and hint</string>
     <string name="bottom_address_hint">Search or enter URL</string>
+    <string name="hook_bottom_address_input">Suggestion order above the address bar</string>
     <string name="hook_bottom_address_ntp">Keep the address bar at the bottom on new tabs</string>
     <string name="hook_bottom_address_menu">Bottom address bar menu</string>
     <string name="bottom_address">Bottom address bar</string>
+    <string name="bottom_address_input">Keep input at the bottom</string>
+    <string name="bottom_address_input_summary">While typing, the address bar stays above the keyboard and suggestions appear above the address bar.</string>
     <string name="bottom_address_custom">Enhance bottom address bar</string>
     <string name="bottom_address_custom_summary">Keeps the address bar visible on new tabs when its position is set to Bottom.</string>
     <string name="bottom_replace_tabs">Replace tab switcher</string>

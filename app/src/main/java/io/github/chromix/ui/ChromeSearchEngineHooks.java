@@ -98,7 +98,7 @@ final class ChromeSearchEngineHooks {
             HookStatus.disabled(ENTER_ID);
             return;
         }
-        if (!SearchEnginePolicy.isActive()) {
+        if (!SearchEnginePolicy.switcherReady()) {
             HookStatus.disabled(BAR_ID);
             HookStatus.disabled(ENTER_ID);
             return;
@@ -417,7 +417,7 @@ final class ChromeSearchEngineHooks {
     static boolean switcherEnabled(NativeScriptUi ui) {
         return ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
                 && ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)
-                && SearchEnginePolicy.isActive();
+                && SearchEnginePolicy.switcherReady();
     }
 
     private static Context safeContext(Field field, Object owner) {
@@ -972,7 +972,7 @@ final class ChromeSearchEngineHooks {
             return OmniboxEngineDropdown.shouldShow(
                     ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
                             && ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR),
-                    SearchEnginePolicy.isActive(),
+                    SearchEnginePolicy.switcherReady(),
                     pageClass,
                     engines.size(),
                     sessionActive);

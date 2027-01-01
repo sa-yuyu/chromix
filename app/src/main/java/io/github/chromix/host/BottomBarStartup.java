@@ -28,12 +28,11 @@ public final class BottomBarStartup {
             return;
         }
         try {
-            // SplitStartup has the right loader here. A fresh DEX scan may finish after
-            // inflation, so let Chrome keep its own layout on a cache miss.
+            // Bind early on cache hits. On a miss the resolver supplies the same
+            // validated members on the main thread before releasing startup draw.
             var state = HookCache.open(context).current();
             if (state == null) {
                 awaitingCache = true;
-                HookStatus.restartRequired(ID);
                 return;
             }
             var members = state.dex().members();
@@ -41,18 +40,34 @@ public final class BottomBarStartup {
             Method showToggle = bind(members, "bottom_bar_show_toggle", loader);
             Method tablet = bind(members, "bottom_bar_tablet", loader);
             Method automotive = bind(members, "bottom_bar_automotive", loader);
-            // Override the local rollout decisions only. Chrome still reads and writes
-            // Chrome.BottomBar.Enabled and recreates the activity on preference changes.
-            var rollout = new HookInstaller.Callback(ID) {
-                @Override protected void afterCall(HookInstaller.Call call) throws Exception {
-                    if (call.hasThrowable() || !Boolean.FALSE.equals(call.getResult())) return;
-                    if (supportedPhone(call.args[0], tablet, automotive)) call.setResult(true);
-                }
-            };
-            HookInstaller.group(Map.of(eligible, rollout, showToggle, rollout));
+            installRollout(eligible, showToggle, tablet, automotive);
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(ID, failure);
         }
+    }
+
+    public static void onHostReady() {
+        if (!awaitingCache) return;
+        try {
+            installRollout(ChromeHostResolver.require("bottom_bar_eligible"),
+                    ChromeHostResolver.require("bottom_bar_show_toggle"),
+                    ChromeHostResolver.require("bottom_bar_tablet"),
+                    ChromeHostResolver.require("bottom_bar_automotive"));
+            awaitingCache = false;
+        } catch (Exception | LinkageError failure) {
+            HookStatus.failed(ID, failure);
+        }
+    }
+
+    private static void installRollout(Method eligible, Method showToggle, Method tablet, Method automotive) {
+        // Chrome still owns Chrome.BottomBar.Enabled and activity recreation.
+        var rollout = new HookInstaller.Callback(ID) {
+            @Override protected void afterCall(HookInstaller.Call call) throws Exception {
+                if (call.hasThrowable() || !Boolean.FALSE.equals(call.getResult())) return;
+                if (supportedPhone(call.args[0], tablet, automotive)) call.setResult(true);
+            }
+        };
+        HookInstaller.group(Map.of(eligible, rollout, showToggle, rollout));
     }
 
     private static Method bind(Map<String, ChromeDexIndex.Member> members, String key, ClassLoader loader)

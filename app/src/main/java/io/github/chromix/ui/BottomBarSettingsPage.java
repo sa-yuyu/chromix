@@ -142,6 +142,8 @@ final class BottomBarSettingsPage {
                 address ? R.string.bottom_address_custom : R.string.bottom_toolbar_custom,
                 address ? R.string.bottom_address_custom_summary : 0);
         Object features = prefs.category(string(activity, R.string.features));
+        Object input = address ? toggle(ui, page, prefs, features, ChromeFlag.BOTTOM_ADDRESS_INPUT,
+                R.string.bottom_address_input, R.string.bottom_address_input_summary) : null;
         Object tabs = toggle(ui, page, prefs, features, tabsFlag, R.string.bottom_replace_tabs,
                 address ? R.string.bottom_address_tabs_summary : 0);
         Object menu = toggle(ui, page, prefs, features, menuFlag, R.string.bottom_custom_menu, 0);
@@ -171,6 +173,10 @@ final class BottomBarSettingsPage {
         page.refresh = () -> {
             boolean enabled = store.chrome(masterFlag);
             prefs.checked(master, enabled);
+            if (input != null) {
+                prefs.checked(input, store.chrome(ChromeFlag.BOTTOM_ADDRESS_INPUT));
+                prefs.enabled(input, enabled);
+            }
             prefs.checked(tabs, store.chrome(tabsFlag));
             prefs.checked(menu, store.chrome(menuFlag));
             prefs.enabled(tabs, enabled);

@@ -161,6 +161,7 @@ final class ChromeBottomBarHooks {
                 HookStatus.disabled(ID_TOP_HIDE);
             }
         }
+        boolean firstAddressInstall = address && !BottomAddressBarHooks.installed();
         if (address) BottomAddressBarHooks.install(ui);
         else if (!BottomAddressBarHooks.installed()) BottomAddressBarHooks.disabled();
         if (!menuInstalled) {
@@ -179,9 +180,15 @@ final class ChromeBottomBarHooks {
                     + " nav=" + navReady + " topHide=" + topHideReady + " menu=" + menuReady);
             Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {
-                MAIN.post(() -> {
-                    if (ui.alive(resumed)) scanActivityViews(resumed, ui);
-                });
+                if (firstAddressInstall && ui.alive(resumed)
+                        && "org.chromium.chrome.browser.ChromeTabbedActivity".equals(resumed.getClass().getName())) {
+                    try {
+                        NewTabAddressBar.refreshAfterScan(resumed);
+                    } catch (Exception | LinkageError failure) {
+                        HookStatus.error(NewTabAddressBar.ID, failure);
+                    }
+                }
+                if (ui.alive(resumed)) scanActivityViews(resumed, ui);
             }
         }
     }

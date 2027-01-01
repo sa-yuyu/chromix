@@ -23,6 +23,7 @@ public enum ChromeFlag {
     BOTTOM_TOOLBAR_CUSTOM("bottomToolbarCustom", null, false),
     BOTTOM_TOOLBAR_TABS("bottomToolbarTabs", null, false),
     BOTTOM_TOOLBAR_MENU("bottomToolbarMenu", null, false),
+    BOTTOM_ADDRESS_INPUT("bottomAddressInput", null, false),
     BOTTOM_ADDRESS_TABS("bottomAddressTabs", null, false),
     BOTTOM_ADDRESS_MENU("bottomAddressMenu", null, false),
     BOTTOM_TOOLBAR_HIDE_TOP_BACK("bottomToolbarHideTopBack", "ui:bottom_toolbar_hide_top_back", true),

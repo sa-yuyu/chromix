@@ -36,7 +36,7 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
             "chrome.qrScan", "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic",
-            "chrome.bottomAddressCustom", "chrome.bottomAddressTabs", "chrome.bottomAddressMenu",
+            "chrome.bottomAddressCustom", "chrome.bottomAddressInput", "chrome.bottomAddressTabs", "chrome.bottomAddressMenu",
             "chrome.bottomToolbarCustom", "chrome.bottomToolbarTabs", "chrome.bottomToolbarMenu",
             "chrome.bottomToolbarHideTopBack", "chrome.bottomToolbarHideTopMenu");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
@@ -354,6 +354,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.bottomToolbarMenu" -> {
                 if (value != null) store.setChrome(ChromeFlag.BOTTOM_TOOLBAR_MENU, value);
                 yield store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU);
+            }
+            case "chrome.bottomAddressInput" -> {
+                if (value != null) store.setChrome(ChromeFlag.BOTTOM_ADDRESS_INPUT, value);
+                yield store.chrome(ChromeFlag.BOTTOM_ADDRESS_INPUT);
             }
             case "chrome.bottomAddressTabs" -> {
                 if (value != null) store.setChrome(ChromeFlag.BOTTOM_ADDRESS_TABS, value);

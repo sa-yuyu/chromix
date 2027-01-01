@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 68;
+    public static final int SCHEMA = 72;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -42,6 +42,11 @@ public final class ChromeDexIndex {
             "address_center", "address_url_view", "address_location_provider", "address_classification",
             "address_regular_context", "address_status_provider", "address_show_engine",
             "address_top_preference", "address_transition", "address_ntp_inline",
+            "address_toolbar_manager", "address_controller", "address_reposition", "address_refresh_visuals",
+            "address_status_coordinator", "address_status_mediator",
+            "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
+            "address_suggestions_manager", "address_suggestions_reverse",
+            "address_suggestions_divider", "address_suggestions_divider_height",
             "address_menu_show", "tabs_button_layout", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
             "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
