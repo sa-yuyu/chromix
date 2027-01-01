@@ -34,7 +34,7 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
             "chrome.hideSearchHistory", "chrome.customSearchEngines", "chrome.omniboxEngineBar",
             "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
-            "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
+            "chrome.qrScan", "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic",
             "chrome.bottomToolbarCustom", "chrome.bottomToolbarHideTopBack", "chrome.bottomToolbarHideTopMenu");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
@@ -300,6 +300,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                     PlusHomepage.sync(store);
                 }
                 yield store.chrome(ChromeFlag.PLUS_HOMEPAGE);
+            }
+            case "chrome.qrScan" -> {
+                if (value != null) store.setChrome(ChromeFlag.QR_SCAN, value);
+                yield store.chrome(ChromeFlag.QR_SCAN);
             }
             case "chrome.ntpGrid" -> {
                 if (value != null) store.setChrome(ChromeFlag.NTP_GRID, value);

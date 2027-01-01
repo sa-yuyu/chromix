@@ -212,6 +212,23 @@ final class ChromeUiIcon extends Drawable {
             case ARROW_UP -> { line(12, 19, 12, 5); line(6, 11, 12, 5, 18, 11); }
             case ARROW_DOWN -> { line(12, 5, 12, 19); line(6, 13, 12, 19, 18, 13); }
             case DRAG_HANDLE -> { line(5, 9, 19, 9); line(5, 15, 19, 15); }
+            case SCAN -> {
+                line(3, 8, 3, 3, 8, 3); line(16, 3, 21, 3, 21, 8);
+                line(3, 16, 3, 21, 8, 21); line(16, 21, 21, 21, 21, 16);
+                path.addRect(7, 7, 10, 10, Path.Direction.CW);
+                path.addRect(14, 7, 17, 10, Path.Direction.CW);
+                path.addRect(7, 14, 10, 17, Path.Direction.CW);
+                line(14, 14, 16, 14, 16, 16, 17, 16);
+            }
+            case FLASHLIGHT -> {
+                line(5, 3, 19, 3, 19, 7, 15, 11, 15, 21, 9, 21, 9, 11, 5, 7, 5, 3);
+                line(5, 7, 19, 7); line(12, 13, 12, 14);
+            }
+            case PHOTO -> {
+                path.addRoundRect(3, 3, 21, 21, 2, 2, Path.Direction.CW);
+                line(3, 17, 8, 12, 12, 16, 15, 13, 21, 19);
+                path.addCircle(16, 8, 1, Path.Direction.CW);
+            }
             case STAR -> {
                 line(12, 3.2f, 14.7f, 8.7f, 20.8f, 9.6f, 16.4f, 13.9f, 17.4f, 19.9f,
                         12, 17.0f, 6.6f, 19.9f, 7.6f, 13.9f, 3.2f, 9.6f, 9.3f, 8.7f);

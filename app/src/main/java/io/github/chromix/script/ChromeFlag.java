@@ -7,6 +7,7 @@ public enum ChromeFlag {
     DISABLE_QUIC("disableQuic", null, false),
     DOWNLOADER_ENABLED("externalDownloaderEnabled", null, false),
     CONFIRM_DOWNLOAD("confirmDownload", "ui:confirm_download", false),
+    QR_SCAN("qrScan", null, false),
     PAGE_INFO_ENTRY("pageInfoEntry", "ui:page_info_entry", true),
     HIDE_SEARCH_HISTORY("hideSearchHistory", "ui:hide_search_history", false),
     CUSTOM_SEARCH_ENGINES("customSearchEngines", null, false),

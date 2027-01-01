@@ -50,18 +50,21 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
+                safely(() -> ChromeQrScan.resumed(a, ui));
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> ChromeBottomBarHooks.onActivityResumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
+                safely(() -> ChromeQrScan.paused(a));
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
             }
             public void onActivityStopped(Activity a) {}
             public void onActivitySaveInstanceState(Activity a, Bundle b) { safely(() -> ui.saveHostState(a, b)); }
             public void onActivityDestroyed(Activity a) {
+                safely(() -> ChromeQrScan.destroyed(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityDestroyed(a));
                 safely(() -> ChromeBottomBarHooks.onActivityDestroyed(a));
                 safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); });
@@ -226,7 +229,9 @@ public final class ChromeUiHooks {
                         @Override protected void beforeCall(HookInstaller.Call hook) {
                             if (!hostClass.isInstance(hook.thisObject)) return;
                             safely(() -> {
-                                if (ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                if (ChromeQrScan.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                        (Integer) hook.args[1], (Intent) hook.args[2])
+                                        || ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
                                         (Integer) hook.args[1], (Intent) hook.args[2])
                                         || ui.activityResult((Activity) hook.thisObject, (Integer) hook.args[0],
                                         (Integer) hook.args[1], (Intent) hook.args[2])) hook.setResult(null);

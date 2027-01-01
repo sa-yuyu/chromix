@@ -19,6 +19,10 @@ public final class OpenSourceLicenses {
     }
 
     public static final List<Entry> ENTRIES = List.of(
+            new Entry("AndroidX CameraX & Activity", "Android Open Source Project", "Apache-2.0",
+                    io.github.chromix.R.string.license_camera, "https://developer.android.com/jetpack/androidx", "apache-2.0.txt"),
+            new Entry("ZXing Core", "ZXing authors", "Apache-2.0",
+                    io.github.chromix.R.string.license_zxing, "https://github.com/zxing/zxing", "apache-2.0.txt"),
             new Entry("Brave adblock-resources", "Brave Software", "MPL-2.0", io.github.chromix.R.string.license_brave_adblock_resources,
                     "https://github.com/brave/adblock-resources", "adblock-mpl.txt"),
             new Entry("uBlock Origin scriptlets", "Raymond Hill", "GPL-3.0-or-later", io.github.chromix.R.string.license_ublock_origin_scriptlets,

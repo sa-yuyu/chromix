@@ -51,6 +51,9 @@ final class ChromeSettingsPage {
                 strings.getString(R.string.ntp_grid_summary), () -> store.chrome(ChromeFlag.NTP_GRID),
                 value -> store.setChrome(ChromeFlag.NTP_GRID, value));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
+        Object qrScan = prefs.toggle(entries, strings.getString(R.string.qr_replace),
+                strings.getString(R.string.qr_summary), () -> store.chrome(ChromeFlag.QR_SCAN),
+                value -> store.setChrome(ChromeFlag.QR_SCAN, value));
         Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
                 ChromePageInfoHooks.isActive()
                         ? strings.getString(R.string.site_controls_summary)
@@ -122,6 +125,7 @@ final class ChromeSettingsPage {
             prefs.checked(grid, store.chrome(ChromeFlag.NTP_GRID));
             prefs.checked(manualShortcuts, store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
+            prefs.checked(qrScan, store.chrome(ChromeFlag.QR_SCAN));
             prefs.checked(pageInfoEntry, store.chrome(ChromeFlag.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.chrome(ChromeFlag.APP_MENU_ENTRY));
             boolean bottomOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
