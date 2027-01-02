@@ -15,7 +15,8 @@ import test_cold_start as cold
 
 
 BETA = 'com.chrome.beta'
-CASES = {'adblock.frames.both', 'adblock.frames.filter', 'adblock.frames.degraded', 'adblock.lifecycle.frames',
+CASES = {'adblock.external.workers', 'adblock.external.disabled',
+         'adblock.frames.both', 'adblock.frames.filter', 'adblock.frames.degraded', 'adblock.lifecycle.frames',
          'adblock.frames.scripts', 'adblock.frames.neither', 'scripts.compat.sync',
          'scripts.compat.values_start', 'scripts.compat.values_page', 'scripts.compat.values_end',
          'adblock.lifecycle.disabled', 'scripts.compat.values_independent', 'scripts.compat.restart',

@@ -44,7 +44,7 @@ Device commands can replace installed APKs, force-stop Chrome, create local test
 
 ### Comparing stable Chrome and Chrome Beta
 
-Stable Chrome (`com.android.chrome`) remains the default. Use the same local Debug build and matching Android test APK for both runs. The `dual_chrome` tag selects 17 local cases. A Beta plan containing any other case is rejected before device discovery.
+Stable Chrome (`com.android.chrome`) remains the default. Use the same local Debug build and matching Android test APK for both runs. The `dual_chrome` tag selects 19 local cases. A Beta plan containing any other case is rejected before device discovery.
 
 | Cases | Expected evidence |
 | --- | --- |
@@ -54,6 +54,7 @@ Stable Chrome (`com.android.chrome`) remains the default. Use the same local Deb
 | `scripts.compat.fallback` | Keep the phone unlocked with only the selected browser in the foreground for the tap. The control and its same-origin popup must each run once and share GM values. Check `realms` in the `compatibility` event for `page` followed by `content`. The popup must retain its opener and cannot see the page marker. |
 | `scripts.documents.late_frames`, `scripts.documents.churn` | Check late injection, GM replies and short-lived frames. |
 | `adblock.frames.filter`, `adblock.frames.both`, `adblock.frames.scripts`, `adblock.frames.neither`, `adblock.frames.degraded` | Cover all four script and filtering combinations. With filtering off, require ad requests and execution, unchanged page and top-level Worker parameters, and the expected script count in each frame. Disabling Page restore still requires blocking and parameter removal. |
+| `adblock.external.workers`, `adblock.external.disabled` | Each of the four documents must start one dedicated Worker and receive one reply. Check parameter removal with filtering enabled and preservation with filtering disabled. Select the pair with `--tag external_workers`. |
 | `adblock.lifecycle.frames`, `adblock.lifecycle.disabled` | Check frame teardown and connection state with filtering on and off. |
 
 ```sh
@@ -79,7 +80,13 @@ PYTHONPATH=tools python3 -B -m regression.dual_chrome_report \
 
 The check reads the plan, summary, cleanup and events without contacting the device. Each run must cover the current `dual_chrome` selection exactly once, with passing results and successful cleanup. It checks the approved model, ABI and module digest across runs, and the browser APK digests within each run. Each case needs one DevTools connection matching the selected package and installed version. `scripts.compat.restart` needs two and a confirmed restart. Missing or inconsistent evidence returns a nonzero exit code. The output omits device identifiers and raw events. The reports cannot establish a unique physical device or repeat the browser assertions.
 
-For `adblock.lifecycle.frames` and `adblock.lifecycle.disabled`, a final document assertion failure still triggers the release check after browser and tab verification. In `events.jsonl`, `lifecycle_error` records the failing stage (`documents` or `release`) in order. A later `released` event confirms the connection state only. The case retains the original failure.
+The offline check also compares these ad filtering records for each browser.
+
+- `adblock.lifecycle.frames` and `adblock.lifecycle.disabled` must show consistent frame sessions, initial and final scriptlet counts, and the original pause count at release (`released` when enabled, `absent` when disabled). The enabled case needs a healthy native bridge and successful `native_bridge` and `cleanup` execution records. The check reuses `verify_bridge` for the two generations of live frames. Short-lived frames can change the totals. Read `inherited`, `pageSeeded` and `pageSkipped` separately. `Page unavailable` means the run provides no confirmation of Page restoration. With filtering off, both Page counters must be zero.
+- `adblock.external.workers` and `adblock.external.disabled` must show one Worker request per document, a successful reply and the expected tracking parameter count with filtering on and off.
+- `adblock.frames.filter` and `adblock.frames.degraded` must show the requested mode, two cross-process targets, all four frame reports, ad blocking, control and exception requests, and parameter removal for pages and the top-level Worker. Normal mode requires early scriptlet hits in every frame. Forced degradation still requires top and same-origin hits. The output shows the actual `cross` and `nested` results independently for each browser. The degraded case records the requested mode and observations but has no separate native Page counters.
+
+A final document assertion failure still triggers the lifecycle release check after browser and tab verification. In `events.jsonl`, `lifecycle_error` records the failing stage (`documents` or `release`) in order. A later `released` event confirms the connection state only. The case retains the original failure.
 
 ## CI results
 

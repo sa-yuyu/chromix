@@ -13,10 +13,17 @@ final class ManualResourceTimers extends ScheduledThreadPoolExecutor implements 
     final List<Runnable> callbacks = new ArrayList<>();
     final List<ScheduledFuture<?>> timers = new ArrayList<>();
 
-    ManualResourceTimers() { super(1); }
+    private final long expectedDelayMs;
+
+    ManualResourceTimers() { this(150); }
+
+    ManualResourceTimers(long expectedDelayMs) {
+        super(1);
+        this.expectedDelayMs = expectedDelayMs;
+    }
 
     @Override public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
-        assertEquals(150, unit.toMillis(delay));
+        assertEquals(expectedDelayMs, unit.toMillis(delay));
         var timer = super.schedule(task, 1, TimeUnit.DAYS);
         callbacks.add(task);
         timers.add(timer);

@@ -6,6 +6,8 @@ import re
 import sys
 
 from device_adb import TEST_MODEL
+from regression.filter_lifecycle import DOCS, verify_bridge
+from regression.filter_matrix import ROLES
 from regression.plan import discover, select
 from regression.runner import BETA, STABLE, Failure
 
@@ -28,7 +30,7 @@ def resources(key):
             required.add('unrelated')
         return required | {'owned tabs', 'value_navigation' if kind.startswith('values_') else kind}
     required.add('chrome flags')
-    if key.startswith('adblock.frames.'):
+    if key.startswith('adblock.frames.') or key in ('adblock.external.workers', 'adblock.external.disabled'):
         return required | {'owned filter tab', 'marker'}
     if key.startswith('adblock.lifecycle.'):
         return required | {'owned frame tab', 'cleanup evidence'}
@@ -62,6 +64,69 @@ def check_case(key, events, package):
                                          or e['socket'] not in ('pid', 'default')):
             raise Failure(f'{key} DevTools mismatch')
     return module, version, sorted(apks)
+
+
+def matches(row, **expected):
+    return all(type(row[k]) is type(v) and row[k] == v for k, v in expected.items())
+
+
+def lifecycle(events, enabled):
+    steps = ('initial', 'round_1', 'detached_1', 'round_2', 'detached_2', 'post_churn')
+    evidence = [e for e in events if e['action'] in ('devtools', 'frame_session', 'lifecycle', 'released')
+                or (e['action'] == 'execution' and e['legacy'] in ('native_bridge', 'cleanup'))]
+    expected = ['devtools'] + ['frame_session'] * len(steps) + ['lifecycle', 'released']
+    if enabled:
+        expected.extend(['execution', 'execution'])
+    if [e['action'] for e in evidence] != expected:
+        raise Failure('incomplete lifecycle or release sequence')
+    sessions = evidence[1:1 + len(steps)]
+    row, release, *checks = evidence[1 + len(steps):]
+    if tuple(e['step'] for e in sessions) != steps:
+        raise Failure('incomplete frame sessions')
+    initial = re.fullmatch(r'live:([0-9]+):1:([1-9][0-9]*):0:0:0' if enabled else r'absent:([0-9]+)',
+                           sessions[0]['state'])
+    if not initial:
+        raise Failure('invalid initial frame state')
+    for session in sessions:
+        attached = 2 if session['step'].startswith('round_') else 0
+        state = f'live:{initial[1]}:1:{initial[2]}:{attached}:0:0' if enabled else initial[0]
+        if session['state'] != state:
+            raise Failure('frame connection changed or failed to detach')
+
+    if release['state'] != ('released:' if enabled else 'absent:') + initial[1]:
+        raise Failure('frame release mismatch')
+    if enabled and (row['active'] is not True or row['health'] != 'OK'
+                    or [e['legacy'] for e in checks] != ['native_bridge', 'cleanup']
+                    or any(not matches(e, ok=True, count=1) for e in checks)):
+        raise Failure('missing native bridge or cleanup confirmation')
+    delta, ready = row['delta'], row['page_ready']
+    fields = ('inherited', 'pageSeeded', 'pageSkipped')
+    if (type(ready) is not bool or any(type(delta[k]) is not int or delta[k] < 0 for k in fields)
+            or row['counts'] != [[int(enabled)] * 2] * len(DOCS)
+            or any(type(n) is not int for pair in row['counts'] for n in pair)):
+        raise Failure('invalid bridge counters or scriptlet counts')
+    verify_bridge(delta, enabled, ready)
+    status = ('Page ready' if ready else 'Page unavailable') if enabled else 'off=absent'
+    return status + ' ' + ' '.join(f'{k}={delta[k]}' for k in fields)
+
+
+def filter_frames(events, mode, *, workers=False, filtering=True):
+    evidence = [e for e in events if e['action'] in ('devtools', 'filter_frame', 'filter_targets')]
+    if [e['action'] for e in evidence] != ['devtools'] + ['filter_frame'] * len(ROLES) + ['filter_targets']:
+        raise Failure('incomplete filter frame sequence')
+    target = evidence[-1]
+    frames = {e['role']: e for e in evidence[1:-1]}
+    if not matches(target, mode=mode, scripts=False, filtering=filtering, oopif=2) or frames.keys() != set(ROLES):
+        raise Failure('filter mode or frame roles mismatch')
+    retained = int(not filtering)
+    for role, row in frames.items():
+        early_required = mode == 'normal' or role in ('top', 'same')
+        if (not matches(row, loads=1, reports=1, control_get=1, allow_get=1,
+                        ad_get=retained, ad_executions=retained, rewrite_get=1, track=retained, rewrite_ok=True)
+                or ((workers or role == 'top') and not matches(row, worker_get=1, worker_track=retained, worker_ok=True))
+                or type(row['early']) is not bool or (early_required and row['early'] != filtering)):
+            raise Failure(f'{mode} {role} filtering or early scriptlet mismatch')
+    return f"{mode} early cross={frames['cross']['early']} nested={frames['nested']['early']}"
 
 
 def report(folder, package, expected):
@@ -100,7 +165,14 @@ def report(folder, package, expected):
         identity = current
     connections = sum(e['action'] == 'devtools' for rows in events.values() for e in rows)
     module, version, _ = identity
-    return module, f'{package} {version}  {len(keys)} passed, {connections} connections, {len(cleanup)} cleanups'
+    native = lifecycle(events['adblock.lifecycle.frames'], True)
+    disabled = lifecycle(events['adblock.lifecycle.disabled'], False)
+    filter_frames(events['adblock.external.workers'], 'normal', workers=True)
+    filter_frames(events['adblock.external.disabled'], 'normal', workers=True, filtering=False)
+    normal = filter_frames(events['adblock.frames.filter'], 'normal')
+    degraded = filter_frames(events['adblock.frames.degraded'], 'degraded')
+    return module, (f'{package} {version}  {len(keys)} passed, {connections} connections, {len(cleanup)} cleanups'
+                    f'  on=released {native}  {disabled}  {normal}  {degraded}')
 
 
 def main(argv=None):

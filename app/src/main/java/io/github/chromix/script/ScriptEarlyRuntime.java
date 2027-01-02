@@ -907,8 +907,6 @@ public final class ScriptEarlyRuntime {
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
                     ScriptRegistrationPlan plan = scripts.prepareScripts(configRevision, existingById,
                             values.deferFailed() ? previous : ScriptPreparationState.NONE);
-                    String lastFailure = null;
-                    Throwable lastRegisterError = null;
                     stage = "connect";
                     if (opening != null) generation = opening.get(12, TimeUnit.SECONDS);
                     stage = "register";
@@ -918,22 +916,16 @@ public final class ScriptEarlyRuntime {
                         if (disposed || generation != connectionGeneration || contents.get() == null
                                 || configRevision != store.scriptConfigurationRevision()) return;
                         if (client == null || client.isClosed()) { revision = -1; appliedConfigRevision = -1; return; }
+                        var result = new ScriptRegistrationResult(this::evictTarget);
                         List<Target> attached = new ArrayList<>(targets.values());
                         for (Target target : attached) {
                             try {
                                 if (target.discoveryFailed() || target.pauseChildren != demand().earlyFrames)
                                     children.discoverChildren(target, client);
                                 if (target.session.isEmpty() && !target.initialized) initialize(target);
-                                if (target.initialized) target.failure = null;
+                                result.initialized(target);
                             } catch (Exception error) {
-                                if (!target.session.isEmpty() && CdpErrors.isAlreadyRemoved(error)) {
-                                    evictTarget(target);
-                                } else if (target.session.isEmpty()) {
-                                    lastFailure = "早期脚本初始化失败：" + CdpErrors.message(error);
-                                    lastRegisterError = error;
-                                } else {
-                                    target.failure = "iframe 状态同步失败：" + CdpErrors.message(error);
-                                }
+                                result.initializationFailed(target, error);
                             }
                         }
                         children.initializePending(attached, client);
@@ -942,7 +934,6 @@ public final class ScriptEarlyRuntime {
                             remove(old, false);
                             nativeRootDirty = true;
                         }
-                        Set<Target> flushTargets = new LinkedHashSet<>();
                         boolean pageEnabled = demand().pageScripts;
                         for (Target target : new ArrayList<>(targets.values())) {
                             if (!target.initialized) continue;
@@ -951,7 +942,7 @@ public final class ScriptEarlyRuntime {
                                     target.pageRuntimeRegistration = client.scripts(target.session)
                                             .add(CdpScriptRegistry.parameters(pageRuntimeSource(), "", true));
                                     nativeRootDirty = true;
-                                    flushTargets.add(target);
+                                    result.requireFlush(target);
                                 } else if (!pageEnabled && target.pageRuntimeRegistration != null) {
                                     String oldId = target.pageRuntimeRegistration;
                                     try {
@@ -972,12 +963,7 @@ public final class ScriptEarlyRuntime {
                                 }
                             } catch (Exception error) {
                                 if (client == null || client.isClosed()) throw error;
-                                if (target.session.isEmpty()) {
-                                    lastFailure = "早期脚本运行环境初始化失败：" + CdpErrors.message(error);
-                                    lastRegisterError = error;
-                                } else {
-                                    target.failure = "框架运行环境同步失败：" + CdpErrors.message(error);
-                                }
+                                result.runtimeFailed(target, error);
                             }
                         }
                         Target root = targets.get("");
@@ -994,8 +980,9 @@ public final class ScriptEarlyRuntime {
                                     announcements.install(item);
                                     nativeRootDirty = true;
                                     for (Target target : new ArrayList<>(targets.values())) {
-                                        if (target.initialized && registrations.register(target, item, client, false)
-                                                && item.realm.equals("page")) flushTargets.add(target);
+                                        if (target.initialized && registrations.register(target, item, client, false)) {
+                                            result.registered(target, item);
+                                        }
                                     }
                                 }
                                 for (Prepared old : new ArrayList<>(announcements.active())) {
@@ -1017,48 +1004,33 @@ public final class ScriptEarlyRuntime {
                                     remove(item, false);
                                     nativeRootDirty = true;
                                 }
-                                lastFailure = "早期脚本准备失败：" + CdpErrors.message(error);
-                                lastRegisterError = error;
+                                result.installationFailed(error);
                             }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
                             registrations.addMissing(root, client, plan.toInstall(), true);
-                            if (plan.toInstall().stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
-                                flushTargets.add(root);
+                            result.batchAdded(root, plan.toInstall());
                         }
                         // Keep installation order for new scripts, then repair any missing registrations.
                         Set<Prepared> pending = plan.pending(announcements.active());
                         for (Target target : new ArrayList<>(targets.values())) {
                             if (!target.initialized) continue;
-                            if (target.pageFlushRegistration == null) flushTargets.add(target);
+                            if (target.pageFlushRegistration == null) result.requireFlush(target);
                             for (Prepared item : pending) {
                                 try {
                                     // A child may have initialized before the first batch was prepared.
-                                    if (registrations.register(target, item, client, batch) && item.realm.equals("page")) flushTargets.add(target);
+                                    if (registrations.register(target, item, client, batch)) result.registered(target, item);
                                 } catch (Exception error) {
-                                    if (target.session.isEmpty()) {
-                                        lastFailure = "框架脚本准备失败：" + CdpErrors.message(error);
-                                        lastRegisterError = error;
-                                    } else {
-                                        target.failure = "框架脚本准备失败：" + CdpErrors.message(error);
-                                    }
+                                    result.registrationFailed(target, error);
                                 }
                             }
                         }
-                        for (Target target : flushTargets) {
+                        for (Target target : result.flushTargets()) {
                             try { refreshPageFlush(target); }
-                            catch (Exception error) {
-                                if (!target.session.isEmpty() && CdpErrors.isGoneTarget(error)) {
-                                    evictTarget(target);
-                                } else if (target.session.isEmpty()) {
-                                    lastFailure = "页面阶段初始化失败：" + CdpErrors.message(error);
-                                    lastRegisterError = error;
-                                } else {
-                                    target.failure = "页面阶段初始化失败：" + CdpErrors.message(error);
-                                }
-                            }
+                            catch (Exception error) { result.flushFailed(target, error); }
                         }
-                        if (lastFailure == null) {
+                        var registrationFailure = result.failure();
+                        if (registrationFailure == null) {
                             if (plan.preparationError() != null) {
                                 var update = previous.failed(plan.failedIds(), plan.preparationError(), System.currentTimeMillis());
                                 if (update.report()) {
@@ -1079,10 +1051,10 @@ public final class ScriptEarlyRuntime {
                             failure = null;
                         } else {
                             revision = -1;
-                            failure = lastFailure;
+                            failure = registrationFailure.message();
                             disconnectStreak++;
                             long delay = ScriptRetryPolicy.backoffMs(disconnectStreak);
-                            traceFailure("register", disconnectStreak, delay, lastRegisterError);
+                            traceFailure("register", disconnectStreak, delay, registrationFailure.cause());
                             retryAfter = System.currentTimeMillis() + delay;
                             if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
                         }

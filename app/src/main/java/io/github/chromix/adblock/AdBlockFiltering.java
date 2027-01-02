@@ -16,11 +16,13 @@ final class AdBlockFiltering {
     private final AdBlockSession owner;
     private final AdBlockRequestPolicy policy = new AdBlockRequestPolicy();
     private final AdBlockRequests requests = new AdBlockRequests();
+    private final AdBlockRequestDelivery delivery;
     private final AdBlockEarlyResources earlyResources;
     final AdBlockInitialRequests initial;
 
     AdBlockFiltering(AdBlockSession owner) {
         this.owner = owner;
+        delivery = new AdBlockRequestDelivery(owner, requests, owner.loop);
         earlyResources = new AdBlockEarlyResources(owner, owner.loop);
         initial = new AdBlockInitialRequests(owner.loop);
     }
@@ -40,10 +42,7 @@ final class AdBlockFiltering {
 
     void forgetRequests(String session) {
         earlyResources.forget(session);
-        requests.drain(session, item -> {
-            if (item.needsRelease()) item.key.browser().allow(item.id);
-            AdBlockLogDetails.complete(owner.log, item.logId, item.decision, "unknown");
-        });
+        delivery.forget(session);
     }
 
     void paused(String session, JSONObject params, FrameTarget target, WorkerChild worker) throws Exception {
@@ -177,6 +176,7 @@ final class AdBlockFiltering {
                     "cause=context " + CdpErrors.fields(error));
         }
     }
+
     private void decide(Pending item, AdBlockDecision decision) {
         if (owner.closed || !requests.decide(item)) return;
         boolean trace = io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active();
@@ -212,61 +212,32 @@ final class AdBlockFiltering {
             if (isDocument && respMods != null && !item.networkId.isEmpty() && !"blocked".equals(action.outcome) && !"substituted".equals(action.outcome)) {
                 requests.remember(item, decision);
             }
-            Runnable sendAction = () -> {
-                // Scriptlet registration can outlive the paused request.
-                if (owner.closed || !requests.send(item)) return;
-                AdBlockBrowser.Connection browser = item.key.browser();
-                var sent = browser == null
-                        ? owner.cdp.commandAsync(item.key.session(), action.method, action.params, 3000, false)
-                        : browser.send(action.method, action.params, 3000);
-                sent.whenComplete((response, error) -> owner.dispatch(() -> {
-                    if (!requests.finish(item)) return;
-                    String outcome = error == null ? action.outcome : "failed";
-                    if (error == null) owner.confirmedRequests++;
-                    if (trace) DebugFilterRules.request(item.key.session(), item.request.optString("url"), "ack",
-                            !item.context.root().isEmpty(), !item.request.optString("originURL").isEmpty(),
-                            !item.context.topUrl().isEmpty(), action.decision.reason(), outcome);
-                    owner.counts.completed(outcome);
-                    AdBlockLogDetails.complete(owner.log, item.logId, action.decision, outcome);
-                    if ("blocked".equals(outcome)) {
-                        owner.pageLog.blocked(item.logDocument, item.request.optString("url"), item.request.optString("type"),
-                                AdBlockLogDetails.primaryRule(action.decision),
-                                AdBlockLogDetails.primarySource(action.decision),
-                                AdBlockLogDetails.blockedDetails(action.decision));
-                    }
-                    if (error != null && browser != null) {
-                        if (!CdpErrors.isStaleRequest(error)) browser.allow(item.id);
-                    } else if (error != null) owner.releaseFailed(item.key.session(), action.method, error);
-                }));
-            };
-            AdBlockEngine selectedEngine = owner.engine.get();
-            FrameTarget root = owner.rootTarget;
             if ((isDocument || item.isDocumentResource) && action.decision.action() != AdBlockDecision.Action.BLOCK
-                    && root != null && selectedEngine != null) {
-                String reqUrl = item.request.optString("url");
-                String reqHost = RemoteUrls.site(reqUrl);
-                FrameTarget rawLocal = item.context == owner.rootFrames ? root : owner.children.get(item.key.session());
-                FrameTarget local = rawLocal != null ? rawLocal : root;
-                if (!reqHost.isEmpty()) {
-                    boolean needPrep = mainFrame
-                            ? !local.scripts.matchesHost(reqHost)
-                            : needsSubframePrep(root, local, item.frameId, reqHost);
-                    if (needPrep) {
-                        java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
-                        Runnable dispatchOnce = () -> { if (sent.compareAndSet(false, true)) owner.dispatch(sendAction); };
-                        requests.arm(item, owner.loop.schedule(dispatchOnce, 400, TimeUnit.MILLISECONDS));
-                        CompletableFuture<Void> registration = mainFrame
-                                ? root.scripts.refreshForUrl(reqUrl, local == root ? dispatchOnce : null)
-                                : prepareSubframeScriptlets(root, local, item.frameId, reqUrl, reqHost);
-                        registration.whenComplete((v, e) -> dispatchOnce.run());
-                        return;
-                    }
-                }
-            }
-            sendAction.run();
+                    && waitForScripts(item, action, mainFrame, trace)) return;
+            delivery.send(item, action, trace);
         } catch (Exception error) {
             owner.fail("请求动作失败：" + CdpErrors.diagnostic(error), "cause=action " + CdpErrors.fields(error));
         }
+    }
+
+    private boolean waitForScripts(Pending item, AdBlockRequestAction action, boolean mainFrame, boolean trace) {
+        FrameTarget root = owner.rootTarget;
+        if (root == null || owner.engine.get() == null) return false;
+        String url = item.request.optString("url");
+        String host = RemoteUrls.site(url);
+        if (host.isEmpty()) return false;
+
+        FrameTarget local = item.context == owner.rootFrames ? root : owner.children.getOrDefault(item.key.session(), root);
+        if (mainFrame) {
+            if (local.scripts.matchesHost(host)) return false;
+            delivery.afterScripts(item, action, trace,
+                    ready -> root.scripts.refreshForUrl(url, local == root ? ready : null));
+        } else {
+            if (!needsSubframePrep(root, local, item.frameId, host)) return false;
+            delivery.afterScripts(item, action, trace,
+                    ignored -> prepareSubframeScriptlets(root, local, item.frameId, url, host));
+        }
+        return true;
     }
 
     private boolean needsSubframePrep(FrameTarget root, FrameTarget local, String frameId, String reqHost) {

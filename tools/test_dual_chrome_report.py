@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from device_adb import TEST_MODEL
 from regression import dual_chrome_report as audit
+from regression.filter_lifecycle import DOCS
+from regression.filter_matrix import ROLES
 from regression.plan import discover, select
 from regression.runner import BETA, STABLE, save
 
@@ -44,6 +46,33 @@ class DualChromeReportTest(unittest.TestCase):
             if key == 'scripts.compat.restart':
                 self.events.append(dict(connection, socket='pid'))
                 self.events.append(dict(case=key, action='compatibility', restarted=True))
+            if key.startswith('adblock.lifecycle.'):
+                enabled = key == 'adblock.lifecycle.frames'
+                count = (5 if package == STABLE else 9) if enabled else 0
+                for step in ('initial', 'round_1', 'detached_1', 'round_2', 'detached_2', 'post_churn'):
+                    attached = 2 if step.startswith('round') else 0
+                    state = f'live:3:1:234:{attached}:0:0' if enabled else 'absent:3'
+                    self.events.append(dict(case=key, action='frame_session', step=step, state=state))
+                self.events.append(dict(case=key, action='lifecycle', active=enabled, page_ready=enabled,
+                                        health='OK' if enabled else 'PENDING', counts=[[int(enabled)] * 2] * len(DOCS),
+                                        delta=dict(inherited=count, pageSeeded=count, pageSkipped=0)))
+                self.events.append(dict(case=key, action='released', state='released:3' if enabled else 'absent:3'))
+                if enabled:
+                    for legacy in ('native_bridge', 'cleanup'):
+                        self.events.append(dict(case=key, action='execution', legacy=legacy, count=1, ok=True))
+            workers = key in ('adblock.external.workers', 'adblock.external.disabled')
+            if workers or key in ('adblock.frames.filter', 'adblock.frames.degraded'):
+                mode = 'degraded' if key.endswith('.degraded') else 'normal'
+                retained = int(key == 'adblock.external.disabled')
+                for role in ROLES:
+                    early = mode == 'normal' or role != ('nested' if package == STABLE else 'cross')
+                    worker = workers or role == 'top'
+                    self.events.append(dict(case=key, action='filter_frame', role=role, early=early and not retained,
+                                            loads=1, reports=1, ad_get=retained, ad_executions=retained, control_get=1,
+                                            allow_get=1, rewrite_get=1, rewrite_ok=True, track=retained,
+                                            worker_get=int(worker), worker_track=retained, worker_ok=worker))
+                self.events.append(dict(case=key, action='filter_targets', filtering=not retained, scripts=False,
+                                        mode=mode, oopif=2, extra='https://private.invalid'))
             self.events.append(dict(case=key, action='end', status='pass'))
         self.save(folder)
 
@@ -64,7 +93,7 @@ class DualChromeReportTest(unittest.TestCase):
 
     def test_pair_and_wrong_order(self):
         with patch('device_adb.discover_adb') as adb:
-            self.assertEqual(2, self.check(True).count('17 passed, 18 connections'))
+            self.assertEqual(2, self.check(True).count(f'{len(self.keys)} passed, {len(self.keys) + 1} connections'))
             self.stable, self.beta = self.beta, self.stable
             self.check()
             adb.assert_not_called()
@@ -77,6 +106,63 @@ class DualChromeReportTest(unittest.TestCase):
         del self.summary[self.keys[0]]
         self.save(self.beta)
         self.check()
+
+    def test_observed_counts_and_degraded_results_per_browser(self):
+        stable, beta = self.check(True).splitlines()
+        self.assertIn('inherited=5 pageSeeded=5 pageSkipped=0', stable)
+        self.assertIn('inherited=9 pageSeeded=9 pageSkipped=0', beta)
+        self.assertIn('off=absent inherited=0 pageSeeded=0 pageSkipped=0', beta)
+        self.assertIn('degraded early cross=True nested=False', stable)
+        self.assertIn('degraded early cross=False nested=True', beta)
+        row = next(e for e in self.events if e['action'] == 'lifecycle' and e['active'])
+        row['page_ready'] = False
+        row['delta']['pageSeeded'] = 0
+        self.save(self.beta)
+        self.assertIn('Page unavailable', self.check(True))
+
+    def test_adblock_evidence(self):
+        for case, action, changes in [
+                ('lifecycle.frames', 'lifecycle', dict(active=False, health='private', counts=[], page_ready=1)),
+                ('lifecycle.frames', 'released', dict(state='released:4')),
+                ('lifecycle.frames', 'frame_session', dict(state='live:3:1:999:0:0:0')),
+                ('lifecycle.disabled', 'frame_session', dict(state='absent:2')),
+                ('lifecycle.disabled', 'released', dict(state='released:3')),
+                ('lifecycle.frames', 'execution', dict(ok=False)),
+                ('frames.degraded', 'filter_targets', dict(mode='normal', filtering=False, scripts=True, oopif=0)),
+                ('frames.degraded', 'filter_frame', dict(early=False, role='private', ad_get=1, worker_ok=False)),
+                ('frames.filter', 'filter_targets', dict(mode='degraded'))]:
+            row = next(e for e in self.events if e['case'] == 'adblock.' + case and e['action'] == action
+                       and (action != 'execution' or e['legacy'] == 'cleanup'))
+            for field, value in changes.items():
+                with self.subTest(case=case, field=field), patch.dict(row, {field: value}):
+                    self.save(self.beta)
+                    self.check()
+            index = self.events.index(row)
+            for copies in (0, 2):
+                changed = self.events[:index] + [row] * copies + self.events[index + 1:]
+                with self.subTest(case=case, action=action, copies=copies), patch.object(self, 'events', changed):
+                    self.save(self.beta)
+                    self.check()
+
+    def test_nested_worker_replies_and_tracking(self):
+        for key, wrong in [('adblock.external.workers', 1), ('adblock.external.disabled', 0)]:
+            row = next(e for e in self.events if e['case'] == key and e.get('role') == 'nested')
+            for field, value in [('worker_get', 2), ('worker_track', wrong), ('worker_ok', False)]:
+                with self.subTest(case=key, field=field), patch.dict(row, {field: value}):
+                    self.save(self.beta)
+                    self.check()
+
+    def test_native_and_page_deltas(self):
+        for row in self.events:
+            if row['action'] != 'lifecycle':
+                continue
+            changes = dict(pageSeeded=1, pageSkipped=True)
+            if row['active']:
+                changes.update(inherited=3, pageSkipped=1, pageSeeded=3)
+            for field, value in changes.items():
+                with self.subTest(case=row['case'], field=field), patch.dict(row['delta'], {field: value}):
+                    self.save(self.beta)
+                    self.check()
 
     def test_duplicate_summary_key_and_malformed_input(self):
         path = self.beta / 'summary.json'
