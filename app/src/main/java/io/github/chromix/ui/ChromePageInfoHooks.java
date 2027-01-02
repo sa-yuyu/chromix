@@ -62,13 +62,6 @@ public final class ChromePageInfoHooks {
 
     static boolean isActive() { return active; }
 
-    /** Keep app menu entry visible whenever user enabled it OR Page Info entry is unavailable/disabled. */
-    static boolean shouldShowAppMenu(NativeScriptUi ui) {
-        return ui.store.chrome(ChromeFlag.APP_MENU_ENTRY)
-                || !active
-                || !ui.store.chrome(ChromeFlag.PAGE_INFO_ENTRY);
-    }
-
     // Chrome caches the initial placement in StatusMediator. Keep the
     // decision stable until restart, including menu, padding and accessibility.
     static void installPlacement(NativeScriptUi ui) {

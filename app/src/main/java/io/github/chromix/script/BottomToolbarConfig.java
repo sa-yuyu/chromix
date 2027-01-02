@@ -13,7 +13,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Immutable configuration, deduplication, canonical aliasing and pagination rules for the custom bottom toolbar. */
+/** Immutable configuration, deduplication, canonical aliasing and section placement for the custom bottom toolbar. */
 public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden) {
     public static final int SLOT_COUNT = 5;
     public static final int MAX_KEYS = 200;
@@ -22,6 +22,8 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     public static final int MAX_CATALOG_ENTRIES = 120;
     public static final int MAX_JSON_BYTES = 64 * 1024;
 
+    public static final String SYNTHETIC_SETTINGS = "chromix_settings";
+    public static final String SYNTHETIC_EDIT = "chromix_edit_menu";
     public static final String SYNTHETIC_USERSCRIPTS = "chromix_userscripts";
     public static final String SYNTHETIC_ADBLOCK = "chromix_adblock";
     public static final int MENU_ID_USERSCRIPTS = 0x00cf0101;
@@ -36,20 +38,69 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     private static final Set<String> DEFAULT_HIDDEN = Set.of(
             "back_menu_id", "forward_menu_id", "homepage_menu_id", "help_id");
 
-    /** Exact Page-1 priority 10 items (2 rows x 5 columns, left-to-right, top-to-bottom). */
+    public static final List<String> HEADER_ACTIONS = List.of(
+            "bookmark_this_page_id", "share_menu_id", "reload_menu_id");
     public static final List<String> DEFAULT_MENU_ORDER = List.of(
-            "bookmark_this_page_id",
-            "all_bookmarks_menu_id",
-            "open_history_menu_id",
-            "downloads_menu_id",
-            "translate_id",
-            SYNTHETIC_USERSCRIPTS,
-            SYNTHETIC_ADBLOCK,
-            "share_menu_id",
-            "request_desktop_site_id",
-            "preferences_id");
+            "all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id", "find_in_page_id",
+            SYNTHETIC_USERSCRIPTS, SYNTHETIC_ADBLOCK, "request_desktop_site_id", "translate_id",
+            "reader_mode_menu_id", "offline_page_id",
+            "info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id", "preferences_id");
 
     public static final Set<String> DEFAULT_MENU_KEY_SET = Set.copyOf(DEFAULT_MENU_ORDER);
+
+    /** The editor partitions the complete catalog, including switches for unavailable actions. */
+    public record EditorSections(List<String> header, List<String> quick, List<String> tools,
+            List<String> hidden, List<String> movable) {}
+
+    public EditorSections editorSections() {
+        List<String> header = new ArrayList<>();
+        header.add("info_menu_id");
+        header.addAll(HEADER_ACTIONS);
+        List<String> movable = new ArrayList<>();
+        List<String> hidden = new ArrayList<>();
+        for (String key : menuOrder()) {
+            if (fixedPosition(key)) continue;
+            (menuHidden().contains(key) ? hidden : movable).add(key);
+        }
+        var sections = sections(movable, key -> key);
+        return new EditorSections(List.copyOf(header), sections.quick(), sections.tools(),
+                List.copyOf(hidden), List.copyOf(movable));
+    }
+
+    /** Older menus only had a switch for the footer. The extra tile is opt-in. */
+    public boolean showSettingsTile() {
+        return menuOrder.contains(SYNTHETIC_SETTINGS) && !menuHidden.contains(SYNTHETIC_SETTINGS);
+    }
+
+    public static boolean fixedPosition(String key) {
+        return HEADER_ACTIONS.contains(key) || "info_menu_id".equals(key) || "preferences_id".equals(key);
+    }
+
+    public record Sections<T>(Map<String, T> fixed, List<T> quick, List<T> tools) {}
+
+    private static final int TOOLS_PER_PAGE = 8;
+
+    public static <T> List<List<T>> toolPages(List<T> tools) {
+        List<List<T>> pages = new ArrayList<>();
+        for (int start = 0; start < tools.size(); start += TOOLS_PER_PAGE) {
+            pages.add(List.copyOf(tools.subList(start, Math.min(start + TOOLS_PER_PAGE, tools.size()))));
+        }
+        return List.copyOf(pages);
+    }
+
+    /** Split after visibility and alias resolution, without changing the stored order. */
+    public static <T> Sections<T> sections(List<T> merged, Function<T, String> keyExtractor) {
+        Map<String, T> fixed = new LinkedHashMap<>();
+        List<T> body = new ArrayList<>();
+        for (T item : merged) {
+            String key = canonicalKey(keyExtractor.apply(item));
+            if (fixedPosition(key)) fixed.put(key, item);
+            else body.add(item);
+        }
+        int quickEnd = Math.min(4, body.size());
+        return new Sections<>(Map.copyOf(fixed), List.copyOf(body.subList(0, quickEnd)),
+                List.copyOf(body.subList(quickEnd, body.size())));
+    }
 
     private static final Map<String, String> ALIASES = Map.of(
             "bookmark_this_page_menu_id", "bookmark_this_page_id",
@@ -124,22 +175,6 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
             }
         }
         return out;
-    }
-
-    /** 2x5 on regular phone width and normal font scale; 2x4 on narrow screens (<340dp) or large font (>=1.3x). */
-    public static int gridColumns(float widthDp, float fontScale) {
-        return (widthDp < 340f || fontScale >= 1.3f) ? 4 : 5;
-    }
-
-    public static <T> List<List<T>> paginate(List<T> items, int cols) {
-        if (items == null || items.isEmpty()) return List.of();
-        int safeCols = Math.max(1, cols);
-        int perPage = safeCols * 2;
-        List<List<T>> pages = new ArrayList<>((items.size() + perPage - 1) / perPage);
-        for (int i = 0; i < items.size(); i += perPage) {
-            pages.add(List.copyOf(items.subList(i, Math.min(items.size(), i + perPage))));
-        }
-        return pages;
     }
 
     public JSONObject toJson() throws JSONException {

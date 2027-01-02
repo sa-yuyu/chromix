@@ -5,12 +5,15 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -39,20 +42,25 @@ import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.WeakHashMap;
 
 /** Independent tab switcher. Only the rows scroll, and group navigation stays in this window. */
 final class TabSheet extends Dialog {
-    private static WeakReference<TabSheet> current = new WeakReference<>(null);
+    private static final WeakHashMap<Activity, WeakReference<TabSheet>> activeSheets = new WeakHashMap<>();
     private static final int MIN_LIST_HEIGHT = 142;
-    private static final WeakHashMap<Activity, TabSheetPosition> positions = new WeakHashMap<>();
     private interface Action { void run() throws Exception; }
 
     private final Activity activity;
-    private final Context ctx;
+    private Context ctx;
+    private int lastUiMode;
     private final Resources strings;
     private TabGroupColors colors;
     private final Runnable nativeTabs;
+    private final boolean fromAddressBar;
+    private static final ThreadLocal<Boolean> addressAdd = new ThreadLocal<>();
+
+    static boolean addingFromAddressBar() { return Boolean.TRUE.equals(addressAdd.get()); }
     private final NativeUi material;
     private final LinearLayout card;
     private final LinearLayout header;
@@ -75,15 +83,9 @@ final class TabSheet extends Dialog {
         try {
             dismissIfActivity(owner);
             TabSheet sheet = new TabSheet(owner, material, bar, nativeTabs);
-            sheet.render(false, positions.get(owner));
-            if (!NativeUi.showDialog(owner, sheet)) return false;
-            current = new WeakReference<>(sheet);
-            sheet.getWindow().setLayout(-1, -2);
-            if (ValueAnimator.areAnimatorsEnabled()) {
-                sheet.card.setTranslationY(sheet.dp(24));
-                sheet.card.setAlpha(.65f);
-                sheet.card.animate().translationY(0).alpha(1).setDuration(170).start();
-            }
+            sheet.render(false);
+            if (!BottomSheet.show(owner, sheet, sheet.card)) return false;
+            activeSheets.put(owner, new WeakReference<>(sheet));
             return true;
         } catch (Exception | LinkageError unsupported) {
             return false;
@@ -91,54 +93,40 @@ final class TabSheet extends Dialog {
     }
 
     static void dismissIfActivity(Activity activity) {
-        TabSheet sheet = current.get();
-        if (sheet != null && sheet.activity == activity) sheet.dismiss();
+        WeakReference<TabSheet> ref = activeSheets.get(activity);
+        TabSheet sheet = ref == null ? null : ref.get();
+        if (sheet != null) sheet.dismiss();
+        else activeSheets.remove(activity);
     }
 
     static void reset() {
-        TabSheet sheet = current.get();
-        if (sheet != null) sheet.dismiss();
-        positions.clear();
-    }
-
-    static void forget(Activity activity) {
-        dismissIfActivity(activity);
-        positions.remove(activity);
+        for (WeakReference<TabSheet> ref : new ArrayList<>(activeSheets.values())) {
+            TabSheet sheet = ref == null ? null : ref.get();
+            if (sheet != null) sheet.dismiss();
+        }
+        activeSheets.clear();
     }
 
     private TabSheet(Activity owner, NativeUi material, LinearLayout bar, Runnable nativeTabs) throws Exception {
         super(NativeUi.settingsContext(owner));
         activity = owner;
         this.nativeTabs = nativeTabs;
+        fromAddressBar = bar == null;
         this.material = material;
         ctx = NativeUi.settingsContext(owner);
+        lastUiMode = owner.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         strings = ModuleStrings.forHost(owner);
-        TabSheetPosition start = positions.get(owner);
-        if (start == null) {
-            Object active = ChromeHost.activeTab(owner);
-            boolean incognito = active != null && ChromeHost.incognito(active);
-            Object group = active == null || incognito ? null : HostReflection.callMethod(active, "getTabGroupId");
-            start = TabSheetPosition.initial(incognito, group);
-        }
-        mode = start.mode();
-        inside = start.group();
-        sort = start.sort();
+        Object active = ChromeHost.activeTab(owner);
+        boolean incognito = active != null && ChromeHost.incognito(active);
+        inside = active == null || incognito ? null : HostReflection.callMethod(active, "getTabGroupId");
+        mode = Mode.initial(incognito, inside);
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTitle(s(R.string.bottom_bar_action_tab_switcher));
-        setCanceledOnTouchOutside(true);
-        Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setGravity(Gravity.BOTTOM);
-        window.setDimAmount(.38f);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setWindowAnimations(0);
-        window.setElevation(0);
-        window.getDecorView().setPadding(0, 0, 0, 0);
 
         card = new TabSheetSwipe(ctx) {
             @Override boolean canStart(float y) {
-                return y >= header.getTop() && y < actions.getTop();
+                return inside == null && y >= header.getTop() && y < actions.getTop();
             }
 
             @Override void drag(float dx) {
@@ -158,24 +146,36 @@ final class TabSheet extends Dialog {
             }
 
             @Override protected void onMeasure(int width, int height) {
-                int available = activity.getWindow().getDecorView().getHeight();
+                Window hostWindow = activity.getWindow();
+                View decor = hostWindow == null ? null : hostWindow.getDecorView();
+                int available = decor == null ? 0 : decor.getHeight();
                 int cap = (int) (available * .68f);
-                if (cap > 0) height = MeasureSpec.makeMeasureSpec(Math.min(cap, MeasureSpec.getSize(height)),
-                        MeasureSpec.AT_MOST);
+                if (cap > 0) {
+                    int h = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED
+                            ? cap : Math.min(cap, MeasureSpec.getSize(height));
+                    height = MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST);
+                }
                 super.onMeasure(width, height);
+            }
+
+            @Override protected void onConfigurationChanged(Configuration newConfig) {
+                super.onConfigurationChanged(newConfig);
+                int uiMode = newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                if (uiMode != lastUiMode) {
+                    lastUiMode = uiMode;
+                    ctx = NativeUi.settingsContext(activity);
+                    colors = null;
+                    applyColors(mode == Mode.PRIVATE);
+                    renderActions(inside == null || model == null ? null : model.group(inside), model == null);
+                    adapter.notifyDataSetChanged();
+                }
             }
         };
         surface = NativeUi.shape(ctx, NativeUi.panelSurface(ctx), 0);
         float r = dp(24);
         surface.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
         card.setBackground(surface);
-        FrameLayout drag = new FrameLayout(ctx);
-        handle = new View(ctx);
-        drag.addView(handle, new FrameLayout.LayoutParams(dp(34), dp(4), Gravity.CENTER));
-        drag.setContentDescription(s(R.string.drag_down_to_close));
-        drag.setOnClickListener(v -> dismiss());
-        BottomBarMenuSheet.attachDragDismiss(ctx, drag, card, this);
-        card.addView(drag, -1, dp(24));
+        handle = BottomSheet.addHandle(card, this);
         header = new LinearLayout(ctx);
         header.setGravity(Gravity.CENTER);
         header.setPadding(dp(20), 0, dp(20), dp(6));
@@ -198,21 +198,18 @@ final class TabSheet extends Dialog {
         empty.setGravity(Gravity.CENTER);
         content.addView(empty, -1, -1);
         rows.setEmptyView(empty);
-        setContentView(card);
     }
 
     @Override public void dismiss() {
-        if (prompt != null) prompt.dismiss();
-        if (current.get() == this) {
-            current.clear();
-            if (model != null && !activity.isDestroyed()) {
-                int first = rows.getFirstVisiblePosition();
-                int top = rows.getChildCount() == 0 ? 0 : rows.getChildAt(0).getTop() - rows.getListPaddingTop();
-                positions.put(activity, new TabSheetPosition(mode, inside, sort, first, top));
-            } else {
-                positions.remove(activity);
-            }
+        card.animate().cancel();
+        content.animate().cancel();
+        if (prompt != null) {
+            Dialog old = prompt;
+            prompt = null;
+            old.dismiss();
         }
+        WeakReference<TabSheet> ref = activeSheets.get(activity);
+        if (ref != null && ref.get() == this) activeSheets.remove(activity);
         super.dismiss();
     }
 
@@ -230,7 +227,17 @@ final class TabSheet extends Dialog {
         if (colors == null) colors = new TabGroupColors(activity);
         return colors;
     }
-    private int color(Group g) { return colors().color(g.color()); }
+    private int color(Group g) { return colors().color(g.color(), mode == Mode.PRIVATE); }
+
+    private static int compositeOver(int overlay, int background) {
+        int a = Color.alpha(overlay);
+        if (a == 255) return overlay;
+        int inv = 255 - a;
+        int r = (Color.red(overlay) * a + Color.red(background) * inv + 127) / 255;
+        int g = (Color.green(overlay) * a + Color.green(background) * inv + 127) / 255;
+        int b = (Color.blue(overlay) * a + Color.blue(background) * inv + 127) / 255;
+        return Color.rgb(r, g, b);
+    }
 
     private void runAction(Action action) {
         if (!isShowing() || activity.isDestroyed() || activity.isFinishing()) return;
@@ -281,10 +288,10 @@ final class TabSheet extends Dialog {
     }
 
     private void render(boolean keep) throws Exception {
-        render(keep, null);
-    }
-
-    private void render(boolean keep, TabSheetPosition saved) throws Exception {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            dismiss();
+            return;
+        }
         int first = rows.getFirstVisiblePosition();
         int top = rows.getChildCount() == 0 ? 0 : rows.getChildAt(0).getTop();
         boolean secret = mode == Mode.PRIVATE;
@@ -295,6 +302,7 @@ final class TabSheet extends Dialog {
         tabs.clear();
         groups.clear();
         int selectedIndex = ListView.INVALID_POSITION;
+        Object previousInside = inside;
         if (!locked) {
             if (inside != null && model.group(inside) == null) inside = null;
             if (folders()) {
@@ -324,16 +332,17 @@ final class TabSheet extends Dialog {
             header.addView(name, -2, -2);
         }
         renderActions(group, locked);
+        boolean clickable = locked && nativeTabs != null;
         empty.setText(s(locked ? R.string.tabs_locked : folders() ? R.string.tabs_empty_groups
                 : secret ? R.string.tabs_empty_private : R.string.tabs_empty));
-        empty.setTextColor(locked ? accent : secondary);
-        empty.setOnClickListener(locked && nativeTabs != null ? v -> openNative() : null);
-        empty.setClickable(locked && nativeTabs != null);
+        empty.setTextColor(clickable ? accent : secondary);
+        empty.setOnClickListener(clickable ? v -> openNative() : null);
+        empty.setClickable(clickable);
         adapter.notifyDataSetChanged();
-        if (keep) {
+        if (keep && Objects.equals(previousInside, inside)) {
             rows.setSelectionFromTop(Math.min(first, Math.max(0, adapter.getCount() - 1)), top);
         } else {
-            rows.openAt(selectedIndex, locked ? null : saved, inside != null);
+            rows.openAt(selectedIndex);
         }
     }
 
@@ -342,16 +351,10 @@ final class TabSheet extends Dialog {
 
         TabList(Context context) { super(context); }
 
-        void openAt(int selectedIndex, TabSheetPosition saved, boolean insideGroup) {
+        void openAt(int selectedIndex) {
             pending = selectedIndex;
-            if (pending != INVALID_POSITION) {
-                requestLayout();
-            } else if (saved != null) {
-                TabSheetPosition restored = saved.restore(insideGroup, getCount());
-                setSelectionFromTop(restored.first(), restored.offset());
-            } else {
-                setSelection(0);
-            }
+            if (pending == INVALID_POSITION) setSelection(0);
+            else requestLayout();
         }
 
         @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
@@ -416,11 +419,10 @@ final class TabSheet extends Dialog {
     private void renderActions(Group group, boolean locked) {
         actions.removeAllViews();
         boolean grouped = group != null;
-        int add = grouped ? R.string.tabs_new_in_group : folders() ? R.string.tabs_new_group
-                : mode == Mode.PRIVATE ? R.string.tabs_new_private : R.string.tabs_new;
         action(grouped ? Icon.BACK : Icon.EXPAND, s(grouped ? R.string.tabs_back_groups : R.string.tabs_dismiss),
                 v -> onBackPressed(), true);
-        action(Icon.ADD, s(add), v -> runAction(this::add), !locked);
+        boolean canAdd = !locked && (grouped ? model.canAddToGroup() : folders() ? model.canCreateGroup() : true);
+        actions.addView(addSlot(ctx, mode, grouped, v -> runAction(this::add), canAdd));
         if (grouped) {
             action(Icon.MORE, s(R.string.tabs_options, title(group)), v -> options(v, group), true);
         } else if (folders()) {
@@ -432,21 +434,66 @@ final class TabSheet extends Dialog {
     }
 
     private void action(Icon glyph, String label, View.OnClickListener click, boolean enabled) {
-        ImageView button = new ImageView(ctx);
+        actions.addView(actionSlot(ctx, glyph, label, click, enabled, pill, primary));
+    }
+
+    static FrameLayout addSlot(Context ctx, Mode mode, boolean grouped, View.OnClickListener click, boolean enabled) {
+        int label = mode == Mode.GROUPS && !grouped ? R.string.tabs_new_group : R.string.tabs_new;
+        int fill = NativeUi.accent(ctx);
+        int ink = NativeUi.onAccent(ctx);
+        if (mode == Mode.PRIVATE) {
+            // Lift the button slightly above the dark private sheet in either host theme.
+            boolean dark = NativeUi.dark(ctx);
+            int background = dark ? NativeUi.panelSurface(ctx) : NativeUi.inverseSurface(ctx);
+            ink = dark ? NativeUi.color(ctx, android.R.attr.textColorPrimary) : NativeUi.inverseOnSurface(ctx);
+            fill = compositeOver((ink & 0xffffff) | 0x20000000, background);
+        }
+        return actionSlot(ctx, Icon.ADD, ModuleStrings.string(ctx, label), click, enabled, fill, ink);
+    }
+
+    static FrameLayout actionSlot(Context ctx, Icon glyph, String label, View.OnClickListener click,
+            boolean enabled, int fill, int ink) {
         boolean add = glyph == Icon.ADD;
-        button.setImageDrawable(new ChromeUiIcon(ctx, glyph, add ? 28 : 24));
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        button.setColorFilter(add ? accent : primary);
-        if (add) button.setBackground(NativeUi.shape(ctx, selected, 24));
-        button.setContentDescription(label);
-        button.setTooltipText(label);
-        NativeUi.selectable(button, 24);
-        button.setOnClickListener(click);
-        button.setEnabled(enabled);
-        button.setAlpha(enabled ? 1f : .45f);
+        int size = NativeUi.dp(ctx, 48);
         FrameLayout slot = new FrameLayout(ctx);
-        slot.addView(button, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
-        actions.addView(slot);
+        LinearLayout target = new LinearLayout(ctx) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        target.setGravity(Gravity.CENTER);
+        int inset = NativeUi.dp(ctx, 3);
+        int gap = add ? NativeUi.dp(ctx, 6) : inset;
+        target.setBackground(new InsetDrawable(new RippleDrawable(
+                ColorStateList.valueOf((ink & 0xffffff) | 0x26000000),
+                NativeUi.shape(ctx, fill, 21), null), gap, inset, gap, inset));
+        int padding = add ? NativeUi.dp(ctx, 14) : 0;
+        target.setPadding(padding, 0, padding, 0);
+        ImageView icon = new ImageView(ctx);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setImageDrawable(new ChromeUiIcon(ctx, glyph, 24));
+        icon.setColorFilter(ink);
+        target.addView(icon, NativeUi.dp(ctx, 24), NativeUi.dp(ctx, 24));
+        if (add) {
+            TextView text = new TextView(ctx);
+            text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            text.setText(label);
+            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            text.setTextColor(ink);
+            text.setSingleLine();
+            text.setHorizontallyScrolling(false);
+            text.setEllipsize(TextUtils.TruncateAt.END);
+            text.setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginStart(NativeUi.dp(ctx, 8));
+            target.addView(text, lp);
+        }
+        target.setContentDescription(label);
+        target.setTooltipText(label);
+        target.setFocusable(true);
+        target.setOnClickListener(click);
+        target.setEnabled(enabled);
+        target.setAlpha(enabled ? 1f : .45f);
+        slot.addView(target, new FrameLayout.LayoutParams(add ? -1 : size, size, Gravity.CENTER));
+        return slot;
     }
 
     private void openNative() {
@@ -468,8 +515,14 @@ final class TabSheet extends Dialog {
 
     private void add() throws Exception {
         if (folders()) { edit(null); return; }
-        if (inside != null) model.addToGroup(inside);
-        else model.add();
+        // Chrome calculates the launch rectangle synchronously while creating the tab.
+        if (fromAddressBar) addressAdd.set(true);
+        try {
+            if (inside != null) model.addToGroup(inside);
+            else model.add();
+        } finally {
+            if (fromAddressBar) addressAdd.remove();
+        }
         dismiss();
     }
 
@@ -479,22 +532,25 @@ final class TabSheet extends Dialog {
     }
 
     private void close(Tab tab) throws Exception {
-        if (!model.close(tab) || (tab == null && mode == Mode.REGULAR)) dismiss();
+        if (!model.close(tab) || model.closedLastTab() || activity.isFinishing() || activity.isDestroyed()) dismiss();
         else render(tab != null);
     }
 
     private void options(View anchor, Group group) {
         AnchoredMenu menu = new AnchoredMenu(anchor);
-        menu.add(Icon.EDIT, s(R.string.tabs_edit_group), false, () -> edit(group));
-        menu.add(Icon.FOLDER, s(R.string.tabs_ungroup), true, () -> runAction(() -> {
-            // Chrome supplies its own confirmation, including shared-group protections.
-            if (model.ungroup(group.id())) navigate(Mode.GROUPS, null);
-            else dismiss();
-        }));
+        menu.add(Icon.EDIT, s(R.string.tabs_edit_group), false, () -> runAction(() -> edit(group)));
+        if (model.canUngroup()) {
+            menu.add(Icon.FOLDER, s(R.string.tabs_ungroup), true, () -> runAction(() -> {
+                // Chrome supplies its own confirmation, including shared-group protections.
+                if (model.ungroup(group.id())) navigate(Mode.GROUPS, null);
+                else dismiss();
+            }));
+        }
         if (model.canCloseGroup()) {
             String close = s(R.string.tabs_close_group);
             menu.add(Icon.CLOSE, close, true, () -> ask(s(R.string.tabs_confirm_group, title(group)), null, close, () -> {
-                if (model.closeGroup(group.id())) navigate(Mode.GROUPS, null);
+                if (model.closeGroup(group.id()) && !model.closedLastTab()
+                        && !activity.isFinishing() && !activity.isDestroyed()) navigate(Mode.GROUPS, null);
                 else dismiss();
             }));
         }
@@ -517,7 +573,8 @@ final class TabSheet extends Dialog {
                 int count = groups.size();
                 String question = strings.getQuantityString(R.plurals.tabs_confirm_all_groups, count, count);
                 ask(question, null, close, () -> {
-                    if (model.closeAllGroups()) render(false);
+                    if (model.closeAllGroups() && !model.closedLastTab()
+                            && !activity.isFinishing() && !activity.isDestroyed()) render(false);
                     else dismiss();
                 });
             });
@@ -542,6 +599,11 @@ final class TabSheet extends Dialog {
     }
 
     private void ask(String title, TabGroupColors.Editor editor, String action, Action accept) {
+        if (prompt != null) {
+            Dialog old = prompt;
+            prompt = null;
+            if (old.isShowing()) old.dismiss();
+        }
         EditText field = editor == null ? null : editor.name;
         Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -574,15 +636,19 @@ final class TabSheet extends Dialog {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(20);
         box.addView(actions, lp);
-        prompt = dialog;
         dialog.setOnDismissListener(d -> { if (prompt == dialog) prompt = null; });
-        if (NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT) && field != null) {
-            field.requestFocus();
-            field.selectAll();
-            field.post(() -> {
-                if (dialog.isShowing()) ctx.getSystemService(android.view.inputmethod.InputMethodManager.class)
-                        .showSoftInput(field, 0);
-            });
+        if (NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT)) {
+            prompt = dialog;
+            if (field != null) {
+                field.requestFocus();
+                field.selectAll();
+                field.post(() -> {
+                    if (dialog.isShowing()) {
+                        var imm = ctx.getSystemService(android.view.inputmethod.InputMethodManager.class);
+                        if (imm != null) imm.showSoftInput(field, 0);
+                    }
+                });
+            }
         }
     }
 
@@ -674,7 +740,7 @@ final class TabSheet extends Dialog {
             Group g = model.group(tab.group());
             if (g != null && inside == null) {
                 var badge = NativeUi.shape(ctx, color(g), 6);
-                badge.setStroke(dp(2), active ? selected : panel);
+                badge.setStroke(dp(2), active ? compositeOver(selected, panel) : panel);
                 dot.setBackground(badge);
                 dot.setVisibility(VISIBLE);
             }

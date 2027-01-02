@@ -6,6 +6,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class BottomAddressBarHooksTest {
+    @Test public void toolbarAnimationFollowsBothEdgesAndLeavesCenteredLaunchesAlone() {
+        for (int start = -1; start <= 6; start++) {
+            assertEquals(start >= 0 && start <= 3, BottomAddressBarHooks.toolbarStart(start));
+        }
+    }
+
+    @Test public void anchorFollowsPhysicalButtonIncludingMirroredAndNarrowLayouts() {
+        assertEquals(756, BottomAddressBarHooks.startLeft(884, 256, 1280));
+        assertEquals(268, BottomAddressBarHooks.startLeft(396, 256, 1280));
+        assertEquals(512, BottomAddressBarHooks.startLeft(640, 256, 1280));
+        assertEquals(0, BottomAddressBarHooks.startLeft(7, 41, 203));
+        assertEquals(162, BottomAddressBarHooks.startLeft(197, 41, 203));
+    }
+
     @Test public void keyboardOpeningDoesNotDipBelowTheOriginalBar() {
         var opening = new BottomInputAnimation.Opening(0, 1046);
         assertFalse(opening.shouldDraw(703, 395, 182));
@@ -17,6 +31,15 @@ public final class BottomAddressBarHooksTest {
         assertTrue(opening.shouldDraw(0, 1046, 182));
         assertFalse(opening.shouldDraw(703, 1098, 182));
         assertTrue(opening.shouldDraw(703, 1030, 182));
+    }
+
+    @Test public void secondFrameJumpAfterDipIsStillDeferredUpToLimit() {
+        var opening = new BottomInputAnimation.Opening(0, 1046);
+        assertFalse(opening.shouldDraw(703, 1098, 182)); // frame 1: dip
+        assertFalse(opening.shouldDraw(703, 395, 182));  // frame 2: premature jump
+        assertFalse(opening.shouldDraw(703, 395, 182));  // frame 3: premature jump
+        assertTrue(opening.shouldDraw(703, 395, 182));   // frame 4: cap reached
+        assertTrue(opening.settled(703));
     }
 
     @Test public void stalledOrCancelledKeyboardCannotBlockDrawing() {

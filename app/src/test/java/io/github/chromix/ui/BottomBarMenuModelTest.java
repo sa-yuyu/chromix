@@ -48,4 +48,19 @@ public class BottomBarMenuModelTest {
         readabilityUpdate();
         assertEquals(-1, position);
     }
+
+    @Test public void postBuildExtractionFailureDismissesDelegateOnce() {
+        int[] dismissed = {0};
+        Object delegate = new Object();
+        assertEquals("ok", BottomBarMenuModel.extractOrDismiss(delegate, () -> "ok", d -> dismissed[0]++));
+        assertEquals(0, dismissed[0]);
+        assertThrows(IllegalStateException.class, () -> BottomBarMenuModel.extractOrDismiss(delegate, () -> {
+            throw new IllegalStateException("extract boom");
+        }, d -> {
+            assertSame(delegate, d);
+            dismissed[0]++;
+        }));
+        assertEquals(1, dismissed[0]);
+        BottomBarMenuModel.dismissDelegate(null);
+    }
 }

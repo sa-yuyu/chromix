@@ -6,7 +6,6 @@
     <string name="tabs_new">New tab</string>
     <string name="tabs_new_private">New Incognito tab</string>
     <string name="tabs_new_group">New group</string>
-    <string name="tabs_new_in_group">New tab in group</string>
     <string name="tabs_native">Open Chrome tab switcher</string>
     <string name="tabs_dismiss">Dismiss tab switcher</string>
     <string name="tabs_back_groups">Back to groups</string>

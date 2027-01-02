@@ -115,7 +115,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
             case BOTTOM_BAR -> switch (id) {
                 case "bottom_bar_activation" -> true;
                 case "bottom_address_content", "bottom_address_ntp", "bottom_address_inset" -> on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
-                case "bottom_address_tabs", "bottom_address_swipe" ->
+                case "bottom_address_tabs", "bottom_address_swipe", "bottom_address_animation" ->
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_TABS);
                 case "bottom_address_input" ->
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_INPUT);

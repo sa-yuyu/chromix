@@ -14,6 +14,7 @@ import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.R;
+import io.github.chromix.script.ChromeFlag;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
@@ -78,6 +79,7 @@ public final class ChromeUiHooks {
                 safely(() -> ChromeQrScan.paused(a));
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
+                safely(() -> BottomBarMenuSheet.dismissIfActivity(a));
                 safely(() -> TabSheet.dismissIfActivity(a));
             }
             public void onActivityStopped(Activity a) {}
@@ -169,8 +171,8 @@ public final class ChromeUiHooks {
             @Override protected void afterCall(HookInstaller.Call hook) {
                 if (hook.hasThrowable() || hook.getResult() == null) return;
                 safely(() -> {
+                    if (!ui.store.chrome(ChromeFlag.APP_MENU_ENTRY)) return;
                     if ((Integer) ChromeHostResolver.call("menu_group", hook.thisObject) != 0) return;
-                    if (!ChromePageInfoHooks.shouldShowAppMenu(ui)) return;
                     Context context = (Context) ChromeHostResolver.get("menu_context", hook.thisObject);
                     @SuppressWarnings("unchecked") List<Object> rows = (List<Object>) ChromeHostResolver.get("menu_items", hook.getResult());
                     Object idKey = ChromeHostResolver.get("menu_key_id", null);

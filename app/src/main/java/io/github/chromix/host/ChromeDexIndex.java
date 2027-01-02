@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 78;
+    public static final int SCHEMA = 79;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -48,7 +48,7 @@ public final class ChromeDexIndex {
             "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
             "address_suggestions_manager", "address_suggestions_reverse",
             "address_suggestions_divider", "address_suggestions_divider_height",
-            "address_menu_show", "tabs_button_init", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
+            "address_menu_show", "tabs_button_init", "tabs_animation_rects", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
             "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
             "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
@@ -311,6 +311,7 @@ public final class ChromeDexIndex {
     private RuntimeException indexFailure;
     private final ChromeDexSearchEngines.Candidates search = new ChromeDexSearchEngines.Candidates();
     final List<ClassDef> bottomBarOwners = new ArrayList<>();
+    final List<Method> tabAnimationCandidates = new ArrayList<>();
     final List<Method> tileLimitCandidates = new ArrayList<>();
     final List<Method> downloadDelegates = new ArrayList<>();
 
@@ -356,6 +357,8 @@ public final class ChromeDexIndex {
             downloadDelegates.add(method);
         if (!instance(method) && signature(method, "Z", "Ljava/util/List;"))
             tileLimitCandidates.add(method);
+        if (!instance(method) && signature(method, "V", "I", "Z", "Landroid/graphics/Rect;", "Landroid/graphics/Rect;"))
+            tabAnimationCandidates.add(method);
         Set<String> matched = null;
         boolean categoryCall = false;
         for (Instruction instruction : body.getInstructions()) {

@@ -151,8 +151,11 @@ final class ChromeDexBottomBar {
         record HostMatch(String hostType, Method attach, Method notifyMethod,
                          FieldReference coordField, FieldReference viewField) {}
         HostMatch[] cached = new HostMatch[1];
+        RuntimeException[] hostError = {null};
         Runnable resolveAll = () -> {
             if (cached[0] != null) return;
+            if (hostError[0] != null) throw hostError[0];
+            try {
             List<HostMatch> matches = new ArrayList<>();
             Map<String, FieldReference> coords = new LinkedHashMap<>();
             index.indexMethods();
@@ -200,6 +203,10 @@ final class ChromeDexBottomBar {
                 throw new IllegalStateException("Expected one BottomBar host match, found " + matches.size());
             }
             cached[0] = matches.get(0);
+            } catch (RuntimeException failure) {
+                hostError[0] = failure;
+                throw failure;
+            }
         };
         index.resolve("bottom_bar_host_attach", () -> { resolveAll.run(); return cached[0].attach(); });
         index.resolve("bottom_bar_host_notify", () -> { resolveAll.run(); return cached[0].notifyMethod(); });
@@ -383,19 +390,59 @@ final class ChromeDexBottomBar {
             return uniqueField(index.fields(base), f -> !staticField(f) && f.getType().equals(build.result())
                     && f instanceof org.jf.dexlib2.iface.Field field && (field.getAccessFlags() & 0x10) == 0);
         });
-        index.resolveField("app_menu_delegate_readaloud_pos", () -> {
-            String base = index.definition(index.require("menu_build").owner()).getSuperclass();
-            if (base == null) throw new IllegalStateException("Menu delegate superclass missing");
-            return uniqueField(index.fields(base), f -> !staticField(f) && "I".equals(f.getType()));
-        });
-        index.resolveField("app_menu_delegate_readaloud_added", () -> {
-            String base = index.definition(index.require("menu_build").owner()).getSuperclass();
-            if (base == null) throw new IllegalStateException("Menu delegate superclass missing");
-            return uniqueField(index.fields(base), f -> !staticField(f)
-                    && f instanceof org.jf.dexlib2.iface.Field field
-                    && (field.getAccessFlags() & 0x10) == 0
-                    && "Z".equals(f.getType()));
-        });
+        FieldReference[] readAloud = new FieldReference[2];
+        boolean[] readAloudDone = {false};
+        RuntimeException[] readAloudError = {null};
+        Runnable findReadAloud = () -> {
+            if (readAloudDone[0]) return;
+            if (readAloudError[0] != null) throw readAloudError[0];
+            try {
+                Member build = index.require("menu_build");
+                String base = index.definition(build.owner()).getSuperclass();
+                if (base == null) throw new IllegalStateException("Menu delegate superclass missing");
+                String listType = build.result();
+                Set<FieldReference> writtenInts = new HashSet<>();
+                for (Method m : index.methods(base)) {
+                    if (instance(m) && signature(m, "V", listType, TAB)) {
+                        writtenInts.addAll(fieldReferences(m, "iput"));
+                    }
+                }
+                List<FieldReference[]> matches = new ArrayList<>();
+                for (Method m : index.methods(base)) {
+                    if (!instance(m) || !signature(m, "V", listType)) continue;
+                    boolean callsAdd = references(m).stream().anyMatch(r ->
+                            "add".equals(r.getName()) && signature(r, "V", "I", "Ljava/lang/Object;"));
+                    if (!callsAdd) continue;
+                    var readBool = fieldReferences(m, "iget-boolean");
+                    var writeBool = fieldReferences(m, "iput-boolean");
+                    var bools = index.fields(base).stream()
+                            .filter(f -> !staticField(f) && "Z".equals(f.getType())
+                                    && f instanceof org.jf.dexlib2.iface.Field field
+                                    && (field.getAccessFlags() & 0x10) == 0
+                                    && readBool.contains(f) && writeBool.contains(f))
+                            .collect(java.util.stream.Collectors.toList());
+                    var readInt = fieldReferences(m, "iget");
+                    var ints = index.fields(base).stream()
+                            .filter(f -> !staticField(f) && "I".equals(f.getType())
+                                    && readInt.contains(f) && writtenInts.contains(f))
+                            .collect(java.util.stream.Collectors.toList());
+                    if (bools.size() == 1 && ints.size() == 1) {
+                        matches.add(new FieldReference[]{ints.get(0), bools.get(0)});
+                    }
+                }
+                if (matches.size() != 1) {
+                    throw new IllegalStateException("Expected one Read Aloud menu field pair, found " + matches.size());
+                }
+                readAloud[0] = matches.get(0)[0];
+                readAloud[1] = matches.get(0)[1];
+                readAloudDone[0] = true;
+            } catch (RuntimeException failure) {
+                readAloudError[0] = failure;
+                throw failure;
+            }
+        };
+        index.resolveField("app_menu_delegate_readaloud_pos", () -> { findReadAloud.run(); return readAloud[0]; });
+        index.resolveField("app_menu_delegate_readaloud_added", () -> { findReadAloud.run(); return readAloud[1]; });
 
         record CoordChain(FieldReference rootField, FieldReference menuCoordField, FieldReference delegateField) {}
         CoordChain[] chain = new CoordChain[1];
@@ -425,9 +472,11 @@ final class ChromeDexBottomBar {
 
         Map<String, FieldReference> keysByName = new LinkedHashMap<>();
         boolean[] scanned = {false};
+        RuntimeException[] scanError = {null};
         Runnable scanKeys = () -> {
             if (scanned[0]) return;
-            scanned[0] = true;
+            if (scanError[0] != null) throw scanError[0];
+            try {
             String owner = index.require("menu_key_id").owner();
             Method clinit = index.named(owner, "<clinit>", "V");
             var body = clinit.getImplementation();
@@ -444,7 +493,7 @@ final class ChromeDexBottomBar {
                     regKeyName.remove(one.getRegisterA());
                     continue;
                 }
-                if (op == Opcode.INVOKE_DIRECT
+                if ((op == Opcode.INVOKE_DIRECT || op == Opcode.INVOKE_DIRECT_RANGE)
                         && ins instanceof ReferenceInstruction ref
                         && ref.getReference() instanceof MethodReference call
                         && "<init>".equals(call.getName())
@@ -482,6 +531,12 @@ final class ChromeDexBottomBar {
                     regString.remove(one.getRegisterA());
                     regKeyName.remove(one.getRegisterA());
                 }
+            }
+            scanned[0] = true;
+            } catch (RuntimeException failure) {
+                keysByName.clear();
+                scanError[0] = failure;
+                throw failure;
             }
         };
 

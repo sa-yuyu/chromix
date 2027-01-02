@@ -68,9 +68,10 @@ final class BottomInputAnimation implements ViewTreeObserver.OnPreDrawListener, 
         boolean shouldDraw(int ime, int y, int fieldHeight) {
             // Chrome can apply the final keyboard offset first, then drop the navigation
             // bar inset before the keyboard reaches it. Keep the original edge for both.
-            boolean jump = prematureOffset(previousIme, ime, stableY - y, fieldHeight);
             if (previousIme == 0 && ime > 0) remaining = MAX_DEFERRED_FRAMES;
             previousIme = ime;
+            int rise = stableY - y;
+            boolean jump = ime > 0 && rise > fieldHeight && rise > ime / 2;
             if (ime > 0 && remaining > 0 && (jump || y > stableY)) {
                 remaining--;
                 return false;

@@ -88,7 +88,10 @@ final class ScriptPagePanel {
             if (request[0] != null) request[0].run();
         };
         LinearLayout siteRow = ui.actions(container);
-        if (host.embedded()) {
+        if (host.inMenu()) {
+            siteRow.setPaddingRelative(NativeUi.dp(context, 6), 0, 0, 0);
+            siteRow.setMinimumHeight(NativeUi.dp(context, 56));
+        } else if (host.embedded()) {
             siteRow.setBackground(NativeUi.shape(context, NativeUi.surface(context), 20));
             siteRow.setClipToOutline(true);
             siteRow.setPaddingRelative(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 4),
@@ -98,7 +101,8 @@ final class ScriptPagePanel {
         address.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         address.setAccessibilityHeading(true);
         address.setPaddingRelative(0, 0, NativeScriptUi.dp(context, 8), 0);
-        address.setMaxLines(1); address.setEllipsize(TextUtils.TruncateAt.END);
+        address.setMaxLines(host.inMenu() && (incognitoBlocked || site.isEmpty()) ? 3 : 1);
+        address.setEllipsize(TextUtils.TruncateAt.END);
         address.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         if (!site.isEmpty() && !incognitoBlocked) {
             address.setContentDescription(string(activity, R.string.current_site) + site);
@@ -122,7 +126,13 @@ final class ScriptPagePanel {
                 NativeScriptUi.dp(context, host.embedded() ? 16 : 0), NativeScriptUi.dp(context, host.embedded() ? 4 : 8));
         LinearLayout list = new LinearLayout(context); list.setOrientation(LinearLayout.VERTICAL);
         container.addView(list, new LinearLayout.LayoutParams(-1, -2));
-        int cardBg = NativeUi.surface(context);
+        if (host.inMenu()) {
+            var divider = NativeUi.shape(context, NativeUi.divider(context), 0);
+            divider.setSize(-1, Math.max(1, NativeUi.dp(context, 1)));
+            list.setDividerDrawable(divider);
+            list.setDividerPadding(NativeUi.dp(context, 6));
+            list.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING | LinearLayout.SHOW_DIVIDER_MIDDLE);
+        }
         class PanelRefresh implements Runnable {
             boolean fetching;
             View activeEditor;
@@ -213,11 +223,15 @@ final class ScriptPagePanel {
                     }
                     if (!sameSource) { status = string(activity, R.string.source_changed_reload_the_page); brief = string(activity, R.string.reload_required); }
                     LinearLayout entry = new LinearLayout(context); entry.setOrientation(LinearLayout.VERTICAL);
-                    entry.setBackground(NativeUi.groupedItemShape(context, cardBg, index, entries.size()));
-                    entry.setClipToOutline(true);
-                    entry.setPaddingRelative(NativeScriptUi.dp(context, 16), 0, NativeScriptUi.dp(context, 12), 0);
                     LinearLayout.LayoutParams entryLp = new LinearLayout.LayoutParams(-1, -2);
-                    entryLp.topMargin = NativeScriptUi.dp(context, index == 0 ? 0 : 2);
+                    if (host.inMenu()) {
+                        entry.setPaddingRelative(NativeUi.dp(context, 6), 0, NativeUi.dp(context, 2), 0);
+                    } else {
+                        entry.setBackground(NativeUi.groupedItemShape(context, NativeUi.surface(context), index, entries.size()));
+                        entry.setClipToOutline(true);
+                        entry.setPaddingRelative(NativeUi.dp(context, 16), 0, NativeUi.dp(context, 12), 0);
+                        entryLp.topMargin = NativeUi.dp(context, index == 0 ? 0 : 2);
+                    }
                     list.addView(entry, entryLp);
                     LinearLayout row = ui.actions(entry);
                     row.setMinimumHeight(NativeScriptUi.dp(context, 56));
@@ -229,14 +243,22 @@ final class ScriptPagePanel {
                     iconParams.gravity = Gravity.CENTER_VERTICAL; iconParams.topMargin = 0;
                     iconParams.setMarginEnd(NativeScriptUi.dp(context, 8));
                     ui.icons.bind(icon, e.script, e.sourceUrl);
-                    TextView name = ui.text(trigger, e.script.displayName(ModuleStrings.locale(activity)), 15);
+                    LinearLayout labels = trigger;
+                    if (host.inMenu()) {
+                        labels = new LinearLayout(context);
+                        labels.setOrientation(LinearLayout.VERTICAL);
+                        trigger.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+                    }
+                    TextView name = ui.text(labels, e.script.displayName(ModuleStrings.locale(activity)), 15);
                     name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                     name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
                     name.setPadding(0, 0, NativeScriptUi.dp(context, 8), 0);
-                    name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                    TextView statusView = ui.secondary(trigger, brief); statusView.setTextSize(12);
+                    name.setLayoutParams(host.inMenu() ? new LinearLayout.LayoutParams(-1, -2)
+                            : new LinearLayout.LayoutParams(0, -2, 1));
+                    TextView statusView = ui.secondary(labels, brief); statusView.setTextSize(12);
                     statusView.setSingleLine(true); statusView.setEllipsize(TextUtils.TruncateAt.END);
-                    statusView.setMaxWidth(NativeScriptUi.dp(context, 64)); statusView.setPadding(0, 0, 0, 0);
+                    if (!host.inMenu()) statusView.setMaxWidth(NativeScriptUi.dp(context, 64));
+                    statusView.setPadding(0, 0, 0, 0);
                     ImageView disclosure = new ImageView(context);
                     ChromeUiIcon chevron = new ChromeUiIcon(context, Icon.EXPAND); chevron.setTintList(statusView.getTextColors());
                     disclosure.setImageDrawable(chevron);
@@ -354,6 +376,10 @@ final class ScriptPagePanel {
                 if (host.embedded()) {
                     summary.setPaddingRelative(NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, 8),
                             NativeScriptUi.dp(context, 16), NativeScriptUi.dp(context, entries.isEmpty() ? 2 : 8));
+                }
+                if (host.inMenu()) {
+                    host.summary(ModuleStrings.forHost(context).getString(R.string.menu_running, running, entries.size()));
+                    summary.setVisibility(entries.isEmpty() || !ui.store.allowed("global") ? View.VISIBLE : View.GONE);
                 }
                 host.scrollTo(scrollY);
             }

@@ -106,6 +106,15 @@ public final class BrowserTabsTest {
                 t -> t == fourth ? a : groupOf.apply(t)));
     }
 
+    @Test public void explicitNewTabFlagDistinguishesInternalFromHttpNewtabHost() {
+        var internal = new BrowserTabs.Page("New tab", "newtab", null, true);
+        var httpSite = new BrowserTabs.Page("Site", "newtab", null, false);
+        assertTrue(internal.isNewTab());
+        assertFalse(httpSite.isNewTab());
+        assertEquals("newtab", httpSite.domain());
+        assertTrue(new BrowserTabs.Page("Legacy", "newtab", null).isNewTab());
+    }
+
     @Test public void regroupingDuringConfirmationInvalidatesTheBatch() {
         Object id = new Object();
         List<Object> live = List.of(first, second);

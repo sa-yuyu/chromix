@@ -37,6 +37,18 @@ final class ChromeDexTabs {
                         && signature(call, "V", "Landroid/view/View$OnLongClickListener;"));
             });
         });
+        // NewTabAnimationUtils.updateRects is shared by the phone and Hub layouts.
+        // Both CENTER and BOTTOM_CENTER compute centerX, only CENTER uses centerY.
+        index.resolve("tabs_animation_rects", () -> {
+            index.indexMethods();
+            return unique(index.tabAnimationCandidates, method -> {
+                var calls = references(method);
+                return calls.stream().filter(r -> r.getDefiningClass().equals("Landroid/graphics/Rect;")
+                        && r.getName().equals("centerX")).count() == 2
+                        && calls.stream().filter(r -> r.getDefiningClass().equals("Landroid/graphics/Rect;")
+                        && r.getName().equals("centerY")).count() == 1;
+            });
+        });
         // Chrome inlines showTabSwitcherFromSwipe into ToolbarSwipeHandler.onSwipeUpdated.
         index.resolve("tabs_toolbar_swipe", () -> unique(index.anchored("MobileToolbarSwipeOpenStackView"),
                 m -> instance(m) && signature(m, "V", "Landroid/view/MotionEvent;", "F", "F", "F", "F")));
@@ -88,8 +100,7 @@ final class ChromeDexTabs {
         index.resolve("tabs_merge", () -> unique(index.methods(MODEL), m -> instance(m)
                 && signature(m, "V", LIST, TOKEN, "Ljava/lang/Integer;", "I")));
         index.resolve("tabs_ungrouper", () -> unique(index.methods(MODEL), m -> instance(m)
-                && m.getParameterTypes().isEmpty() && m.getReturnType().startsWith("L")
-                && !m.getReturnType().startsWith("Ljava/")
+                && m.getParameterTypes().isEmpty() && index.classes.containsKey(m.getReturnType())
                 && index.methods(m.getReturnType()).stream().anyMatch(r -> signature(r, "V", TOKEN))
                 && index.methods(m.getReturnType()).stream().anyMatch(r -> instance(r)
                         && r.getParameterTypes().size() == 4 && r.getParameterTypes().get(0).toString().equals(LIST)

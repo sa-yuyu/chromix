@@ -96,13 +96,12 @@
     <string name="keep_site_controls">Always show the site controls icon</string>
     <string name="site_controls">Site controls</string>
     <string name="site_controls_display">Display settings</string>
-    <string name="site_controls_entry">Show Chromix shortcuts</string>
+    <string name="site_controls_entry">Show Userscripts and Ad blocking shortcuts</string>
     <string name="site_controls_hidden">Hide items</string>
     <string name="site_controls_about">About this site</string>
     <string name="site_controls_history">Past visits</string>
-    <string name="site_controls_unavailable">Site controls are unavailable. Chromix shortcuts are still in the Chrome menu.</string>
-    <string name="menu_entry">Show Chromix shortcuts in the Chrome menu</string>
-    <string name="menu_summary">Shortcuts stay in the menu when you hide them in site controls.</string>
+    <string name="site_controls_unavailable">These shortcuts are currently unavailable in site controls.</string>
+    <string name="menu_entry">Show shortcuts in the Chrome menu</string>
     <string name="omnibox">Search and input</string>
     <string name="startup_group">Startup and new tabs</string>
     <string name="ntp_grid">Multi-row shortcuts</string>
@@ -115,7 +114,6 @@
     <string name="keep_startup_tabs">Keep previous tabs</string>
     <string name="keep_startup_tabs_summary">Turning this off keeps your browsing history.</string>
     <string name="hide_history">Hide search history</string>
-    <string name="hide_history_summary">Applies on next input</string>
     <string name="custom_search_engines">Custom search engines</string>
     <string name="manage_search_engines">Manage search engines</string>
     <string name="add_search_engine">Add search engine</string>
@@ -262,6 +260,7 @@
     <string name="entries_label">" entries"</string>
     <string name="most_recent">" · Most recent: "</string>
     <string name="copied">Copied</string>
+    <string name="menu_url_copied">URL copied</string>
     <string name="copy_url">Copy URL</string>
     <string name="url">URL</string>
     <string name="copy_rule">Copy rule</string>
@@ -673,7 +672,7 @@
     <string name="policy_webrtc">Restricts non-proxied WebRTC UDP traffic in regular and Incognito tabs.</string>
     <string name="policy_quic">Turns off HTTP/3 and uses TCP instead.</string>
     <string name="policy_notice">Turn this off before disabling or uninstalling Chromix to restore Chrome defaults.</string>
-    <string name="policy_active">Active. Turn this off before disabling or uninstalling Chromix.</string>
+    <string name="policy_active">Turn this off before disabling or uninstalling Chromix.</string>
     <string name="policy_pending">Waiting for Chrome settings. Turn this off before disabling or uninstalling Chromix.</string>
     <string name="policy_quic_restored">Restart Chrome to use QUIC again.</string>
     <string name="log_native_bridge">Native bridge</string>
@@ -854,8 +853,9 @@
     <string name="bottom_address_tabs_summary">Swiping up on the address bar also opens the new tab switcher.</string>
     <string name="bottom_custom_menu">Custom menu</string>
     <string name="hook_bottom_address_tabs">Bottom address bar tab button</string>
+    <string name="hook_bottom_address_animation">Bottom address bar new tab animation</string>
     <string name="hook_bottom_address_swipe">Swipe up on the bottom address bar</string>
-    <string name="hook_bottom_bar_menu_sheet">Swipeable menu delegate</string>
+    <string name="hook_bottom_bar_menu_sheet">Custom menu delegate</string>
     <string name="bottom_toolbar">Bottom toolbar</string>
     <string name="bottom_toolbar_custom">Enhance bottom toolbar</string>
     <string name="bottom_toolbar_custom_summary">Shows Back, Forward, Home, Tabs and Menu.</string>
@@ -864,11 +864,14 @@
     <string name="bottom_toolbar_top_group">Top toolbar</string>
     <string name="bottom_toolbar_hide_top_back">Hide back button</string>
     <string name="bottom_toolbar_hide_top_menu">Hide menu button</string>
+    <string name="menu_group_site">Site information</string>
+    <string name="menu_group_quick">Quick actions</string>
+    <string name="menu_group_tools">Common tools</string>
+    <string name="menu_group_hidden">Hidden</string>
     <string name="bottom_menu_order">Reorder and hide menu items</string>
     <string name="bottom_menu_shared_summary">Both bottom bars share the same menu order and hidden items.</string>
     <string name="bottom_menu_reset_order">Restore defaults</string>
     <string name="bottom_menu_edit_order">Edit menu</string>
-    <string name="bottom_menu_page_indicator">Page %1$d of %2$d</string>
     <string name="bottom_menu_reset_confirm">Restore the default menu order and visibility?</string>
     <string name="bottom_menu_checked">On</string>
     <string name="bottom_menu_update_badge">Update available</string>
@@ -891,9 +894,7 @@
     <string name="bottom_menu_label_translate">Translate</string>
     <string name="bottom_menu_label_desktop_site">Desktop site</string>
     <string name="bottom_menu_exit_browser">Exit browser</string>
-    <string name="bottom_menu_close">Close menu</string>
-    <string name="bottom_menu_customize_order">Edit menu</string>
-    <string name="bottom_menu_label_offline_download">Download page</string>
+    <string name="bottom_menu_label_offline_download">Offline page</string>
     <string name="bottom_menu_label_new_incognito_tab">New Incognito tab</string>
     <string name="bottom_menu_label_recent_tabs">Recent tabs</string>
     <string name="bottom_menu_label_quick_delete">Delete browsing data</string>
@@ -904,7 +905,6 @@
     <string name="bottom_menu_label_help">Help &amp; feedback</string>
     <string name="done">Done</string>
     <string name="qr_replace">Replace Google Lens with a QR scanner</string>
-    <string name="qr_summary">Only in the address bar and new tab search box in regular tabs.</string>
     <string name="qr_scan">Scan QR code</string>
     <string name="qr_aim">Fit a QR code inside the frame</string>
     <string name="qr_torch">Flashlight</string>
@@ -929,4 +929,17 @@
     <string name="qr_stale">Could not open link. Return to the original tab and scan again.</string>
     <string name="license_camera">Camera preview, lifecycle and photo selection</string>
     <string name="license_zxing">Offline QR code recognition</string>
+    <string name="menu_exit">Exit</string>
+    <string name="menu_exit_confirm">Exit the browser?</string>
+    <string name="menu_collapse">Collapse</string>
+    <string name="menu_tools_page">Common tools · %1$d/%2$d</string>
+    <string name="menu_running">%1$d of %2$d running</string>
+    <string name="menu_blocked">%1$s blocked</string>
+    <string name="menu_page_count">This page</string>
+    <string name="menu_filter_settings">Ad settings</string>
+    <string name="menu_reader">Reading mode</string>
+    <string name="menu_private_tab">Incognito tab</string>
+    <string name="menu_recent_tabs">Recent tabs</string>
+    <string name="menu_add_group">Add to new group</string>
+    <string name="menu_install">Add to Home</string>
 </resources>

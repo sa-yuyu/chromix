@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,9 +21,6 @@ import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowInsetsController;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -413,6 +409,13 @@ final class ChromeSettingsPages {
         installed = true;
     }
 
+    static boolean handleFallbackKey(int keyCode, KeyEvent event, Runnable back) {
+        if (keyCode != KeyEvent.KEYCODE_BACK || event.getAction() != KeyEvent.ACTION_UP) return false;
+        // A system back callback or the IME may already have handled this press.
+        if (!event.isCanceled()) back.run();
+        return true;
+    }
+
     /** Full-screen Material 3 dialog host used when Chrome's SettingsActivity hooks are unavailable. */
     private final class FallbackHost {
         private record Entry(Page page, View view) { }
@@ -420,6 +423,7 @@ final class ChromeSettingsPages {
         private final Activity activity;
         private final Context context;
         private final Dialog dialog;
+        private final LinearLayout root;
         private final TextView titleView;
         private final FrameLayout container;
         private final ArrayDeque<Entry> stack = new ArrayDeque<>();
@@ -434,10 +438,9 @@ final class ChromeSettingsPages {
             int primary = NativeUi.color(context, android.R.attr.textColorPrimary);
             int dividerColor = NativeUi.divider(context);
 
-            LinearLayout root = new LinearLayout(context);
+            root = new LinearLayout(context);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setBackgroundColor(surface);
-            NativeUi.applySystemBarInsets(root);
 
             LinearLayout toolbar = new LinearLayout(context);
             toolbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -489,51 +492,16 @@ final class ChromeSettingsPages {
             root.addView(container, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            dialog.setContentView(root);
             dialog.setCanceledOnTouchOutside(false);
-            dialog.setOnKeyListener((d, keyCode, event) -> {
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
-                    handleBack();
-                    return true;
-                }
-                return false;
-            });
+            dialog.setOnKeyListener((d, keyCode, event) -> handleFallbackKey(keyCode, event, this::handleBack));
             dialog.setOnDismissListener(ignored -> cleanup());
         }
 
         boolean show(Bundle args) {
             push(args);
-            Window window = dialog.getWindow();
-            int surface = NativeUi.surface(context);
-            boolean dark = NativeUi.dark(context);
-            if (window != null) {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                window.setStatusBarColor(surface);
-                window.setNavigationBarColor(surface);
-                window.setBackgroundDrawable(new ColorDrawable(surface));
-                window.setElevation(0f);
-                window.setGravity(Gravity.FILL);
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-                View decor = window.getDecorView();
-                decor.setPadding(0, 0, 0, 0);
-                decor.setBackgroundColor(surface);
-                if (Build.VERSION.SDK_INT >= 30) {
-                    WindowInsetsController controller = window.getInsetsController();
-                    if (controller != null) {
-                        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                        controller.setSystemBarsAppearance(dark ? 0 : light, light);
-                    }
-                }
-            }
-            if (!NativeUi.showDialog(activity, dialog)) {
+            if (!EdgeToEdgeDialog.showPage(activity, dialog, root)) {
                 cleanup();
                 return false;
-            }
-            if (window != null) {
-                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             }
             if (Build.VERSION.SDK_INT >= 33) {
                 dialogBack = this::handleBack;

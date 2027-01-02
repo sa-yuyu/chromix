@@ -264,6 +264,23 @@ final class ChromeUiIcon extends Drawable {
                 line(12.2f, 20, 16.2f, 10, 20.2f, 20);
                 line(13.6f, 16.6f, 18.8f, 16.6f);
             }
+            case READER -> {
+                path.moveTo(3, 5);
+                path.quadTo(7, 3, 12, 5.5f);
+                path.quadTo(17, 3, 21, 5);
+                path.lineTo(21, 19);
+                path.quadTo(17, 17, 12, 19.5f);
+                path.quadTo(7, 17, 3, 19);
+                path.close();
+                line(12, 5.5f, 12, 19);
+            }
+            case PRIVATE -> {
+                line(3, 11, 21, 11);
+                line(6, 11, 8, 4, 12, 5, 16, 4, 18, 11);
+                path.addCircle(7, 17, 3, Path.Direction.CW);
+                path.addCircle(17, 17, 3, Path.Direction.CW);
+                line(10, 16.5f, 14, 16.5f);
+            }
             case DESKTOP -> {
                 path.addRoundRect(3, 4, 21, 16, 2, 2, Path.Direction.CW);
                 line(12, 16, 12, 20);

@@ -22,6 +22,7 @@ final class BottomAddressBarHooks {
     private static final String NTP = "bottom_address_ntp";
     private static final String MENU = "bottom_address_menu";
     private static final String BUTTON = "bottom_address_tabs";
+    private static final String ANIMATION = "bottom_address_animation";
     private static final String SWIPE = "bottom_address_swipe";
     private static final int LAYOUT_HUB = 2;
     private static final WeakHashMap<Activity, WeakReference<View>> buttons = new WeakHashMap<>();
@@ -35,7 +36,7 @@ final class BottomAddressBarHooks {
     static boolean install(NativeScriptUi ui, boolean enabled) {
         boolean wasReady = NewTabAddressBar.installed();
         if (!enabled) {
-            for (String id : new String[]{NTP, NewTabAddressBar.ID, NewTabAddressBar.INSET, BottomSuggestions.ID, MENU, BUTTON, SWIPE}) {
+            for (String id : new String[]{NTP, NewTabAddressBar.ID, NewTabAddressBar.INSET, BottomSuggestions.ID, MENU, BUTTON, SWIPE, ANIMATION}) {
                 if (!HookStatus.isInstalled(id)) HookStatus.disabled(id);
             }
             return false;
@@ -50,9 +51,11 @@ final class BottomAddressBarHooks {
         if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_TABS)) {
             if (!HookStatus.isInstalled(BUTTON)) installButton(ui);
             if (!HookStatus.isInstalled(SWIPE)) installSwipe(ui);
+            if (!HookStatus.isInstalled(ANIMATION)) installAnimation(ui);
         } else {
             if (!HookStatus.isInstalled(BUTTON)) HookStatus.disabled(BUTTON);
             if (!HookStatus.isInstalled(SWIPE)) HookStatus.disabled(SWIPE);
+            if (!HookStatus.isInstalled(ANIMATION)) HookStatus.disabled(ANIMATION);
         }
         return !wasReady && NewTabAddressBar.installed();
     }
@@ -87,6 +90,55 @@ final class BottomAddressBarHooks {
         } catch (Throwable failure) {
             HookStatus.failed(BUTTON, failure);
         }
+    }
+
+    private static void installAnimation(NativeScriptUi ui) {
+        try {
+            HookInstaller.method(ChromeHostResolver.require("tabs_animation_rects"), new HookInstaller.Callback(ANIMATION) {
+                @Override protected void afterCall(HookInstaller.Call hook) {
+                    if (hook.hasThrowable() || !tabsEnabled(ui)) return;
+                    int start = (int) hook.args[0];
+                    if (!toolbarStart(start)) return;
+                    Activity owner = ChromeUiHooks.lastResumedActivity();
+                    if (owner == null || !ui.alive(owner)) return;
+
+                    // Chrome chooses the vertical edge and scales both rectangles. Move only
+                    // the horizontal origin, while the original toolbar button is still pressed.
+                    View decor = owner.getWindow().peekDecorView();
+                    if (decor == null) return;
+                    int width = decor.getWidth();
+                    int x;
+                    if (TabSheet.addingFromAddressBar()) {
+                        x = width / 2;
+                    } else {
+                        View button = find(owner, "optional_toolbar_button");
+                        if (button == null || !button.isPressed() || button.getRootView() != decor) return;
+                        Rect bounds = new Rect();
+                        if (!button.getGlobalVisibleRect(bounds)) return;
+                        x = bounds.centerX();
+                    }
+                    Rect initial = (Rect) hook.args[2];
+                    Rect end = (Rect) hook.args[3];
+                    if (initial.isEmpty() || initial.width() > width || end.width() < width) return;
+                    initial.offsetTo(startLeft(x, initial.width(), width), initial.top);
+                    end.offsetTo((width - end.width()) / 2, end.top);
+                }
+            });
+        } catch (Throwable failure) {
+            HookStatus.failed(ANIMATION, failure);
+        }
+    }
+
+    // NewTabAnimationUtils.RectStart includes transitions between toolbar positions.
+    static boolean toolbarStart(int start) {
+        return switch (start) {
+            case 0, 1, 2, 3 -> true; // TOP, TOP_TOOLBAR, BOTTOM, BOTTOM_TOOLBAR
+            default -> false; // CENTER, BOTTOM_CENTER and unknown future values
+        };
+    }
+
+    static int startLeft(int center, int width, int viewport) {
+        return Math.max(0, Math.min(center - width / 2, viewport - width));
     }
 
     private static void installSwipe(NativeScriptUi ui) {

@@ -14,6 +14,17 @@ public final class ChromeBackupTest {
         assertEquals(Boolean.FALSE, ChromeBackup.parse(data.put("qrScan", false)).flags().get(QR_SCAN));
     }
 
+    @Test public void nativeMenuAndSiteShortcutsCanBothStayOff() throws Exception {
+        for (boolean menu : new boolean[]{false, true}) {
+            for (boolean site : new boolean[]{false, true}) {
+                var flags = ChromeBackup.parse(new JSONObject().put("disableWebRtc", false)
+                        .put("appMenuEntry", menu).put("pageInfoEntry", site)).flags();
+                assertEquals(Boolean.valueOf(menu), flags.get(APP_MENU_ENTRY));
+                assertEquals(Boolean.valueOf(site), flags.get(PAGE_INFO_ENTRY));
+            }
+        }
+    }
+
     @Test public void hidingSiteRowsIsOptInAndIndependentOfShortcuts() throws Exception {
         assertFalse(HIDE_SITE_ABOUT.defaultValue);
         assertFalse(HIDE_SITE_HISTORY.defaultValue);

@@ -3,21 +3,19 @@ package io.github.chromix.ui;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.test.InstrumentationTestCase;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import io.github.chromix.R;
+import io.github.chromix.script.BottomToolbarConfig;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Consumer;
 
 public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase {
     private Context context(Locale locale, boolean night, float fontScale) {
@@ -30,28 +28,74 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         return base.createConfigurationContext(config);
     }
 
-    private static LinearLayout grid(Context ctx, int widthDp, int count, Consumer<String> openPage) {
-        List<View> tiles = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            LinearLayout tile = new LinearLayout(ctx);
-            tile.setMinimumHeight(NativeUi.dp(ctx, 72));
-            tiles.add(tile);
-        }
-        int width = NativeUi.dp(ctx, widthDp);
-        LinearLayout grid = new LinearLayout(ctx);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        var pager = BottomBarMenuSheet.buildGrid(ctx, width, tiles, openPage);
-        grid.addView(pager, new LinearLayout.LayoutParams(-1, -2));
-        grid.addView(BottomBarMenuSheet.buildActions(ctx, new NativeUi(), pager,
-                new LinearLayout(ctx), () -> {}, () -> {}), new LinearLayout.LayoutParams(-1, -2));
-        grid.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(NativeUi.dp(ctx, 640), View.MeasureSpec.AT_MOST));
-        grid.layout(0, 0, width, grid.getMeasuredHeight());
-        return grid;
+    public void testPrivateMenuKeepsHostWindowWhenForcingDarkTheme() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (boolean dark : new boolean[]{false, true}) {
+                Context host = new android.view.ContextThemeWrapper(
+                        context(Locale.SIMPLIFIED_CHINESE, dark, 1.3f), dark
+                        ? android.R.style.Theme_Material_NoActionBar
+                        : android.R.style.Theme_Material_Light_NoActionBar);
+                Context menu = NativeUi.darkSettingsContext(host);
+                assertTrue(NativeUi.dark(menu));
+                assertEquals(Configuration.UI_MODE_NIGHT_YES,
+                        menu.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+                assertSame("A private dialog must use its host window manager",
+                        host.getSystemService(Context.WINDOW_SERVICE),
+                        new android.app.Dialog(menu).getContext().getSystemService(Context.WINDOW_SERVICE));
+                assertEquals(dark, NativeUi.dark(host));
+                assertEquals(ModuleStrings.locale(host), ModuleStrings.locale(menu));
+            }
+        });
     }
 
-    private static ViewGroup pages(LinearLayout grid) {
-        return (ViewGroup) ((HorizontalScrollView) grid.getChildAt(0)).getChildAt(0);
+    public void testTabActionLabelsAndTargets() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
+                for (boolean dark : new boolean[]{false, true}) {
+                    Context base = new android.view.ContextThemeWrapper(context(locale, dark, 1.3f),
+                            dark ? android.R.style.Theme_Material_NoActionBar
+                                    : android.R.style.Theme_Material_Light_NoActionBar);
+                    Context ctx = NativeUi.settingsContext(base);
+                    for (var mode : TabSheetPosition.Mode.values()) {
+                        checkAddSlot(ctx, locale, mode, false);
+                    }
+                    checkAddSlot(ctx, locale, TabSheetPosition.Mode.GROUPS, true);
+                    var locked = TabSheet.addSlot(ctx, TabSheetPosition.Mode.PRIVATE, false, v -> {}, false);
+                    assertFalse(locked.getChildAt(0).isEnabled());
+                }
+            }
+        });
+    }
+
+    private static void checkAddSlot(Context ctx, Locale locale, TabSheetPosition.Mode mode, boolean grouped) {
+        boolean createGroup = mode == TabSheetPosition.Mode.GROUPS && !grouped;
+        String label = createGroup ? ctx.getString(R.string.tabs_new_group)
+                : locale.equals(Locale.ENGLISH) ? "New tab" : "新标签页";
+        var slot = TabSheet.addSlot(ctx, mode, grouped, v -> {}, true);
+        int w = NativeUi.dp(ctx, 208), h = NativeUi.dp(ctx, 56);
+        slot.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        slot.layout(0, 0, w, h);
+        var button = (LinearLayout) slot.getChildAt(0);
+        var text = (TextView) button.getChildAt(1);
+        assertEquals(label, button.getContentDescription());
+        assertEquals(label, text.getText().toString());
+        assertEquals(w, button.getWidth());
+        assertEquals(NativeUi.dp(ctx, 48), button.getHeight());
+        assertTrue(button.isClickable());
+        assertTrue(button.isFocusable());
+        var inset = (android.graphics.drawable.InsetDrawable) button.getBackground();
+        var ripple = (android.graphics.drawable.RippleDrawable) inset.getDrawable();
+        int fill = ((GradientDrawable) ripple.getDrawable(0)).getColor().getDefaultColor();
+        if (mode == TabSheetPosition.Mode.PRIVATE) {
+            float bg = android.graphics.Color.luminance(fill);
+            float fg = android.graphics.Color.luminance(text.getCurrentTextColor());
+            assertTrue(bg < .18f);
+            assertTrue((fg + .05f) / (bg + .05f) >= 4.5f);
+        } else {
+            assertEquals(NativeUi.accent(ctx), fill);
+            assertEquals(NativeUi.onAccent(ctx), text.getCurrentTextColor());
+        }
     }
 
     public void testTabActionsAlignWithFirstMiddleAndLastToolbarButtons() throws Throwable {
@@ -74,18 +118,32 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 }
                 actions.measure(exactWidth, exactHeight);
                 actions.layout(0, 0, width, height);
-                for (int i = 0; i < 3; i++) {
+                for (int i : new int[]{0, 2}) {
                     View button = actions.getChildAt(i);
                     assertEquals(measured ? bar.getChildAt(i * 2).getLeft() : width * (i * 2) / 5, button.getLeft());
                     assertEquals(measured ? bar.getChildAt(i * 2).getRight() : width * (i * 2 + 1) / 5, button.getRight());
                     assertTrue(button.getWidth() >= NativeUi.dp(ctx, 48));
                     assertEquals(height, button.getHeight());
                 }
+                assertNewTabSpan(actions);
             }
         });
     }
 
-    public void testBottomAddressBarUsesVisibleRowAndEqualActionWidths() throws Throwable {
+    private static void assertNewTabSpan(FrameLayout actions) {
+        View first = actions.getChildAt(0);
+        View add = actions.getChildAt(1);
+        View last = actions.getChildAt(2);
+        int a = first.getLeft() + first.getWidth() / 2;
+        int b = last.getLeft() + last.getWidth() / 2;
+        int size = NativeUi.dp(actions.getContext(), 48);
+        assertEquals(Math.min(a, b) - size / 2 + size, add.getLeft());
+        assertEquals(Math.max(a, b) - size / 2, add.getRight());
+        assertEquals(actions.getWidth() / 2, add.getLeft() + add.getWidth() / 2, 1);
+        assertTrue(add.getWidth() > size);
+    }
+
+    public void testBottomAddressBarUsesVisibleRowAndWideNewTabAction() throws Throwable {
         runTestOnUiThread(() -> {
             Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
             FrameLayout root = new FrameLayout(ctx);
@@ -108,13 +166,19 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             var actions = BottomBarMenuSheet.tabActions(ctx, null);
             for (int i = 0; i < 3; i++) actions.addView(new View(ctx));
             int height = NativeUi.dp(ctx, 56);
-            actions.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            actions.layout(0, 0, 800, height);
-            for (int i = 0; i < 3; i++) {
-                assertEquals(i * 320, actions.getChildAt(i).getLeft());
-                assertEquals(160, actions.getChildAt(i).getWidth());
-                assertEquals(height, actions.getChildAt(i).getHeight());
+            int width = NativeUi.dp(ctx, 360);
+            for (int direction : new int[]{View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL}) {
+                actions.setLayoutDirection(direction);
+                actions.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                actions.layout(0, 0, width, height);
+                assertNewTabSpan(actions);
+                for (int i : new int[]{0, 2}) {
+                    int column = direction == View.LAYOUT_DIRECTION_RTL ? 4 - i * 2 : i * 2;
+                    assertEquals(width * column / 5, actions.getChildAt(i).getLeft());
+                    assertEquals(width * (column + 1) / 5, actions.getChildAt(i).getRight());
+                    assertEquals(height, actions.getChildAt(i).getHeight());
+                }
             }
         });
     }
@@ -309,169 +373,364 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         }
     }
 
-    public void testSinglePageKeepsActionsAndEditorWithoutIndicator() throws Throwable {
+    private static final class MenuActions implements BottomMenuContent.Actions {
+        int starts, stops, edits, exits, dismisses;
+        String selected;
+        Runnable copy;
+        public Runnable copySiteUrl() { return copy; }
+        LinearLayout expanded;
+        boolean current = true;
+        public boolean current() { return current; }
+        public void dismiss() { dismisses++; }
+        public void select(BottomBarMenuModel.MenuEntry item) { selected = item.stableKey(); }
+        public void edit() { edits++; }
+        public void exit() { exits++; }
+        public NativeScriptUi.PanelSession panel(boolean scripts, LinearLayout container,
+                NativeScriptUi.PanelHost host) {
+            assertTrue(host.inMenu() && host.embedded());
+            expanded = container;
+            for (int i = 0; i < (scripts ? 24 : 2); i++) {
+                TextView row = new TextView(container.getContext());
+                row.setText(Integer.toString(i));
+                row.setMinimumHeight(NativeUi.dp(container.getContext(), 60));
+                container.addView(row);
+            }
+            return new NativeScriptUi.PanelSession(() -> starts++, () -> stops++);
+        }
+    }
+
+    private static BottomBarMenuModel.MenuEntry item(String key) {
+        return new BottomBarMenuModel.MenuEntry(1, key, key, null, true, false, false, false, false, null);
+    }
+
+    private static View find(View root, String prefix) {
+        if (root.getContentDescription() != null && root.getContentDescription().toString().startsWith(prefix)) return root;
+        if (root instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            View child = find(group.getChildAt(i), prefix);
+            if (child != null) return child;
+        }
+        return null;
+    }
+
+    private static void layout(View root) {
+        int width = NativeUi.dp(root.getContext(), 320);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(NativeUi.dp(root.getContext(), 640), View.MeasureSpec.AT_MOST));
+        root.layout(0, 0, width, root.getMeasuredHeight());
+    }
+
+    private static int fill(View view) {
+        return ((GradientDrawable) view.getBackground()).getColor().getDefaultColor();
+    }
+
+    public void testSiteHeaderCopiesOnlyWhenControlsAreExplicitlyHidden() throws Throwable {
         runTestOnUiThread(() -> {
-            Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
-            for (int count : new int[]{0, 9}) {
-                List<String> routes = new ArrayList<>();
-                LinearLayout grid = grid(ctx, 360, count, routes::add);
-                assertEquals(2, grid.getChildCount());
-                assertEquals(2, ((ViewGroup) grid.getChildAt(1)).getChildCount());
-                assertEquals(grid.getHeight(), grid.getChildAt(0).getHeight() + NativeUi.dp(ctx, 48));
-                assertEquals(1, pages(grid).getChildCount());
-                ViewGroup page = (ViewGroup) pages(grid).getChildAt(0);
-                ViewGroup row = (ViewGroup) page.getChildAt(count / 5);
-                View edit = row.getChildAt(count % 5);
-                assertEquals(ctx.getString(R.string.bottom_menu_edit_order), edit.getContentDescription());
-                String bounds = "count=" + count + " editor=" + edit.getWidth() + "x" + edit.getHeight()
-                        + " gridHeight=" + grid.getHeight();
-                assertTrue(bounds, edit.getWidth() >= NativeUi.dp(ctx, 48));
-                assertTrue(bounds, edit.getHeight() >= NativeUi.dp(ctx, 48));
-                assertTrue(edit.performClick());
-                assertEquals(List.of("bottom_menu_order"), routes);
-                assertEquals(R.string.bottom_menu_order, ChromeSettingsPages.titleResource(routes.get(0), false));
+            String url = "https://example.org/path?q=one%20two#part";
+            var show = io.github.chromix.script.BottomToolbarConfig.defaults();
+            var hide = new io.github.chromix.script.BottomToolbarConfig(List.of(), java.util.Set.of("info_menu_id"));
+            assertFalse(BottomBarMenuSheet.canCopySiteUrl(show, url));
+            assertTrue(BottomBarMenuSheet.canCopySiteUrl(hide, url));
+            assertTrue(BottomBarMenuSheet.canCopySiteUrl(hide, "http://example.org/"));
+            for (String invalid : new String[]{null, "", "chrome://newtab/", "about:blank", "https:///"}) {
+                assertFalse(BottomBarMenuSheet.canCopySiteUrl(hide, invalid));
+            }
+            for (boolean secret : new boolean[]{false, true}) {
+                Context ctx = context(secret ? Locale.ENGLISH : Locale.SIMPLIFIED_CHINESE, secret, 1f);
+                var clip = NativeUi.textClip("URL", url, secret);
+                assertEquals(url, clip.getItemAt(0).getText());
+                var extras = clip.getDescription().getExtras();
+                assertEquals(secret, extras != null && extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE));
+                var page = new io.github.chromix.host.BrowserTabs.Page("Example", "example.org", null);
+                var actions = new MenuActions();
+                var missing = new BottomMenuContent(ctx, List.of(), page, actions);
+                assertNull(find(missing.scroll, "Example"));
+                int[] copies = {0};
+                actions.copy = () -> copies[0]++;
+                var info = new BottomMenuContent(ctx, List.of(item("info_menu_id")), page, actions);
+                assertTrue(find(info.scroll, "Example").performClick());
+                assertEquals("info_menu_id", actions.selected);
+                assertEquals(0, copies[0]);
+                var menu = new BottomMenuContent(ctx, List.of(item("share_menu_id")), page, actions);
+                View site = find(menu.scroll, "Example");
+                assertTrue(site.getContentDescription().toString().contains(ctx.getString(R.string.copy_url)));
+                assertTrue(site.performClick());
+                assertEquals(1, copies[0]);
+                assertEquals(0, actions.dismisses);
+                assertTrue(site.performClick());
+                assertEquals(0, actions.dismisses);
+                assertEquals(secret ? "URL copied" : "已复制网址", ModuleStrings.string(ctx, R.string.menu_url_copied));
+                assertEquals(2, copies[0]);
+                assertTrue(find(menu.scroll, "share_menu_id").performClick());
+                assertEquals("share_menu_id", actions.selected);
+                actions.current = false;
+                assertTrue(site.performClick());
+                assertEquals(2, copies[0]);
+                assertEquals(1, actions.dismisses);
             }
         });
     }
 
-    public void testMenuActionsDismissBeforeExitAndCloseOnlyDismisses() throws Throwable {
+    public void testDownloadsAndDownloadPageKeepDistinctNamesAndActions() throws Throwable {
         runTestOnUiThread(() -> {
             for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
-                Context ctx = context(locale, locale.equals(Locale.ENGLISH), 1f);
-                int width = NativeUi.dp(ctx, locale.equals(Locale.ENGLISH) ? 320 : 360);
-                List<String> events = new ArrayList<>();
-                var pager = BottomBarMenuSheet.buildGrid(ctx, width, List.of(), route -> {});
-                FrameLayout actions = BottomBarMenuSheet.buildActions(ctx, new NativeUi(), pager, new LinearLayout(ctx),
-                        () -> events.add("dismiss"), () -> events.add("exit"));
-                actions.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                actions.layout(0, 0, width, actions.getMeasuredHeight());
-                View exit = actions.getChildAt(0);
-                View close = actions.getChildAt(1);
-                assertEquals(ctx.getString(R.string.bottom_menu_exit_browser), exit.getContentDescription());
-                assertEquals(ctx.getString(R.string.bottom_menu_close), close.getContentDescription());
-                assertEquals(width, close.getRight());
-                assertEquals(close.getLeft(), exit.getRight());
-                for (View button : List.of(exit, close)) {
-                    assertTrue(button.getWidth() >= NativeUi.dp(ctx, 48));
-                    assertTrue(button.getHeight() >= NativeUi.dp(ctx, 48));
-                    assertEquals(button.getContentDescription(), button.getTooltipText());
-                    assertNotNull(button.getForeground());
-                    assertEquals(NativeUi.dp(ctx, 24), button.getForeground().getIntrinsicWidth());
-                    assertEquals(NativeUi.dp(ctx, 24), button.getForeground().getIntrinsicHeight());
-                    assertEquals(android.view.Gravity.CENTER, button.getForegroundGravity());
+                boolean zh = locale.equals(Locale.SIMPLIFIED_CHINESE);
+                Context ctx = context(locale, !zh, 1.3f);
+                var entries = new ArrayList<BottomBarMenuModel.MenuEntry>();
+                for (String key : io.github.chromix.script.BottomToolbarConfig.DEFAULT_MENU_ORDER) {
+                    entries.add(item(key));
                 }
-                assertTrue(close.performClick());
-                assertEquals(List.of("dismiss"), events);
-                events.clear();
-                assertTrue(exit.performClick());
-                assertEquals(List.of("dismiss", "exit"), events);
-            }
-        });
-    }
-
-    public void testCustomizeIconHasDistinctRoundedBackgroundOnPanel() throws Throwable {
-        runTestOnUiThread(() -> {
-            for (boolean night : new boolean[]{false, true}) {
-                Context ctx = context(Locale.SIMPLIFIED_CHINESE, night, 1f);
-                LinearLayout grid = grid(ctx, 360, 0, route -> {});
-                ViewGroup page = (ViewGroup) pages(grid).getChildAt(0);
-                ViewGroup row = (ViewGroup) page.getChildAt(0);
-                ViewGroup tile = (ViewGroup) row.getChildAt(0);
-                ViewGroup badge = (ViewGroup) tile.getChildAt(0);
-                View icon = badge.getChildAt(0);
-                assertEquals(NativeUi.dp(ctx, 44), icon.getWidth());
-                assertEquals(icon.getWidth(), icon.getHeight());
-                GradientDrawable background = (GradientDrawable) icon.getBackground();
-                assertEquals((float) NativeUi.dp(ctx, 16), background.getCornerRadius(), 0f);
-                assertTrue("Icon blends into panel, night=" + night,
-                        background.getColor().getDefaultColor() != NativeUi.panelSurface(ctx));
-            }
-        });
-    }
-
-    public void testIndicatorTracksScrollAndCentersAcrossFontScales() throws Throwable {
-        runTestOnUiThread(() -> {
-            for (int width : new int[]{320, 360}) for (float scale : new float[]{1f, 1.4f}) {
-                Context ctx = context(Locale.ENGLISH, true, scale);
-                int capacity = scale == 1f && width >= 340 ? 10 : 8;
-                LinearLayout grid = grid(ctx, width, capacity, route -> {});
-                assertEquals(2, pages(grid).getChildCount());
-                assertEquals(2, grid.getChildCount());
-                ViewGroup actions = (ViewGroup) grid.getChildAt(1);
-                assertEquals(3, actions.getChildCount());
-                assertEquals(NativeUi.dp(ctx, 48), actions.getHeight());
-                View indicator = actions.getChildAt(0);
-                assertEquals(actions.getHeight(), indicator.getHeight());
-                for (int i = 0; i < 3; i++) {
-                    View control = actions.getChildAt(i);
-                    assertEquals(grid.getWidth() * (5 + 2 * i) / 10,
-                            (control.getLeft() + control.getRight()) / 2, 1);
-                    assertEquals(indicator.getTop(), control.getTop());
+                MenuActions actions = new MenuActions();
+                var menu = new BottomMenuContent(ctx, entries, null, actions);
+                layout(menu.scroll);
+                for (String key : List.of("downloads_menu_id", "offline_page_id")) {
+                    String expected = key.equals("downloads_menu_id")
+                            ? (zh ? "下载" : "Downloads") : (zh ? "离线网页" : "Offline page");
+                    assertEquals(expected, BottomBarSettingsPage.menuLabel(ctx, key, "Chrome"));
+                    View button = find(menu.scroll, expected);
+                    assertNotNull(expected, button);
+                    assertEquals(expected, button.getContentDescription().toString());
+                    var labels = new ArrayList<View>();
+                    button.findViewsWithText(labels, expected, View.FIND_VIEWS_WITH_TEXT);
+                    assertEquals(expected, 1, labels.size());
+                    assertEquals(expected, ((TextView) labels.get(0)).getText().toString());
+                    assertTrue(button.performClick());
+                    assertEquals(key, actions.selected);
                 }
-                assertEquals(grid.getWidth(), indicator.getLeft() + indicator.getRight(), 1);
-                assertEquals(ctx.getString(R.string.bottom_menu_page_indicator, 1, 2),
-                        indicator.getContentDescription());
-                View pager = grid.getChildAt(0);
-                int first = capsuleCenter(ctx, indicator);
-                pager.scrollTo(pager.getWidth() / 2, 0);
-                int middle = capsuleCenter(ctx, indicator);
-                pager.scrollTo(pager.getWidth(), 0);
-                int last = capsuleCenter(ctx, indicator);
-                assertTrue(first < middle && middle < last);
-                assertEquals(indicator.getWidth() / 2, middle, 1);
-                assertEquals(ctx.getString(R.string.bottom_menu_page_indicator, 2, 2),
-                        indicator.getContentDescription());
-                pager.scrollTo(0, 0);
-                assertEquals(first, capsuleCenter(ctx, indicator));
             }
         });
     }
 
-    public void testFourColumnGridUsesMeasuredToolbarSlotsAndHeight() throws Throwable {
+    public void testInlineExpansionUsesOneScrollAndReleasesPreviousPanel() throws Throwable {
         runTestOnUiThread(() -> {
-            Context ctx = context(Locale.SIMPLIFIED_CHINESE, true, 1.4f);
-            LinearLayout bar = new LinearLayout(ctx);
-            int width = NativeUi.dp(ctx, 360);
-            int height = NativeUi.dp(ctx, 56);
-            bar.setPadding(NativeUi.dp(ctx, 12), 0, NativeUi.dp(ctx, 4), 0);
-            List<View> items = new ArrayList<>();
-            for (int i = 0; i < 5; i++) {
-                bar.addView(new View(ctx), new LinearLayout.LayoutParams(0, -1, i == 3 ? 1.2f : 1f));
-            }
-            for (int i = 0; i < 8; i++) items.add(new View(ctx));
-            int exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY);
-            bar.measure(exactWidth, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            bar.layout(0, 0, width, height);
-            var pager = BottomBarMenuSheet.buildGrid(ctx, width, items, route -> {});
-            FrameLayout actions = BottomBarMenuSheet.buildActions(ctx, new NativeUi(), pager, bar, () -> {}, () -> {});
-            actions.measure(exactWidth, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            actions.layout(0, 0, width, actions.getMeasuredHeight());
-            assertEquals(3, actions.getChildCount());
-            assertEquals(height, actions.getHeight());
-            for (int i = 0; i < 3; i++) {
-                View slot = bar.getChildAt(i + 2);
-                View control = actions.getChildAt(i);
-                assertEquals(slot.getLeft(), control.getLeft());
-                assertEquals(slot.getRight(), control.getRight());
-                assertEquals(slot.getHeight(), control.getHeight());
+            for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1.4f);
+                MenuActions actions = new MenuActions();
+                var entries = new ArrayList<BottomBarMenuModel.MenuEntry>();
+                for (String key : io.github.chromix.script.BottomToolbarConfig.DEFAULT_MENU_ORDER) entries.add(item(key));
+                entries.add(item("seventh"));
+                entries.add(item("eighth"));
+                entries.add(item("other"));
+                entries.add(item("quick_delete_menu_id"));
+                entries.add(item("second"));
+                entries.add(item("third"));
+                entries.add(item("last"));
+                var menu = new BottomMenuContent(ctx, entries, null, actions);
+                var scroll = menu.scroll;
+                layout(scroll);
+                View scripts = find(scroll, "chromix_userscripts");
+                View ads = find(scroll, "chromix_adblock");
+                assertEquals(scripts.getParent(), ads.getParent());
+                assertTrue(scripts.getHeight() >= NativeUi.dp(ctx, 48));
+                int surface = fill(ads);
+                assertTrue(scripts.performClick());
+                assertEquals(surface, fill(actions.expanded));
+                assertTrue(fill(scripts) != surface);
+                layout(scroll);
+                assertTrue(scroll.canScrollVertically(1));
+                assertTrue(scripts.isSelected());
+                assertTrue(ads.performClick());
+                assertFalse(scripts.isSelected());
+                assertTrue(ads.isSelected());
+                assertEquals(surface, fill(actions.expanded));
+                assertEquals(surface, fill(scripts));
+                assertEquals(2, actions.starts);
+                assertEquals(1, actions.stops);
+                assertTrue(menu.back());
+                assertEquals(2, actions.stops);
+                assertFalse(menu.back());
+                layout(scroll);
+                int height = scroll.getHeight();
+                var indicator = (LinearLayout) find(scroll, ctx.getString(R.string.menu_tools_page, 1, 2));
+                assertNotNull(indicator);
+                assertFalse(indicator.isClickable());
+                assertEquals(NativeUi.dp(ctx, 24), indicator.getHeight());
+                assertEquals(indicator.getHeight(), indicator.getChildAt(0).getTop()
+                        + indicator.getChildAt(0).getBottom(), 1);
+                assertEquals(2, indicator.getChildCount());
+                assertTrue(indicator.getChildAt(0).isSelected());
+                assertEquals(NativeUi.dp(ctx, 14), indicator.getChildAt(0).getWidth());
+                assertEquals(NativeUi.dp(ctx, 4), indicator.getChildAt(1).getWidth());
+                assertFalse(indicator.getChildAt(1).isClickable());
+                assertFalse(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null));
+                assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+                assertTrue(indicator.getChildAt(1).isSelected());
+                assertEquals(ctx.getString(R.string.menu_tools_page, 2, 2), indicator.getContentDescription());
+                assertFalse(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+                layout(scroll);
+                assertEquals(height, scroll.getHeight());
+                View first = find(scroll, "other");
+                View second = find(scroll, "second");
+                View third = find(scroll, "third");
+                View delete = find(scroll, ctx.getString(R.string.bottom_menu_label_quick_delete));
+                View last = find(scroll, "last");
+                assertSame(first.getParent(), delete.getParent());
+                assertSame(second.getParent(), third.getParent());
+                assertNotSame(first.getParent(), second.getParent());
+                assertNotSame(second.getParent(), last.getParent());
+                assertEquals(first.getWidth(), delete.getWidth(), 1);
+                assertEquals(first.getWidth(), last.getWidth(), 1);
+                assertTrue(first.getWidth() >= NativeUi.dp(ctx, 48));
+                assertTrue(delete.performClick());
+                assertEquals("quick_delete_menu_id", actions.selected);
+                assertTrue(first.performClick());
+                assertEquals("other", actions.selected);
+                assertTrue(menu.back());
+                assertTrue(find(scroll, "Chrome").performClick());
+                assertEquals("info_menu_id", actions.selected);
+                actions.current = false;
+                find(scroll, "chromix_adblock").performClick();
+                assertEquals(1, actions.dismisses);
+                menu.close();
+                assertEquals(2, actions.stops);
             }
         });
     }
 
-    private static int capsuleCenter(Context ctx, View indicator) {
-        Bitmap image = Bitmap.createBitmap(indicator.getWidth(), indicator.getHeight(), Bitmap.Config.ARGB_8888);
-        indicator.draw(new Canvas(image));
-        int start = image.getWidth(), end = -1;
-        int accent = NativeUi.accent(ctx);
-        for (int x = 0; x < image.getWidth(); x++) {
-            if (image.getPixel(x, image.getHeight() / 2) == accent) {
-                start = Math.min(start, x);
-                end = x;
+    public void testEmptyMenuStillReachesEditorAndExit() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
+            MenuActions actions = new MenuActions();
+            var entries = BottomBarMenuSheet.menuEntries(ctx, List.of(), BottomToolbarConfig.defaults(), null);
+            var menu = new BottomMenuContent(ctx, entries, null, actions);
+            layout(menu.scroll);
+            assertTrue(find(menu.scroll, ctx.getString(R.string.bottom_menu_exit_browser)).performClick());
+            assertEquals(1, actions.exits);
+            assertNull(find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 1)));
+            View edit = find(menu.scroll, ctx.getString(R.string.bottom_menu_edit_order));
+            assertTrue(edit.getWidth() >= NativeUi.dp(ctx, 48));
+            assertTrue(edit.performClick());
+            assertEquals(1, actions.edits);
+        });
+    }
+
+    public void testNewTabKeepsAllEightConfiguredToolSlots() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1.3f);
+                List<String> order = List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
+                        "find_in_page_id", BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, BottomToolbarConfig.SYNTHETIC_ADBLOCK,
+                        "request_desktop_site_id", "translate_id", "reader_mode_menu_id", "quick_delete_menu_id",
+                        "recent_tabs_menu_id", "universal_install");
+                var live = new ArrayList<BottomBarMenuModel.MenuEntry>();
+                for (int i : new int[]{0, 1, 2, 4, 5, 9, 10}) live.add(item(order.get(i)));
+                live.add(item("preferences_id"));
+                var hidden = java.util.Set.of(BottomToolbarConfig.SYNTHETIC_EDIT);
+                var config = new BottomToolbarConfig(order, hidden);
+                var catalog = java.util.Map.of("catalog_only_id", "Saved action");
+                java.util.function.Function<String, BottomBarMenuModel.MenuEntry> fallback =
+                        key -> BottomBarMenuSheet.buildPlaceholder(ctx, key, catalog);
+                var entries = BottomBarMenuSheet.menuEntries(ctx, live, config, fallback);
+                var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
+                assertEquals(4, parts.quick().size());
+                assertEquals(8, parts.tools().size());
+                assertEquals(1, BottomToolbarConfig.toolPages(parts.tools()).size());
+                for (int i = 0; i < 8; i++) assertEquals(order.get(i + 4), parts.tools().get(i).stableKey());
+                assertFalse(parts.tools().get(7).enabled());
+                var menu = new BottomMenuContent(ctx, entries, null, new MenuActions());
+                layout(menu.scroll);
+                String title = BottomBarSettingsPage.menuLabel(ctx, "universal_install", "");
+                View last = find(menu.scroll, title);
+                assertNotNull(last);
+                assertFalse(last.isEnabled());
+                assertSame(find(menu.scroll, ctx.getString(R.string.menu_recent_tabs)).getParent(), last.getParent());
+                assertNull(fallback.apply("info_menu_id"));
+                assertNull(fallback.apply("unknown_id"));
+                assertFalse(fallback.apply("catalog_only_id").enabled());
+                assertEquals("Saved action", fallback.apply("catalog_only_id").title());
+                var webAction = item("universal_install");
+                live.add(webAction);
+                var web = BottomBarMenuSheet.menuEntries(ctx, live, config, fallback);
+                assertSame(webAction, BottomToolbarConfig.sections(web,
+                        BottomBarMenuModel.MenuEntry::stableKey).tools().get(7));
+                live.remove(webAction);
+                var filtered = new BottomToolbarConfig(order,
+                        java.util.Set.of("universal_install", BottomToolbarConfig.SYNTHETIC_EDIT));
+                assertEquals(7, BottomToolbarConfig.sections(BottomBarMenuSheet.menuEntries(ctx, live, filtered,
+                        fallback), BottomBarMenuModel.MenuEntry::stableKey).tools().size());
             }
-        }
-        image.recycle();
-        assertEquals(NativeUi.dp(ctx, 12), end - start + 1, 2);
-        return (start + end + 1) / 2;
+        });
+    }
+
+    public void testFixedSettingsAndOptionalSettingsTileUseTheSameHostAction() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1f);
+                String tile = BottomToolbarConfig.SYNTHETIC_SETTINGS;
+                String key = "preferences_id";
+                Object model = new Object();
+                var host = new BottomBarMenuModel.MenuEntry(37, key, "Chrome", null, true, false, false,
+                        false, false, model);
+                for (var cfg : List.of(BottomToolbarConfig.defaults(),
+                        new BottomToolbarConfig(List.of(key), java.util.Set.of(key)),
+                        new BottomToolbarConfig(List.of(tile, key), java.util.Set.of(key)),
+                        new BottomToolbarConfig(List.of(tile), java.util.Set.of(tile)))) {
+                    var entries = BottomBarMenuSheet.menuEntries(ctx, List.of(host), cfg, null);
+                    var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
+                    assertSame(host, parts.fixed().get(key));
+                    assertEquals(cfg.showSettingsTile() ? 2 : 1, parts.quick().size());
+                    if (cfg.showSettingsTile()) {
+                        var extra = parts.quick().get(0);
+                        assertEquals(tile, extra.stableKey());
+                        assertEquals(host.itemId(), extra.itemId());
+                        assertSame(model, extra.model());
+                    }
+                    var actions = new MenuActions();
+                    var menu = new BottomMenuContent(ctx, entries, null, actions);
+                    layout(menu.scroll);
+                    var footer = (ViewGroup) find(menu.scroll, ctx.getString(R.string.menu_collapse)).getParent();
+                    assertEquals(3, footer.getChildCount());
+                    assertTrue(footer.getChildAt(1).performClick());
+                    assertEquals(key, actions.selected);
+                    if (cfg.showSettingsTile()) {
+                        assertTrue(find(menu.scroll, ctx.getString(R.string.settings)).performClick());
+                        assertEquals(tile, actions.selected);
+                    }
+                }
+            }
+        });
+    }
+
+    public void testEditMenuIsLastByDefaultMovableAndHideable() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
+            String edit = BottomToolbarConfig.SYNTHETIC_EDIT;
+            var live = new ArrayList<BottomBarMenuModel.MenuEntry>();
+            for (int i = 0; i < 20; i++) live.add(item("tool" + i));
+            live.add(item("preferences_id"));
+            var config = new BottomToolbarConfig(List.of("tool8"), java.util.Set.of());
+            var entries = BottomBarMenuSheet.menuEntries(ctx, live, config, null);
+            assertEquals("tool8", entries.get(0).stableKey());
+            assertEquals(edit, entries.get(entries.size() - 1).stableKey());
+            var actions = new MenuActions();
+            var menu = new BottomMenuContent(ctx, entries, null, actions);
+            layout(menu.scroll);
+            View indicator = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 3));
+            View button = find(menu.scroll, ctx.getString(R.string.bottom_menu_edit_order));
+            int height = menu.scroll.getHeight();
+            assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+            assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+            layout(menu.scroll);
+            assertEquals(ctx.getString(R.string.menu_tools_page, 3, 3), indicator.getContentDescription());
+            assertEquals(height, menu.scroll.getHeight());
+            assertFalse(button.isLongClickable());
+            assertTrue(button.performClick());
+            assertEquals(1, actions.edits);
+            assertNull(actions.selected);
+            View settings = find(menu.scroll, ctx.getString(R.string.settings));
+            View collapse = find(menu.scroll, ctx.getString(R.string.menu_collapse));
+            assertTrue(settings.getLeft() < collapse.getLeft());
+            assertTrue(settings.performClick());
+            assertEquals("preferences_id", actions.selected);
+            assertTrue(collapse.performClick());
+            assertEquals(1, actions.dismisses);
+            var moved = new BottomToolbarConfig(List.of(edit, "tool8"), java.util.Set.of());
+            assertEquals(edit, BottomBarMenuSheet.menuEntries(ctx, live, moved, null).get(0).stableKey());
+            var hidden = new BottomToolbarConfig(List.of(), java.util.Set.of(edit));
+            var withoutEditor = BottomBarMenuSheet.menuEntries(ctx, live, hidden, null);
+            assertEquals(live.size(), withoutEditor.size());
+            assertTrue(withoutEditor.containsAll(live));
+            assertNull(find(new BottomMenuContent(ctx, withoutEditor, null, actions).scroll,
+                    ctx.getString(R.string.bottom_menu_edit_order)));
+        });
     }
 }

@@ -17,13 +17,17 @@ import java.util.Objects;
 public final class BrowserTabs {
     public record Tab(Object handle, Object group, boolean selected) {}
     public record Group(Object id, String title, int color, int size) {}
-    public record Page(String title, String domain, Bitmap icon) {
-        public boolean isNewTab() { return "newtab".equals(domain); }
+    public record Page(String title, String domain, Bitmap icon, boolean newTab) {
+        public Page(String title, String domain, Bitmap icon) {
+            this(title, domain, icon, "newtab".equals(domain));
+        }
+        public boolean isNewTab() { return newTab; }
     }
 
     private final Activity activity;
     private final Object model;
     private final boolean incognito;
+    private boolean closedLastTab;
     private final List<Tab> tabs = new ArrayList<>();
     private final Map<Object, Group> groups = new LinkedHashMap<>();
 
@@ -47,9 +51,10 @@ public final class BrowserTabs {
         this.incognito = incognito;
         if (incognito && !unlocked(activity)) throw new IllegalStateException();
         model = ChromeHost.model(activity, incognito);
+        require(model != null);
+        require(ChromeHost.incognito(model) == incognito);
         int count = count();
         if (count == 0) return;
-        require(ChromeHost.incognito(model) == incognito);
         Object current = ChromeHost.activeTab(activity);
         Map<Object, Integer> sizes = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) {
@@ -111,22 +116,24 @@ public final class BrowserTabs {
     public Page page(Tab row) throws Exception {
         Object tab = row.handle;
         require(!ScriptBrowser.closed(tab) && ChromeHost.incognito(tab) == incognito);
+        return describe(tab);
+    }
+
+    public static Page describe(Object tab) throws Exception {
         String title = (String) callMethod(tab, "getTitle");
         String spec = ChromeHost.urlSpec(callMethod(tab, "getUrl"));
         Uri url = spec == null ? Uri.EMPTY : Uri.parse(spec);
         String domain = url.getHost();
-        if ("newtab".equals(domain)) {
-            if ("chrome".equals(url.getScheme()) || "chrome-native".equals(url.getScheme())) {
-                return new Page(title, domain, null);
-            }
-            domain = null;
+        if ("newtab".equals(domain)
+                && ("chrome".equals(url.getScheme()) || "chrome-native".equals(url.getScheme()))) {
+            return new Page(title, domain, null, true);
         }
         Bitmap icon = null;
         try {
             Class<?> favicon = ChromeHost.type(tab, "org.chromium.chrome.browser.tab.TabFavicon");
             icon = (Bitmap) HostReflection.callStaticMethod(favicon, "getBitmapWithFallback", tab, false);
         } catch (Exception | LinkageError ignored) { }
-        return new Page(title, domain, icon);
+        return new Page(title, domain, icon, false);
     }
 
     public void select(Tab target) throws Exception {
@@ -177,26 +184,34 @@ public final class BrowserTabs {
         require(original == snapshot.size());
     }
 
+    public boolean closedLastTab() { return closedLastTab; }
+
+    private int ensureReplacement(int before) throws Exception {
+        // Chrome may finish the window as soon as the last tab starts closing.
+        Object added = ChromeHost.open(activity, "chrome://newtab/", null, before, true, false);
+        check();
+        int after = count();
+        checkReplacement(tabs, added, after, this::at, t -> callMethod(t, "getTabGroupId"));
+        require(!ScriptBrowser.closed(added) && !ChromeHost.incognito(added));
+        closedLastTab = true;
+        return after;
+    }
+
     public boolean close(Tab single) throws Exception {
+        closedLastTab = false;
         check();
         Object builder;
         int before = count();
         if (single != null) {
             index(single);
             builder = call("tabs_single", null, single.handle);
+            if (!incognito && before == 1) before = ensureReplacement(before);
         } else {
             // A newly opened tab was not part of the confirmation. Reject stale batches.
             List<Object> targets = confirmedTabs(tabs, before, this::at, t -> callMethod(t, "getTabGroupId"), incognito);
             for (Object tab : targets) require(!ScriptBrowser.closed(tab) && ChromeHost.incognito(tab) == incognito);
             builder = call("tabs_multiple", null, targets);
-            if (!incognito) {
-                // Chrome may finish the window as soon as the last tab starts closing.
-                Object added = ChromeHost.open(activity, "chrome://newtab/", null, before, true, false);
-                check();
-                before = count();
-                checkReplacement(tabs, added, before, this::at, t -> callMethod(t, "getTabGroupId"));
-                require(!ScriptBrowser.closed(added) && !ChromeHost.incognito(added));
-            }
+            if (!incognito) before = ensureReplacement(before);
         }
         return remove(builder, before);
     }
@@ -206,12 +221,14 @@ public final class BrowserTabs {
     }
 
     public boolean closeAllGroups() throws Exception {
+        closedLastTab = false;
         check();
         require(canCloseAllGroups());
         int before = count();
         List<Object> targets = confirmedGroups(tabs, before, this::at, t -> callMethod(t, "getTabGroupId"));
         for (Object tab : targets) require(!ScriptBrowser.closed(tab) && !ChromeHost.incognito(tab));
         Object builder = call("tabs_multiple", null, targets);
+        if (targets.size() == before) before = ensureReplacement(before);
         // A single undoable batch. Chrome's default for multiple tabs deletes saved groups.
         ChromeHostResolver.set("tabs_hide_groups", builder, true);
         return remove(builder, before);
@@ -220,20 +237,37 @@ public final class BrowserTabs {
     private boolean remove(Object builder, int before) {
         Object remover = call("tabs_remover", model);
         call("tabs_close", remover, call("tabs_build", builder), true, null);
+        int remaining = count();
+        // Regular windows get a replacement tab. A private model can actually become empty.
+        if (incognito && remaining == 0) closedLastTab = true;
         // If Chrome needs a further confirmation, uncover its dialog.
-        return count() < before;
+        return remaining < before;
     }
 
     public boolean canCloseGroup() {
         return !incognito && ChromeHostResolver.has("tabs_close_group");
     }
 
+    public boolean canCreateGroup() {
+        return !incognito && ChromeHostResolver.has("tabs_group");
+    }
+
+    public boolean canAddToGroup() {
+        return !incognito && ChromeHostResolver.has("tabs_merge");
+    }
+
+    public boolean canUngroup() {
+        return !incognito && ChromeHostResolver.has("tabs_ungrouper") && ChromeHostResolver.has("tabs_ungroup");
+    }
+
     public boolean closeGroup(Object id) throws Exception {
+        closedLastTab = false;
         checkGroup(id);
         require(canCloseGroup());
         int before = count();
         List<Object> targets = confirmedTabs(tabs, before, this::at, t -> callMethod(t, "getTabGroupId"), false, id);
         for (Object tab : targets) require(!ScriptBrowser.closed(tab) && !ChromeHost.incognito(tab));
+        if (targets.size() == before) before = ensureReplacement(before);
         // TabClosingSource.UNKNOWN, allowUndo, hideTabGroups (false would delete the saved group).
         call("tabs_close_group", null, model, id, 0, true, true, null);
         return count() < before;
@@ -262,27 +296,43 @@ public final class BrowserTabs {
                 callMethod(model, "getTabGroupCollapsed", id));
     }
 
+    private static void closeOrphan(Object tab) {
+        try {
+            if (tab != null && !ScriptBrowser.closed(tab)) ChromeHost.closeTab(tab);
+        } catch (Exception | LinkageError ignored) {}
+    }
+
     public Object createGroup(String title, int color) throws Exception {
         check();
-        require(!incognito && ChromeHostResolver.has("tabs_group"));
+        require(canCreateGroup());
         Object tab = ChromeHost.open(activity, "chrome://newtab/", null, count(), false);
-        require(tab != null && callMethod(tab, "getTabGroupId") == null);
-        call("tabs_group", model, tab);
-        Object id = callMethod(tab, "getTabGroupId");
-        require(id != null && Boolean.TRUE.equals(callMethod(model, "containsTabGroup", id)));
-        writeVisuals(id, title, color);
-        return id;
+        try {
+            require(tab != null && callMethod(tab, "getTabGroupId") == null);
+            call("tabs_group", model, tab);
+            Object id = callMethod(tab, "getTabGroupId");
+            require(id != null && Boolean.TRUE.equals(callMethod(model, "containsTabGroup", id)));
+            writeVisuals(id, title, color);
+            return id;
+        } catch (Exception | LinkageError failure) {
+            closeOrphan(tab);
+            throw failure;
+        }
     }
 
     public void addToGroup(Object id) throws Exception {
         checkGroup(id);
-        require(ChromeHostResolver.has("tabs_merge"));
+        require(canAddToGroup());
         Object tab = ChromeHost.open(activity, "chrome://newtab/", null, count(), true);
-        require(tab != null);
-        if (callMethod(tab, "getTabGroupId") == null) {
-            call("tabs_merge", model, List.of(tab), id, null, 1);
+        try {
+            require(tab != null);
+            if (callMethod(tab, "getTabGroupId") == null) {
+                call("tabs_merge", model, List.of(tab), id, null, 1);
+            }
+            require(Objects.equals(id, callMethod(tab, "getTabGroupId")));
+        } catch (Exception | LinkageError failure) {
+            closeOrphan(tab);
+            throw failure;
         }
-        require(Objects.equals(id, callMethod(tab, "getTabGroupId")));
     }
 
     // These IDs belong to Chrome's resource table, not the module.

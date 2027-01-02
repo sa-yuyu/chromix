@@ -19,6 +19,7 @@ final class TabGroupColors {
     private static final List<Integer> CLASSIC = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8);
     private final int[] colors = {0xff80868b, 0xff4285f4, 0xffdb5549, 0xffeba42c,
             0xff26996b, 0xffdf649a, 0xff9954cf, 0xff17a6b3, 0xffef7937};
+    private final int[] incognitoColors = colors.clone();
     private final List<Integer> order;
     private final String[] names;
 
@@ -29,6 +30,7 @@ final class TabGroupColors {
             for (int id : order) {
                 try {
                     colors[id] = (Integer) ChromeHostResolver.call("tabs_color_item", null, host, id, false);
+                    incognitoColors[id] = (Integer) ChromeHostResolver.call("tabs_color_item", null, host, id, true);
                 } catch (RuntimeException | LinkageError unavailable) { break; }
             }
         }
@@ -46,7 +48,8 @@ final class TabGroupColors {
     }
 
     private int valid(int id) { return id >= 0 && id < colors.length ? id : 0; }
-    int color(int id) { return colors[valid(id)]; }
+    int color(int id) { return color(id, false); }
+    int color(int id, boolean incognito) { return (incognito ? incognitoColors : colors)[valid(id)]; }
 
     int suggest(List<Group> groups) {
         return leastUsed(order, groups);

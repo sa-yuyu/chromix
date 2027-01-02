@@ -48,6 +48,21 @@ final class BottomBarMenuModel {
         }
     }
 
+    static void dismissDelegate(Object delegate) {
+        if (delegate == null || !ChromeHostResolver.has("app_menu_delegate_dismiss")) return;
+        try { ChromeHostResolver.call("app_menu_delegate_dismiss", delegate); }
+        catch (Throwable ignored) {}
+    }
+
+    static <T> T extractOrDismiss(Object delegate, Supplier<T> extractor, java.util.function.Consumer<Object> dismiss) {
+        try {
+            return extractor.get();
+        } catch (Throwable failure) {
+            dismiss.accept(delegate);
+            throw failure;
+        }
+    }
+
     static List<MenuEntry> readLiveEntries(Activity activity, Object delegate) throws IllegalAccessException {
         // Chrome inlines getMenuItems() into its menu presenter. Reproduce its state
         // transition before any asynchronous readability update can use the list.
@@ -56,6 +71,10 @@ final class BottomBarMenuModel {
                 ChromeHostResolver.requireField("app_menu_delegate_readaloud_added"),
                 ChromeHostResolver.requireField("app_menu_delegate_model_list"),
                 () -> ChromeHostResolver.call("menu_build", delegate));
+        return extractOrDismiss(delegate, () -> extractEntries(activity, modelList), BottomBarMenuModel::dismissDelegate);
+    }
+
+    private static List<MenuEntry> extractEntries(Activity activity, Object modelList) {
         @SuppressWarnings("unchecked")
         List<Object> rows = (List<Object>) ChromeHostResolver.get("menu_items", modelList);
         if (rows == null || rows.isEmpty()) return ensureSyntheticEntries(activity, new ArrayList<>());

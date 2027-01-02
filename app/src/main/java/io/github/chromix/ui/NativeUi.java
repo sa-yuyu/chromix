@@ -40,6 +40,20 @@ public final class NativeUi {
         return new ThemeContext(context, palette(context));
     }
 
+    static Context darkSettingsContext(Context context) {
+        if (dark(context)) return settingsContext(context);
+        // Override only resources. A standalone configuration context loses the Activity's
+        // WindowManager, so a private menu opened from a light window has no application token.
+        Configuration config = new Configuration();
+        config.uiMode = Configuration.UI_MODE_NIGHT_YES;
+        ContextThemeWrapper night = new ContextThemeWrapper(context, 0);
+        night.applyOverrideConfiguration(config);
+        var theme = night.getResources().newTheme();
+        theme.applyStyle(android.R.style.Theme_Material_NoActionBar, true);
+        Context darkCtx = new ContextThemeWrapper(night, theme);
+        return new ThemeContext(darkCtx, new UiPalette(darkCtx));
+    }
+
     private static final class ThemeContext extends ContextThemeWrapper {
         final UiPalette palette;
         ThemeContext(Context base, UiPalette palette) {
@@ -798,13 +812,29 @@ public final class NativeUi {
     }
 
     public static boolean copyText(Context context, View snackbarAnchor, String clipLabel, String text, String message) {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
-                context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard == null) {
+        return copyText(context, snackbarAnchor, clipLabel, text, message, false);
+    }
+
+    static android.content.ClipData textClip(String label, String text, boolean sensitive) {
+        android.content.ClipData clip = android.content.ClipData.newPlainText(label, text);
+        if (sensitive) {
+            android.os.PersistableBundle extras = new android.os.PersistableBundle();
+            extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        return clip;
+    }
+
+    static boolean copyText(Context context, View snackbarAnchor, String clipLabel, String text, String message,
+            boolean sensitive) {
+        try {
+            var clipboard = context.getSystemService(android.content.ClipboardManager.class);
+            if (clipboard == null) throw new IllegalStateException();
+            clipboard.setPrimaryClip(textClip(clipLabel, text, sensitive));
+        } catch (RuntimeException unavailable) {
             if (snackbarAnchor != null) snackbar(snackbarAnchor, string(context, R.string.clipboard_unavailable), null, null);
             return false;
         }
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, text));
         if (snackbarAnchor != null && message != null && !message.isEmpty()) snackbar(snackbarAnchor, message, null, null);
         return true;
     }

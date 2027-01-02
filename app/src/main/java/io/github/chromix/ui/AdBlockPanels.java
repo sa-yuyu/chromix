@@ -110,14 +110,21 @@ final class AdBlockPanels {
         LinearLayout identity;
         TextView status;
         Button logBtn = null;
+        TextView pageCount = null;
+        TextView totalCount = null;
         if (supported) {
             LinearLayout statusCard = new LinearLayout(ctx);
             statusCard.setOrientation(LinearLayout.HORIZONTAL);
             statusCard.setGravity(Gravity.CENTER_VERTICAL);
-            statusCard.setBackground(NativeUi.shape(ctx, NativeUi.surface(ctx), 20));
-            statusCard.setClipToOutline(true);
-            statusCard.setPaddingRelative(NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 14),
-                    NativeUi.dp(ctx, host.embedded() ? 4 : 12), NativeUi.dp(ctx, 14));
+            if (host.inMenu()) {
+                statusCard.setPaddingRelative(NativeUi.dp(ctx, 6), NativeUi.dp(ctx, 8),
+                        NativeUi.dp(ctx, 2), NativeUi.dp(ctx, 4));
+            } else {
+                statusCard.setBackground(NativeUi.shape(ctx, NativeUi.surface(ctx), 20));
+                statusCard.setClipToOutline(true);
+                statusCard.setPaddingRelative(NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 14),
+                        NativeUi.dp(ctx, host.embedded() ? 4 : 12), NativeUi.dp(ctx, 14));
+            }
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
             cardLp.topMargin = NativeUi.dp(ctx, host.embedded() ? 0 : 6);
             container.addView(statusCard, cardLp);
@@ -141,14 +148,18 @@ final class AdBlockPanels {
                     (value ? string(activity, R.string.resumed) : string(activity, R.string.paused))
                             + string(activity, R.string.ad_blocking_on_this_site),
                     () -> ui.reloadTab(activity, tab, contents, host::dismiss)));
-            if (host.embedded()) {
+            if (host.inMenu()) {
+                LinearLayout stats = ui.actions(container);
+                pageCount = counter(ui, stats, R.string.menu_page_count);
+                if (!privateTab) totalCount = counter(ui, stats, R.string.total_blocked);
+            } else if (host.embedded()) {
                 ui.iconAction(statusCard, Icon.SETTINGS, string(activity, R.string.ad_blocking_settings), () -> { host.dismiss(); ui.pages.open(activity, "adblock"); });
             }
 
             LinearLayout quickActions = ui.actions(container);
             ((LinearLayout.LayoutParams) quickActions.getLayoutParams()).topMargin = NativeUi.dp(ctx, host.embedded() ? 8 : 12);
 
-            Button pickBtn = ui.material.tonalButton(ctx);
+            Button pickBtn = host.inMenu() ? ui.material.button(ctx, true) : ui.material.tonalButton(ctx);
             pickBtn.setText(string(activity, R.string.pick_an_element));
             pickBtn.setTextSize(13);
             pickBtn.setOnClickListener(v -> ui.attempt(activity, () -> {
@@ -160,8 +171,14 @@ final class AdBlockPanels {
                 host.dismiss(); showPicker(ui, activity, tab, url, session);
             }));
             LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(0, -2, 1);
-            pickLp.setMarginEnd(NativeUi.dp(ctx, 8));
-            quickActions.addView(pickBtn, pickLp);
+            if (host.inMenu()) {
+                quickActions.addView(pickBtn, pickLp);
+                quickActions = ui.actions(container);
+                ((LinearLayout.LayoutParams) quickActions.getLayoutParams()).topMargin = NativeUi.dp(ctx, 6);
+            } else {
+                pickLp.setMarginEnd(NativeUi.dp(ctx, 8));
+                quickActions.addView(pickBtn, pickLp);
+            }
 
             logBtn = ui.material.outlinedButton(ctx);
             logBtn.setText(string(activity, R.string.requests));
@@ -173,6 +190,15 @@ final class AdBlockPanels {
                 host.dismiss(); ui.pages.open(activity, args);
             }));
             quickActions.addView(logBtn, new LinearLayout.LayoutParams(0, -2, 1));
+            if (host.inMenu()) {
+                Button settings = ui.material.outlinedButton(ctx);
+                settings.setText(string(activity, R.string.menu_filter_settings));
+                settings.setTextSize(13);
+                settings.setOnClickListener(v -> { host.dismiss(); ui.pages.open(activity, settingsRoute); });
+                LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(0, -2, 1);
+                settingsLp.setMarginStart(NativeUi.dp(ctx, 6));
+                quickActions.addView(settings, settingsLp);
+            }
         } else {
             identity = null;
             if (host.embedded()) {
@@ -186,6 +212,7 @@ final class AdBlockPanels {
         }
 
         final Button finalLogBtn = logBtn;
+        final TextView currentPage = pageCount, total = totalCount;
         Runnable update = () -> {
             if (!host.isShowing()) return;
             if (!ui.current(activity, tab, url)) { host.dismiss(); return; }
@@ -196,7 +223,15 @@ final class AdBlockPanels {
                     status.setText(state);
                     identity.setContentDescription(site + "，" + state + string(activity, R.string.blocked_on_this_page_label_text) + count);
                 }
-                if (finalLogBtn != null) {
+                if (currentPage != null) {
+                    if (!TextUtils.equals(currentPage.getText(), count)) currentPage.setText(count);
+                    host.summary(ModuleStrings.forHost(ctx).getString(R.string.menu_blocked, count));
+                    if (total != null) {
+                        long n = ui.adblock.totalBlocked();
+                        String value = n < 0 ? "—" : Long.toString(n);
+                        if (!TextUtils.equals(total.getText(), value)) total.setText(value);
+                    }
+                } else if (finalLogBtn != null) {
                     String btnLabel = string(activity, R.string.blocked_requests) + count + ")";
                     if (!TextUtils.equals(finalLogBtn.getText(), btnLabel)) finalLogBtn.setText(btnLabel);
                 }
@@ -215,6 +250,20 @@ final class AdBlockPanels {
             ui.adblock.removeStatusObserver(observer);
             ui.main.removeCallbacks(heartbeat);
         });
+    }
+
+    private static TextView counter(NativeScriptUi ui, LinearLayout stats, int label) {
+        Context ctx = stats.getContext();
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(0, NativeUi.dp(ctx, 8), 0, 0);
+        stats.addView(box, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = ui.text(box, "—", 20);
+        value.setTextColor(NativeUi.accent(ctx));
+        value.setGravity(Gravity.CENTER);
+        ui.secondary(box, string(ctx, label)).setGravity(Gravity.CENTER);
+        return value;
     }
 
     private static void closePicker(Activity activity, Dialog dialog) {

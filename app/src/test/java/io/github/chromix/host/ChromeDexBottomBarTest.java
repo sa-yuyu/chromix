@@ -21,7 +21,7 @@ public final class ChromeDexBottomBarTest {
             "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
             "address_suggestions_manager", "address_suggestions_reverse",
             "address_suggestions_divider", "address_suggestions_divider_height",
-            "address_menu_show", "tabs_button_init", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
+            "address_menu_show", "tabs_button_init", "tabs_animation_rects", "tabs_toolbar_swipe", "tabs_show_layout", "tabs_layout_manager",
             "tabs_pending", "tabs_reauth", "tabs_lock_enabled", "tabs_select", "tabs_group",
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
             "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
@@ -167,6 +167,11 @@ public final class ChromeDexBottomBarTest {
         assertEquals("a", members.get("address_menu_show").name());
         assertEquals("l", members.get("tabs_button_init").name());
         assertEquals("Landroid/view/View$OnClickListener;", members.get("tabs_button_init").parameters().get(3));
+        var rects = members.get("tabs_animation_rects");
+        assertTrue(rects.isStatic());
+        assertEquals("Lt6i;", rects.owner());
+        assertEquals("a", rects.name());
+        assertEquals(List.of("I", "Z", "Landroid/graphics/Rect;", "Landroid/graphics/Rect;"), rects.parameters());
         assertEquals("Lwse;", members.get("tabs_toolbar_swipe").owner());
         assertEquals("r", members.get("tabs_toolbar_swipe").name());
         assertEquals("Lxse;", members.get("tabs_show_layout").owner());

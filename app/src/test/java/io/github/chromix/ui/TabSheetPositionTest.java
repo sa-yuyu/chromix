@@ -3,7 +3,6 @@ package io.github.chromix.ui;
 
 import static org.junit.Assert.*;
 import io.github.chromix.ui.TabSheetPosition.Mode;
-import io.github.chromix.ui.TabSheetPosition.Sort;
 import org.junit.Test;
 
 public final class TabSheetPositionTest {
@@ -23,27 +22,16 @@ public final class TabSheetPositionTest {
 
     @Test public void segmentOrderAndInitialLocation() {
         assertArrayEquals(new Mode[]{Mode.PRIVATE, Mode.REGULAR, Mode.GROUPS}, Mode.values());
-        assertEquals(Mode.REGULAR, TabSheetPosition.initial(false, null).mode());
-        Object token = new Object();
-        assertEquals(new TabSheetPosition(Mode.GROUPS, token, Sort.ORIGINAL, 0, 0),
-                TabSheetPosition.initial(false, token));
-        assertEquals(new TabSheetPosition(Mode.PRIVATE, null, Sort.ORIGINAL, 0, 0),
-                TabSheetPosition.initial(true, token));
+        assertEquals(Mode.REGULAR, Mode.initial(false, null));
+        assertEquals(Mode.GROUPS, Mode.initial(false, new Object()));
+        assertEquals(Mode.PRIVATE, Mode.initial(true, new Object()));
     }
 
-    @Test public void restoreInsideGroupOrReturnToSortedFoldersWhenGone() {
-        Object token = new Object();
-        var saved = new TabSheetPosition(Mode.GROUPS, token, Sort.NAME, 7, -15);
-        assertEquals(saved, saved.restore(true, 12));
-        assertEquals(new TabSheetPosition(Mode.GROUPS, token, Sort.NAME, 2, 0), saved.restore(true, 3));
-        assertEquals(new TabSheetPosition(Mode.GROUPS, null, Sort.NAME, 0, 0), saved.restore(false, 10));
-    }
-
-    @Test public void rootPagesRetainScrollAndHandleEmptyLists() {
-        for (Mode mode : Mode.values()) {
-            var saved = new TabSheetPosition(mode, null, Sort.COUNT, 4, -10);
-            assertEquals(saved, saved.restore(false, 9));
-            assertEquals(new TabSheetPosition(mode, null, Sort.COUNT, 0, 0), saved.restore(false, 0));
-        }
+    @Test public void everyOpeningFollowsTheCurrentTab() {
+        Object group = new Object();
+        assertEquals(Mode.PRIVATE, Mode.initial(true, null));
+        assertEquals(Mode.REGULAR, Mode.initial(false, null));
+        assertEquals(Mode.GROUPS, Mode.initial(false, group));
+        assertEquals(Mode.PRIVATE, Mode.initial(true, null));
     }
 }

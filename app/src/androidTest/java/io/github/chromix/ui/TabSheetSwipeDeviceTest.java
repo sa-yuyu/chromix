@@ -8,6 +8,29 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class TabSheetSwipeDeviceTest extends InstrumentationTestCase {
+    public void testShorterPagesRetainHeightUntilViewportChanges() throws Throwable {
+        runTestOnUiThread(() -> {
+            var ctx = getInstrumentation().getTargetContext();
+            var card = new TabSheetSwipe(ctx) {
+                @Override boolean canStart(float y) { return true; }
+                @Override void drag(float dx) {}
+                @Override void finish(int step) {}
+            };
+            View list = new android.widget.FrameLayout(ctx);
+            card.addView(list, new android.widget.LinearLayout.LayoutParams(-1, -2, 1));
+            card.addView(new View(ctx), -1, 60);
+            int width = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY);
+            for (int[] step : new int[][]{{250, 900, 310}, {600, 900, 660}, {100, 900, 660},
+                    {100, 400, 160}, {700, 400, 400}, {80, 400, 400}}) {
+                list.setMinimumHeight(step[0]);
+                card.measure(width, View.MeasureSpec.makeMeasureSpec(step[1], View.MeasureSpec.AT_MOST));
+                card.layout(0, 0, 800, card.getMeasuredHeight());
+                assertEquals(step[2], card.getHeight());
+                assertEquals(step[2] - 60, list.getHeight());
+            }
+        });
+    }
+
     public void testOpenCentersActiveTabOnceAndClampsAtEnds() throws Throwable {
         runTestOnUiThread(() -> {
             var context = getInstrumentation().getTargetContext();
@@ -25,32 +48,33 @@ public final class TabSheetSwipeDeviceTest extends InstrumentationTestCase {
                     return item;
                 }
             });
-            var saved = new TabSheetPosition(TabSheetPosition.Mode.REGULAR, null,
-                    TabSheetPosition.Sort.ORIGINAL, 8, -10);
             Runnable layout = () -> {
                 int spec = View.MeasureSpec.makeMeasureSpec(5 * row, View.MeasureSpec.EXACTLY);
                 list.measure(spec, spec);
                 list.layout(0, 0, 5 * row, 5 * row);
             };
-            list.openAt(50, saved, false);
+            list.openAt(50);
             layout.run();
             assertEquals(48, list.getFirstVisiblePosition());
             assertEquals(2 * row, list.getChildAt(2).getTop());
             list.setSelectionFromTop(10, 0);
             layout.run();
             assertEquals(10, list.getFirstVisiblePosition());
-            list.openAt(99, saved, false);
+            list.openAt(99);
             layout.run();
             assertEquals(99, list.getLastVisiblePosition());
             assertEquals(5 * row, list.getChildAt(list.getChildCount() - 1).getBottom());
-            list.openAt(0, saved, false);
+            list.openAt(0);
             layout.run();
             assertEquals(0, list.getFirstVisiblePosition());
             assertEquals(0, list.getChildAt(0).getTop());
-            list.openAt(TabSheet.TabList.INVALID_POSITION, saved, false);
+            list.setSelectionFromTop(8, -10);
             layout.run();
             assertEquals(8, list.getFirstVisiblePosition());
-            assertEquals(-10, list.getChildAt(0).getTop());
+            list.openAt(TabSheet.TabList.INVALID_POSITION);
+            layout.run();
+            assertEquals(0, list.getFirstVisiblePosition());
+            assertEquals(0, list.getChildAt(0).getTop());
         });
     }
 

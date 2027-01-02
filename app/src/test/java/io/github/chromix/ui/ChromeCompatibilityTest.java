@@ -121,6 +121,7 @@ public final class ChromeCompatibilityTest {
             assertEquals(address && (mask & 64) != 0, enabled("bottom_address_input", group, false, false, on));
             assertEquals(addressTabs, enabled("bottom_address_tabs", group, false, false, on));
             assertEquals(addressTabs, enabled("bottom_address_swipe", group, false, false, on));
+            assertEquals(addressTabs, enabled("bottom_address_animation", group, false, false, on));
             assertEquals(addressMenu, enabled("bottom_address_menu", group, false, false, on));
             assertEquals(toolbarMenu || addressMenu, enabled("bottom_bar_menu_sheet", group, false, false, on));
         }

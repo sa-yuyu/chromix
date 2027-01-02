@@ -3,10 +3,9 @@
     <string name="tabs_regular">标签页</string>
     <string name="tabs_private">无痕</string>
     <string name="tabs_groups">分组</string>
-    <string name="tabs_new">新建标签页</string>
+    <string name="tabs_new">新标签页</string>
     <string name="tabs_new_private">新建无痕标签页</string>
     <string name="tabs_new_group">新建分组</string>
-    <string name="tabs_new_in_group">在组内新建</string>
     <string name="tabs_native">打开 Chrome 原生标签管理</string>
     <string name="tabs_dismiss">收起标签管理</string>
     <string name="tabs_back_groups">返回分组列表</string>

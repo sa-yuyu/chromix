@@ -371,9 +371,11 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                         var strings = ModuleStrings.forHost(host);
                         Object group = prefs.category(strings.getString(R.string.shortcuts));
                         for (int id : new int[]{R.string.keep_site_controls, R.string.site_controls_entry,
-                                R.string.site_controls_about, R.string.site_controls_history, R.string.menu_entry}) {
+                                R.string.site_controls_about, R.string.site_controls_history, R.string.qr_replace, R.string.menu_entry}) {
                             String title = strings.getString(id);
-                            View row = (View) prefs.toggle(group, title, "", () -> true, checked -> {});
+                            String summary = id == R.string.site_controls_entry
+                                    ? strings.getString(R.string.site_controls_unavailable) : "";
+                            View row = (View) prefs.toggle(group, title, summary, () -> true, checked -> {});
                             assertEquals(title, find(row, CompoundButton.class, v -> true).getContentDescription());
                             TextView label = find(row, TextView.class, v -> title.contentEquals(v.getText()));
                             assertNotNull(label);
@@ -386,6 +388,14 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                             assertEquals(0, label.getLayout().getEllipsisCount(last));
                             assertEquals(title.length(), label.getLayout().getLineEnd(last));
                             assertTrue(label.getLayout().getLineBottom(last) <= label.getHeight());
+                            if (!summary.isEmpty()) {
+                                TextView detail = find(row, TextView.class, v -> summary.contentEquals(v.getText()));
+                                assertNotNull(detail);
+                                int end = detail.getLineCount() - 1;
+                                assertEquals(0, detail.getLayout().getEllipsisCount(end));
+                                assertEquals(summary.length(), detail.getLayout().getLineEnd(end));
+                                assertTrue(detail.getLayout().getLineBottom(end) <= detail.getHeight());
+                            }
                         }
                     }
                 }

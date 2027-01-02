@@ -5,7 +5,7 @@ import static io.github.chromix.ui.ModuleStrings.string;
 
 import android.app.Activity;
 import android.content.Context;
-import android.text.TextUtils;
+import android.widget.ImageView;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -59,11 +59,42 @@ final class BottomBarSettingsPage {
             case "translate_id" -> Icon.TRANSLATE;
             case BottomToolbarConfig.SYNTHETIC_USERSCRIPTS -> Icon.SCRIPTS;
             case BottomToolbarConfig.SYNTHETIC_ADBLOCK -> Icon.AD_BLOCK;
+            case BottomToolbarConfig.SYNTHETIC_EDIT -> Icon.EDIT;
             case "share_menu_id" -> Icon.SHARE;
             case "request_desktop_site_id" -> Icon.DESKTOP;
-            case "preferences_id" -> Icon.SETTINGS;
+            case "preferences_id", BottomToolbarConfig.SYNTHETIC_SETTINGS -> Icon.SETTINGS;
+            case "reload_menu_id" -> Icon.UPDATE;
+            case "info_menu_id" -> Icon.GLOBE;
+            case "reader_mode_menu_id" -> Icon.READER;
+            case "new_tab_menu_id" -> Icon.NEW_TAB;
+            case "new_incognito_tab_menu_id" -> Icon.PRIVATE;
+            case "add_to_group_menu_id" -> Icon.FOLDER;
+            case "recent_tabs_menu_id" -> Icon.HISTORY;
+            case "universal_install", "homepage_menu_id" -> Icon.HOME;
+            case "back_menu_id" -> Icon.BACK;
+            case "forward_menu_id" -> Icon.FORWARD;
+            case "find_in_page_id" -> Icon.SEARCH;
+            case "offline_page_id" -> Icon.DOWNLOAD;
+            case "quick_delete_menu_id" -> Icon.DELETE;
             default -> Icon.MORE;
         };
+    }
+
+    // Resolve the same short label for the menu and its editor, even with a cached Chrome title.
+    static String menuLabel(Context context, String stableKey, String hostTitle) {
+        String key = BottomToolbarConfig.canonicalKey(stableKey);
+        int res = switch (key) {
+            case "reader_mode_menu_id" -> R.string.menu_reader;
+            case "new_incognito_tab_menu_id" -> R.string.menu_private_tab;
+            case "recent_tabs_menu_id" -> R.string.menu_recent_tabs;
+            case "add_to_group_menu_id" -> R.string.menu_add_group;
+            case "universal_install" -> R.string.menu_install;
+            case "all_bookmarks_menu_id", "downloads_menu_id", "open_history_menu_id", "find_in_page_id",
+                    "translate_id", "request_desktop_site_id", "offline_page_id", "new_tab_menu_id",
+                    "quick_delete_menu_id" -> fallbackMenuLabelRes(key);
+            default -> 0;
+        };
+        return res == 0 ? hostTitle : string(context, res);
     }
 
     static int fallbackMenuLabelRes(String key) {
@@ -75,9 +106,10 @@ final class BottomBarSettingsPage {
             case "translate_id" -> R.string.bottom_menu_label_translate;
             case BottomToolbarConfig.SYNTHETIC_USERSCRIPTS -> R.string.userscripts;
             case BottomToolbarConfig.SYNTHETIC_ADBLOCK -> R.string.adblock;
+            case BottomToolbarConfig.SYNTHETIC_EDIT -> R.string.bottom_menu_edit_order;
             case "share_menu_id" -> R.string.bottom_bar_action_share;
             case "request_desktop_site_id" -> R.string.bottom_menu_label_desktop_site;
-            case "preferences_id" -> R.string.settings;
+            case "preferences_id", BottomToolbarConfig.SYNTHETIC_SETTINGS -> R.string.settings;
             case "offline_page_id" -> R.string.bottom_menu_label_offline_download;
             case "new_tab_menu_id" -> R.string.bottom_bar_action_new_tab;
             case "new_incognito_tab_menu_id" -> R.string.bottom_menu_label_new_incognito_tab;
@@ -248,6 +280,8 @@ final class BottomBarSettingsPage {
             BottomToolbarConfig cfg = ui.store.bottomToolbarConfig();
             hidden.clear();
             hidden.addAll(cfg.menuHidden());
+            hidden.remove("preferences_id");
+            if (!cfg.showSettingsTile()) hidden.add(BottomToolbarConfig.SYNTHETIC_SETTINGS);
 
             titles.clear();
             for (BottomToolbarConfig.CatalogEntry entry : ui.store.bottomMenuCatalog()) {
@@ -262,6 +296,8 @@ final class BottomBarSettingsPage {
                 if (res != 0) titles.putIfAbsent(key, string(context, res));
             }
 
+            titles.put(BottomToolbarConfig.SYNTHETIC_SETTINGS, string(context, R.string.settings));
+            titles.put(BottomToolbarConfig.SYNTHETIC_EDIT, string(context, R.string.bottom_menu_edit_order));
             order.clear();
             Set<String> seen = new LinkedHashSet<>();
             List<String> base = cfg.menuOrder().isEmpty() ? BottomToolbarConfig.DEFAULT_MENU_ORDER : cfg.menuOrder();
@@ -273,6 +309,9 @@ final class BottomBarSettingsPage {
                 if (seen.add(key)) order.add(key);
             }
             for (String key : titles.keySet()) {
+                if (seen.add(key)) order.add(key);
+            }
+            for (String key : hidden) {
                 if (seen.add(key)) order.add(key);
             }
         }
@@ -287,79 +326,115 @@ final class BottomBarSettingsPage {
             }
         }
 
-        private void render() {
+        private int dp(int value) { return NativeUi.dp(context, value); }
+
+        private void render() { render(null, 0); }
+
+        private void render(String focusKey, int direction) {
             listContainer.removeAllViews();
-            int total = order.size();
-            for (int i = 0; i < total; i++) {
-                final int index = i;
-                String key = order.get(i);
-                boolean shown = !hidden.contains(key);
+            var parts = new BottomToolbarConfig(order, hidden).editorSections();
+            addGroup(R.string.menu_group_site, parts.header(), List.of(), focusKey, direction);
+            addGroup(R.string.menu_group_quick, parts.quick(), parts.movable(), focusKey, direction);
+            var pages = BottomToolbarConfig.toolPages(parts.tools());
+            for (int i = 0; i < pages.size(); i++) {
+                String title = pages.size() == 1 ? string(context, R.string.menu_group_tools)
+                        : ModuleStrings.forHost(context).getString(R.string.menu_tools_page, i + 1, pages.size());
+                addGroup(title, pages.get(i), parts.movable(), focusKey, direction);
+            }
+            addGroup(R.string.menu_group_hidden, parts.hidden(), List.of(), focusKey, direction);
+        }
+
+        private void addGroup(int label, List<String> keys, List<String> movable, String focusKey, int direction) {
+            addGroup(string(context, label), keys, movable, focusKey, direction);
+        }
+
+        private void addGroup(String label, List<String> keys, List<String> movable, String focusKey, int direction) {
+            if (keys.isEmpty()) return;
+            TextView heading = new TextView(context);
+            heading.setText(label);
+            heading.setTextSize(14);
+            heading.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            heading.setTextColor(NativeUi.accent(context));
+            heading.setAccessibilityHeading(true);
+            heading.setPaddingRelative(dp(14), listContainer.getChildCount() == 0 ? dp(4) : dp(20), dp(14), dp(8));
+            listContainer.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+            for (int i = 0; i < keys.size(); i++) {
+                String key = keys.get(i);
                 String title = labelForKey(key);
-
                 LinearLayout row = new LinearLayout(context);
-                row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(NativeUi.dp(context, 56));
-                row.setPaddingRelative(NativeUi.dp(context, 12), NativeUi.dp(context, 6),
-                        NativeUi.dp(context, 12), NativeUi.dp(context, 6));
-                row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), i, total));
+                row.setMinimumHeight(dp(60));
+                row.setPaddingRelative(dp(14), dp(4), dp(10), dp(4));
+                row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), i, keys.size()));
                 row.setClipToOutline(true);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) rowLp.topMargin = dp(2);
+                listContainer.addView(row, rowLp);
 
-                TextView titleView = new TextView(context);
-                titleView.setText(title);
-                titleView.setTextSize(15);
-                titleView.setSingleLine(true);
-                titleView.setEllipsize(TextUtils.TruncateAt.END);
-                titleView.setTextColor(NativeUi.color(context, android.R.attr.textColorPrimary));
-                row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+                ImageView icon = new ImageView(context);
+                icon.setImageDrawable(new ChromeUiIcon(context, fallbackMenuIcon(key), 22));
+                icon.setColorFilter(NativeUi.color(context, android.R.attr.textColorSecondary));
+                icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                row.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+                TextView name = new TextView(context);
+                name.setText(title);
+                name.setTextSize(15);
+                name.setTextColor(NativeUi.color(context, android.R.attr.textColorPrimary));
+                name.setPaddingRelative(dp(10), dp(6), dp(2), dp(6));
+                row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
 
-                int btnSize = NativeUi.dp(context, 48);
-                Button up = ui.material.iconButton(context);
-                NativeUi.centeredIcon(up, Icon.ARROW_UP);
-                up.setContentDescription(String.format(string(context, R.string.bottom_menu_move_up), title));
-                up.setEnabled(i > 0);
-                up.setOnClickListener(v -> move(index, index - 1));
-                row.addView(up, new LinearLayout.LayoutParams(btnSize, btnSize));
-
-                Button down = ui.material.iconButton(context);
-                NativeUi.centeredIcon(down, Icon.ARROW_DOWN);
-                down.setContentDescription(String.format(string(context, R.string.bottom_menu_move_down), title));
-                down.setEnabled(i < total - 1);
-                down.setOnClickListener(v -> move(index, index + 1));
-                row.addView(down, new LinearLayout.LayoutParams(btnSize, btnSize));
-
+                View focus = null;
+                int index = movable.indexOf(key);
+                if (index >= 0) {
+                    Button up = moveButton(row, title, movable, index, -1);
+                    Button down = moveButton(row, title, movable, index, 1);
+                    if (direction != 0) {
+                        focus = direction < 0 ? up : down;
+                        if (!focus.isEnabled()) focus = direction < 0 ? down : up;
+                    }
+                }
                 CompoundButton toggle = ui.material.toggle(context);
-                toggle.setChecked(shown);
-                toggle.setContentDescription(String.format(string(context, R.string.bottom_menu_show_item), title));
+                toggle.setChecked(!hidden.contains(key));
+                toggle.setContentDescription(ModuleStrings.forHost(context).getString(R.string.bottom_menu_show_item, title));
                 toggle.setOnCheckedChangeListener((button, checked) -> {
                     if (checked) hidden.remove(key);
                     else hidden.add(key);
-                    if (!persist()) {
-                        loadState();
-                        render();
-                    }
+                    if (!persist()) loadState();
+                    render(key, 0);
                 });
-                LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(-2, -2);
-                toggleLp.setMarginStart(NativeUi.dp(context, 4));
-                row.addView(toggle, toggleLp);
-
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) rowLp.topMargin = NativeUi.dp(context, 2);
-                listContainer.addView(row, rowLp);
+                row.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
+                if (key.equals(focusKey)) {
+                    View target = focus == null ? toggle : focus;
+                    target.post(() -> {
+                        if (!target.isAttachedToWindow()) return;
+                        if (!target.isInTouchMode()) target.requestFocus();
+                        row.requestRectangleOnScreen(new android.graphics.Rect(0, 0, row.getWidth(), row.getHeight()));
+                    });
+                }
             }
         }
 
-        private void move(int from, int to) {
-            if (from < 0 || to < 0 || from >= order.size() || to >= order.size() || from == to) return;
-            String moved = order.remove(from);
-            order.add(to, moved);
-            if (!persist()) loadState();
-            render();
+        private Button moveButton(LinearLayout row, String title, List<String> movable, int index, int step) {
+            Button button = ui.material.iconButton(context);
+            NativeUi.centeredIcon(button, step < 0 ? Icon.ARROW_UP : Icon.ARROW_DOWN);
+            int description = step < 0 ? R.string.bottom_menu_move_up : R.string.bottom_menu_move_down;
+            button.setContentDescription(ModuleStrings.forHost(context).getString(description, title));
+            int next = index + step;
+            button.setEnabled(next >= 0 && next < movable.size());
+            button.setOnClickListener(v -> {
+                String key = movable.get(index);
+                // Swap visible neighbors without moving hidden or fixed entries in storage.
+                java.util.Collections.swap(order, order.indexOf(key), order.indexOf(movable.get(next)));
+                if (!persist()) loadState();
+                render(key, step);
+            });
+            row.addView(button, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            return button;
         }
 
         private String labelForKey(String key) {
             String known = titles.get(key);
-            if (known != null && !known.isEmpty()) return known;
+            if (known != null && !known.isEmpty()) return menuLabel(context, key, known);
             int res = fallbackMenuLabelRes(key);
             return res != 0 ? string(context, res) : key;
         }

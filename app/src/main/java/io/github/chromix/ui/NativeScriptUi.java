@@ -589,6 +589,8 @@ public final class NativeScriptUi {
         default int scrollY() { return 0; }
         default void scrollTo(int y) { }
         default boolean embedded() { return false; }
+        default boolean inMenu() { return false; }
+        default void summary(String text) { }
     }
     record PanelSession(Runnable start, Runnable cleanup) { }
 

@@ -51,22 +51,20 @@ final class ChromeSettingsPage {
                 strings.getString(R.string.restart_chrome_to_apply), () -> store.chrome(ChromeFlag.NTP_GRID),
                 value -> store.setChrome(ChromeFlag.NTP_GRID, value));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
-        Object qrScan = prefs.toggle(entries, strings.getString(R.string.qr_replace),
-                strings.getString(R.string.qr_summary), () -> store.chrome(ChromeFlag.QR_SCAN),
+        Object qrScan = prefs.toggle(entries, strings.getString(R.string.qr_replace), "",
+                () -> store.chrome(ChromeFlag.QR_SCAN),
                 value -> store.setChrome(ChromeFlag.QR_SCAN, value));
-        prefs.linkWithArrow(entries, strings.getString(R.string.site_controls), "site_controls_settings");
-        boolean siteControlsAvailable = ChromePageInfoHooks.isActive();
-        Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry),
-                siteControlsAvailable ? strings.getString(R.string.menu_summary) : "",
+        Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry), "",
                 () -> store.chrome(ChromeFlag.APP_MENU_ENTRY), value -> {
                     store.setChrome(ChromeFlag.APP_MENU_ENTRY, value);
                     page.refresh.run();
                 });
         Object bottomToolbar = BottomBarSettingsPage.entry(ui, page, prefs, entries, false);
         Object bottomAddress = BottomBarSettingsPage.entry(ui, page, prefs, entries, true);
+        prefs.linkWithArrow(entries, strings.getString(R.string.site_controls), "site_controls_settings");
         Object omnibox = prefs.category(strings.getString(R.string.omnibox));
         if (ui.omniboxHistoryAvailable) {
-            prefs.toggle(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.hide_history_summary),
+            prefs.toggle(omnibox, strings.getString(R.string.hide_history), "",
                     () -> store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY),
                     value -> store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value));
         } else {

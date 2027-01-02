@@ -31,18 +31,87 @@ public final class BottomToolbarConfigTest {
         }
     }
 
-    @Test public void defaultPageOneShowsExactTenPriorityItemsWithoutToolbarDuplicates() {
+    @Test public void editorUsesMenuBoundariesWithoutCountingHiddenOrFixedActions() throws Exception {
+        var order = new java.util.ArrayList<>(BottomToolbarConfig.DEFAULT_MENU_ORDER);
+        order.addAll(List.of("new_tab_menu_id", "recent_tabs_menu_id", "help_id"));
+        var hidden = Set.of("downloads_menu_id", "share_menu_id", "preferences_id", "help_id");
+        var config = new BottomToolbarConfig(order, hidden);
+        var parts = config.editorSections();
+        assertEquals(List.of("info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id"), parts.header());
+        assertFalse(parts.movable().contains("preferences_id"));
+        assertFalse(parts.hidden().contains("preferences_id"));
+        assertEquals(List.of("downloads_menu_id", "help_id"), parts.hidden());
+        assertEquals(4, parts.quick().size());
+        var pages = BottomToolbarConfig.toolPages(parts.tools());
+        assertEquals(1, pages.size());
+        assertEquals("recent_tabs_menu_id", pages.get(0).get(6));
+        assertEquals(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, parts.quick().get(3));
+        java.util.Collections.swap(order, order.indexOf(parts.quick().get(3)), order.indexOf(parts.tools().get(0)));
+        var restored = BottomToolbarConfig.fromStorage(new BottomToolbarConfig(order, hidden).toJson().toString());
+        var moved = restored.editorSections();
+        assertEquals(BottomToolbarConfig.SYNTHETIC_ADBLOCK, moved.quick().get(3));
+        assertEquals(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, moved.tools().get(0));
+        assertEquals(parts.hidden(), moved.hidden());
+        assertEquals(moved.quick(), BottomToolbarConfig.sections(BottomToolbarConfig.mergeMenuItems(
+                order, key -> key, restored.menuOrder(), restored.menuHidden()), key -> key).quick());
+        var empty = new BottomToolbarConfig(order, Set.copyOf(order)).editorSections();
+        assertTrue(empty.movable().isEmpty());
+        assertEquals(order.size() - 5, empty.hidden().size());
+    }
+
+    @Test public void visibleSectionsKeepHostActionsSeparateAndNeverRepeatItems() {
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
                 REGULAR_PAGE_LIVE, s -> s, List.of(), BottomToolbarConfig.defaults().menuHidden());
-        assertEquals(List.of("bookmark_this_page_id", "all_bookmarks_menu_id"), merged.subList(0, 2));
-        assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER, merged.subList(0, 10));
+        var parts = BottomToolbarConfig.sections(merged, key -> key);
+        assertEquals(Set.of("info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id",
+                "preferences_id"), parts.fixed().keySet());
+        assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
+                "find_in_page_id"), parts.quick());
+        var pages = BottomToolbarConfig.toolPages(parts.tools());
+        assertEquals(List.of("chromix_userscripts", "chromix_adblock", "request_desktop_site_id",
+                "translate_id", "offline_page_id", "new_tab_menu_id", "new_incognito_tab_menu_id",
+                "quick_delete_menu_id"), pages.get(0));
+        assertEquals(List.of("recent_tabs_menu_id"), pages.get(1));
         assertFalse(merged.contains("back_menu_id"));
         assertFalse(merged.contains("forward_menu_id"));
         assertFalse(merged.contains("homepage_menu_id"));
-        assertTrue(merged.subList(10, merged.size()).contains("offline_page_id"));
-        assertTrue(merged.subList(10, merged.size()).contains("reload_menu_id"));
-        assertTrue(merged.subList(10, merged.size()).contains("new_tab_menu_id"));
-        assertTrue(merged.subList(10, merged.size()).contains("find_in_page_id"));
+    }
+
+    @Test public void toolPagesKeepEightItemsInOrderUntilTheLastPage() {
+        for (int n = 0; n <= BottomToolbarConfig.MAX_KEYS; n++) {
+            var items = java.util.stream.IntStream.range(0, n).boxed().toList();
+            var pages = BottomToolbarConfig.toolPages(items);
+            assertEquals((n + 7) / 8, pages.size());
+            assertEquals(items, pages.stream().flatMap(List::stream).toList());
+            for (int i = 0; i < pages.size(); i++) assertEquals(Math.min(8, n - 8 * i), pages.get(i).size());
+            if (n == 13) assertEquals(List.of(8, 5), pages.stream().map(List::size).toList());
+        }
+    }
+
+    @Test public void settingsTileIsOptInIndependentlyOfLegacyFooterVisibility() throws Exception {
+        String tile = BottomToolbarConfig.SYNTHETIC_SETTINGS;
+        assertFalse(BottomToolbarConfig.defaults().showSettingsTile());
+        var legacy = new BottomToolbarConfig(List.of("settings_menu_id"), Set.of("preferences_id"));
+        assertFalse(legacy.showSettingsTile());
+        assertTrue(legacy.editorSections().hidden().isEmpty());
+        for (boolean visible : new boolean[]{false, true}) {
+            var config = new BottomToolbarConfig(List.of("preferences_id", tile),
+                    visible ? Set.of("preferences_id") : Set.of(tile));
+            var restored = BottomToolbarConfig.fromStorage(config.toJson().toString());
+            assertEquals(visible, restored.showSettingsTile());
+            assertEquals(visible ? List.of(tile) : List.of(), restored.editorSections().movable());
+            assertEquals(visible ? List.of() : List.of(tile), restored.editorSections().hidden());
+        }
+    }
+
+    @Test public void editPositionAndVisibilitySurviveRestore() throws Exception {
+        String edit = BottomToolbarConfig.SYNTHETIC_EDIT;
+        for (boolean hide : new boolean[]{true, false}) {
+            var config = new BottomToolbarConfig(List.of(edit, "new_tab_menu_id"), hide ? Set.of(edit) : Set.of());
+            var restored = BottomToolbarConfig.fromStorage(config.toJson().toString());
+            assertEquals(config, restored);
+            assertEquals(hide ? List.of("new_tab_menu_id") : config.menuOrder(), restored.editorSections().quick());
+        }
     }
 
     @Test public void legacySlotsAreIgnoredAndDroppedWithoutLosingMenuPreferences() throws Exception {
@@ -86,8 +155,11 @@ public final class BottomToolbarConfigTest {
                 "auto_dark_web_contents_id", "auto_dark_web_contents_check_id");
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
                 live, s -> s, List.of(), Set.of());
-        assertEquals(List.of("bookmark_this_page_id", "request_desktop_site_id", "auto_dark_web_contents_id"),
-                merged.stream().map(BottomToolbarConfig::canonicalKey).toList());
+        var sections = BottomToolbarConfig.sections(merged, s -> s);
+        assertEquals(3, merged.size());
+        assertEquals(Set.of("bookmark_this_page_id"), sections.fixed().keySet());
+        assertEquals(List.of("request_desktop_site_id", "auto_dark_web_contents_id"),
+                sections.quick().stream().map(BottomToolbarConfig::canonicalKey).toList());
         assertEquals("bookmark_this_page_id", BottomToolbarConfig.canonicalKey("bookmark_this_page_menu_id"));
         assertEquals("request_desktop_site_id", BottomToolbarConfig.canonicalKey("request_desktop_site_check_id"));
         assertEquals("auto_dark_web_contents_id", BottomToolbarConfig.canonicalKey("auto_dark_web_contents_check_id"));
@@ -111,19 +183,9 @@ public final class BottomToolbarConfigTest {
         List<String> merged = BottomToolbarConfig.mergeMenuItemsWithPlaceholders(
                 ntpLive, s -> s, List.of(), Set.of(),
                 key -> BottomToolbarConfig.DEFAULT_MENU_KEY_SET.contains(key) ? "placeholder:" + key : null);
-        assertEquals(List.of(
-                "placeholder:bookmark_this_page_id",
-                "all_bookmarks_menu_id",
-                "open_history_menu_id",
-                "downloads_menu_id",
-                "placeholder:translate_id",
-                BottomToolbarConfig.SYNTHETIC_USERSCRIPTS,
-                BottomToolbarConfig.SYNTHETIC_ADBLOCK,
-                "placeholder:share_menu_id",
-                "placeholder:request_desktop_site_id",
-                "preferences_id",
-                "new_tab_menu_id",
-                "recent_tabs_menu_id"), merged);
+        assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER, merged.subList(0, 15).stream()
+                .map(item -> item.replace("placeholder:", "")).toList());
+        assertEquals(List.of("new_tab_menu_id", "recent_tabs_menu_id"), merged.subList(15, 17));
 
         List<String> filtered = BottomToolbarConfig.mergeMenuItemsWithPlaceholders(
                 ntpLive, s -> s, List.of(), Set.of("translate_id", "share_menu_id"),
@@ -136,16 +198,16 @@ public final class BottomToolbarConfigTest {
         assertTrue(filtered.contains("placeholder:request_desktop_site_id"));
     }
 
-    @Test public void gridColumnsAndPaginationAdaptForNarrowAndLargeFont() {
-        assertEquals(5, BottomToolbarConfig.gridColumns(360f, 1.0f));
-        assertEquals(5, BottomToolbarConfig.gridColumns(411f, 1.29f));
-        assertEquals(4, BottomToolbarConfig.gridColumns(339f, 1.0f));
-        assertEquals(4, BottomToolbarConfig.gridColumns(411f, 1.3f));
-        List<List<String>> pages = BottomToolbarConfig.paginate(REGULAR_PAGE_LIVE, 5);
-        assertEquals(3, pages.size());
-        assertEquals(10, pages.get(0).size());
-        assertEquals(10, pages.get(1).size());
-        assertEquals(1, pages.get(2).size());
+    @Test public void sectionsHonorHiddenHeaderAliasesAndUserOrderEvenWhenEmpty() {
+        var merged = BottomToolbarConfig.mergeMenuItems(List.of("settings_menu_id", "info_menu_id",
+                "bookmark_this_page_menu_id", "open_history_menu_id", "downloads_menu_id"), s -> s,
+                List.of("downloads_menu_id", "preferences_id"), Set.of("bookmark_this_page_id", "info_menu_id"));
+        var parts = BottomToolbarConfig.sections(merged, s -> s);
+        assertEquals(Map.of("preferences_id", "settings_menu_id"), parts.fixed());
+        assertEquals(List.of("downloads_menu_id", "open_history_menu_id"), parts.quick());
+        assertTrue(parts.tools().isEmpty());
+        assertTrue(BottomToolbarConfig.toolPages(parts.tools()).isEmpty());
+        assertTrue(BottomToolbarConfig.sections(List.<String>of(), key -> key).quick().isEmpty());
     }
 
     @Test public void bottomBarFeaturesAreOptInAndBackedUpSeparately() throws Exception {

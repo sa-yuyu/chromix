@@ -91,7 +91,7 @@ public final class HookStatus {
         define("plus_homepage", HookStatus.Group.PAGE, "点按加号打开主页", io.github.chromix.R.string.plus_homepage);
         define("ntp_grid", HookStatus.Group.PAGE, "多行快捷方式", io.github.chromix.R.string.ntp_grid);
         define("ntp_limit", HookStatus.Group.PAGE, "添加更多快捷方式", io.github.chromix.R.string.ntp_limit);
-        define(NtpShortcutsPolicy.ID, HookStatus.Group.PAGE, "仅显示手动快捷方式",
+        define(NtpShortcutsPolicy.ID, HookStatus.Group.PAGE, "仅显示手动添加的快捷方式",
                 io.github.chromix.R.string.manual_ntp_shortcuts_only);
         define("created_window", HookStatus.Group.PAGE, "网页新窗口脚本预注册", io.github.chromix.R.string.hook_created_window);
         define("created_window_resume", HookStatus.Group.PAGE, "网页新窗口导航恢复", io.github.chromix.R.string.hook_created_window_resume);
@@ -119,6 +119,7 @@ public final class HookStatus {
         define("bottom_address_ntp", HookStatus.Group.BOTTOM_BAR, "新标签页保持底部地址栏", io.github.chromix.R.string.hook_bottom_address_ntp);
         define("bottom_address_menu", HookStatus.Group.BOTTOM_BAR, "底部地址栏菜单", io.github.chromix.R.string.hook_bottom_address_menu);
         define("bottom_address_tabs", HookStatus.Group.BOTTOM_BAR, "底部地址栏标签按钮", io.github.chromix.R.string.hook_bottom_address_tabs);
+        define("bottom_address_animation", HookStatus.Group.BOTTOM_BAR, "底部地址栏新标签页动画", io.github.chromix.R.string.hook_bottom_address_animation);
         define("bottom_address_swipe", HookStatus.Group.BOTTOM_BAR, "底部地址栏上滑", io.github.chromix.R.string.hook_bottom_address_swipe);
         define("bottom_bar_menu_sheet", HookStatus.Group.BOTTOM_BAR, "双排滑动菜单委托", io.github.chromix.R.string.hook_bottom_bar_menu_sheet);
         define("settings_title_view", HookStatus.Group.SETTINGS, "自定义页面标题", io.github.chromix.R.string.hook_settings_title_view);
