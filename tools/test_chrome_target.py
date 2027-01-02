@@ -9,13 +9,17 @@ from unittest.mock import Mock, patch
 
 import debug_settings
 from regression import runner
+from regression.pages import prepare_browser
 from regression.plan import ROOT, discover, select
 import test_cold_start as cold
 
 
 BETA = 'com.chrome.beta'
 CASES = {'adblock.frames.both', 'adblock.frames.filter', 'adblock.frames.degraded', 'adblock.lifecycle.frames',
+         'adblock.frames.scripts', 'adblock.frames.neither', 'scripts.compat.sync',
+         'scripts.compat.values_start', 'scripts.compat.values_page', 'scripts.compat.values_end',
          'adblock.lifecycle.disabled', 'scripts.compat.values_independent', 'scripts.compat.restart',
+         'scripts.compat.cross_history', 'scripts.compat.fallback',
          'scripts.documents.late_frames', 'scripts.documents.churn'}
 
 
@@ -44,6 +48,7 @@ class ChromeTargetTest(unittest.TestCase):
                                                  '--chrome-package', package, '--dry-run']))
             for args in (['case', 'scripts.compat.restart', '--chrome-package', 'other'],
                          ['case', 'tabs.pages.isolated', '--chrome-package', BETA],
+                         ['check', '--tag', 'external_scripts', '--chrome-package', BETA],
                          ['suite', 'scripts', '--chrome-package', BETA]):
                 with contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                     runner.main([*args, '--dry-run'])
@@ -71,6 +76,17 @@ class ChromeTargetTest(unittest.TestCase):
             versions = '  versionName=1.2.3.4\n  versionName=0.1.2.3'
             with self.assertRaises(runner.Blocked):
                 ctx.preflight()
+
+    def test_dual_cases_cannot_fall_back_to_unverified_forward(self):
+        for package in (cold.CHROME, BETA):
+            ctx = SimpleNamespace(chrome_package=package, chrome_version=None,
+                                  case=SimpleNamespace(tags=['dual_chrome']))
+            with self.subTest(package=package), patch.object(cold, 'adb') as adb, \
+                    patch.object(cold, 'install_fixture') as fixture:
+                with self.assertRaises(runner.Blocked):
+                    prepare_browser(ctx, [])
+                adb.assert_not_called()
+                fixture.assert_not_called()
 
     def test_settings_and_fixture_are_scoped_including_removal(self):
         with patch.object(cold, 'ensure_test_apk', return_value='/fixture.apk'), \
@@ -143,6 +159,18 @@ class DevToolsTest(unittest.TestCase):
                 self.devtools.connect('123')
         self.assertFalse(any(c.args[0] == 'forward' for c in self.adb.call_args_list))
         self.request.assert_not_called()
+
+    def test_changed_owner_blocks_both_frame_observer_and_tab_cleanup(self):
+        self.devtools.connect(self.pid)
+        self.request.reset_mock()
+        self.inode = '82'
+        with self.assertRaises(runner.Blocked):
+            _ = self.devtools.port
+        with self.assertRaises(runner.Blocked):
+            self.devtools('close/owned')
+        self.request.assert_not_called()
+        self.devtools.close()
+        self.adb.assert_called_with('forward', '--remove', 'tcp:4321')
 
     def test_wrong_version_or_package_drops_forward(self):
         for reply in [{'Browser': 'Chrome/0'}, {'Browser': 'Chrome/'+self.version, 'Android-Package': cold.CHROME}]:

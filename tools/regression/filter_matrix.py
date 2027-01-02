@@ -203,7 +203,7 @@ unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
         if match:
             ctx.event('filter_trace', device_us=int(float(match[1]) * 1000000), trace=match[2])
     legacy = runpy.run_path(str(ROOT/'tools/test'))
-    with legacy['watch_frames'](ctx.adb, port=getattr(query, 'port', None)) as watcher:
+    with legacy['watch_frames'](ctx.adb, port=query.port if ctx.chrome_version else None) as watcher:
         output = watcher.communicate(input=f'{port} {path}\n',timeout=8)[0]
         if output.strip() != 'nested':
             raise Failure('two live OOPIF targets not confirmed')

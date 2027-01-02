@@ -44,13 +44,28 @@ Device commands can replace installed APKs, force-stop Chrome, create local test
 
 ### Comparing stable Chrome and Chrome Beta
 
-Stable Chrome (`com.android.chrome`) remains the default. Use the same local Debug build and matching Android test APK for both runs. The `dual_chrome` tag selects nine local cases covering filtering with and without scripts, disabled Page restore (`adblock.frames.degraded`), frame teardown with filtering enabled and disabled, independent value writes, restart persistence, late frames and frame churn. The degraded case still checks ad blocking and parameter removal in every frame. A Beta plan containing any other case is rejected before device discovery.
+Stable Chrome (`com.android.chrome`) remains the default. Use the same local Debug build and matching Android test APK for both runs. The `dual_chrome` tag selects 17 local cases. A Beta plan containing any other case is rejected before device discovery.
+
+| Cases | Expected evidence |
+| --- | --- |
+| `scripts.compat.values_start`, `scripts.compat.values_page`, `scripts.compat.values_end`, `scripts.compat.values_independent` | Check the first read after immediate navigation, deletion, reinsertion order and the next write. Cover content at document start and end, page at document start, and an unrelated dependency failure. Select all four with `--tag values_navigation`. |
+| `scripts.compat.sync`, `scripts.compat.restart` | Check both tabs' listener order and remote flags after a rejected batch followed by a successful write. Check persistence separately across a browser restart. |
+| `scripts.compat.cross_history` | Navigate from `127.0.0.1` to `localhost`, then back and forward. Each page must load once. Require independent `pageshow.persisted` events and GM reads and writes in both original documents. Check `lifecycle` and `persisted=2` in the `compatibility` event. |
+| `scripts.compat.fallback` | Keep the phone unlocked with only the selected browser in the foreground for the tap. The control and its same-origin popup must each run once and share GM values. Check `realms` in the `compatibility` event for `page` followed by `content`. The popup must retain its opener and cannot see the page marker. |
+| `scripts.documents.late_frames`, `scripts.documents.churn` | Check late injection, GM replies and short-lived frames. |
+| `adblock.frames.filter`, `adblock.frames.both`, `adblock.frames.scripts`, `adblock.frames.neither`, `adblock.frames.degraded` | Cover all four script and filtering combinations. With filtering off, require ad requests and execution, unchanged page and top-level Worker parameters, and the expected script count in each frame. Disabling Page restore still requires blocking and parameter removal. |
+| `adblock.lifecycle.frames`, `adblock.lifecycle.disabled` | Check frame teardown and connection state with filtering on and off. |
 
 ```sh
 python3 -B tools/test check --tag dual_chrome --chrome-package com.chrome.beta --dry-run
 python3 -B tools/test check --tag dual_chrome --chrome-package com.android.chrome
 python3 -B tools/test check --tag dual_chrome --chrome-package com.chrome.beta
-python3 -B tools/test case adblock.frames.filter --chrome-package com.chrome.beta
+python3 -B tools/test check --tag values_navigation --chrome-package com.chrome.beta
+python3 -B tools/test case scripts.compat.sync --chrome-package com.chrome.beta
+python3 -B tools/test case scripts.compat.cross_history --chrome-package com.chrome.beta
+python3 -B tools/test case scripts.compat.fallback --chrome-package com.chrome.beta
+python3 -B tools/test case adblock.frames.scripts --chrome-package com.chrome.beta
+python3 -B tools/test case adblock.frames.neither --chrome-package com.chrome.beta
 ```
 
 Run one browser at a time. The runner only stops the selected package. It verifies that the browser PID owns the listening DevTools socket, checks the installed version against CDP, and shares that forward with frame observers. The restart case binds again after relaunch. If ownership cannot be verified, the run is blocked. Keep separate report directories and check the package in `plan.json`, the version and socket type in `events.jsonl`, and both `summary.json` and `cleanup.json` before comparing results.

@@ -18,23 +18,25 @@ final class AdBlockFiltering {
     private final AdBlockRequests requests = new AdBlockRequests();
     private record Waiting(FrameTarget child, String loader, EarlyResource resource) {}
     private final Map<RequestKey, Waiting> earlyResources = new LinkedHashMap<>();
-    record EarlyResource(String frameId, String networkId, JSONObject details, String origin,
+    private record EarlyResource(String frameId, String networkId, JSONObject details, String origin,
                                  ScheduledFuture<?> timeout) {}
-    int waitingForTree;
+    final AdBlockInitialRequests initial;
 
     AdBlockFiltering(AdBlockSession owner) {
         this.owner = owner;
+        initial = new AdBlockInitialRequests(owner.loop);
     }
 
     boolean full() {
-        return requests.full(earlyResources.size() + waitingForTree);
+        return requests.full(earlyResources.size() + initial.size());
     }
 
     boolean contains(RequestKey key) {
-        return requests.contains(key);
+        return requests.contains(key) || initial.contains(key);
     }
 
     void close() {
+        initial.close();
         for (Waiting wait : earlyResources.values()) wait.resource.timeout().cancel(false);
         earlyResources.clear();
     }
@@ -80,7 +82,7 @@ final class AdBlockFiltering {
         // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
         if (full()) {
             owner.failOpen("queue_full", "inflight=" + requests.inFlight() + " sent=" + requests.sent()
-                    + " early=" + earlyResources.size() + " tree=" + waitingForTree);
+                    + " early=" + earlyResources.size() + " tree=" + initial.size());
             owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
             return;
         }

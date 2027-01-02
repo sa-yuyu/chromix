@@ -13,7 +13,7 @@ from urllib.request import urlopen
 import uuid
 
 from regression.plan import ROOT
-from regression.runner import Blocked, Failure, save
+from regression.runner import Blocked, Failure, STABLE, save
 
 ASSETS = ROOT / 'tools/fixtures/tab-pressure'
 KINDS = ('top', 'cross', 'nested')
@@ -216,6 +216,8 @@ def prepare_browser(ctx, fixtures, scripts=True, filtering=True, isolated=False,
     from functools import partial
     import debug_settings as ds
     package = ctx.chrome_package
+    if not ctx.chrome_version and (package != STABLE or 'dual_chrome' in ctx.case.tags):
+        raise Blocked('missing Chrome version for verified DevTools connection')
     broadcast = partial(ds.broadcast, package=package)
     legacy = runpy.run_path(str(ROOT/'tools/test'))
     stop(package)

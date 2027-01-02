@@ -132,7 +132,8 @@ def run(ctx, kind, run_at=None, *, broken_dependency=False, realm='content'):
                     if phase in ('entered','read','written'):
                         trace.append(role+':'+phase)
                 elif shown:
-                    lifecycle.append((role, row.get('phase') == 'restored'))
+                    phase = row.get('phase')
+                    lifecycle.append((role, phase == 'restored' if phase in ('initial', 'restored') else None))
                 else:
                     rows.append((role, row))
                 changed.notify_all()
@@ -165,13 +166,13 @@ void 0;'''))
     pid, width, height, query = prepare_browser(ctx, fixtures, filtering=False)
 
     def targets():
-        return [x['id'] for x in json.loads(query('list')) if x.get('type') == 'page'
+        return [(x['id'], x['url']) for x in json.loads(query('list')) if x.get('type') == 'page'
                 and x.get('url') in urls.values() and re.fullmatch('[a-zA-Z0-9_-]+',x['id'])]
 
     def retire():
         if not adb('shell','pidof -s '+CHROME+' || true'):
             return
-        for target in targets():
+        for target, _ in targets():
             query('close/'+target)
         until = time.monotonic()+5
         while targets():
@@ -201,18 +202,31 @@ void 0;'''))
         query.connect(adb('shell','pidof','-s',CHROME))
     elif kind == 'fallback':
         wait(1)
-        if len(targets()) != 1 or CHROME+'/' not in adb('shell','dumpsys activity activities | grep -i resumedactivity | head -4'):
+        live = targets()
+        foreground = adb('shell','dumpsys activity activities | grep -i resumedactivity || true')
+        resumed = set(re.findall(r'(?<!\S)([\w.]+)/', foreground))
+        if len(live) != 1 or live[0][1] != urls['a'] or resumed != {CHROME}:
             raise Failure('missing foreground opener')
         adb('shell','input','tap',str(width//2),str(height//2))
     wait(len(PLAN[kind]))
     current = adb('shell','pidof','-s',CHROME)
     if not current.isdigit() or (pid != current) != (kind == 'restart'):
         raise Failure('unexpected Chrome process lifetime')
-    if len(targets()) != (2 if kind in ('sync','fallback') else 1):
+    live = targets()
+    if len(live) != (2 if kind in ('sync','fallback') else 1):
         raise Failure('incorrect number of live tabs')
+    if kind in ('cross_history', 'fallback'):
+        expected = {urls['b']} if kind == 'cross_history' else set(urls.values())
+        if {url for _, url in live} != expected or len({target for target, _ in live}) != len(live):
+            raise Failure('unexpected fixture tabs')
     with changed:
         validate(kind, loads, rows)
-        if kind == 'cross_history' and lifecycle != [('a',False),('b',False),('a',True),('b',True)]:
-            raise Failure('missing independent pageshow evidence')
+        evidence = {}
+        if kind == 'cross_history':
+            if lifecycle != [('a',False),('b',False),('a',True),('b',True)]:
+                raise Failure('missing independent pageshow evidence')
+            evidence['lifecycle'] = lifecycle
+        elif kind == 'fallback':
+            evidence['realms'] = [row['realm'] for _, row in rows]
         ctx.event('compatibility', scenario=kind, trace=trace[:8], reports=len(rows), restarted=pid != current,
-                  persisted=sum(row.get('restored') is True for _,row in rows))
+                  persisted=sum(row.get('restored') is True for _,row in rows), **evidence)

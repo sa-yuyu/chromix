@@ -412,12 +412,7 @@ public final class ScriptEarlyRuntime {
         return ScriptRetryPolicy.reconnectBackoffMs(starting, warmingUp, failureStreak);
     }
 
-    static final long VALUES_REFRESH_DEBOUNCE_MS = 1500L;
     private static final long VALUE_CONFIRMATION_TIMEOUT_MS = 5000L;
-
-    static boolean shouldDeferValuesRefresh(boolean configChanged, boolean valuesChanged, long dirtyAgeMs) {
-        return !configChanged && valuesChanged && dirtyAgeMs >= 0 && dirtyAgeMs < VALUES_REFRESH_DEBOUNCE_MS;
-    }
 
     // Visibility can precede navigation. Only resume an already managed connection.
     void reconnectVisible(Object contents) {
@@ -778,16 +773,14 @@ public final class ScriptEarlyRuntime {
         }
 
         // Only the writer's tab must publish its snapshot before an awaited write can navigate.
-        // Keep the bridge free for unrelated requests and coalesce writes from the same exchange.
-        private final Set<ScriptEngine.Instance> writers = new LinkedHashSet<>();
+        private final ScriptValueWriters writers = new ScriptValueWriters();
 
         void confirmValues(ScriptEngine.Instance writer, JSONObject reply) {
-            writer.values.awaitPublication(reply, store.valuesRevision());
-            if (writers.add(writer) && writers.size() == 1) main.post(this::publishValues);
+            if (writers.await(writer, writer.earlyHandle.entry.id, reply, store.valuesRevision())) {
+                main.post(this::publishValues);
+            }
             main.postAtTime(() -> {
-                if (!writer.values.expire(reply)) return;
-                if (!writer.values.awaitingPublication()) writers.remove(writer);
-                if (writer.stopped) return;
+                if (!writers.expire(writer, reply) || writer.stopped) return;
                 // The transaction committed. Keep valuePatch so the renderer won't roll it back.
                 try { reply.put("error", "脚本数据已保存，但新页面的数据同步超时"); }
                 catch (org.json.JSONException ignored) { }
@@ -796,33 +789,27 @@ public final class ScriptEarlyRuntime {
         }
 
         void cancelValues(ScriptEngine.Instance writer) {
-            if (writers.remove(writer)) writer.values.cancelPublication(main::removeCallbacksAndMessages);
-        }
-
-        private static boolean canPublishValues(ScriptPreparationState state, ScriptEngine.Instance writer) {
-            return state == ScriptPreparationState.NONE || !state.ids().contains(writer.earlyHandle.entry.id);
+            writers.cancel(writer, main::removeCallbacksAndMessages);
         }
 
         private void publishValues() {
             if (closed || disposed || busy || writers.isEmpty()) return;
             ScriptPreparationState state = preparationState;
             long nowMs = System.currentTimeMillis();
-            boolean hasHealthyWriter = false;
-            writers.removeIf(writer -> {
-                if (!canPublishValues(state, writer)) return false;
-                writer.values.publish(appliedValuesRevision, reply -> {
-                    main.removeCallbacksAndMessages(reply);
-                    engine.enqueueReply(writer, reply);
-                });
-                return !writer.values.awaitingPublication();
-            });
-            for (ScriptEngine.Instance writer : writers) {
-                if (canPublishValues(state, writer)) {
-                    hasHealthyWriter = true;
-                    break;
-                }
-            }
+            boolean hasHealthyWriter = writers.publish(state, appliedValuesRevision,
+                    main::removeCallbacksAndMessages, engine::enqueueReply);
             if (state.shouldRefreshForWriters(hasHealthyWriter, retryAfter, nowMs)) refresh();
+        }
+
+        private void resetIdle(long next, long configRevision, long valuesRevision) {
+            revision = next;
+            appliedConfigRevision = configRevision;
+            appliedValuesRevision = valuesRevision;
+            valuesDirtySince = 0;
+            disconnectStreak = 0;
+            failure = null;
+            preparationState = ScriptPreparationState.NONE;
+            retryAfter = 0;
         }
 
         void refresh() {
@@ -838,9 +825,7 @@ public final class ScriptEarlyRuntime {
             if (!scriptsNeeded) {
                 if (!store.allowed("global")) startup.clear();
                 if (client == null) {
-                    revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                    valuesDirtySince = 0; disconnectStreak = 0; failure = null;
-                    preparationState = ScriptPreparationState.NONE; retryAfter = 0;
+                    resetIdle(next, configRevision, valuesRevision);
                     return;
                 }
                 busy = true;
@@ -848,11 +833,8 @@ public final class ScriptEarlyRuntime {
                     synchronized (registrationLock) {
                         try {
                             disconnectIdle();
-                            revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                            valuesDirtySince = 0; disconnectStreak = 0; failure = null;
-                            preparationState = ScriptPreparationState.NONE; retryAfter = 0;
-                        }
-                        finally { busy = false; }
+                            resetIdle(next, configRevision, valuesRevision);
+                        } finally { busy = false; }
                     }
                 });
                 return;
@@ -866,14 +848,12 @@ public final class ScriptEarlyRuntime {
             }
             if (!connected && trace != null) trace.needsReconnect();
             long nowMs = System.currentTimeMillis();
-            boolean configChanged = !connected || appliedConfigRevision != configRevision;
-            ScriptPreparationState previous = configChanged ? ScriptPreparationState.NONE : preparationState;
-            boolean retryScripts = previous.retryDue(nowMs);
-            if (connected && revision == next && !retryScripts && targets.values().stream().noneMatch(Target::needsRepair)) {
+            var policy = ScriptRefreshPolicy.start(connected, appliedConfigRevision, configRevision, preparationState, nowMs);
+            if (policy.checkTargets(revision, next) && targets.values().stream().noneMatch(Target::needsRepair)) {
                 valuesDirtySince = 0;
                 return;
             }
-            if (nowMs < retryAfter) {
+            if (policy.backingOff(retryAfter)) {
                 if (trace != null) trace.skip("backoff");
                 return;
             }
@@ -887,12 +867,12 @@ public final class ScriptEarlyRuntime {
                 }
                 return;
             }
-            boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
-            boolean deferFailed = previous.shouldDefer(nowMs, valuesChanged, !writers.isEmpty());
-            if (connected && !configChanged && !retryScripts && valuesChanged && writers.isEmpty()) {
-                if (valuesDirtySince == 0) valuesDirtySince = nowMs;
-                if (shouldDeferValuesRefresh(false, true, nowMs - valuesDirtySince)) return;
+            var values = policy.values(appliedValuesRevision, valuesRevision, !writers.isEmpty(), valuesDirtySince);
+            if (values.debounce()) {
+                if (valuesDirtySince == 0) valuesDirtySince = values.dirtySince();
+                return;
             }
+            ScriptPreparationState previous = policy.previous();
             if (trace != null && trace.recovering()) {
                 observeTrace();
                 trace.retry();
@@ -932,7 +912,7 @@ public final class ScriptEarlyRuntime {
                     }
                     List<Prepared> toInstall = new ArrayList<>();
                     Set<String> failedIds = new HashSet<>();
-                    if (deferFailed) previous.deferScripts(selected.keySet(), failedIds);
+                    if (values.deferFailed()) previous.deferScripts(selected.keySet(), failedIds);
                     ScriptPreparation.PrepareResult preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
                     String lastFailure = null;
                     Throwable lastRegisterError = null;
@@ -1017,7 +997,7 @@ public final class ScriptEarlyRuntime {
                                 // A nested frame can commit during a GM write. Keep the old
                                 // registration until its replacement covers every live target.
                                 Prepared prior = existingById.get(item.entry.id);
-                                boolean valuesOnly = (!configChanged && valuesChanged)
+                                boolean valuesOnly = values.valuesOnly()
                                         || (prior != null && item.sharesBase(prior));
                                 if (valuesOnly) {
                                     announcements.install(item);
@@ -1099,7 +1079,7 @@ public final class ScriptEarlyRuntime {
                                 if (update.scheduleRefresh()) {
                                     main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, update.delayMs());
                                 }
-                            } else if (!deferFailed) {
+                            } else if (!values.deferFailed()) {
                                 preparationState = ScriptPreparationState.NONE;
                             }
                             revision = next;
@@ -1643,7 +1623,7 @@ public final class ScriptEarlyRuntime {
             }
             disposed = true; connectionGeneration++;
             preparationState = ScriptPreparationState.NONE;
-            for (var writer : new ArrayList<>(writers)) cancelValues(writer);
+            writers.cancelAll(main::removeCallbacksAndMessages);
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);
             scripts.cancel();

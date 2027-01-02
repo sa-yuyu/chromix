@@ -57,6 +57,27 @@ class FilterMatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(Failure, 'top:control'):
             validate(self.rows, self.hits, False, True)
 
+    def test_disabled_filter_keeps_requests_parameters_and_script_setting(self):
+        for role in ROLES:
+            self.rows[role][0].update(early=False, elements=[False]*3, blocked=['load',1],
+                                      rewrite={'exact':True,'track':True})
+            self.hits[role,'blocked'] = self.hits[role,'track'] = 1
+        self.rows['top'][0]['worker']['track'] = True
+        self.hits['top','worker_track'] = 1
+        for scripts in (False, True):
+            for role in ROLES:
+                self.rows[role][0].update(initial=int(scripts), runs=int(scripts))
+            validate(self.rows, self.hits, scripts, False)
+            with self.subTest(scripts=scripts), self.assertRaisesRegex(Failure, 'cross:userscript'):
+                validate(self.rows, self.hits, not scripts, False)
+            for key, reason in [(('nested','blocked'), 'nested:blocked'),
+                                (('cross','track'), 'cross:rewrite'),
+                                (('top','worker_track'), 'top:worker rewrite')]:
+                self.hits[key] = 0
+                with self.subTest(scripts=scripts, key=key), self.assertRaisesRegex(Failure, reason):
+                    validate(self.rows, self.hits, scripts, False)
+                self.hits[key] = 1
+
     def test_wrong_child_document(self):
         self.rows['cross'][0]['childDocs']['nested'] = 'same'
         with self.assertRaisesRegex(Failure, 'cross:ownership'):

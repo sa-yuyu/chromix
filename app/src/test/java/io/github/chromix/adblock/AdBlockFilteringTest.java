@@ -92,7 +92,10 @@ public final class AdBlockFilteringTest {
         try (Remote r = new Remote()) {
             r.owner.generation = 1;
             r.owner.loop.submit(() -> {
-                r.filtering.waitingForTree = 1;
+                var socket = new RecordingSocket();
+                var key = new AdBlockRequests.RequestKey("s", "browser", socket);
+                r.filtering.initial.await(key, r.child.frames, () -> fail("closed request resumed"));
+                assertTrue(r.filtering.contains(key));
                 for (int i = 0; i < AdBlockRequests.MATCH_LIMIT - 1; i++) r.pause("id" + i);
                 assertTrue(r.filtering.full());
                 r.pause("overflow");
@@ -101,6 +104,8 @@ public final class AdBlockFilteringTest {
                 assertFalse(r.filtering.full());
                 r.pause("last");
                 r.filtering.close();
+                assertFalse(r.filtering.contains(key));
+                assertEquals(List.of("Fetch.continueRequest"), socket.methods);
                 r.tree();
                 return null;
             }).get(2, TimeUnit.SECONDS);
@@ -143,6 +148,40 @@ public final class AdBlockFilteringTest {
             methods.add(method);
             sent.countDown();
             return CompletableFuture.completedFuture(new JSONObject());
+        }
+    }
+
+    @Test public void browserPauseResumesOnceWithItsOwnTreeOrReleasesOnDetach() throws Exception {
+        for (boolean ready : new boolean[]{true, false}) {
+            try (Remote r = new Remote()) {
+                var socket = new RecordingSocket();
+                r.owner.browser = new AdBlockBrowser(true, ignored -> socket);
+                r.owner.browser.owners.put(r.owner, "");
+                r.owner.browser.connect(true, 0);
+                r.owner.browser.routes.put("remote", r.child.route);
+                var pause = new JSONObject("{requestId:'r',frameId:'remote',resourceType:'Script',"
+                        + "request:{url:'https://cdn.test/early.js',method:'GET'}}");
+                // Enqueue the tree or detach before the page loop can start the timeout.
+                r.owner.loop.submit(() -> {
+                    r.child.browserRequest(socket, pause);
+                    r.child.browserRequest(socket, pause);
+                    return r.owner.loop.submit(() -> {
+                        assertEquals(1, r.owner.observedRequests);
+                        assertTrue(socket.methods.isEmpty());
+                        if (ready) r.child.initialTree(new JSONObject(
+                                "{frame:{id:'remote',parentId:'top',loaderId:'L',url:'https://frame.test/'}}"));
+                        r.child.detached();
+                        r.child.closeTarget(null);
+                        return null;
+                    });
+                }).get(2, TimeUnit.SECONDS).get(2, TimeUnit.SECONDS);
+                assertEquals(List.of("Fetch.continueRequest"), socket.methods);
+                assertEquals(ready ? 1 : 0, r.entries().size());
+                if (ready) {
+                    assertTrue(r.entries().get(0).details().contains("frame.test"));
+                    assertTrue(r.entries().get(0).details().contains("top.test"));
+                }
+            }
         }
     }
 

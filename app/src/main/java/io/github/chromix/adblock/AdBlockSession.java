@@ -5,7 +5,6 @@ import io.github.chromix.core.CdpTargets;
 
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.adblock.AdBlockRequests.RequestKey;
-import io.github.chromix.adblock.AdBlockFiltering.EarlyResource;
 
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.core.CdpErrors;
@@ -90,7 +89,7 @@ public final class AdBlockSession implements AutoCloseable {
     }
 
     volatile CdpClient cdp;
-    private final java.util.concurrent.atomic.AtomicInteger queued = new java.util.concurrent.atomic.AtomicInteger();
+    private final AdBlockSessionEvents events = new AdBlockSessionEvents(loop, () -> closed, this::event);
     volatile AdBlockBrowser browser;
     // Called on a setup thread. No request matching or CDP command waits on the reader.
     AdBlockSession(int tabId, Supplier<AdBlockEngine> engine, Supplier<JSONObject> configuration,
@@ -155,71 +154,52 @@ public final class AdBlockSession implements AutoCloseable {
         final ResponseFetch responseFetch = new ResponseFetch();
         final java.util.function.BiConsumer<AdBlockBrowser.Connection, JSONObject> route = this::browserRequest;
 
-        // Browser Fetch may beat this session's initial frame tree. Queue only matching
-        // inputs, never complete CDP requests, until that first document is known.
-        final Map<RequestKey, EarlyResource> initial = new HashMap<>();
-
-        void drainInitial(boolean attached) {
-            for (var entry : initial.entrySet()) {
-                RequestKey key = entry.getKey();
-                EarlyResource resource = entry.getValue();
-                resource.timeout().cancel(false);
-                filtering.waitingForTree--;
-                String origin = frames.documentUrl(resource.frameId());
-                if (!attached || closed || origin.isEmpty() || frames.topUrl().isEmpty()) {
-                    key.browser().allow(key.id());
-                    continue;
-                }
-                JSONObject details = resource.details();
-                try {
-                    details.put("originURL", origin).put("topURL", frames.topUrl());
-                    filtering.match(key, frames, resource.networkId(), resource.frameId(), false, details, resource.origin());
-                } catch (Exception error) { key.browser().allow(key.id()); }
+        private void matchInitial(RequestKey key, String networkId, JSONObject details, String origin) {
+            String frame = frames.attachedRoot();
+            String document = frames.documentUrl(frame);
+            String top = frames.topUrl();
+            if (closed || stopping || document.isEmpty() || top.isEmpty()) {
+                key.browser().allow(key.id());
+                return;
             }
-            initial.clear();
+            try {
+                details.put("originURL", document).put("topURL", top);
+                filtering.match(key, frames, networkId, frame, false, details, origin);
+            } catch (Exception error) { key.browser().allow(key.id()); }
         }
 
         void browserRequest(AdBlockBrowser.Connection bridge, JSONObject params) {
             String id = params.optString("requestId");
-            if (queued.incrementAndGet() > 2048) {
-                queued.decrementAndGet();
+            if (events.offer(() -> handleBrowserRequest(bridge, params, id)) != AdBlockSessionEvents.Result.QUEUED) {
+                bridge.allow(id);
+            }
+        }
+
+        private void handleBrowserRequest(AdBlockBrowser.Connection bridge, JSONObject params, String id) {
+            RequestKey key = new RequestKey(session, id, bridge);
+            if (filtering.contains(key)) return;
+            if (closed || stopping || children.get(session) != this
+                    || bridge.isClosed() || !browser.owns(frames.attachedRoot(), route)
+                    || filtering.full()) {
                 bridge.allow(id);
                 return;
             }
             try {
-                loop.execute(() -> {
-                    queued.decrementAndGet();
-                    RequestKey key = new RequestKey(session, id, bridge);
-                    if (initial.containsKey(key) || filtering.contains(key)) return;
-                    if (closed || stopping || children.get(session) != this
-                            || bridge.isClosed() || !browser.owns(frames.attachedRoot(), route)
-                            || filtering.full()) {
-                        bridge.allow(id);
-                        return;
-                    }
-                    try {
-                        JSONObject details = frames.request(params);
-                        JSONObject request = params.getJSONObject("request");
-                        details.put("range", AdBlockRequestAction.responseControl(request, "Range"))
-                                .put("ifRange", AdBlockRequestAction.responseControl(request, "If-Range"));
-                        observedRequests++;
-                        String networkId = params.optString("networkId");
-                        String origin = AdBlockRequestAction.requestOrigin(request);
-                        if (frames.root().isEmpty() && !treeReady) {
-                            ScheduledFuture<?> timeout = loop.schedule(() -> {
-                                if (initial.remove(key) != null) {
-                                    filtering.waitingForTree--;
-                                    bridge.allow(id);
-                                }
-                            }, 150, TimeUnit.MILLISECONDS);
-                            initial.put(key, new EarlyResource(frames.attachedRoot(), networkId, details, origin, timeout));
-                            filtering.waitingForTree++;
-                        } else if (details.optString("originURL").isEmpty()) bridge.allow(id);
-                        else filtering.match(key, frames, networkId, frames.attachedRoot(), false, details, origin);
-                    } catch (Exception error) { bridge.allow(id); }
-                });
-            } catch (RejectedExecutionException ignored) { queued.decrementAndGet(); bridge.allow(id); }
+                JSONObject details = frames.request(params);
+                JSONObject request = params.getJSONObject("request");
+                details.put("range", AdBlockRequestAction.responseControl(request, "Range"))
+                        .put("ifRange", AdBlockRequestAction.responseControl(request, "If-Range"));
+                observedRequests++;
+                String networkId = params.optString("networkId");
+                String origin = AdBlockRequestAction.requestOrigin(request);
+                if (frames.root().isEmpty() && !treeReady) {
+                    // Retain only matching inputs, never the original CDP request.
+                    filtering.initial.await(key, frames, () -> matchInitial(key, networkId, details, origin));
+                } else if (details.optString("originURL").isEmpty()) bridge.allow(id);
+                else filtering.match(key, frames, networkId, frames.attachedRoot(), false, details, origin);
+            } catch (Exception error) { bridge.allow(id); }
         }
+
         CompletableFuture<?> preparing = CompletableFuture.completedFuture(null);
 
         FrameTarget(CdpClient client, AdBlockFrames frames, String anchorId) throws Exception {
@@ -288,12 +268,8 @@ public final class AdBlockSession implements AutoCloseable {
             preparing = tree
                     .thenComposeAsync(v -> {
                         if (stopping || closed) return AdBlockFrameTargets.failed(new CancellationException());
-                        frames.tree(((JSONObject) v).optJSONObject("frameTree"));
-                        treeReady = true;
-                        if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active()) traceFrame("tree");
-                        try { filtering.resumeEarlyResources("tree"); }
+                        try { initialTree(((JSONObject) v).optJSONObject("frameTree")); }
                         catch (Exception error) { return AdBlockFrameTargets.failed(error); }
-                        drainInitial(true);
                         CompletableFuture<?> regScripts;
                         if (adoptedScripts) {
                             regScripts = CompletableFuture.completedFuture(null);
@@ -305,6 +281,14 @@ public final class AdBlockSession implements AutoCloseable {
                         return CompletableFuture.allOf(confirmed, page, net, rt, regScripts, installStylesAsync(), syncInherited);
                     }, AdBlockSession.this::dispatch);
             return preparing;
+        }
+
+        void initialTree(JSONObject tree) throws Exception {
+            frames.tree(tree);
+            treeReady = true;
+            if (io.github.chromix.BuildConfig.DEBUG && DebugFilterRules.active()) traceFrame("tree");
+            filtering.resumeEarlyResources("tree");
+            filtering.initial.treeReady(frames);
         }
 
         private void traceFrame(String event) {
@@ -355,7 +339,7 @@ public final class AdBlockSession implements AutoCloseable {
 
         CompletableFuture<?> closeTarget(CdpClient client) {
             if (browser != null && !isRoot()) browser.routes.remove(frames.attachedRoot(), route);
-            drainInitial(false);
+            filtering.initial.detached(frames);
             stopping = true;
             frames.endAttachment();
             filtering.forgetRequests(session);
@@ -381,7 +365,7 @@ public final class AdBlockSession implements AutoCloseable {
 
         void detached() {
             if (browser != null) browser.routes.remove(frames.attachedRoot(), route);
-            drainInitial(false);
+            filtering.initial.detached(frames);
             stopping = gone = true;
             frames.endAttachment();
             filtering.forgetRequests(session);
@@ -476,19 +460,8 @@ public final class AdBlockSession implements AutoCloseable {
         String operation = "打开标签页调试连接";
         try {
             NativeDevToolsBridge.requestPageDetection();
-            Consumer<JSONObject> events = message -> {
-                String method = message.optString("method");
-                if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget") || method.equals("Inspector.detached")
-                        || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
-                        || method.equals("Page.navigatedWithinDocument") || method.equals("Network.requestWillBeSent")
-                        || method.equals("Network.loadingFinished") || method.equals("Network.loadingFailed") || method.equals("Runtime.bindingCalled") || method.equals("Runtime.executionContextCreated")
-                        || method.equals("Runtime.executionContextDestroyed") || method.equals("Runtime.executionContextsCleared")) {
-                    if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接", "cause=queue_full"); return; }
-                    dispatch(() -> { queued.decrementAndGet(); event(message); });
-                }
-            };
-            CdpClient client = promoted == null ? new CdpClient(tabId, events, this::fail)
-                    : CdpClient.target(promoted, events, this::fail);
+            CdpClient client = promoted == null ? new CdpClient(tabId, this::pageEvent, this::fail)
+                    : CdpClient.target(promoted, this::pageEvent, this::fail);
             cdp = client;
             if (closed) { client.close(); return; }
             stage = "domains";
@@ -657,15 +630,12 @@ public final class AdBlockSession implements AutoCloseable {
 
             @Override public void event(JSONObject message) {
                 AdBlockSession preview = previews.get(message.optString("sessionId"));
-                if (preview == null) return;
-                String method = message.optString("method");
-                if (!method.startsWith("Page.frame") && !method.equals("Page.navigatedWithinDocument")
-                        && !method.equals("Fetch.requestPaused") && !method.equals("Network.requestWillBeSent")
-                        && !method.equals("Network.loadingFinished") && !method.equals("Network.loadingFailed")) return;
-                if (preview.queued.incrementAndGet() > 2048 || !preview.tryDispatch(() -> {
-                    preview.queued.decrementAndGet();
-                    preview.event(message);
-                })) preview.cdp.close();
+                if (preview != null) {
+                    var result = preview.events.offer(message, true);
+                    if (result == AdBlockSessionEvents.Result.FULL || result == AdBlockSessionEvents.Result.REJECTED) {
+                        preview.cdp.close();
+                    }
+                }
             }
 
             @Override public void detached(String session) {
@@ -748,10 +718,14 @@ public final class AdBlockSession implements AutoCloseable {
             future.completeExceptionally(new CancellationException());
         }
     }
+
+    private void pageEvent(JSONObject message) {
+        if (events.offer(message, false) == AdBlockSessionEvents.Result.FULL) {
+            fail("事件队列繁忙，已释放连接", "cause=queue_full");
+        }
+    }
+
     private void event(JSONObject message) {
-        if (closed && !"Target.attachedToTarget".equals(message.optString("method"))
-                && !"Target.detachedFromTarget".equals(message.optString("method"))
-                && !"Inspector.detached".equals(message.optString("method"))) return;
         try {
             JSONObject params = message.optJSONObject("params"); if (params == null) return;
             String method = message.optString("method");

@@ -205,12 +205,4 @@ public final class ScriptEarlyCleanupTest {
         assertFalse(frames.liveDocument(sub));
         assertTrue(frames.sessionDocuments("child-s").isEmpty());
     }
-
-    @Test public void valuesOnlyRefreshDefersBrieflyWhileConfigChangesApplyImmediately() {
-        assertTrue(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, true, 0L));
-        assertTrue(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, true, ScriptEarlyRuntime.VALUES_REFRESH_DEBOUNCE_MS - 1));
-        assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, true, ScriptEarlyRuntime.VALUES_REFRESH_DEBOUNCE_MS));
-        assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(true, true, 0L));
-        assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, false, 0L));
-    }
 }
