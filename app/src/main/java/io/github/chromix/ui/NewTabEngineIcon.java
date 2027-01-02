@@ -6,6 +6,8 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -22,6 +24,7 @@ import java.util.function.Consumer;
 
 /** The NTP icon lives in the native status slot but outside Chrome's input-session crossfade. */
 final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     final Activity owner;
     final ViewGroup slot;
     private final NativeScriptUi ui;
@@ -107,7 +110,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
             // LocationBarPhone shifts the bar by the DSE width on blur. The tablet
             // owns its layout and default logo, even when the picker is open.
             if (locationBar != null && locationBar.getTranslationX() != 0f) locationBar.setTranslationX(0f);
-            if (image.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
+            if (container.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
             if (glyph == null) {
                 restoreVisibility(slot, image);
             } else {
@@ -168,7 +171,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
         Drawable fallback = OmniboxEngineDropdown.MonogramDrawable.tonal(slot.getContext(), false, name, size);
         draw(fallback);
         WeakReference<NewTabEngineIcon> ref = new WeakReference<>(this);
-        SearchEnginePolicy.fetchIcon(profile, template, field.getHandler(), result -> {
+        SearchEnginePolicy.fetchIcon(profile, template, MAIN, result -> {
             NewTabEngineIcon live = ref.get();
             if (live != null && live.glyph == fallback && live.idle()) {
                 live.draw(new BitmapDrawable(live.slot.getResources(), result));
@@ -231,7 +234,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
                         return SearchEnginePolicy.builtInIcon(engine.templateUrl());
                     }
                     @Override public void fetch(Engine engine, Consumer<Bitmap> callback) {
-                        SearchEnginePolicy.fetchIcon(profile, engine.templateUrl(), field.getHandler(), callback);
+                        SearchEnginePolicy.fetchIcon(profile, engine.templateUrl(), MAIN, callback);
                     }
                 }, (engine, wasActive) -> {
                     if (!current()) return;
@@ -249,6 +252,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
                 });
             }
             List<Engine> engines = SearchEnginePolicy.loadEngines(service);
+            if (engines.size() <= 1) return;
             dropdown.toggle(slot, engines, keyword, false);
         } catch (Exception | LinkageError failure) {
             HookStatus.error(NewTabAddressBar.ID, failure);

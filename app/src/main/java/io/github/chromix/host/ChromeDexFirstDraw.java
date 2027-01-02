@@ -5,12 +5,27 @@ import org.jf.dexlib2.iface.Method;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
 import static io.github.chromix.host.ChromeDexIndex.*;
 
 /** Offline lookup on the attach worker. Only inspect method bodies in the startup chain. */
 final class ChromeDexFirstDraw {
     private ChromeDexFirstDraw() {}
+
+    static Member locate(List<File> apks) throws IOException {
+        File split = apks.stream().filter(f -> "split_chrome.apk".equals(f.getName())).findFirst().orElse(null);
+        if (split != null) {
+            try {
+                return locate(split);
+            } catch (Exception | LinkageError ignored) {
+                if (apks.size() <= 1) throw ignored;
+            }
+        }
+        ChromeDexIndex index = new ChromeDexIndex();
+        for (File apk : apks) index.readClasses(apk);
+        return locate(index);
+    }
 
     static Member locate(File browser) throws IOException {
         ChromeDexIndex index = new ChromeDexIndex();

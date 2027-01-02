@@ -597,6 +597,7 @@ final class ChromeDexSearchEngines {
             Method preview = findSiteSearchPreviewMethod();
             String med = index.require("omnibox_show").owner();
             return uniqueField(fieldReferences(preview, "iget-object"), f -> med.equals(f.getDefiningClass())
+                    && index.classes.containsKey(f.getType())
                     && index.fields(f.getType()).stream().anyMatch(pf -> !staticField(pf) && PROFILE.equals(pf.getType())));
         });
         index.resolveField("omnibox_provider_profile", () -> {

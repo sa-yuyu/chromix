@@ -108,8 +108,16 @@ public final class StartupDrawGateDeviceTest extends InstrumentationTestCase {
             root.addView(other);
             assertFalse(screen.claimFirstFrame(root));
             root.removeView(other);
+            var statusBar = new View(root.getContext());
+            statusBar.setId(android.R.id.statusBarBackground);
+            var navBar = new View(root.getContext());
+            navBar.setId(android.R.id.navigationBarBackground);
+            root.addView(statusBar);
+            root.addView(navBar);
             assertTrue(screen.claimFirstFrame(root));
             assertFalse(screen.claimFirstFrame(root));
+            root.removeView(statusBar);
+            root.removeView(navBar);
             gate.run();
         });
     }

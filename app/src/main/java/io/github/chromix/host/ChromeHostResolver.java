@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ChromeHostResolver {
     private static final long FIRST_DRAW_LIMIT_MS = 5000;
     private static volatile long firstDrawDeadline;
+    private static volatile Runnable coldStartupListener;
     private static StartupInitialization startup;
 
     public static void prepareFirstDraw(Context context) {
@@ -29,6 +30,28 @@ public final class ChromeHostResolver {
         if (!ChromixPolicy.PACKAGE.equals(context.getPackageName()) || startup != null) return;
         startup = new StartupInitialization(new Handler(Looper.getMainLooper()));
         startup.prefetch(context);
+    }
+
+    public static void onColdStartup(Runnable listener) {
+        coldStartupListener = listener;
+    }
+
+    static void markColdStartup(Context context) {
+        if (ready || !ChromixPolicy.PACKAGE.equals(context.getPackageName()) || firstDrawDeadline != 0) return;
+        firstDrawDeadline = SystemClock.uptimeMillis() + FIRST_DRAW_LIMIT_MS;
+        Runnable listener = coldStartupListener;
+        if (listener != null) {
+            Handler main = new Handler(Looper.getMainLooper());
+            if (Looper.myLooper() == main.getLooper()) listener.run();
+            else main.post(listener);
+        }
+    }
+
+    public static void resumeStartupInitialization() {
+        firstDrawDeadline = 0;
+        StartupInitialization current = startup;
+        startup = null;
+        if (current != null) current.complete();
     }
 
     public static void deferInitialization(Class<?> tab) {
@@ -164,7 +187,7 @@ public final class ChromeHostResolver {
                     // Hashing the full APK can itself outlast the first frame. Share one
                     // deadline across windows, including recreation during discovery.
                     if (!cached && stableChrome()) {
-                        firstDrawDeadline = SystemClock.uptimeMillis() + FIRST_DRAW_LIMIT_MS;
+                        markColdStartup(context);
                     }
                     fingerprint = HookCache.fingerprint(cache.apks);
                     timing.mark("fingerprint");
@@ -216,10 +239,7 @@ public final class ChromeHostResolver {
                     try {
                         complete.run();
                     } finally {
-                        firstDrawDeadline = 0;
-                        var current = startup;
-                        startup = null;
-                        if (current != null) current.complete();
+                        resumeStartupInitialization();
                         timing.finish();
                     }
                 });

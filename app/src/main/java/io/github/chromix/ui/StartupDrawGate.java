@@ -98,15 +98,23 @@ final class StartupDrawGate implements Runnable {
 
         boolean claimFirstFrame(FrameLayout root) {
             if (drawn || !isOpaque() || getParent() != root
-                    || root.getChildAt(root.getChildCount() - 1) != this
                     || getLeft() != 0 || getTop() != 0 || getAlpha() != 1f
                     || !getMatrix().isIdentity() || getClipBounds() != null || getAnimation() != null
                     || root.getScrollX() != 0 || root.getScrollY() != 0
                     || getWidth() == 0 || getWidth() != root.getWidth()
                     || getHeight() == 0 || getHeight() != root.getHeight()) return false;
-            // Child order alone does not account for elevated host views.
-            for (int i = 0; i < root.getChildCount() - 1; i++) {
+            int index = root.indexOfChild(this);
+            if (index < 0) return false;
+            // Allow system-bar background views appended by DecorView.updateColorViews().
+            // Reject any other view above us or any elevated sibling.
+            for (int i = 0; i < root.getChildCount(); i++) {
+                if (i == index) continue;
                 View sibling = root.getChildAt(i);
+                if (i > index) {
+                    int id = sibling.getId();
+                    if (id != android.R.id.statusBarBackground
+                            && id != android.R.id.navigationBarBackground) return false;
+                }
                 if (sibling.getVisibility() == VISIBLE && sibling.getZ() > getZ()) return false;
             }
             drawn = true;

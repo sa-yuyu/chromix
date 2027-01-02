@@ -10,7 +10,6 @@ import android.os.SystemClock;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 
-import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -21,6 +20,7 @@ final class StartupInitialization implements Runnable {
     static final String ID = "startup_first_draw";
     private volatile ChromeDexIndex.Member candidate;
     private boolean attempted;
+    private boolean fallbackLogged;
     private final Handler main;
     private Pending pending;
     private HookHandle handle;
@@ -35,13 +35,12 @@ final class StartupInitialization implements Runnable {
             try {
                 HookCache cache = HookCache.open(context);
                 if (cache.current() != null) return;
-                File browser = cache.apks.stream().filter(f -> "split_chrome.apk".equals(f.getName()))
-                        .findFirst().orElse(new File(context.getApplicationInfo().sourceDir));
+                ChromeHostResolver.markColdStartup(context);
                 HostScanTiming.startup("lookup");
-                candidate = ChromeDexFirstDraw.locate(browser);
+                candidate = ChromeDexFirstDraw.locate(cache.apks);
                 HostScanTiming.startup("found");
             } catch (Exception | LinkageError unavailable) {
-                HookStatus.failed(ID, unavailable);
+                HookInstaller.log("STARTUP_FIRST_DRAW_UNAVAILABLE type=" + unavailable.getClass().getName());
                 HostScanTiming.startup("unavailable");
             }
         }, "Chrome-first-draw").start();
@@ -50,12 +49,23 @@ final class StartupInitialization implements Runnable {
     // Called from onActivityResumed, before traversal. Pick a single strategy for this launch.
     void install(Class<?> tab, long until) {
         if (attempted) return;
-        attempted = true;
         var member = candidate;
-        if (member == null || SystemClock.uptimeMillis() >= until) {
-            HostScanTiming.startup("fallback");
+        if (SystemClock.uptimeMillis() >= until) {
+            attempted = true;
+            if (!fallbackLogged) {
+                fallbackLogged = true;
+                HostScanTiming.startup("fallback");
+            }
             return;
         }
+        if (member == null) {
+            if (!fallbackLogged) {
+                fallbackLogged = true;
+                HostScanTiming.startup("fallback");
+            }
+            return;
+        }
+        attempted = true;
         try {
             Method signal = (Method) ChromeHostResolver.bind(member, tab.getClassLoader());
             if (!signal.getDeclaringClass().isAssignableFrom(tab)
@@ -78,7 +88,8 @@ final class StartupInitialization implements Runnable {
     }
 
     void complete() {
-        if (handle != null && !main.post(this)) run();
+        if (handle == null) return;
+        if (Looper.myLooper() == main.getLooper() || !main.post(this)) run();
     }
 
     @Override public void run() {

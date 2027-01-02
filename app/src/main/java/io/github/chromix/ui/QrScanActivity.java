@@ -57,6 +57,7 @@ import static io.github.chromix.ui.NativeUi.dp;
 public final class QrScanActivity extends ComponentActivity {
     private final NativeUi ui = new NativeUi();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(ReloadWorkers.named("QrDecoder"));
+    private final ExecutorService photoWorker = Executors.newSingleThreadExecutor(ReloadWorkers.named("QrPhotoDecoder"));
     private final QrDecoder decoder = new QrDecoder();
     private FrameLayout root;
     private Bitmap backdrop;
@@ -68,6 +69,7 @@ public final class QrScanActivity extends ComponentActivity {
     private Preview feed;
     private ImageAnalysis analysis;
     private boolean active, waiting, asked, sheet, lit;
+    private volatile boolean multipleHintShown;
     private int generation;
     private Uri photo;
     private Future<?> photoTask;
@@ -102,6 +104,7 @@ public final class QrScanActivity extends ComponentActivity {
             strings = createConfigurationContext(config);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        applyDarkSystemBars();
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(18, 24, 32));
         NativeUi.applySystemBarInsets(root);
@@ -134,8 +137,33 @@ public final class QrScanActivity extends ComponentActivity {
         super.onPause();
     }
 
+    private void applyDarkSystemBars() {
+        var window = getWindow();
+        if (window == null) return;
+        int dark = Color.rgb(18, 24, 32);
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(dark);
+            window.setNavigationBarColor(dark);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.getDecorView();
+            var ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(0, mask);
+            }
+        } else {
+            @SuppressWarnings("deprecation")
+            int flags = window.getDecorView().getSystemUiVisibility()
+                    & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            window.getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
     @Override protected void onDestroy() {
         worker.shutdownNow();
+        photoWorker.shutdownNow();
         backdrop = null;
         super.onDestroy();
     }
@@ -210,15 +238,18 @@ public final class QrScanActivity extends ComponentActivity {
             footer.addView(controls, MATCH_PARENT, WRAP_CONTENT);
             root.addView(footer, new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM));
         }
+        multipleHintShown = false;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         root.postDelayed(timeout, 12000);
+        boolean[] connected = {false};
         preview.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (epoch != generation || r <= l || b <= t) return;
-            if (or > ol && ob > ot && (r-l != or-ol || b-t != ob-ot)) {
-                root.post(() -> { if (generation == epoch) start(); });
-            } else if (or == ol) {
+            if (!connected[0]) {
+                connected[0] = true;
                 try { connect(epoch); }
                 catch (RuntimeException unavailable) { message(R.string.qr_camera_error, false); }
+            } else if (or > ol && ob > ot && (r-l != or-ol || b-t != ob-ot)) {
+                root.post(() -> { if (generation == epoch) start(); });
             }
         });
     }
@@ -245,7 +276,10 @@ public final class QrScanActivity extends ComponentActivity {
                 camera.getCameraInfo().getCameraState().observe(this, state -> {
                     if (epoch != generation) return;
                     if (state.getType() == CameraState.Type.OPEN) root.removeCallbacks(timeout);
-                    if (state.getError() != null) message(R.string.qr_camera_error, false);
+                    if (state.getError() != null
+                            && state.getError().getType() == CameraState.ErrorType.CRITICAL) {
+                        message(R.string.qr_camera_error, false);
+                    }
                 });
             } catch (Exception error) {
                 message(R.string.qr_camera_error, false);
@@ -263,13 +297,26 @@ public final class QrScanActivity extends ComponentActivity {
             ImageProxy.PlaneProxy y = frame.getPlanes()[0];
             QrDecoder.Match match = decoder.frame(y.getBuffer().duplicate(), y.getRowStride(),
                     crop.centerX() - size / 2, crop.centerY() - size / 2, size);
-            if (match == null || !delivered.compareAndSet(false, true)) return;
+            if (match == null) {
+                if (multipleHintShown) {
+                    multipleHintShown = false;
+                    runOnUiThread(() -> {
+                        if (generation == epoch && hint != null) hint.setText(strings.getString(R.string.qr_aim));
+                    });
+                }
+                return;
+            }
+            if (!delivered.compareAndSet(false, true)) return;
             runOnUiThread(() -> {
                 if (generation != epoch) return;
                 if (match.multiple()) {
+                    multipleHintShown = true;
                     hint.setText(strings.getString(R.string.qr_multiple));
                     root.postDelayed(() -> delivered.set(false), 500);
-                } else result(match.text());
+                } else {
+                    multipleHintShown = false;
+                    result(match.text());
+                }
             });
         } catch (RuntimeException failure) {
             runOnUiThread(() -> { if (generation == epoch) message(R.string.qr_camera_error, false); });
@@ -317,11 +364,11 @@ public final class QrScanActivity extends ComponentActivity {
         root.addView(white(strings.getString(R.string.qr_loading), 16),
                 new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER));
         root.postDelayed(photoTimeout, 15000);
-        photoTask = worker.submit(() -> {
+        photoTask = photoWorker.submit(() -> {
             QrDecoder.Match match = null;
             try {
                 if ("content".equals(uri.getScheme())) match = decodePhoto(uri);
-            } catch (Exception ignored) { }
+            } catch (Exception | OutOfMemoryError ignored) { }
             QrDecoder.Match found = match;
             runOnUiThread(() -> {
                 if (epoch != generation) return;
@@ -332,18 +379,38 @@ public final class QrScanActivity extends ComponentActivity {
         });
     }
 
+    static int[] flattenOnWhite(int[] pixels) {
+        for (int i = 0; i < pixels.length; i++) {
+            int p = pixels[i];
+            int a = (p >>> 24) & 0xff;
+            if (a == 255) continue;
+            if (a == 0) {
+                pixels[i] = Color.WHITE;
+                continue;
+            }
+            int inv = 255 - a;
+            int r = (((p >>> 16) & 0xff) * a + 255 * inv + 127) / 255;
+            int g = (((p >>> 8) & 0xff) * a + 255 * inv + 127) / 255;
+            int b = ((p & 0xff) * a + 255 * inv + 127) / 255;
+            pixels[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+        }
+        return pixels;
+    }
+
     private QrDecoder.Match decodePhoto(Uri uri) throws java.io.IOException {
         Bitmap image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri),
                 (d, info, source) -> {
                     int w = info.getSize().getWidth(), h = info.getSize().getHeight();
                     d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    d.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM);
                     d.setTargetSampleSize(Math.max(1, (int) Math.ceil(Math.max(w, h) / 2048.0)));
                 });
         try {
             int w = image.getWidth(), h = image.getHeight();
             int[] pixels = new int[w * h];
             image.getPixels(pixels, 0, w, 0, 0, w, h);
-            return decoder.decode(new RGBLuminanceSource(w, h, pixels));
+            // The camera worker may still be finishing a frame.
+            return new QrDecoder().decode(new RGBLuminanceSource(w, h, flattenOnWhite(pixels)));
         } finally { image.recycle(); }
     }
 
@@ -420,14 +487,20 @@ public final class QrScanActivity extends ComponentActivity {
             grip.bottomMargin = dp(this, 14);
             box.addView(handle, grip);
             sheetView.setOnTouchListener(new View.OnTouchListener() {
-                private float down;
+                private float down = Float.NaN;
                 @Override public boolean onTouch(View v, MotionEvent event) {
-                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                    int action = event.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
                         down = v.canScrollVertically(-1) ? Float.NaN : event.getRawY();
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP
-                            && event.getRawY() - down > dp(v.getContext(), 72)) {
-                        restart();
-                        return true;
+                    } else if (action == MotionEvent.ACTION_UP) {
+                        boolean trigger = !Float.isNaN(down) && event.getRawY() - down > dp(v.getContext(), 72);
+                        down = Float.NaN;
+                        if (trigger) {
+                            restart();
+                            return true;
+                        }
+                    } else if (action == MotionEvent.ACTION_CANCEL) {
+                        down = Float.NaN;
                     }
                     return false;
                 }

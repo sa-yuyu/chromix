@@ -247,7 +247,14 @@ final class OmniboxEngineDropdown {
         ViewTreeObserver tree = anchor.getViewTreeObserver();
         ViewTreeObserver.OnPreDrawListener watch = focus instanceof EditText editor
                 ? watchEditor(editor, anchor, anchorTop, window) : null;
+        View.OnAttachStateChangeListener detach = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+            @Override public void onViewDetachedFromWindow(View v) {
+                try { window.dismiss(); } catch (IllegalArgumentException ignored) {}
+            }
+        };
         window.setOnDismissListener(() -> {
+            anchor.removeOnAttachStateChangeListener(detach);
             if (watch != null && tree.isAlive()) tree.removeOnPreDrawListener(watch);
             lastDismissUptime = SystemClock.uptimeMillis();
             lastDismissAnchor = anchorRef;
@@ -265,9 +272,11 @@ final class OmniboxEngineDropdown {
 
         popup = window;
         try {
+            anchor.addOnAttachStateChangeListener(detach);
             window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
             if (watch != null && tree.isAlive()) tree.addOnPreDrawListener(watch);
         } catch (RuntimeException ignored) {
+            anchor.removeOnAttachStateChangeListener(detach);
             popup = null;
         }
     }
@@ -275,12 +284,16 @@ final class OmniboxEngineDropdown {
     // A non-focusable popup receives neither IME edits nor Back when it hides the keyboard.
     // Check the final text after Chrome has applied autocomplete and composing spans.
     static ViewTreeObserver.OnPreDrawListener watchEditor(EditText editor, View anchor, int top, PopupWindow window) {
-        String initial = editor.getText().toString();
+        CharSequence initText = editor.getText();
+        String initial = initText == null ? "" : initText.toString();
+        int jitter = dp(anchor.getContext(), 4);
         int[] position = new int[2];
         return () -> {
             anchor.getLocationOnScreen(position);
-            if (!editor.hasFocus() || position[1] != top || !initial.contentEquals(editor.getText())) {
-                window.dismiss();
+            CharSequence cur = editor.getText();
+            String current = cur == null ? "" : cur.toString();
+            if (!editor.hasFocus() || Math.abs(position[1] - top) > jitter || !initial.contentEquals(current)) {
+                try { window.dismiss(); } catch (IllegalArgumentException ignored) {}
             }
             return true;
         };

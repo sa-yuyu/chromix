@@ -204,7 +204,12 @@ final class ChromeQrScan implements ViewTreeObserver.OnGlobalLayoutListener {
     static boolean result(Activity a, int code, int result, Intent data) {
         if (code != CODE) return false;
         ChromeQrScan scan = windows.get(a);
-        if (scan == null || scan.request == null) return false;
+        if (scan == null || scan.request == null) {
+            if (result == Activity.RESULT_OK && data != null && data.getStringExtra(REQUEST) != null) {
+                Toast.makeText(a, ModuleStrings.string(a, R.string.qr_stale), Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
         String expected = scan.request;
         scan.request = null;
         if (result == Activity.RESULT_OK && data != null && expected.equals(data.getStringExtra(REQUEST))) {

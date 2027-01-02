@@ -336,6 +336,7 @@ public final class ChromixModule extends XposedModule {
                 resolvedStep("SCRIPT_OBSERVE", () -> userscripts.observeActivity(resumed));
             }
             installUi(loader);
+            ChromeHostResolver.resumeStartupInitialization();
             ChromeUiHooks.releaseStartupDraw();
             var pending = new java.util.HashMap<>(pendingDocuments);
             pendingDocuments.clear();

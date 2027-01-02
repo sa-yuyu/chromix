@@ -38,15 +38,16 @@ public final class BottomBarStartup {
             var members = state.dex().members();
             installRollout(key -> bind(members, key, loader));
         } catch (Exception | LinkageError failure) {
-            HookStatus.failed(ID, failure);
+            awaitingCache = true;
+            HookInstaller.log("BOTTOM_BAR_STARTUP_DEFERRED type=" + failure.getClass().getName());
         }
     }
 
     public static void onHostReady() {
         if (!awaitingCache) return;
+        awaitingCache = false;
         try {
             installRollout(ChromeHostResolver::require);
-            awaitingCache = false;
         } catch (Exception | LinkageError failure) {
             HookStatus.failed(ID, failure);
         }
@@ -63,6 +64,7 @@ public final class BottomBarStartup {
         Method automotive = lookup.require("bottom_bar_automotive");
         // Chrome still owns Chrome.BottomBar.Enabled and activity recreation.
         var rollout = new HookInstaller.Callback(ID) {
+            @Override protected boolean alternativeEntry() { return true; }
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                 if (call.hasThrowable() || !Boolean.FALSE.equals(call.getResult())) return;
                 if (supportedPhone(call.args[0], tablet, automotive)) call.setResult(true);

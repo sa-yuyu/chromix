@@ -28,6 +28,29 @@ public final class QrDecoderTest {
         assertNull(decoder.frame(bytes.duplicate(), 400, 10, 10, 355));
     }
 
+    @Test public void flattensTransparentQrBackgroundToWhiteBeforeDecoding() throws Exception {
+        var matrix = new QRCodeWriter().encode("https://example.com/png", BarcodeFormat.QR_CODE, 150, 150);
+        int size = 190;
+        int[] pixels = new int[size * size]; // all 0x00000000 (transparent)
+        int blackIndex = -1;
+        for (int y = 0; y < 150; y++) for (int x = 0; x < 150; x++) {
+            if (matrix.get(x, y)) {
+                int idx = (y + 20) * size + (x + 20);
+                pixels[idx] = 0xff000000;
+                if (blackIndex < 0) blackIndex = idx;
+            }
+        }
+        assertTrue(blackIndex >= 0);
+        var decoder = new QrDecoder();
+        // Raw transparent ARGB becomes solid black without alpha flattening.
+        assertNull(decoder.decode(new com.google.zxing.RGBLuminanceSource(size, size, pixels)));
+        int[] flattened = QrScanActivity.flattenOnWhite(pixels.clone());
+        assertEquals(0xffffffff, flattened[0]);
+        assertEquals(0xff000000, flattened[blackIndex]);
+        assertEquals("https://example.com/png",
+                decoder.decode(new com.google.zxing.RGBLuminanceSource(size, size, flattened)).text());
+    }
+
     @Test public void linksRequireExplicitWebSchemeAndHost() {
         for (String input : new String[]{"", "hello", "WIFI:T:WPA", "intent://example.com", "javascript:alert(1)",
                 "file:///abc", "https://user@example.com", "https://x:65536", "http://foo\\@bar", "https://x/\u202e",

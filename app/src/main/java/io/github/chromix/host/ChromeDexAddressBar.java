@@ -215,6 +215,7 @@ final class ChromeDexAddressBar {
                     && fieldReferences(init, "iget-object").stream().anyMatch(f ->
                             f.getType().equals(r.getDefiningClass())
                             && !f.getDefiningClass().equals(init.getDefiningClass()))
+                    && index.classes.containsKey(r.getDefiningClass())
                     && index.methods(r.getDefiningClass()).stream()
                             .anyMatch(m -> strings(m).contains("ntp_voice_search_button_clicked")));
             if (!instance(inline) || fieldReferences(inline, "iget-boolean").size() != 3) {

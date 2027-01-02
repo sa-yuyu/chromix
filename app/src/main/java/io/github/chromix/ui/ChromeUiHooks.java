@@ -47,8 +47,24 @@ public final class ChromeUiHooks {
         return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
     }
 
+    private static void attachStartupGateIfNeeded(Activity a) {
+        if (!ChromeHostResolver.ready()
+                && ChromixPolicy.PACKAGE.equals(a.getPackageName())
+                && "org.chromium.chrome.browser.ChromeTabbedActivity".equals(a.getClass().getName())) {
+            safely(() -> ChromeHostResolver.deferInitialization(a.getClass()));
+            safely(() -> {
+                firstDraw.watch(a.getWindow().getDecorView());
+                firstDraw.enableFirstFrame();
+            });
+        }
+    }
+
     public static Application.ActivityLifecycleCallbacks installLifecycle(NativeScriptUi ui, ScriptEngine engine, AdBlockService adblock) {
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        ChromeHostResolver.onColdStartup(() -> {
+            Activity a = lastResumedActivity();
+            if (a != null) attachStartupGateIfNeeded(a);
+        });
         Application.ActivityLifecycleCallbacks lifecycle = new Application.ActivityLifecycleCallbacks() {
             public void onActivityCreated(Activity a, Bundle b) {
                 safely(() -> ui.restoreHostState(a, b));
@@ -58,15 +74,7 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
-                if (!ChromeHostResolver.ready()
-                        && ChromixPolicy.PACKAGE.equals(a.getPackageName())
-                        && "org.chromium.chrome.browser.ChromeTabbedActivity".equals(a.getClass().getName())) {
-                    safely(() -> ChromeHostResolver.deferInitialization(a.getClass()));
-                    safely(() -> {
-                        firstDraw.watch(a.getWindow().getDecorView());
-                        firstDraw.enableFirstFrame();
-                    });
-                }
+                attachStartupGateIfNeeded(a);
                 safely(() -> ChromeQrScan.resumed(a, ui));
                 safely(() -> ChromeSearchEngineHooks.onActivityResumed(a, ui));
                 safely(() -> NtpShortcutsPolicy.resumed(a));
@@ -146,6 +154,7 @@ public final class ChromeUiHooks {
         ChromePageInfoHooks.installPlacement(ui);
         installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
         installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));
+        installHostActivityResult(loader, ui);
         installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));
         ui.pages.markSettingsAttempted();
         installGroup(HookStatus.Group.INSTALL, () -> {
@@ -216,6 +225,31 @@ public final class ChromeUiHooks {
         Log.i(ChromixPolicy.LOG_TAG, "US_MENU_HOOK_READY");
     }
 
+    private static void installHostActivityResult(ClassLoader loader, NativeScriptUi ui) {
+        String host = "org.chromium.chrome.browser.ChromeTabbedActivity";
+        try {
+            Class<?> hostClass = HostReflection.findClass(host, loader);
+            HookInstaller.find(host, loader, "onActivityResult", int.class, int.class, Intent.class,
+                    new HookInstaller.Callback("settings_result_host") {
+                        @Override protected void beforeCall(HookInstaller.Call hook) {
+                            if (!hostClass.isInstance(hook.thisObject)) return;
+                            safely(() -> {
+                                if (ChromeQrScan.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                        (Integer) hook.args[1], (Intent) hook.args[2])
+                                        || ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                        (Integer) hook.args[1], (Intent) hook.args[2])
+                                        || ui.activityResult((Activity) hook.thisObject, (Integer) hook.args[0],
+                                        (Integer) hook.args[1], (Intent) hook.args[2])) hook.setResult(null);
+                            });
+                        }
+                    });
+            ScriptDownloadPicker.host(hostClass);
+        } catch (Throwable failure) {
+            HookStatus.failed("settings_result_host", failure);
+            log(failure);
+        }
+    }
+
     private static void installSettings(ClassLoader loader, NativeScriptUi ui) {
         for (String key : new String[]{"settings_main", "settings_screen", "fragment_context", "preference_find",
                 "preference_add", "preference_key", "preference_title", "preference_summary", "preference_order", "preference_extras"}) ChromeHostResolver.require(key);
@@ -244,25 +278,23 @@ public final class ChromeUiHooks {
                         });
                     }
                 });
-        for (String settings : new String[]{"org.chromium.chrome.browser.settings.SettingsActivity",
-                "org.chromium.chrome.browser.ChromeTabbedActivity"}) {
-            Class<?> hostClass = HostReflection.findClass(settings, loader);
-            HookInstaller.find(settings, loader, "onActivityResult", int.class, int.class, Intent.class,
-                    new HookInstaller.Callback(settings.endsWith("SettingsActivity") ? "settings_result_activity" : "settings_result_host") {
-                        @Override protected void beforeCall(HookInstaller.Call hook) {
-                            if (!hostClass.isInstance(hook.thisObject)) return;
-                            safely(() -> {
-                                if (ChromeQrScan.result((Activity) hook.thisObject, (Integer) hook.args[0],
-                                        (Integer) hook.args[1], (Intent) hook.args[2])
-                                        || ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
-                                        (Integer) hook.args[1], (Intent) hook.args[2])
-                                        || ui.activityResult((Activity) hook.thisObject, (Integer) hook.args[0],
-                                        (Integer) hook.args[1], (Intent) hook.args[2])) hook.setResult(null);
-                            });
-                        }
-                    });
-            ScriptDownloadPicker.host(hostClass);
-        }
+        String settings = "org.chromium.chrome.browser.settings.SettingsActivity";
+        Class<?> hostClass = HostReflection.findClass(settings, loader);
+        HookInstaller.find(settings, loader, "onActivityResult", int.class, int.class, Intent.class,
+                new HookInstaller.Callback("settings_result_activity") {
+                    @Override protected void beforeCall(HookInstaller.Call hook) {
+                        if (!hostClass.isInstance(hook.thisObject)) return;
+                        safely(() -> {
+                            if (ChromeQrScan.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                    (Integer) hook.args[1], (Intent) hook.args[2])
+                                    || ScriptDownloadPicker.result((Activity) hook.thisObject, (Integer) hook.args[0],
+                                    (Integer) hook.args[1], (Intent) hook.args[2])
+                                    || ui.activityResult((Activity) hook.thisObject, (Integer) hook.args[0],
+                                    (Integer) hook.args[1], (Intent) hook.args[2])) hook.setResult(null);
+                        });
+                    }
+                });
+        ScriptDownloadPicker.host(hostClass);
         Log.i(ChromixPolicy.LOG_TAG, "US_SETTINGS_HOOK_READY");
     }
 

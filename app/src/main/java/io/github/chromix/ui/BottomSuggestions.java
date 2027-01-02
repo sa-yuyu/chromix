@@ -52,8 +52,8 @@ final class BottomSuggestions {
                     measure, new HookInstaller.Callback(ID) {
                         @Override protected void beforeCall(HookInstaller.Call hook) throws Exception {
                             View container = (View) hook.thisObject;
-                            boolean bottom = editingAtBottom(container, ui, preference);
                             BottomSuggestionStyle saved = styles.get(container);
+                            boolean bottom = editingAtBottom(container, ui, preference, saved != null);
                             if (bottom == (saved != null)) return;
                             if (!(dropdown.get(container) instanceof ViewGroup list) || list.getParent() != container
                                     || !(list.getLayoutParams() instanceof FrameLayout.LayoutParams params)) return;
@@ -97,13 +97,15 @@ final class BottomSuggestions {
         return horizontal | Gravity.BOTTOM;
     }
 
-    private static boolean editingAtBottom(View container, NativeScriptUi ui, Method preference) throws Exception {
+    private static boolean editingAtBottom(View container, NativeScriptUi ui, Method preference,
+            boolean alreadyBottom) throws Exception {
         if (!ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM)
                 || !enabled(ui)) return false;
         Activity owner = ChromeUiHooks.lastResumedActivity();
         if (owner == null || container.getRootView() != owner.getWindow().peekDecorView()) return false;
+        if (!Boolean.FALSE.equals(preference.invoke(null))) return false;
         View focus = owner.getCurrentFocus();
-        return focus != null && focus.getId() == ChromeBottomBarHooks.hostId(owner, "url_bar")
-                && Boolean.FALSE.equals(preference.invoke(null));
+        if (focus == null) return alreadyBottom && container.isShown();
+        return focus.getId() == ChromeBottomBarHooks.hostId(owner, "url_bar");
     }
 }
