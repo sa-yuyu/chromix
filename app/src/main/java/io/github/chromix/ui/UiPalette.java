@@ -10,8 +10,26 @@ import android.graphics.Color;
 
 /** A snapshot of host colors, separate from the framework theme used to create widgets. */
 final class UiPalette {
-    final boolean dark;
-    final int text, secondaryText, primary, onPrimary, surface, group, panel, dialogSurface, surfaceHighest, outline, outlineVariant, divider;
+    static final int INCOGNITO_SURFACE = 0xFF131314;
+    static final int INCOGNITO_SURFACE_CONTAINER_LOW = 0xFF1B1B1B;
+    static final int INCOGNITO_SURFACE_CONTAINER = 0xFF1E1F20;
+    static final int INCOGNITO_SURFACE_CONTAINER_HIGH = 0xFF282A2C;
+    static final int INCOGNITO_SURFACE_CONTAINER_HIGHEST = 0xFF333537;
+    static final int INCOGNITO_SURFACE_BRIGHT = 0xFF37393B;
+    static final int INCOGNITO_TEXT = 0xFFE8EAED;
+    static final int INCOGNITO_SECONDARY_TEXT = 0xFF9AA0A6;
+    static final int INCOGNITO_PRIMARY = 0xFFA8C7FA;
+    static final int INCOGNITO_ON_PRIMARY = 0xFF062E6F;
+    static final int INCOGNITO_PRIMARY_CONTAINER = 0xFF0842A0;
+    static final int INCOGNITO_SECONDARY_CONTAINER = 0xFF394457;
+    static final int INCOGNITO_ON_SECONDARY_CONTAINER = 0xFFD3E3FD;
+    static final int INCOGNITO_OUTLINE = 0xFF8E918F;
+    static final int INCOGNITO_OUTLINE_VARIANT = 0xFF444746;
+
+    private static volatile UiPalette incognitoInstance;
+
+    final boolean dark, incognito;
+    final int text, secondaryText, primary, onPrimary, surface, surfaceContainer, surfaceContainerLow, group, panel, dialogSurface, surfaceHighest, outline, outlineVariant, divider;
     final int inverseSurface, inverseOnSurface, inversePrimary;
     final int secondaryContainer, onSecondaryContainer;
     final int error, onError, errorContainer, onErrorContainer;
@@ -20,8 +38,63 @@ final class UiPalette {
     final int success, successContainer;
     final ColorStateList switchThumb, switchTrack, switchOutline;
 
+    static UiPalette incognito() {
+        UiPalette cached = incognitoInstance;
+        if (cached == null) {
+            cached = new UiPalette();
+            incognitoInstance = cached;
+        }
+        return cached;
+    }
+
+    private UiPalette() {
+        dark = true;
+        incognito = true;
+        panel = INCOGNITO_SURFACE;
+        surfaceContainerLow = INCOGNITO_SURFACE_CONTAINER_LOW;
+        surfaceContainer = INCOGNITO_SURFACE_CONTAINER;
+        surface = INCOGNITO_SURFACE_CONTAINER_HIGH;
+        dialogSurface = INCOGNITO_SURFACE_CONTAINER_HIGH;
+        surfaceHighest = INCOGNITO_SURFACE_CONTAINER_HIGHEST;
+        group = INCOGNITO_SURFACE_BRIGHT;
+        text = INCOGNITO_TEXT;
+        secondaryText = INCOGNITO_SECONDARY_TEXT;
+        primary = INCOGNITO_PRIMARY;
+        onPrimary = INCOGNITO_ON_PRIMARY;
+        secondaryContainer = INCOGNITO_SECONDARY_CONTAINER;
+        onSecondaryContainer = INCOGNITO_ON_SECONDARY_CONTAINER;
+        outline = INCOGNITO_OUTLINE;
+        outlineVariant = INCOGNITO_OUTLINE_VARIANT;
+        divider = 0x1FFFFFFF;
+        inverseSurface = 0xFFE3E3E3;
+        inverseOnSurface = 0xFF1F1F1F;
+        inversePrimary = 0xFF0B57D0;
+        error = 0xFFF2B8B5;
+        onError = 0xFF601410;
+        errorContainer = 0xFF8C1D18;
+        onErrorContainer = 0xFFF9DEDC;
+        disabledContainer = alpha(text, .12f);
+        disabledContent = alpha(text, .38f);
+        warning = 0xFFFCD34D;
+        warningContainer = 0xFF3B2E12;
+        success = 0xFF81C995;
+        successContainer = 0xFF1E3A2A;
+        int[][] states = {{-android.R.attr.state_enabled, -android.R.attr.state_checked},
+                {-android.R.attr.state_enabled, android.R.attr.state_checked},
+                {android.R.attr.state_checked, android.R.attr.state_pressed},
+                {android.R.attr.state_checked}, {android.R.attr.state_pressed}, {}};
+        switchThumb = new ColorStateList(states, new int[]{alpha(text, .38f), panel,
+                INCOGNITO_PRIMARY_CONTAINER, onPrimary, secondaryText, outline});
+        switchTrack = new ColorStateList(states, new int[]{alpha(surfaceHighest, .12f), alpha(text, .12f),
+                primary, primary, surfaceHighest, surfaceHighest});
+        switchOutline = new ColorStateList(new int[][]{{android.R.attr.state_checked},
+                        {-android.R.attr.state_enabled}, {}},
+                new int[]{Color.TRANSPARENT, alpha(text, .12f), outline});
+    }
+
     UiPalette(Context host) {
         dark = NativeUi.dark(host);
+        incognito = false;
         text = semantic(host, "colorOnSurface", android.R.attr.textColorPrimary,
                 dynamic(host, "on_surface", dark ? "neutral1_100" : "neutral1_900", Color.WHITE));
         secondaryText = semantic(host, "colorOnSurfaceVariant", android.R.attr.textColorSecondary,
@@ -31,11 +104,17 @@ final class UiPalette {
         onPrimary = semantic(host, "colorOnPrimary", 0,
                 dynamic(host, "on_primary", dark ? "accent1_800" : "accent1_0",
                         luminance(primary) > .179 ? Color.BLACK : Color.WHITE));
-        int background = framework(host, android.R.attr.colorBackground, dark ? Color.BLACK : Color.WHITE);
+        int background = framework(host, android.R.attr.colorBackground, dark ? INCOGNITO_SURFACE : Color.WHITE);
         // Chrome's contained settings use these MD3 roles. Release APKs strip attr names;
         // resolve Android's live dynamic palette before falling back to platform theme colors.
         surface = semantic(host, "colorSurfaceContainerHigh", 0,
                 dynamic(host, "surface_container_high", dark ? "neutral1_800" : "neutral1_100", background));
+        surfaceContainer = semantic(host, "colorSurfaceContainer", 0,
+                dynamic(host, "surface_container", dark ? "neutral1_800" : "neutral1_100",
+                        dark ? INCOGNITO_SURFACE_CONTAINER : 0xFFF0F4F9));
+        surfaceContainerLow = semantic(host, "colorSurfaceContainerLow", 0,
+                dynamic(host, "surface_container_low", dark ? "neutral1_900" : "neutral1_50",
+                        dark ? INCOGNITO_SURFACE_CONTAINER_LOW : 0xFFF8FAFD));
         group = semantic(host, "colorSurfaceBright", 0,
                 dynamic(host, "surface_bright", dark ? "neutral1_700" : "neutral1_10",
                         framework(host, android.R.attr.colorBackgroundFloating, background)));
@@ -43,7 +122,7 @@ final class UiPalette {
                 dynamic(host, "surface", dark ? "neutral1_900" : "neutral1_10", background));
         dialogSurface = dark
                 ? semantic(host, "colorSurfaceContainerHigh", 0,
-                        dynamic(host, "surface_container_high", "neutral1_800", 0xFF282A31))
+                        dynamic(host, "surface_container_high", "neutral1_800", INCOGNITO_SURFACE_CONTAINER_HIGH))
                 : semantic(host, "colorSurfaceContainerHigh", 0,
                         dynamic(host, "surface_bright", "neutral1_10", Color.WHITE));
         surfaceHighest = semantic(host, "colorSurfaceContainerHighest", 0,

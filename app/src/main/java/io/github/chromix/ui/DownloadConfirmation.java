@@ -64,7 +64,7 @@ final class DownloadConfirmation {
         this.defaultTarget = target;
         this.deliver = deliver;
         this.sourceCurrent = sourceCurrent;
-        dialog = ui.dialog(activity, label(R.string.confirm_download_title), true);
+        dialog = ui.dialog(activity, label(R.string.confirm_download_title), true, ui.activeTabIncognito(activity));
         root = NativeUi.dialogContainer(dialog.getContext());
         root.setClipChildren(false);
         root.setClipToPadding(false);

@@ -10,12 +10,14 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.PathShape;
+import android.view.View;
 
 /** Module-owned action glyphs in a 24-unit viewport; the enclosing widget supplies tint. */
 final class ChromeUiIcon extends Drawable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final int size;
+    private final boolean mirror;
     private ColorStateList tint;
 
     ChromeUiIcon(Context context, Icon name) {
@@ -85,6 +87,10 @@ final class ChromeUiIcon extends Drawable {
 
     ChromeUiIcon(Context context, Icon name, int sizeDp) {
         size = Math.round(sizeDp * context.getResources().getDisplayMetrics().density);
+        mirror = switch (name) {
+            case BACK, FORWARD, CHEVRON_END, UNDO, COMMAND, READ_ALOUD -> true;
+            default -> false;
+        };
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.8f);
         paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
         switch (name) {
@@ -294,6 +300,12 @@ final class ChromeUiIcon extends Drawable {
                 line(12, 16, 12, 20);
                 line(8, 20, 16, 20);
             }
+            case CHEVRON_END -> line(9, 6, 15, 12, 9, 18);
+            case RECENT_TABS -> {
+                line(4, 15, 4, 6, 18, 6);
+                line(2, 18, 13, 18);
+                path.addRoundRect(15, 9, 21, 18, 1, 1, Path.Direction.CW);
+            }
         }
     }
 
@@ -305,8 +317,12 @@ final class ChromeUiIcon extends Drawable {
     @Override public void draw(Canvas canvas) {
         canvas.save(); canvas.translate(getBounds().left, getBounds().top);
         canvas.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+        if (mirror && getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) {
+            canvas.scale(-1f, 1f, 12f, 0f);
+        }
         canvas.drawPath(path, paint); canvas.restore();
     }
+    @Override public boolean isAutoMirrored() { return mirror; }
     @Override public int getIntrinsicWidth() { return size; }
     @Override public int getIntrinsicHeight() { return size; }
     @Override public void setTintList(ColorStateList value) { tint = value; onStateChange(getState()); }

@@ -146,7 +146,7 @@ public final class HookStatusPage {
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(10), dp(10));
         dotLp.setMarginEnd(dp(10));
         headlineRow.addView(dot, dotLp);
-        TextView titleView = label(headline, 18, true, healthAccent(overall));
+        TextView titleView = label(headline, 18, true, headlineColor(overall));
         headlineRow.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
         hero.addView(headlineRow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -187,7 +187,7 @@ public final class HookStatusPage {
 
         // 3. Compact Runtime Environment Card
         addSectionHeader(string(context, R.string.runtime_environment), NativeUi.accent(context));
-        String envText = diagnostic(HookStatus.runtimeCore()) + "\nChrome：" + ChromeCompatibility.version(activity);
+        String envText = diagnostic(HookStatus.runtimeCore()) + "\nChrome: " + ChromeCompatibility.version(activity);
         TextView envCard = label(envText, 13, false, secondary());
         envCard.setLineSpacing(0f, 1.35f);
         envCard.setTextIsSelectable(true);
@@ -273,7 +273,7 @@ public final class HookStatusPage {
         row.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
         row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), index, total));
         row.setClipToOutline(true);
-        NativeUi.selectable(row, index == 0 || index == total - 1 ? 20 : 5);
+        NativeUi.selectableGrouped(row, index, total);
         row.setOnClickListener(v -> showDetail(item));
 
         View dot = statusDot(item.health, 8);
@@ -417,10 +417,10 @@ public final class HookStatusPage {
         StringBuilder header = new StringBuilder(string(context, R.string.chromix_hook_status))
                 .append(diagnostic(HookStatus.runtime()));
         String chromeVersion = chromeVersionWithCode(activity);
-        if (!chromeVersion.isEmpty()) header.append("\nChrome：").append(chromeVersion);
-        header.append("\nAndroid：").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(')')
-                .append("\nDevice：").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append("\nABI：").append(String.join(", ", Build.SUPPORTED_ABIS))
+        if (!chromeVersion.isEmpty()) header.append("\nChrome: ").append(chromeVersion);
+        header.append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(')')
+                .append("\nDevice: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append("\nABI: ").append(String.join(", ", Build.SUPPORTED_ABIS))
                 .append('\n').append(string(context, snapshot.status().label))
                 .append('\n').append(String.format(string(context, R.string.hook_report_summary_format),
                         ok, pending, degraded, errors));
@@ -546,6 +546,13 @@ public final class HookStatusPage {
         circle.setSize(dp(sizeDp), dp(sizeDp));
         dot.setBackground(circle);
         return dot;
+    }
+
+    private int headlineColor(HookStatus.Health health) {
+        return switch (health) {
+            case DONE, OFF, NO_RULES -> primary();
+            default -> healthAccent(health);
+        };
     }
 
     private int healthAccent(HookStatus.Health health) {

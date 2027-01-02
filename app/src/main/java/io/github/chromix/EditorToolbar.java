@@ -19,6 +19,7 @@ import io.github.rosemoe.sora.widget.CodeEditor;
 
 final class EditorToolbar {
     private final Activity activity;
+    private final Context themeCtx;
     private final Context strings;
     private final CodeEditor editor;
     private Button saveButton;
@@ -33,8 +34,9 @@ final class EditorToolbar {
     private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refreshDirty = this::recomputeDirty;
 
-    EditorToolbar(Activity activity, Context strings, CodeEditor editor, EditorControls controls) {
+    EditorToolbar(Activity activity, Context themeCtx, Context strings, CodeEditor editor, EditorControls controls) {
         this.activity = activity;
+        this.themeCtx = themeCtx;
         this.strings = strings;
         this.editor = editor;
         this.controls = controls;
@@ -44,7 +46,7 @@ final class EditorToolbar {
             Runnable search, int barBg, int fg, int fgSub, int accent) {
         this.state = state;
         this.cleanLength = cleanLength;
-        int onAccent = NativeUi.onAccent(activity);
+        int onAccent = NativeUi.onAccent(themeCtx);
         // Top App Bar: Back + Title/Subtitle + primary Save CTA (full width for title, 48dp+ targets)
         LinearLayout toolbar = new LinearLayout(activity);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -187,7 +189,7 @@ final class EditorToolbar {
             jumpDialog = null;
         }
         int lineCount = Math.max(1, editor.getLineCount());
-        Dialog dialog = new Dialog(NativeUi.settingsContext(activity));
+        Dialog dialog = new Dialog(themeCtx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Context ctx = dialog.getContext();
         NativeUi material = new NativeUi();
@@ -227,9 +229,7 @@ final class EditorToolbar {
             return false;
         });
 
-        LinearLayout actions = new LinearLayout(ctx);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = controls.dp(20);
         layout.addView(actions, actLp);
@@ -242,9 +242,7 @@ final class EditorToolbar {
         Button go = material.button(ctx, true);
         go.setText(strings.getString(R.string.jump));
         go.setOnClickListener(v -> submit.run());
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(-2, -2);
-        goLp.setMarginStart(controls.dp(8));
-        actions.addView(go, goLp);
+        actions.addView(go, new LinearLayout.LayoutParams(-2, -2));
 
         dialog.setOnDismissListener(ignored -> { if (jumpDialog == dialog) jumpDialog = null; });
         if (NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_COMPACT)) jumpDialog = dialog;

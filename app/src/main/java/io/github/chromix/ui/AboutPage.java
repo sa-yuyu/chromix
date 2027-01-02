@@ -11,6 +11,7 @@ import io.github.chromix.core.OpenSourceLicenses;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -42,10 +43,19 @@ public final class AboutPage {
     public static final int GLYPH_INFO = 9;
     public static final int GLYPH_SETTINGS = 10;
 
+    private static final String TAG_CHEVRON = "chromix_chevron";
+
     private AboutPage() { }
 
     public static View chevronView(Context context, int tint) {
-        return new VectorGlyphView(context, ICON_CHEVRON, tint);
+        ImageView view = new ImageView(context);
+        ChromeUiIcon icon = new ChromeUiIcon(context, Icon.CHEVRON_END, 20);
+        icon.setTintList(ColorStateList.valueOf(tint));
+        view.setImageDrawable(icon);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        view.setTag(TAG_CHEVRON);
+        return view;
     }
 
     /** Load the app's launcher icon with system icon masking, falling back to a rounded local mipmap. */
@@ -314,14 +324,14 @@ public final class AboutPage {
     }
 
     private static LinearLayout createPageColumn(Activity activity) {
-        LinearLayout root = column(activity);
+        LinearLayout root = NativeUi.maxWidthColumn(activity, 600);
         root.setPadding(dp(activity, 20), dp(activity, 16), dp(activity, 20), dp(activity, 32));
         return root;
     }
 
     private static FrameLayout.LayoutParams readablePageParams(Activity activity) {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                NativeUi.readableWidth(activity, 600), ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         return lp;
     }
@@ -419,7 +429,7 @@ public final class AboutPage {
 
         if (trailing != null) {
             LinearLayout.LayoutParams trailLp;
-            if (trailing instanceof VectorGlyphView) {
+            if (trailing instanceof VectorGlyphView || TAG_CHEVRON.equals(trailing.getTag())) {
                 trailLp = new LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20));
                 trailLp.setMarginStart(dp(ctx, 10));
             } else {

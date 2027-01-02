@@ -469,7 +469,7 @@ final class SiteSearchDialogHooks {
             body.addView(switchRow, rowLp);
         }
 
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
         scrollLp.topMargin = dp(ctx, 18);
         box.addView(scroll, scrollLp);
 

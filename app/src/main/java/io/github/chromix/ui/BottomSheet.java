@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -21,10 +22,33 @@ import io.github.chromix.R;
 final class BottomSheet {
     private BottomSheet() {}
 
+    static GradientDrawable sheetBackground(Context ctx) {
+        GradientDrawable bg = NativeUi.shape(ctx, NativeUi.panelSurface(ctx), 0);
+        float radius = NativeUi.dp(ctx, UiMetrics.SHEET_RADIUS);
+        bg.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+        return bg;
+    }
+
     static boolean show(Activity activity, Dialog dialog, View card) {
         Context ctx = card.getContext();
         dialog.setCanceledOnTouchOutside(true);
-        FrameLayout root = new FrameLayout(ctx);
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        int maxSheetWidth = NativeUi.dp(ctx, UiMetrics.SHEET_MAX_WIDTH);
+        FrameLayout root = new FrameLayout(ctx) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                    int available = Math.max(0, MeasureSpec.getSize(widthMeasureSpec)
+                            - getPaddingLeft() - getPaddingRight()
+                            - cardLp.leftMargin - cardLp.rightMargin);
+                    int targetWidth = available > maxSheetWidth
+                            ? maxSheetWidth : ViewGroup.LayoutParams.MATCH_PARENT;
+                    if (cardLp.width != targetWidth) cardLp.width = targetWidth;
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
 
         View scrim = new View(ctx);
         scrim.setBackgroundColor(0x66000000);
@@ -35,9 +59,6 @@ final class BottomSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         card.setClickable(true);
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         root.addView(card, cardLp);
         Rect safe = new Rect();
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -68,16 +89,15 @@ final class BottomSheet {
         Context ctx = card.getContext();
         FrameLayout dragHandle = new FrameLayout(ctx);
         View handle = new View(ctx);
-        int handleColor = NativeUi.color(ctx, android.R.attr.textColorSecondary);
-        handle.setBackground(NativeUi.shape(ctx, (handleColor & 0xffffff) | 0x66000000, 2));
+        handle.setBackground(NativeUi.shape(ctx, NativeUi.surfaceHighest(ctx), UiMetrics.HANDLE_RADIUS));
         handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         FrameLayout.LayoutParams handleLp = new FrameLayout.LayoutParams(
-                NativeUi.dp(ctx, 32), NativeUi.dp(ctx, 4), Gravity.CENTER);
+                NativeUi.dp(ctx, UiMetrics.HANDLE_WIDTH), NativeUi.dp(ctx, UiMetrics.HANDLE_HEIGHT), Gravity.CENTER);
         dragHandle.addView(handle, handleLp);
         dragHandle.setContentDescription(ModuleStrings.string(ctx, R.string.drag_down_to_close));
         dragHandle.setOnClickListener(v -> dialog.dismiss());
         attachDragDismiss(ctx, dragHandle, card, dialog);
-        card.addView(dragHandle, 0, new LinearLayout.LayoutParams(-1, NativeUi.dp(ctx, 24)));
+        card.addView(dragHandle, 0, new LinearLayout.LayoutParams(-1, NativeUi.dp(ctx, UiMetrics.CONTROL_HEIGHT)));
 
         return handle;
     }
@@ -115,7 +135,11 @@ final class BottomSheet {
                         } else if (!dragging && event.getActionMasked() == MotionEvent.ACTION_UP) {
                             view.performClick();
                         } else if (card.getTranslationY() != 0f) {
-                            card.animate().translationY(0f).setDuration(180).start();
+                            if (ValueAnimator.areAnimatorsEnabled()) {
+                                card.animate().translationY(0f).setDuration(180).start();
+                            } else {
+                                card.setTranslationY(0f);
+                            }
                         }
                         return true;
                     }

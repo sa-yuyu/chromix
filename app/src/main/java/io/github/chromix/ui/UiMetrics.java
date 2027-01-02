@@ -11,4 +11,7 @@ final class UiMetrics {
     static final int DIALOG_RADIUS = 28, DIALOG_PADDING = 24, ACTION_GAP = 10;
     static final int CHIP_GAP = 6;
     static final int MENU_RADIUS = 16, MENU_ICON = 20, MENU_ELEVATION = 3;
+    static final int SHEET_RADIUS = 28, SHEET_MAX_WIDTH = 600;
+    static final int HANDLE_WIDTH = 40, HANDLE_HEIGHT = 4, HANDLE_RADIUS = 2;
+    static final int DOCK_HEIGHT = 44, FAB_RADIUS = 16;
 }

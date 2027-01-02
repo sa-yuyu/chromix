@@ -25,11 +25,12 @@ final class ScriptInstallPreview {
         this.ui = ui;
     }
 
-    Dialog show(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address, Runnable install) {
+    Dialog show(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address,
+            boolean incognito, Runnable install) {
         if (!ui.alive(activity)) return null;
         boolean isUpdate = previous != null;
         String heading = isUpdate ? string(activity, R.string.update_userscript) : string(activity, R.string.install_userscript);
-        Dialog dialog = ui.dialog(activity, heading, false);
+        Dialog dialog = ui.dialog(activity, heading, false, incognito);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(ctx);
@@ -159,9 +160,10 @@ final class ScriptInstallPreview {
         body.addView(detailsCard, detailsLp);
 
         // 4. M3 Dialog Action Row
-        LinearLayout actions = ui.actions(layout);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
+        actLp.topMargin = NativeScriptUi.dp(ctx, 20);
+        layout.addView(actions, actLp);
         Button cancel = ui.material.tonalButton(ctx);
         cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
@@ -174,9 +176,7 @@ final class ScriptInstallPreview {
             dialog.dismiss();
             install.run();
         });
-        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(-2, -2);
-        okLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
-        actions.addView(confirm, okLp);
+        actions.addView(confirm, new LinearLayout.LayoutParams(-2, -2));
 
         NativeUi.focusPageOnAttach(layout);
         return NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE) ? dialog : null;

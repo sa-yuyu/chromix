@@ -59,9 +59,13 @@ final class SnackbarOverlay {
 
         Runnable dismiss = () -> {
             if (bar.getParent() == host) {
-                bar.animate().alpha(0f).translationY(dp(context, 12)).setDuration(150)
-                        .withEndAction(() -> { if (bar.getParent() == host) host.removeView(bar); })
-                        .start();
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    bar.animate().alpha(0f).translationY(dp(context, 12)).setDuration(150)
+                            .withEndAction(() -> { if (bar.getParent() == host) host.removeView(bar); })
+                            .start();
+                } else {
+                    host.removeView(bar);
+                }
             }
         };
 
@@ -88,16 +92,27 @@ final class SnackbarOverlay {
         }
 
         int bottomInset = 0;
-        if (host.getRootWindowInsets() != null) {
-            bottomInset = host.getRootWindowInsets().getSystemWindowInsetBottom();
+        android.view.WindowInsets rootInsets = host.getRootWindowInsets();
+        if (rootInsets != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                bottomInset = rootInsets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.ime()).bottom;
+            } else {
+                @SuppressWarnings("deprecation")
+                int legacyBottom = rootInsets.getSystemWindowInsetBottom();
+                bottomInset = legacyBottom;
+            }
         }
         int maxWidth = Math.min(context.getResources().getDisplayMetrics().widthPixels - dp(context, 32), dp(context, 560));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(maxWidth, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = bottomInset + dp(context, 16);
-        bar.setAlpha(0f);
-        bar.setTranslationY(dp(context, 16));
         host.addView(bar, lp);
-        bar.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            bar.setAlpha(0f);
+            bar.setTranslationY(dp(context, 16));
+            bar.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
         bar.postDelayed(dismiss, 3400);
         bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {}

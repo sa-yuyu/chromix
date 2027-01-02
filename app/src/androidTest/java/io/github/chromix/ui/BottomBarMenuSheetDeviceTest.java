@@ -44,6 +44,25 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                         new android.app.Dialog(menu).getContext().getSystemService(Context.WINDOW_SERVICE));
                 assertEquals(dark, NativeUi.dark(host));
                 assertEquals(ModuleStrings.locale(host), ModuleStrings.locale(menu));
+
+                Context incognito = NativeUi.incognitoSettingsContext(host);
+                assertTrue(NativeUi.dark(incognito));
+                assertEquals(UiPalette.INCOGNITO_SURFACE, NativeUi.panelSurface(incognito));
+                assertEquals(UiPalette.INCOGNITO_SURFACE_CONTAINER, NativeUi.surfaceContainer(incognito));
+                assertEquals(UiPalette.INCOGNITO_SURFACE_CONTAINER_LOW, NativeUi.surfaceContainerLow(incognito));
+                assertEquals(UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGH, NativeUi.surface(incognito));
+                assertEquals(UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGHEST, NativeUi.surfaceHighest(incognito));
+                assertEquals(UiPalette.INCOGNITO_PRIMARY, NativeUi.accent(incognito));
+                assertSame("An incognito dialog must use its host window manager",
+                        host.getSystemService(Context.WINDOW_SERVICE),
+                        new android.app.Dialog(incognito).getContext().getSystemService(Context.WINDOW_SERVICE));
+                assertEquals(ModuleStrings.locale(host), ModuleStrings.locale(incognito));
+
+                Context opposite = NativeUi.themedSettingsContext(host, !dark);
+                assertEquals(!dark, NativeUi.dark(opposite));
+                assertSame(host.getSystemService(Context.WINDOW_SERVICE),
+                        new android.app.Dialog(opposite).getContext().getSystemService(Context.WINDOW_SERVICE));
+                assertEquals(ModuleStrings.locale(host), ModuleStrings.locale(opposite));
             }
         });
     }

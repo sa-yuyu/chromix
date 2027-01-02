@@ -50,10 +50,14 @@ public final class BottomSheetDeviceTest extends InstrumentationTestCase {
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 assertEquals(0, attrs.getFitInsetsTypes());
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                assertEquals(host.getInsetsController().getSystemBarsAppearance() & mask,
-                        window.getInsetsController().getSystemBarsAppearance() & mask);
+                int statusFlag = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                int navFlag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                assertEquals(host.getInsetsController().getSystemBarsAppearance() & statusFlag,
+                        window.getInsetsController().getSystemBarsAppearance() & statusFlag);
+                assertEquals(NativeUi.dark(context) ? 0 : navFlag,
+                        window.getInsetsController().getSystemBarsAppearance() & navFlag);
+                assertEquals(NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT),
+                        card.getChildAt(0).getLayoutParams().height);
                 ViewGroup root = (ViewGroup) card.getParent();
                 for (int keyboard : new int[]{0, 360, 360, 0}) {
                     WindowInsets insets = new WindowInsets.Builder()
@@ -71,6 +75,41 @@ public final class BottomSheetDeviceTest extends InstrumentationTestCase {
             }
             assertTrue(card.getChildAt(0).performClick());
             assertFalse(dialog.isShowing());
+        });
+    }
+
+    public void testIncognitoSheetUsesLightNavBarIconsOverLightHost() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context base = new ContextThemeWrapper(getInstrumentation().getTargetContext(),
+                    android.R.style.Theme_Material_Light_NoActionBar);
+            Window host = new Dialog(base).getWindow();
+            host.getDecorView();
+            Activity owner = new Activity() {
+                @Override public Window getWindow() { return host; }
+            };
+            Context inc = NativeUi.incognitoSettingsContext(base);
+            Dialog dialog = testDialog(inc);
+            ScriptPanelLayout card = new ScriptPanelLayout(inc);
+            if (Build.VERSION.SDK_INT >= 30) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                host.getInsetsController().setSystemBarsAppearance(mask, mask);
+            }
+            assertTrue(card.show(owner, dialog));
+            if (Build.VERSION.SDK_INT >= 30) {
+                int statusFlag = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                int navFlag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                WindowInsetsController ctrl = dialog.getWindow().getInsetsController();
+                assertEquals(statusFlag, ctrl.getSystemBarsAppearance() & statusFlag);
+                assertEquals(0, ctrl.getSystemBarsAppearance() & navFlag);
+                EdgeToEdgeDialog.syncSheetNavigationBar(dialog, false);
+                assertEquals(statusFlag, ctrl.getSystemBarsAppearance() & statusFlag);
+                assertEquals(navFlag, ctrl.getSystemBarsAppearance() & navFlag);
+                EdgeToEdgeDialog.syncSheetNavigationBar(dialog, true);
+                assertEquals(statusFlag, ctrl.getSystemBarsAppearance() & statusFlag);
+                assertEquals(0, ctrl.getSystemBarsAppearance() & navFlag);
+            }
+            dialog.dismiss();
         });
     }
 

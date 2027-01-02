@@ -85,6 +85,7 @@ final class TabSheet extends Dialog {
             TabSheet sheet = new TabSheet(owner, material, bar, nativeTabs);
             sheet.render(false);
             if (!BottomSheet.show(owner, sheet, sheet.card)) return false;
+            EdgeToEdgeDialog.syncSheetNavigationBar(sheet, sheet.mode == Mode.PRIVATE || NativeUi.dark(sheet.ctx));
             activeSheets.put(owner, new WeakReference<>(sheet));
             return true;
         } catch (Exception | LinkageError unsupported) {
@@ -171,9 +172,7 @@ final class TabSheet extends Dialog {
                 }
             }
         };
-        surface = NativeUi.shape(ctx, NativeUi.panelSurface(ctx), 0);
-        float r = dp(24);
-        surface.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+        surface = BottomSheet.sheetBackground(ctx);
         card.setBackground(surface);
         handle = BottomSheet.addHandle(card, this);
         header = new LinearLayout(ctx);
@@ -275,16 +274,30 @@ final class TabSheet extends Dialog {
     }
 
     private void applyColors(boolean secret) {
-        boolean inverse = secret && !NativeUi.dark(ctx);
-        primary = inverse ? NativeUi.inverseOnSurface(ctx) : NativeUi.color(ctx, android.R.attr.textColorPrimary);
-        secondary = inverse ? (primary & 0xffffff) | 0xc0000000 : NativeUi.color(ctx, android.R.attr.textColorSecondary);
-        accent = inverse ? NativeUi.inversePrimary(ctx) : NativeUi.accent(ctx);
-        panel = inverse ? NativeUi.inverseSurface(ctx) : NativeUi.panelSurface(ctx);
-        selected = inverse ? (accent & 0xffffff) | 0x38000000 : NativeUi.secondaryContainer(ctx);
-        pill = inverse ? (primary & 0xffffff) | 0x19000000 : NativeUi.surfaceHighest(ctx);
-        chip = secret || NativeUi.dark(ctx) ? (primary & 0xffffff) | 0x29000000 : NativeUi.groupSurface(ctx);
-        surface.setColor(panel);
-        handle.setBackground(NativeUi.shape(ctx, (secondary & 0xffffff) | 0x66000000, 2));
+        if (secret) {
+            UiPalette inc = UiPalette.incognito();
+            primary = inc.text;
+            secondary = inc.secondaryText;
+            accent = inc.primary;
+            panel = inc.panel;
+            selected = inc.secondaryContainer;
+            pill = inc.surfaceHighest;
+            chip = inc.surface;
+            surface.setColor(panel);
+            handle.setBackground(NativeUi.shape(ctx, inc.surfaceHighest, UiMetrics.HANDLE_RADIUS));
+        } else {
+            primary = NativeUi.color(ctx, android.R.attr.textColorPrimary);
+            secondary = NativeUi.color(ctx, android.R.attr.textColorSecondary);
+            accent = NativeUi.accent(ctx);
+            panel = NativeUi.panelSurface(ctx);
+            selected = NativeUi.secondaryContainer(ctx);
+            pill = NativeUi.surfaceHighest(ctx);
+            chip = NativeUi.dark(ctx) ? NativeUi.surface(ctx) : NativeUi.groupSurface(ctx);
+            surface.setColor(panel);
+            handle.setBackground(NativeUi.shape(ctx, NativeUi.surfaceHighest(ctx), UiMetrics.HANDLE_RADIUS));
+        }
+        // The initial render precedes Dialog.show(), before PhoneWindow has a decor.
+        if (isShowing()) EdgeToEdgeDialog.syncSheetNavigationBar(this, secret || NativeUi.dark(ctx));
     }
 
     private void render(boolean keep) throws Exception {

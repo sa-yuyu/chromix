@@ -96,10 +96,28 @@ public final class NativeScriptUi {
     boolean alive(Activity activity) { return !closed && !activity.isFinishing() && !activity.isDestroyed(); }
     boolean isClosed() { return closed; }
 
+    boolean activeTabIncognito(Activity activity) {
+        if (activity == null) return false;
+        try {
+            Object tab = ChromeHost.activeTab(activity);
+            return tab != null && ChromeHost.incognito(tab);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     Dialog dialog(Activity activity, String title, boolean panel) {
-        Dialog dialog = new Dialog(NativeUi.settingsContext(activity));
+        return dialog(activity, title, panel, false);
+    }
+
+    Dialog dialog(Activity activity, String title, boolean panel, boolean incognito) {
+        Context themed = incognito ? NativeUi.incognitoSettingsContext(activity) : NativeUi.settingsContext(activity);
+        Dialog dialog = new Dialog(themed);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setTitle(title);
+        if (incognito && dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
         windows.computeIfAbsent(activity, ignored -> new ArrayList<>()).add(new WeakReference<>(dialog));
         return dialog;
     }
@@ -177,7 +195,7 @@ public final class NativeScriptUi {
             if (link.url().isEmpty()) continue;
             TextView view = new TextView(context); view.setText(string(context, link.label())); view.setTextSize(UiMetrics.SUPPORTING);
             view.setGravity(Gravity.CENTER_VERTICAL); view.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT));
-            view.setPadding(0, 0, dp(context, 20), 0);
+            view.setPaddingRelative(0, 0, dp(context, 20), 0);
             android.content.res.ColorStateList tint = NativeUi.enabledColors(NativeUi.accent(context));
             view.setTextColor(tint);
             ChromeUiIcon icon = new ChromeUiIcon(context, link.icon()); icon.setTintList(tint);
@@ -185,9 +203,7 @@ public final class NativeScriptUi {
             view.setCompoundDrawablesRelative(icon, null, null, null); view.setCompoundDrawablePadding(dp(context, 5));
             String shownUrl = ScriptDetails.displayUrl(link.url());
             view.setContentDescription(view.getText() + ": " + shownUrl); view.setTooltipText(shownUrl);
-            android.util.TypedValue ripple = new android.util.TypedValue();
-            context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
-            if (ripple.resourceId != 0) view.setBackground(context.getDrawable(ripple.resourceId));
+            NativeUi.selectable(view, 8);
             view.setOnClickListener(v -> attempt(context, () -> context.startActivity(
                     new Intent(Intent.ACTION_VIEW, Uri.parse(link.url())).setPackage(context.getPackageName()))));
             row.addView(view, new LinearLayout.LayoutParams(-2, -2));
@@ -212,7 +228,13 @@ public final class NativeScriptUi {
         else material.icon(button, icon);
         button.setOnClickListener(v -> attempt(context, action));
         int touchSize = dp(context, 48);
-        row.addView(button, new LinearLayout.LayoutParams(label.isEmpty() ? touchSize : -2, touchSize));
+        if (label.isEmpty()) {
+            row.addView(button, new LinearLayout.LayoutParams(touchSize, touchSize));
+        } else {
+            button.setMinHeight(touchSize);
+            button.setMinimumHeight(touchSize);
+            row.addView(button, new LinearLayout.LayoutParams(-2, -2));
+        }
         return button;
     }
 
@@ -247,7 +269,7 @@ public final class NativeScriptUi {
     private Dialog confirm(Activity activity, String title, String message,
             String positive, String negative, boolean danger, Runnable accepted, Runnable cancelled) {
         if (!alive(activity)) return null;
-        Dialog dialog = dialog(activity, title, true);
+        Dialog dialog = dialog(activity, title, true, activeTabIncognito(activity));
         dialog.setCanceledOnTouchOutside(false);
         Context context = dialog.getContext();
         LinearLayout layout = NativeUi.dialogContainer(context);
@@ -262,14 +284,12 @@ public final class NativeScriptUi {
         if (message != null && !message.isEmpty()) {
             ScrollView body = NativeUi.boundedScroll(context, 0.4f);
             body.addView(NativeUi.dialogBody(context, message, danger), new ViewGroup.LayoutParams(-1, -2));
-            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2, 1);
             bodyLp.topMargin = dp(context, 12);
             layout.addView(body, bodyLp);
         }
 
-        LinearLayout actions = new LinearLayout(context);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(context, false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(context, 22);
         layout.addView(actions, actLp);
@@ -287,9 +307,7 @@ public final class NativeScriptUi {
         Button accept = danger ? material.dangerButton(context) : material.button(context, true);
         accept.setText(positive);
         accept.setOnClickListener(v -> { dialog.dismiss(); accepted.run(); });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        if (negative != null) lp.setMarginStart(dp(context, 8));
-        actions.addView(accept, lp);
+        actions.addView(accept, new LinearLayout.LayoutParams(-2, -2));
 
         NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_COMPACT);
         return dialog;

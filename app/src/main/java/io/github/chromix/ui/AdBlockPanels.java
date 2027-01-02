@@ -62,7 +62,7 @@ final class AdBlockPanels {
     static void showPanel(NativeScriptUi ui, Activity activity) {
         Object tab = ui.activeTab(activity);
         if (tab == null) { ui.pages.open(activity, "adblock"); return; }
-        Dialog dialog = ui.dialog(activity, string(activity, R.string.ad_blocking_on_this_page), true);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.ad_blocking_on_this_page), true, ChromeHost.incognito(tab));
         Context ctx = dialog.getContext();
         ScriptPanelLayout sheet = new ScriptPanelLayout(ctx);
         NativeScriptUi.PanelHost host = new NativeScriptUi.PanelHost() {
@@ -273,17 +273,20 @@ final class AdBlockPanels {
     }
 
     static void showPicker(NativeScriptUi ui, Activity activity, Object tab, String url, AdBlockSession session) {
-        Dialog dialog = ui.dialog(activity, string(activity, R.string.pick_an_element), true);
+        boolean incognito = tab != null && ChromeHost.incognito(tab);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.pick_an_element), true, incognito);
         Context context = dialog.getContext();
         AdBlockPickerWindow floating = new AdBlockPickerWindow(activity, dialog);
         AdBlockPickerPresentation presentation = new AdBlockPickerPresentation();
         LinearLayout layout = floating.content;
         LinearLayout handle = new LinearLayout(context); handle.setOrientation(LinearLayout.VERTICAL);
         handle.setGravity(Gravity.CENTER_VERTICAL); handle.setPaddingRelative(NativeUi.dp(context, 8), 0, 0, 0);
-        floating.header.addView(handle, new LinearLayout.LayoutParams(0, NativeUi.dp(context, 48), 1));
+        handle.setMinimumHeight(NativeUi.dp(context, UiMetrics.CONTROL_HEIGHT));
+        floating.header.addView(handle, new LinearLayout.LayoutParams(0, -2, 1));
         View grip = new View(context);
-        grip.setBackground(NativeUi.shape(context, NativeUi.color(context, android.R.attr.textColorSecondary), 2));
-        LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(NativeUi.dp(context, 24), NativeUi.dp(context, 3));
+        grip.setBackground(NativeUi.shape(context, NativeUi.surfaceHighest(context), UiMetrics.HANDLE_RADIUS));
+        LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(
+                NativeUi.dp(context, 28), NativeUi.dp(context, UiMetrics.HANDLE_HEIGHT));
         gripParams.bottomMargin = NativeUi.dp(context, 6); handle.addView(grip, gripParams);
         TextView caption = ui.text(handle, string(activity, R.string.pick_an_element), 13); caption.setPadding(0, 0, 0, 0);
         caption.setMaxLines(1); caption.setEllipsize(TextUtils.TruncateAt.END);

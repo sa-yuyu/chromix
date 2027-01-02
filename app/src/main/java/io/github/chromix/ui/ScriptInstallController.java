@@ -49,7 +49,8 @@ final class ScriptInstallController {
     void downloadOnline(Activity activity, String address) {
         Dialog existing = onlineInstalls.get(activity);
         if (existing != null && existing.isShowing()) return;
-        Dialog progress = ui.dialog(activity, string(activity, R.string.download_script), false);
+        boolean incognito = ui.activeTabIncognito(activity);
+        Dialog progress = ui.dialog(activity, string(activity, R.string.download_script), false, incognito);
         progress.setCanceledOnTouchOutside(false);
         Context pCtx = progress.getContext();
         LinearLayout pLayout = NativeUi.dialogContainer(pCtx);
@@ -80,9 +81,10 @@ final class ScriptInstallController {
         header.addView(headerCopy, new LinearLayout.LayoutParams(0, -2, 1));
         pLayout.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout pActions = ui.actions(pLayout);
-        pActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) pActions.getLayoutParams()).topMargin = NativeScriptUi.dp(pCtx, 20);
+        LinearLayout pActions = NativeUi.dialogActions(pCtx, false);
+        LinearLayout.LayoutParams pActLp = new LinearLayout.LayoutParams(-1, -2);
+        pActLp.topMargin = NativeScriptUi.dp(pCtx, 20);
+        pLayout.addView(pActions, pActLp);
         Button cancelDownload = ui.material.tonalButton(pCtx);
         cancelDownload.setText(string(activity, R.string.cancel));
         cancelDownload.setOnClickListener(v -> progress.dismiss());
@@ -96,7 +98,7 @@ final class ScriptInstallController {
                     if (!progress.isShowing() || !ui.alive(activity)) return;
                     progress.dismiss();
                     ScriptStore.Entry previous = store.duplicate(parsed, null);
-                    Dialog preview = showInstallPreview(activity, parsed, previous, address);
+                    Dialog preview = showInstallPreview(activity, parsed, previous, address, incognito);
                     if (preview != null) {
                         onlineInstalls.put(activity, preview);
                         preview.setOnDismissListener(ignored -> onlineInstalls.remove(activity, preview));
@@ -123,8 +125,9 @@ final class ScriptInstallController {
         return failure instanceof IllegalArgumentException ? R.string.script_validation_failed : R.string.download_failed;
     }
 
-    private Dialog showInstallPreview(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address) {
-        return new ScriptInstallPreview(ui).show(activity, parsed, previous, address, () -> {
+    private Dialog showInstallPreview(Activity activity, UserScript parsed, ScriptStore.Entry previous, String address,
+            boolean incognito) {
+        return new ScriptInstallPreview(ui).show(activity, parsed, previous, address, incognito, () -> {
             String id;
             try {
                 id = store.installOnline(previous, parsed.source, address);

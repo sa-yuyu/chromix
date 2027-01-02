@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -124,20 +123,16 @@ final class BottomBarMenuSheet {
             }
             if (remember) rememberEntries(ui, live.entries(), catalogTitles);
 
-            Context ctx = incognito ? NativeUi.darkSettingsContext(activity) : NativeUi.settingsContext(activity);
+            Context ctx = incognito ? NativeUi.incognitoSettingsContext(activity) : NativeUi.settingsContext(activity);
             MenuDialog dialog = new MenuDialog(ctx);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             dialog.setTitle(ModuleStrings.forHost(activity).getString(R.string.bottom_bar_action_menu));
 
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            GradientDrawable cardBg = NativeUi.shape(ctx, NativeUi.panelSurface(ctx), 0);
-            float radius = NativeUi.dp(ctx, 30);
-            cardBg.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
-            card.setBackground(cardBg);
+            card.setBackground(BottomSheet.sheetBackground(ctx));
             card.setClipToOutline(true);
             View handle = (View) BottomSheet.addHandle(card, dialog).getParent();
-            handle.getLayoutParams().height = NativeUi.dp(ctx, 48);
             BottomToolbarConfig config = ui.store.bottomToolbarConfig();
             List<MenuEntry> merged = menuEntries(ctx, live.entries(), config,
                     key -> buildPlaceholder(ctx, key, catalogTitles));

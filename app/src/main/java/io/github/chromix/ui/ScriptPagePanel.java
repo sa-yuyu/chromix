@@ -46,7 +46,7 @@ final class ScriptPagePanel {
     static void show(NativeScriptUi ui, ScriptEngine engine, Activity activity) {
         Object tab = ui.activeTab(activity);
         if (tab == null) { ui.pages.openFromPanel(activity, "scripts"); return; }
-        Dialog dialog = ui.dialog(activity, string(activity, R.string.scripts_on_this_page), true);
+        Dialog dialog = ui.dialog(activity, string(activity, R.string.scripts_on_this_page), true, ChromeHost.incognito(tab));
         Context context = dialog.getContext();
         ScriptPanelLayout sheet = new ScriptPanelLayout(context);
         NativeScriptUi.PanelHost host = new NativeScriptUi.PanelHost() {

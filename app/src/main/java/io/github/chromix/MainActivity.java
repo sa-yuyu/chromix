@@ -71,10 +71,10 @@ public final class MainActivity extends Activity {
         scroll.setBackgroundColor(bg);
         scroll.setFillViewport(true);
         NativeUi.applySystemBarInsets(scroll);
-        LinearLayout page = column();
+        LinearLayout page = NativeUi.maxWidthColumn(this, 600);
         page.setPadding(dp(20), dp(24), dp(20), dp(32));
         FrameLayout.LayoutParams pageLp = new FrameLayout.LayoutParams(
-                NativeUi.readableWidth(this, 600), ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pageLp.gravity = Gravity.CENTER_HORIZONTAL;
         scroll.addView(page, pageLp);
 

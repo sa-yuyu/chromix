@@ -70,4 +70,24 @@ public class IncognitoUiTest {
         assertEquals("为保障安全，恢复时将移除 HttpOnly Cookie 授权（1 项）、无痕模式授权（3 项）、订阅信任标记（2 项）。如有需要，请在恢复后重新授权。",
                 BackupPage.securityNote(ZH, 1, 3, 2));
     }
+
+    @Test public void sheetMetricsAndIncognitoPaletteMatchChromiumBaseline() {
+        assertEquals(28, UiMetrics.SHEET_RADIUS);
+        assertEquals(40, UiMetrics.HANDLE_WIDTH);
+        assertEquals(4, UiMetrics.HANDLE_HEIGHT);
+        assertEquals(2, UiMetrics.HANDLE_RADIUS);
+        assertEquals(600, UiMetrics.SHEET_MAX_WIDTH);
+
+        assertEquals(0xFF131314, UiPalette.INCOGNITO_SURFACE);
+        assertEquals(0xFF1B1B1B, UiPalette.INCOGNITO_SURFACE_CONTAINER_LOW);
+        assertEquals(0xFF1E1F20, UiPalette.INCOGNITO_SURFACE_CONTAINER);
+        assertEquals(0xFF282A2C, UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGH);
+        assertEquals(0xFF333537, UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGHEST);
+        assertEquals(0xFF37393B, UiPalette.INCOGNITO_SURFACE_BRIGHT);
+        assertEquals(0xFFA8C7FA, UiPalette.INCOGNITO_PRIMARY);
+        assertEquals(0xFF062E6F, UiPalette.INCOGNITO_ON_PRIMARY);
+        assertEquals(0xFFE8EAED, UiPalette.INCOGNITO_TEXT);
+        assertEquals(0xFF9AA0A6, UiPalette.INCOGNITO_SECONDARY_TEXT);
+        assertEquals(0xFF444746, UiPalette.INCOGNITO_OUTLINE_VARIANT);
+    }
 }

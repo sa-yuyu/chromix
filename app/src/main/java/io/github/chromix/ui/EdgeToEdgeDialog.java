@@ -115,28 +115,66 @@ final class EdgeToEdgeDialog {
     }
 
     private static void syncSystemBarsAppearance(Window hostWindow, Window dialogWindow, Context ctx) {
+        boolean darkSheet = NativeUi.dark(ctx);
         if (Build.VERSION.SDK_INT >= 30) {
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            int statusFlag = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+            int navFlag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            int mask = statusFlag | navFlag;
             WindowInsetsController hostCtrl = hostWindow == null ? null : hostWindow.getInsetsController();
-            int appearance = hostCtrl != null
-                    ? (hostCtrl.getSystemBarsAppearance() & mask)
-                    : (NativeUi.dark(ctx) ? 0 : mask);
+            int appearance;
+            if (hostCtrl != null) {
+                int hostStatus = hostCtrl.getSystemBarsAppearance() & statusFlag;
+                int sheetNav = darkSheet ? 0 : navFlag;
+                appearance = hostStatus | sheetNav;
+            } else {
+                appearance = darkSheet ? 0 : mask;
+            }
             WindowInsetsController dialogCtrl = dialogWindow.getInsetsController();
             if (dialogCtrl != null) dialogCtrl.setSystemBarsAppearance(appearance, mask);
         } else {
             @SuppressWarnings("deprecation")
-            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int statusFlag = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             @SuppressWarnings("deprecation")
-            int hostFlags = hostWindow != null && hostWindow.peekDecorView() != null
-                    ? (hostWindow.peekDecorView().getSystemUiVisibility() & mask)
-                    : (NativeUi.dark(ctx) ? 0 : mask);
+            int navFlag = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            @SuppressWarnings("deprecation")
+            int mask = statusFlag | navFlag;
+            @SuppressWarnings("deprecation")
+            int flags;
+            if (hostWindow != null && hostWindow.peekDecorView() != null) {
+                @SuppressWarnings("deprecation")
+                int hostStatus = hostWindow.peekDecorView().getSystemUiVisibility() & statusFlag;
+                int sheetNav = darkSheet ? 0 : navFlag;
+                flags = hostStatus | sheetNav;
+            } else {
+                flags = darkSheet ? 0 : mask;
+            }
             View dlgDecor = dialogWindow.getDecorView();
             @SuppressWarnings("deprecation")
             int current = dlgDecor.getSystemUiVisibility();
             @SuppressWarnings("deprecation")
-            int updated = (current & ~mask) | hostFlags;
+            int updated = (current & ~mask) | flags;
             dlgDecor.setSystemUiVisibility(updated);
+        }
+    }
+
+    static void syncSheetNavigationBar(Dialog dialog, boolean darkSheet) {
+        if (dialog == null || dialog.getWindow() == null) return;
+        Window window = dialog.getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int navFlag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(darkSheet ? 0 : navFlag, navFlag);
+            }
+        } else {
+            View decor = window.getDecorView();
+            @SuppressWarnings("deprecation")
+            int navFlag = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            @SuppressWarnings("deprecation")
+            int current = decor.getSystemUiVisibility();
+            @SuppressWarnings("deprecation")
+            int updated = darkSheet ? (current & ~navFlag) : (current | navFlag);
+            decor.setSystemUiVisibility(updated);
         }
     }
 }

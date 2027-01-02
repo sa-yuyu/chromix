@@ -64,6 +64,7 @@ public final class ScriptEditorActivity extends Activity {
     private EditorToolbar toolbar;
     private TextView errorBanner;
     private boolean dark;
+    private Context themeCtx;
     private CodeEditor editor;
     private OnBackInvokedCallback backCallback;
     private boolean closeAfterLoad, saving;
@@ -91,6 +92,7 @@ public final class ScriptEditorActivity extends Activity {
             strings = createConfigurationContext(config);
         }
         dark = intent.getBooleanExtra(EXTRA_DARK, NativeUi.dark(this));
+        themeCtx = NativeUi.themedSettingsContext(this, dark);
         token = intent.getStringExtra(EXTRA_TOKEN);
         if (token == null) token = "";
         setResult(RESULT_CANCELED, new Intent().putExtra(EXTRA_TOKEN, token));
@@ -133,12 +135,13 @@ public final class ScriptEditorActivity extends Activity {
     }
 
     private void showLoadingUi() {
-        TextView loading = new TextView(this);
+        TextView loading = new TextView(themeCtx);
         loading.setText(strings.getString(R.string.loading_script));
         loading.setGravity(Gravity.CENTER);
         loading.setTextSize(15);
-        loading.setBackgroundColor(getColor(R.color.home_background));
-        loading.setTextColor(NativeUi.color(this, android.R.attr.textColorSecondary));
+        loading.setBackgroundColor(NativeUi.panelSurface(themeCtx));
+        loading.setTextColor(NativeUi.color(themeCtx, android.R.attr.textColorSecondary));
+        NativeUi.applySystemBarInsets(loading);
         setContentView(loading);
     }
 
@@ -150,9 +153,26 @@ public final class ScriptEditorActivity extends Activity {
     private void applyWindowColors() {
         Window window = getWindow();
         if (window == null) return;
-        int barColor = getColor(R.color.home_panel);
-        window.setStatusBarColor(barColor);
-        window.setNavigationBarColor(barColor);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            @SuppressWarnings("deprecation")
+            int layoutFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            @SuppressWarnings("deprecation")
+            int current = window.getDecorView().getSystemUiVisibility();
+            @SuppressWarnings("deprecation")
+            int updated = current | layoutFlags;
+            window.getDecorView().setSystemUiVisibility(updated);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            setLegacyBarColors(window);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             window.getDecorView(); // ensure DecorView is installed before getInsetsController()
             WindowInsetsController ctrl = window.getInsetsController();
@@ -161,37 +181,57 @@ public final class ScriptEditorActivity extends Activity {
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
             }
+        } else {
+            View decor = window.getDecorView();
+            @SuppressWarnings("deprecation")
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            @SuppressWarnings("deprecation")
+            int current = decor.getSystemUiVisibility();
+            @SuppressWarnings("deprecation")
+            int updated = dark ? (current & ~mask) : (current | mask);
+            decor.setSystemUiVisibility(updated);
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private static void setLegacyBarColors(Window window) {
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+    }
+
     private void buildUi(String title, String source) {
-        int bg = getColor(R.color.home_background);
-        int barBg = getColor(R.color.home_panel);
-        int fg = NativeUi.color(this, android.R.attr.textColorPrimary);
-        int fgSub = NativeUi.color(this, android.R.attr.textColorSecondary);
-        int accent = getColor(R.color.home_accent);
-        int dividerColor = NativeUi.divider(this);
+        int bg = NativeUi.panelSurface(themeCtx);
+        int barBg = NativeUi.surfaceContainer(themeCtx);
+        int fg = NativeUi.color(themeCtx, android.R.attr.textColorPrimary);
+        int fgSub = NativeUi.color(themeCtx, android.R.attr.textColorSecondary);
+        int accent = NativeUi.accent(themeCtx);
+        int dividerColor = NativeUi.divider(themeCtx);
         int inputBg = bg;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(bg);
-        root.setFitsSystemWindows(true);
+
+        LinearLayout topChrome = new LinearLayout(this);
+        topChrome.setOrientation(LinearLayout.VERTICAL);
+        topChrome.setBackgroundColor(barBg);
+        root.addView(topChrome, new LinearLayout.LayoutParams(-1, -2));
 
         editor = new CodeEditor(this);
         EditorControls controls = new EditorControls(this);
         EditorSearch search = new EditorSearch(this, strings, editor, controls);
-        toolbar = new EditorToolbar(this, strings, editor, controls);
-        toolbar.addTo(root, title, state, cleanLength, this::confirmClose, this::saveAndFinish,
+        toolbar = new EditorToolbar(this, themeCtx, strings, editor, controls);
+        toolbar.addTo(topChrome, title, state, cleanLength, this::confirmClose, this::saveAndFinish,
                 search::toggleSearch, barBg, fg, fgSub, accent);
-        search.addTo(root, barBg, fg, fgSub, accent, inputBg, dividerColor);
+        search.addTo(topChrome, barBg, fg, fgSub, accent, inputBg, dividerColor);
 
         // Error banner (shown when metadata/parse check fails)
         errorBanner = new TextView(this);
         errorBanner.setTextSize(13);
-        errorBanner.setTextColor(NativeUi.onErrorContainer(this));
-        errorBanner.setBackgroundColor(NativeUi.errorContainer(this));
+        errorBanner.setTextColor(NativeUi.onErrorContainer(themeCtx));
+        errorBanner.setBackgroundColor(NativeUi.errorContainer(themeCtx));
         errorBanner.setPadding(dp(16), dp(10), dp(16), dp(10));
+        errorBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         errorBanner.setVisibility(View.GONE);
         root.addView(errorBanner, new LinearLayout.LayoutParams(-1, -2));
 
@@ -208,25 +248,76 @@ public final class ScriptEditorActivity extends Activity {
         editor.setColorScheme(buildColorScheme());
         editor.setEditorLanguage(new UserscriptLanguage());
         editor.setText(source);
-        root.addView(editor, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams editorLp = new LinearLayout.LayoutParams(-1, 0, 1);
+        root.addView(editor, editorLp);
 
         View bottomDivider = new View(this);
         bottomDivider.setBackgroundColor(dividerColor);
         root.addView(bottomDivider, new LinearLayout.LayoutParams(-1, 1));
 
-        // Bottom SymbolInputView bar (48dp touch height)
+        // Bottom SymbolInputView bar (48dp min touch height, grows with large fonts)
+        LinearLayout bottomChrome = new LinearLayout(this);
+        bottomChrome.setOrientation(LinearLayout.VERTICAL);
+        bottomChrome.setBackgroundColor(barBg);
         HorizontalScrollView symScroll = new HorizontalScrollView(this);
         symScroll.setHorizontalScrollBarEnabled(false);
         symScroll.setBackgroundColor(barBg);
+        symScroll.setMinimumHeight(dp(48));
         SymbolInputView symbols = new SymbolInputView(this);
         symbols.bindEditor(editor);
         symbols.setTextColor(fg);
+        symbols.setMinimumHeight(dp(48));
         symbols.addSymbols(
                 new String[]{"Tab", "{", "}", "(", ")", "[", "]", "=>", ";", "'", "\"", "`", "=", "!", "&", "|", "/", "@", "$"},
                 new String[]{"  ", "{}", "}", "()", ")", "[]", "]", " => ", ";", "'", "\"", "`", "=", "!", "&", "|", "/", "@", "$"}
         );
-        symScroll.addView(symbols, new ViewGroup.LayoutParams(-2, dp(48)));
-        root.addView(symScroll, new LinearLayout.LayoutParams(-1, dp(48)));
+        symScroll.addView(symbols, new ViewGroup.LayoutParams(-2, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bottomChrome.addView(symScroll, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(bottomChrome, new LinearLayout.LayoutParams(-1, -2));
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topL, topT, topR, botL, botR, botB, edL, edR;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets topBars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets botBars = insets.getInsets(
+                        android.view.WindowInsets.Type.navigationBars()
+                                | android.view.WindowInsets.Type.ime()
+                                | android.view.WindowInsets.Type.displayCutout());
+                topL = topBars.left; topT = topBars.top; topR = topBars.right;
+                botL = botBars.left; botR = botBars.right; botB = botBars.bottom;
+                edL = topBars.left; edR = topBars.right;
+            } else {
+                @SuppressWarnings("deprecation")
+                int l = insets.getSystemWindowInsetLeft();
+                @SuppressWarnings("deprecation")
+                int t = insets.getSystemWindowInsetTop();
+                @SuppressWarnings("deprecation")
+                int r = insets.getSystemWindowInsetRight();
+                @SuppressWarnings("deprecation")
+                int b = insets.getSystemWindowInsetBottom();
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    l = Math.max(l, cutout.getSafeInsetLeft());
+                    t = Math.max(t, cutout.getSafeInsetTop());
+                    r = Math.max(r, cutout.getSafeInsetRight());
+                    b = Math.max(b, cutout.getSafeInsetBottom());
+                }
+                topL = l; topT = t; topR = r;
+                botL = l; botR = r; botB = b;
+                edL = l; edR = r;
+            }
+            topChrome.setPadding(topL, topT, topR, 0);
+            errorBanner.setPadding(edL + dp(16), dp(10), edR + dp(16), dp(10));
+            if (editorLp.leftMargin != edL || editorLp.rightMargin != edR) {
+                editorLp.leftMargin = edL;
+                editorLp.rightMargin = edR;
+                editor.setLayoutParams(editorLp);
+            }
+            bottomChrome.setPadding(botL, 0, botR, botB);
+            return insets;
+        });
+        root.requestApplyInsets();
 
         validation = new EditorValidation(this, strings, editor, errorBanner);
         editor.subscribeEvent(ContentChangeEvent.class, (event, unsubscribe) -> {
@@ -241,16 +332,13 @@ public final class ScriptEditorActivity extends Activity {
 
     private EditorColorScheme buildColorScheme() {
         EditorColorScheme scheme = dark ? new SchemeVS2019() : new SchemeGitHub();
+        scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, NativeUi.panelSurface(themeCtx));
+        scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, NativeUi.surfaceContainerLow(themeCtx));
+        scheme.setColor(EditorColorScheme.CURRENT_LINE, NativeUi.surface(themeCtx));
         if (dark) {
-            scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, 0xFF1E1E1E);
-            scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, 0xFF1E1E1E);
-            scheme.setColor(EditorColorScheme.CURRENT_LINE, 0xFF282A2E);
             scheme.setColor(EditorColorScheme.ANNOTATION, 0xFFDCDCAA);
             scheme.setColor(EditorColorScheme.ATTRIBUTE_VALUE, 0xFF9CDCFE);
         } else {
-            scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, 0xFFFFFFFF);
-            scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, 0xFFFAFBFD);
-            scheme.setColor(EditorColorScheme.CURRENT_LINE, 0xFFF0F4FC);
             scheme.setColor(EditorColorScheme.ANNOTATION, 0xFF6F42C1);
             scheme.setColor(EditorColorScheme.ATTRIBUTE_VALUE, 0xFF005CC5);
         }
@@ -309,7 +397,7 @@ public final class ScriptEditorActivity extends Activity {
             finish();
             return;
         }
-        Dialog dialog = new Dialog(NativeUi.settingsContext(this));
+        Dialog dialog = new Dialog(themeCtx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
         Context ctx = dialog.getContext();
@@ -319,9 +407,7 @@ public final class ScriptEditorActivity extends Activity {
                 NativeUi.errorContainer(ctx), NativeUi.onErrorContainer(ctx)));
         layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.discard_prompt), true),
                 new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout actions = new LinearLayout(ctx);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(22);
         layout.addView(actions, actLp);
@@ -337,9 +423,7 @@ public final class ScriptEditorActivity extends Activity {
             dialog.dismiss();
             finish();
         });
-        LinearLayout.LayoutParams disLp = new LinearLayout.LayoutParams(-2, -2);
-        disLp.setMarginStart(dp(8));
-        actions.addView(discard, disLp);
+        actions.addView(discard, new LinearLayout.LayoutParams(-2, -2));
 
         dialog.setOnDismissListener(ignored -> { if (discardDialog == dialog) discardDialog = null; });
         if (NativeUi.presentDialog(this, dialog, layout, NativeUi.DIALOG_COMPACT)) discardDialog = dialog;

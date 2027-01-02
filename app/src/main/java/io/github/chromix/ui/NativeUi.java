@@ -40,18 +40,38 @@ public final class NativeUi {
         return new ThemeContext(context, palette(context));
     }
 
-    static Context darkSettingsContext(Context context) {
-        if (dark(context)) return settingsContext(context);
+    public static Context themedSettingsContext(Context context, boolean dark) {
+        if (dark(context) == dark) return settingsContext(context);
         // Override only resources. A standalone configuration context loses the Activity's
-        // WindowManager, so a private menu opened from a light window has no application token.
+        // WindowManager, so a themed menu opened from an opposite window has no application token.
         Configuration config = new Configuration();
-        config.uiMode = Configuration.UI_MODE_NIGHT_YES;
-        ContextThemeWrapper night = new ContextThemeWrapper(context, 0);
-        night.applyOverrideConfiguration(config);
-        var theme = night.getResources().newTheme();
-        theme.applyStyle(android.R.style.Theme_Material_NoActionBar, true);
-        Context darkCtx = new ContextThemeWrapper(night, theme);
-        return new ThemeContext(darkCtx, new UiPalette(darkCtx));
+        config.uiMode = dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+        ContextThemeWrapper override = new ContextThemeWrapper(context, 0);
+        override.applyOverrideConfiguration(config);
+        var theme = override.getResources().newTheme();
+        theme.applyStyle(dark ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar, true);
+        Context themed = new ContextThemeWrapper(override, theme);
+        return new ThemeContext(themed, new UiPalette(themed));
+    }
+
+    static Context darkSettingsContext(Context context) {
+        return themedSettingsContext(context, true);
+    }
+
+    static Context incognitoSettingsContext(Context context) {
+        if (context instanceof ThemeContext tc && tc.palette.incognito) return context;
+        Context nightBase = context;
+        if (!dark(context)) {
+            Configuration config = new Configuration();
+            config.uiMode = Configuration.UI_MODE_NIGHT_YES;
+            ContextThemeWrapper night = new ContextThemeWrapper(context, 0);
+            night.applyOverrideConfiguration(config);
+            var theme = night.getResources().newTheme();
+            theme.applyStyle(android.R.style.Theme_Material_NoActionBar, true);
+            nightBase = new ContextThemeWrapper(night, theme);
+        }
+        return new ThemeContext(nightBase, UiPalette.incognito());
     }
 
     private static final class ThemeContext extends ContextThemeWrapper {
@@ -109,10 +129,26 @@ public final class NativeUi {
     public static int surfaceHighest(Context context) { return palette(context).surfaceHighest; }
     public static int groupSurface(Context context) { return palette(context).group; }
     public static int surface(Context context) { return palette(context).surface; }
+    public static int surfaceContainer(Context context) { return palette(context).surfaceContainer; }
+    public static int surfaceContainerLow(Context context) { return palette(context).surfaceContainerLow; }
     public static int dialogSurface(Context context) { return palette(context).dialogSurface; }
     public static int panelSurface(Context context) { return palette(context).panel; }
     public static int readableWidth(Context context, int maxDp) {
         return Math.min(context.getResources().getDisplayMetrics().widthPixels, dp(context, maxDp));
+    }
+    public static android.widget.LinearLayout maxWidthColumn(Context context, int maxWidthDp) {
+        int maxPx = dp(context, maxWidthDp);
+        android.widget.LinearLayout column = new android.widget.LinearLayout(context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                    int capped = Math.min(MeasureSpec.getSize(widthSpec), maxPx);
+                    widthSpec = MeasureSpec.makeMeasureSpec(capped, MeasureSpec.getMode(widthSpec));
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        column.setOrientation(android.widget.LinearLayout.VERTICAL);
+        return column;
     }
     public static GradientDrawable surface(Context context, int radius) { return shape(context, surface(context), radius); }
     public static GradientDrawable dialogBackground(Context context) {
@@ -149,6 +185,21 @@ public final class NativeUi {
         view.setForeground(new RippleDrawable(ColorStateList.valueOf((tint & 0xffffff) | 0x20000000),
                 null, shape(view.getContext(), Color.WHITE, radius)));
         view.setFocusable(true);
+    }
+    public static void selectable(View view, float[] radii) {
+        int tint = accent(view.getContext());
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadii(radii);
+        view.setForeground(new RippleDrawable(ColorStateList.valueOf((tint & 0xffffff) | 0x20000000),
+                null, mask));
+        view.setFocusable(true);
+    }
+    public static void selectableGrouped(View view, int index, int total) {
+        Context context = view.getContext();
+        float top = dp(context, index == 0 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+        float bottom = dp(context, index == total - 1 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+        selectable(view, new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
     }
 
     void icon(Button button, Icon name) {
@@ -403,7 +454,7 @@ public final class NativeUi {
     }
 
     /** Action row that stays horizontal when buttons fit, and stacks full-width with the affirmative action first when cramped. */
-    static android.widget.LinearLayout dialogActions(Context context, boolean expandPrimary) {
+    public static android.widget.LinearLayout dialogActions(Context context, boolean expandPrimary) {
         return new DialogActions(context, expandPrimary);
     }
 
@@ -600,7 +651,7 @@ public final class NativeUi {
         context = settingsContext(context);
         Switch toggle = new Switch(context);
         toggle.setShowText(false); toggle.setTextSize(UiMetrics.INPUT);
-        toggle.setTextColor(color(context, android.R.attr.textColorPrimary));
+        toggle.setTextColor(enabledColors(color(context, android.R.attr.textColorPrimary)));
         toggle.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT)); toggle.setMinimumWidth(dp(context, 48));
         toggle.setSwitchPadding(dp(context, 12));
         UiPalette colors = palette(context);

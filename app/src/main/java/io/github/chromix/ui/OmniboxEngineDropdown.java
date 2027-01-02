@@ -130,7 +130,7 @@ final class OmniboxEngineDropdown {
         dismiss();
         int currentGen = ++generation;
         Context context = anchor.getContext();
-        Context themed = NativeUi.settingsContext(context);
+        Context themed = incognito ? NativeUi.incognitoSettingsContext(context) : NativeUi.settingsContext(context);
         Colors c = colors(themed, incognito);
 
         anchor.getWindowVisibleDisplayFrame(visibleFrame);
@@ -238,7 +238,7 @@ final class OmniboxEngineDropdown {
         boolean editing = focus instanceof EditText;
         PopupWindow window = new PopupWindow(card, popupWidth, popupHeight, !editing);
         window.setBackgroundDrawable(cardBg);
-        window.setElevation(dp(themed, 4));
+        window.setElevation(dp(themed, UiMetrics.MENU_ELEVATION));
         window.setClippingEnabled(true);
         window.setOutsideTouchable(true);
         window.setTouchable(true);
@@ -459,21 +459,7 @@ final class OmniboxEngineDropdown {
     }
 
     private static Colors colors(Context themed, boolean incognito) {
-        if (incognito) {
-            return new Colors(
-                    0xFF282A2D,
-                    0xFF8AB4F8,
-                    0xFF394457,
-                    0xFFE8EAED,
-                    0xFFE8EAED,
-                    0xFF9AA0A6,
-                    0x24FFFFFF,
-                    0x1FFFFFFF,
-                    0xFF3C4043,
-                    0xFFBDC1C6
-            );
-        }
-        boolean dark = NativeUi.dark(themed);
+        boolean dark = incognito || NativeUi.dark(themed);
         return new Colors(
                 dark ? NativeUi.surface(themed) : NativeUi.groupSurface(themed),
                 NativeUi.accent(themed),

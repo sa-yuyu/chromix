@@ -176,7 +176,7 @@ public final class ChromePageInfoHooks {
         RowSummary adblockRow = computeAdblockSummary(ModuleStrings.forHost(activity), ui.adblock, contents, url, site, privateTab);
 
         Class<?> rowClass = rowView.getClass();
-        Context themed = NativeUi.settingsContext(activity);
+        Context themed = privateTab ? NativeUi.incognitoSettingsContext(activity) : NativeUi.settingsContext(activity);
         int insertIndex = insertPosition(parent);
 
         View scriptsView = existingScripts != null ? existingScripts : createNativeRow(rowClass, parent, TAG_SCRIPTS);
@@ -472,7 +472,8 @@ public final class ChromePageInfoHooks {
 
     private static SubpageHolder buildSubpageView(Activity activity, Object controller, NativeScriptUi ui,
                                                   boolean adblock, java.util.function.BooleanSupplier showing) {
-        Context ctx = NativeUi.settingsContext(activity);
+        Context ctx = ui.activeTabIncognito(activity)
+                ? NativeUi.incognitoSettingsContext(activity) : NativeUi.settingsContext(activity);
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         // Align 16dp horizontally with Chrome's PageInfo subpage header (0x7f080bb8 = 16dp);
@@ -487,11 +488,12 @@ public final class ChromePageInfoHooks {
         banner.setPaddingRelative(NativeUi.dp(ctx, 14), NativeUi.dp(ctx, 8),
                 NativeUi.dp(ctx, 8), NativeUi.dp(ctx, 8));
         banner.setVisibility(View.GONE);
+        banner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(-1, -2);
         bannerLp.bottomMargin = NativeUi.dp(ctx, 10);
 
         TextView bannerText = new TextView(ctx);
-        bannerText.setTextSize(12);
+        bannerText.setTextSize(UiMetrics.CAPTION);
         bannerText.setTextColor(NativeUi.onSecondaryContainer(ctx));
         bannerText.setMaxLines(2);
         bannerText.setEllipsize(TextUtils.TruncateAt.END);
