@@ -159,7 +159,8 @@ final class ScriptDetailsPage {
             httpOnly.setOnCheckedChangeListener(permissionChange);
             permissionHint.setText(ui.store.optedIn(ScriptStore.COOKIE_HTTP_ONLY)
                     ? string(page.activity, R.string.allow_reading_and_creating_httponly_cookies_on_matching)
-                    : string(page.activity, R.string.enable_httponly_cookie_access_under_module_settings_script));
+                    : ModuleStrings.forHost(page.activity).getString(R.string.httponly_global_required,
+                            string(page.activity, R.string.module_settings), string(page.activity, R.string.enable_scripts)));
             name.setText(script.displayName(ModuleStrings.locale(activity)));
             ui.icons.bind(icon, script, entry.sourceUrl);
             links.removeAllViews();

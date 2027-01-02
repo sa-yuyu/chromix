@@ -43,6 +43,39 @@ public final class BrowserTabsTest {
                 () -> BrowserTabs.confirmedTabs(List.of(mixed.get(1)), 1, i -> second, t -> id, false));
     }
 
+    @Test public void closeAllKeepsOneNewTabAndEveryGroupedTab() {
+        Object added = new Object(), id = new Object(), member = new Object();
+        var grouped = new BrowserTabs.Tab(member, id, false);
+        java.util.function.Function<Object, Object> groupOf = t -> t == member ? id : null;
+        for (var rows : List.of(snapshot.subList(0, 1), snapshot, List.of(snapshot.get(0), grouped, snapshot.get(1)))) {
+            var live = new java.util.ArrayList<>();
+            for (var row : rows) live.add(row.handle());
+            var targets = BrowserTabs.confirmedTabs(rows, live.size(), live::get, groupOf, false);
+            live.add(1, added);
+            BrowserTabs.checkReplacement(rows, added, live.size(), live::get, groupOf);
+            live.removeAll(targets);
+            assertEquals(rows.contains(grouped) ? List.of(added, member) : List.of(added), live);
+        }
+    }
+
+    @Test public void rejectFailedReusedOrGroupedReplacementAndConcurrentChanges() {
+        Object added = new Object(), id = new Object();
+        List<Object> live = List.of(first, second, added);
+        assertThrows(IllegalStateException.class,
+                () -> BrowserTabs.checkReplacement(snapshot, null, 2, live::get, t -> null));
+        assertThrows(IllegalStateException.class,
+                () -> BrowserTabs.checkReplacement(snapshot, first, 3, live::get, t -> null));
+        for (Object grouped : live) {
+            assertThrows(IllegalStateException.class, () -> BrowserTabs.checkReplacement(
+                    snapshot, added, 3, live::get, t -> t == grouped ? id : null));
+        }
+        for (var changed : List.of(List.of(first, added), List.of(first, second, added, new Object()),
+                List.of(first, new Object(), added), List.of(second, first, added), List.of(first, added, added))) {
+            assertThrows(IllegalStateException.class,
+                    () -> BrowserTabs.checkReplacement(snapshot, added, changed.size(), changed::get, t -> null));
+        }
+    }
+
     @Test public void closeGroupOnlyAcceptsTheConfirmedRegularGroup() {
         Object id = new Object(), other = new Object(), third = new Object(), fourth = new Object();
         var mixed = List.of(snapshot.get(0), new BrowserTabs.Tab(second, id, false),

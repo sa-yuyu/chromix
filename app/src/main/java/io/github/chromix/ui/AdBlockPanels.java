@@ -236,7 +236,7 @@ final class AdBlockPanels {
         grip.setBackground(NativeUi.shape(context, NativeUi.color(context, android.R.attr.textColorSecondary), 2));
         LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(NativeUi.dp(context, 24), NativeUi.dp(context, 3));
         gripParams.bottomMargin = NativeUi.dp(context, 6); handle.addView(grip, gripParams);
-        TextView caption = ui.text(handle, string(activity, R.string.pick_an_element_label), 13); caption.setPadding(0, 0, 0, 0);
+        TextView caption = ui.text(handle, string(activity, R.string.pick_an_element), 13); caption.setPadding(0, 0, 0, 0);
         caption.setMaxLines(1); caption.setEllipsize(TextUtils.TruncateAt.END);
         handle.setContentDescription(string(activity, R.string.drag_to_move_tap_to_expand_or_collapse));
         handle.setFocusable(true); NativeUi.selectable(handle, 16);
@@ -310,7 +310,7 @@ final class AdBlockPanels {
                     case "selected" -> string(activity, R.string.selected_label);
                     case "preview" -> string(activity, R.string.preview_label) + state.optInt("count") + string(activity, R.string.items);
                     case "saving" -> string(activity, R.string.saving);
-                    default -> string(activity, R.string.pick_an_element_label);
+                    default -> string(activity, R.string.pick_an_element);
                 });
                 presentation(newSelection); enabled();
             }

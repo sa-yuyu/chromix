@@ -2,6 +2,7 @@
 package io.github.chromix.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,10 +21,13 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 /** Use Chrome's webpage toolbar presentation without changing what the tab navigated to. */
 final class NewTabAddressBar {
     static final String ID = "bottom_address_content";
+    static final String INSET = "bottom_address_inset";
+    private static final int LAYOUT_BROWSING = 1;
     private static final WeakHashMap<TextView, NewTabAddressBar> active = new WeakHashMap<>();
 
     private static volatile Policy installedPolicy;
@@ -31,15 +35,16 @@ final class NewTabAddressBar {
     static boolean installed() { return installedPolicy != null; }
 
     private final WeakReference<TextView> url;
-    private final String hint;
+    private String hint;
     private static final WeakHashMap<Activity, Selection> selections = new WeakHashMap<>();
 
     // The native input session does not exist until the user taps the text field.
     // Hold only the keyword, never a TemplateURL or a browser profile across sessions.
     record Selection(WeakReference<Object> tab, WeakReference<Object> model, String keyword) {
-        Engine resolve(Activity owner, List<Engine> engines) throws Exception {
-            if (owner == null || installedPolicy == null || !installedPolicy.applies(model.get())
-                    || !ChromeSearchEngineHooks.switcherEnabled(installedPolicy.ui)) return null;
+        Engine resolve(NativeScriptUi ui, Activity owner, List<Engine> engines) throws Exception {
+            if (owner == null || !ChromeSearchEngineHooks.switcherEnabled(ui)) return null;
+            if (!regularModel(model.get()) || (!isTablet(owner)
+                    && (installedPolicy == null || !installedPolicy.enabled()))) return null;
             return match(ChromeHost.activeTab(owner), engines);
         }
 
@@ -53,7 +58,15 @@ final class NewTabAddressBar {
     }
 
     static Selection takeSelection(Activity owner) {
-        return selections.remove(owner);
+        Selection selection = selections.remove(owner);
+        if (selection != null) {
+            // Restore the native hint before the input session snapshots it.
+            for (NewTabAddressBar state : active.values()) {
+                NewTabEngineIcon binding = state.icon.get();
+                if (binding != null && binding.tablet && binding.owner == owner) state.restoreHint();
+            }
+        }
+        return selection;
     }
 
     static void pause(Activity owner) {
@@ -72,15 +85,67 @@ final class NewTabAddressBar {
         }
     }
 
-    static void openSwitcher(View anchor) {
+    static void openSwitcher(NativeScriptUi ui, View anchor) {
+        if (!ChromeSearchEngineHooks.switcherEnabled(ui)) return;
         for (NewTabAddressBar state : active.values()) {
             NewTabEngineIcon icon = state.icon.get();
-            if (icon != null && icon.slot == anchor) {
+            if (icon != null && icon.attached() && icon.slot == anchor) {
                 icon.open();
                 return;
             }
         }
+        // Tablets already draw the native DSE. Allocate the picker only on first tap.
+        if (!(anchor instanceof ViewGroup slot) || !(slot.getParent() instanceof View bar)) return;
+        Activity owner = ChromeBottomBarHooks.unwrapActivity(slot.getContext());
+        if (owner == null || !isTablet(owner)) return;
+        try {
+            if (!ChromeHostResolver.has("address_location_provider") || !ChromeHostResolver.has("address_url_view")) return;
+            Object model = ChromeHostResolver.get("address_location_provider", bar);
+            if (!regularModel(model) || !(ChromeHostResolver.get("address_url_view", bar) instanceof TextView field)
+                    || field.hasFocus() || field.length() != 0) return;
+            NewTabAddressBar state = new NewTabAddressBar(field, null);
+            NewTabEngineIcon icon = state.attachIcon(ui, owner, field, slot, model, true,
+                    () -> ChromeHostResolver.get("address_location_provider", bar) == model
+                            && regularModel(model));
+            if (icon == null) return;
+            active.put(field, state);
+            icon.open();
+        } catch (RuntimeException | LinkageError failure) {
+            HookStatus.error(ID, failure);
+        }
     }
+
+    private static boolean isTablet(Context context) {
+        return context != null && ChromeHostResolver.has("bottom_bar_tablet")
+                && Boolean.TRUE.equals(ChromeHostResolver.call("bottom_bar_tablet", null, context));
+    }
+
+    private static boolean regularModel(Object model) {
+        return model != null && ChromeHostResolver.has("address_model_url")
+                && ChromeHostResolver.has("address_model_private") && ChromeHostResolver.has("address_is_ntp")
+                && ChromeHostResolver.require("address_model_url").getDeclaringClass().isInstance(model)
+                && Boolean.FALSE.equals(ChromeHostResolver.call("address_model_private", model))
+                && Boolean.TRUE.equals(ChromeHostResolver.call("address_is_ntp", null,
+                        ChromeHostResolver.call("address_model_url", model)));
+    }
+
+    static void checkTabletSelection(Activity owner) {
+        if (owner == null || !selections.containsKey(owner)) return;
+        for (NewTabAddressBar state : active.values()) {
+            NewTabEngineIcon binding = state.icon.get();
+            if (binding != null && binding.tablet && binding.owner == owner && binding.attached()) {
+                binding.checkSelection(false);
+            }
+        }
+    }
+
+    static boolean tabletEngine(Context context, Object status) {
+        return isTablet(context) && ChromeHostResolver.has("address_status_provider")
+                && ChromeHostResolver.has("address_show_engine")
+                && regularModel(ChromeHostResolver.get("address_status_provider", status))
+                && Boolean.TRUE.equals(ChromeHostResolver.call("address_show_engine", status));
+    }
+
     private CharSequence previousHint;
     private boolean hintChanged;
     private WeakReference<NewTabEngineIcon> icon = new WeakReference<>(null);
@@ -136,6 +201,70 @@ final class NewTabAddressBar {
         }
     }
 
+    // Chrome assumes a customized NTP always has a top toolbar. Keep its cached
+    // inset and ToolbarPhone's measured height in sync through the controller.
+    static void installInsets() {
+        Policy policy = installedPolicy;
+        if (policy == null || HookStatus.isInstalled(INSET)) return;
+        try {
+            Method inset = ChromeHostResolver.require("address_top_inset");
+            Field toolbar = ChromeHostResolver.requireField("address_controller_toolbar");
+            var suppressed = new WeakHashMap<View, Integer>();
+            HookInstaller.group(Map.of(
+                    inset, new HookInstaller.Callback(INSET) {
+                        @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
+                            if (!(toolbar.get(call.thisObject) instanceof View view)) return;
+                            if (Boolean.TRUE.equals(call.args[2]) && atBottom(view)
+                                    && policy.enabled() && policy.regularNewTab(view)) {
+                                suppressed.put(view, (int) call.args[0]);
+                                call.args[2] = false;
+                            } else {
+                                suppressed.remove(view);
+                            }
+                        }
+                    },
+                    ChromeHostResolver.require("address_reposition"), new HookInstaller.Callback(INSET) {
+                        @Override protected void afterCall(HookInstaller.Call call) throws Exception {
+                            if (call.hasThrowable() || !(toolbar.get(call.thisObject) instanceof View view)) return;
+                            // A preference change moves the existing toolbar without changing
+                            // tabs. Chrome otherwise keeps its previous NTP bounds and avatar.
+                            if (Boolean.TRUE.equals(call.args[0]) && policy.ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM)
+                                    && view.isAttachedToWindow() && policy.regularNewTab(view)) {
+                                refreshVisuals(view);
+                            }
+                            int padding = view.getPaddingTop();
+                            if (atBottom(view)) {
+                                // Chrome may have applied the inset before it moved the toolbar.
+                                if (padding > 0 && policy.enabled() && policy.regularNewTab(view)) {
+                                    inset.invoke(call.thisObject, 0, LAYOUT_BROWSING, false);
+                                    suppressed.put(view, padding);
+                                }
+                            } else if (atTop(view)) {
+                                // Moving back up need not fire a new system inset event.
+                                Integer previous = suppressed.remove(view);
+                                if (previous != null && previous > 0 && padding == 0 && policy.regularNewTab(view)) {
+                                    inset.invoke(call.thisObject, previous, LAYOUT_BROWSING, true);
+                                }
+                            }
+                        }
+                    }));
+        } catch (Throwable failure) {
+            HookStatus.failed(INSET, failure);
+        }
+    }
+
+    static boolean atBottom(View toolbar) {
+        // Chrome reserves the hairline above a bottom toolbar and below a top
+        // toolbar. This stays valid while the keyboard translates the container.
+        return toolbar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams margins
+                && margins.topMargin > 0 && margins.bottomMargin == 0;
+    }
+
+    static boolean atTop(View toolbar) {
+        return toolbar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams margins
+                && margins.topMargin == 0 && margins.bottomMargin > 0;
+    }
+
     static void refreshAfterScan(Activity owner) throws ReflectiveOperationException {
         Policy policy = installedPolicy;
         if (policy == null || !policy.enabled()) return;
@@ -146,25 +275,28 @@ final class NewTabAddressBar {
                 || !toolbar.isAttachedToWindow() || !toolbar.isShown()) return;
         Object model = policy.toolbarProvider.get(toolbar);
         if (model == null || policy.locationProvider.get(bar) != model || !policy.applies(model)) return;
-        // A deferred tab restore will run Chrome's own update. Repair only an
-        // already positioned toolbar that missed the position hook.
-        if (bar.isLaidOut()) {
-            int[] position = new int[2];
-            bar.getLocationInWindow(position);
-            if (position[1] >= bar.getRootView().getHeight() / 2) return;
+        // A late scan can find the toolbar at the correct edge with stale NTP
+        // visuals. Avoid moving it again when only the button layout needs updating.
+        if (bar.isLaidOut() && atBottom(toolbar) && toolbar.getPaddingTop() == 0) {
+            refreshVisuals(toolbar);
+            return;
         }
         Method managerGetter = ChromeHostResolver.require("address_toolbar_manager");
         if (!managerGetter.getDeclaringClass().isInstance(owner)) return;
         Object manager = managerGetter.invoke(owner);
         if (manager == null) return;
         Object controller = ChromeHostResolver.get("address_controller", manager);
-        Method refresh = ChromeHostResolver.require("address_refresh_visuals");
-        if (controller == null || !refresh.getDeclaringClass().isInstance(toolbar)) return;
+        if (controller == null) return;
         // false means a state update, not a long-press preference change.
         ChromeHostResolver.call("address_reposition", controller, false);
+        refreshVisuals(toolbar);
+    }
+
+    private static void refreshVisuals(View toolbar) throws ReflectiveOperationException {
+        Method refresh = ChromeHostResolver.require("address_refresh_visuals");
+        if (!refresh.getDeclaringClass().isInstance(toolbar)) return;
         refresh.invoke(toolbar);
-        bar.requestLayout();
-        // bindEngine refreshes the native status once after the layout pass.
+        toolbar.requestLayout();
     }
 
     static boolean idleEngine(Object status) throws ReflectiveOperationException {
@@ -172,12 +304,36 @@ final class NewTabAddressBar {
         return policy != null && policy.idle(status);
     }
 
+    private NewTabEngineIcon attachIcon(NativeScriptUi ui, Activity owner, TextView field, ViewGroup group,
+            Object model, boolean tablet, BooleanSupplier applies) {
+        View container = group.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar_status_icon_view"));
+        View icon = group.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar_status_icon"));
+        if (container == null || !(icon instanceof ImageView image)) return null;
+        NewTabEngineIcon binding = new NewTabEngineIcon(ui, owner, field, group, container, image,
+                tablet, applies, engine -> {
+                    if (tablet) restoreHint();
+                    if (engine == null) {
+                        selections.remove(owner);
+                    } else {
+                        try {
+                            Object tab = ChromeHost.activeTab(owner);
+                            if (tab == null) return;
+                            selections.put(owner, new Selection(new WeakReference<>(tab),
+                                    new WeakReference<>(model), engine.keyword()));
+                            if (tablet) applyHint(field, ModuleStrings.string(owner, R.string.omnibox_search_hint));
+                        } catch (Exception failure) {
+                            HookStatus.error(ID, failure);
+                        }
+                    }
+                });
+        this.icon = new WeakReference<>(binding);
+        binding.attach();
+        return binding;
+    }
+
     private static final class Policy {
         final NativeScriptUi ui;
         final Method topPreference;
-        final Method currentUrl = ChromeHostResolver.require("address_model_url");
-        final Method isPrivate = ChromeHostResolver.require("address_model_private");
-        final Method isNtp = ChromeHostResolver.require("address_is_ntp");
         final Method refactor = ChromeHostResolver.require("bottom_bar_enabled");
         final Method classification = ChromeHostResolver.require("address_classification");
         final Method regularContext = ChromeHostResolver.require("address_regular_context");
@@ -203,9 +359,11 @@ final class NewTabAddressBar {
         }
 
         boolean applies(Object model) throws ReflectiveOperationException {
-            return currentUrl.getDeclaringClass().isInstance(model)
-                    && Boolean.FALSE.equals(isPrivate.invoke(model))
-                    && Boolean.TRUE.equals(isNtp.invoke(null, currentUrl.invoke(model))) && enabled();
+            return regularModel(model) && enabled();
+        }
+
+        boolean regularNewTab(View toolbar) throws ReflectiveOperationException {
+            return toolbarProvider.getDeclaringClass().isInstance(toolbar) && regularModel(toolbarProvider.get(toolbar));
         }
 
         boolean idle(Object status) throws ReflectiveOperationException {
@@ -234,30 +392,15 @@ final class NewTabAddressBar {
             if (owner == null) return;
             View slot = bar.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar_status"));
             if (!(slot instanceof ViewGroup group)) return;
-            View container = slot.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar_status_icon_view"));
-            View icon = slot.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar_status_icon"));
-            if (container == null || !(icon instanceof ImageView image)) return;
-            NewTabEngineIcon binding = new NewTabEngineIcon(ui, owner, field, group, container, image,
+            NewTabEngineIcon binding = state.attachIcon(ui, owner, field, group, model, false,
                     () -> {
                         try {
                             return applies(model) && locationProvider.get(bar) == model && urlView.get(bar) == field;
                         } catch (ReflectiveOperationException | RuntimeException ignored) {
                             return false;
                         }
-                    }, keyword -> {
-                        if (keyword == null) selections.remove(owner);
-                        else {
-                            try {
-                                Object tab = ChromeHost.activeTab(owner);
-                                if (tab != null) selections.put(owner, new Selection(new WeakReference<>(tab),
-                                        new WeakReference<>(model), keyword));
-                            } catch (Exception failure) {
-                                HookStatus.error(ID, failure);
-                            }
-                        }
                     });
-            state.icon = new WeakReference<>(binding);
-            binding.attach();
+            if (binding == null) return;
             field.postOnAnimation(() -> {
                 if (state.icon.get() != binding || !binding.idle()) return;
                 try {
@@ -294,7 +437,7 @@ final class NewTabAddressBar {
                     return;
                 }
                 if (state == null) {
-                    state = new NewTabAddressBar(field, ModuleStrings.string(field.getContext(), R.string.bottom_address_hint));
+                    state = new NewTabAddressBar(field, ModuleStrings.string(field.getContext(), R.string.omnibox_search_hint));
                     active.put(field, state);
                 }
                 NewTabEngineIcon icon = state.icon.get();
@@ -329,6 +472,11 @@ final class NewTabAddressBar {
         // Centering skips Chrome's NTP translation cleanup on the last blur frame.
         if (field.getTranslationX() != 0f) field.setTranslationX(0f);
         if (field.getScrollX() != 0) field.scrollTo(0, field.getScrollY());
+        applyHint(field, hint);
+    }
+
+    private void applyHint(TextView field, String value) {
+        hint = value;
         if (!TextUtils.equals(field.getHint(), hint)) {
             previousHint = field.getHint();
             hintChanged = true;
@@ -340,6 +488,10 @@ final class NewTabAddressBar {
         NewTabEngineIcon binding = icon.get();
         icon.clear();
         if (binding != null) binding.detach();
+        restoreHint();
+    }
+
+    private void restoreHint() {
         TextView field = url.get();
         if (hintChanged && field != null && TextUtils.equals(field.getHint(), hint)) {
             field.setHint(previousHint);

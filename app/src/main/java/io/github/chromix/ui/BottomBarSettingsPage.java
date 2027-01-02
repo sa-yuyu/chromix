@@ -98,7 +98,7 @@ final class BottomBarSettingsPage {
     }
 
     static String toolbarSummary(Context context, boolean enabled) {
-        if (enabled && BottomBarStartup.awaitingCache()) return string(context, R.string.bottom_toolbar_restart);
+        if (enabled && BottomBarStartup.awaitingCache()) return string(context, R.string.restart_chrome_to_apply);
         return "";
     }
 
@@ -163,7 +163,7 @@ final class BottomBarSettingsPage {
                 prefs.checked(more, store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
                 prefs.enabled(back, enabled);
                 prefs.enabled(more, enabled);
-                int hint = enabled && BottomBarStartup.awaitingCache() ? R.string.bottom_toolbar_restart
+                int hint = enabled && BottomBarStartup.awaitingCache() ? R.string.restart_chrome_to_apply
                         : enabled && !ChromeBottomBarHooks.isNativeBottomBarEnabled(activity)
                                 ? R.string.bottom_toolbar_enable_native_hint : R.string.bottom_toolbar_custom_summary;
                 prefs.summary(master, string(activity, hint));

@@ -166,7 +166,7 @@ final class AdBlockListPage {
             card.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), position, total));
             NativeUi.selectable(card, position == 0 || position == total - 1 ? 20 : 5);
             boolean removed = deleted.get(index);
-            String value = rows.get(index), command = removed ? string(page.activity, R.string.undo_label) : string(page.activity, R.string.delete);
+            String value = rows.get(index), command = removed ? string(page.activity, R.string.undo) : string(page.activity, R.string.delete);
             label.setText(value);
             int strike = android.graphics.Paint.STRIKE_THRU_TEXT_FLAG;
             label.setPaintFlags(removed ? label.getPaintFlags() | strike : label.getPaintFlags() & ~strike);

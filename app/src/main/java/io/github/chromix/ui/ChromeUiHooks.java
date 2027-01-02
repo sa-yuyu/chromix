@@ -67,6 +67,7 @@ public final class ChromeUiHooks {
                     });
                 }
                 safely(() -> ChromeQrScan.resumed(a, ui));
+                safely(() -> ChromeSearchEngineHooks.onActivityResumed(a, ui));
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> ChromeBottomBarHooks.onActivityResumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
@@ -140,6 +141,7 @@ public final class ChromeUiHooks {
         safely(() -> SiteSearchDialogHooks.install(ui));
         safely(() -> ChromeBottomBarHooks.install(ui));
         installGroup(HookStatus.Group.MENU, () -> installMenu(loader, ui));
+        ChromePageInfoHooks.installPlacement(ui);
         installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
         installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));
         installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));

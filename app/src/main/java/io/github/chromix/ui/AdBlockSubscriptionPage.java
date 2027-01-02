@@ -425,7 +425,7 @@ final class AdBlockSubscriptionPage {
         NativeUi.OutlinedField titleField = ui.material.outlinedField(
                 ctx,
                 string(page.activity, R.string.subscription_name_optional),
-                string(page.activity, R.string.example_my_filters),
+                "",
                 "",
                 true,
                 null,

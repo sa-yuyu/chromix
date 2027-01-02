@@ -319,11 +319,6 @@ public final class ScriptEditorActivity extends Activity {
                 NativeUi.errorContainer(ctx), NativeUi.onErrorContainer(ctx)));
         layout.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.discard_prompt), true),
                 new LinearLayout.LayoutParams(-1, -2));
-        TextView body = NativeUi.dialogBody(ctx, strings.getString(R.string.discard_message), true);
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
-        bodyLp.topMargin = dp(10);
-        layout.addView(body, bodyLp);
-
         LinearLayout actions = new LinearLayout(ctx);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);

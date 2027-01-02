@@ -42,28 +42,22 @@ final class ChromeSettingsPage {
                     PlusHomepage.sync(store);
                 });
         Object manualShortcuts = prefs.toggle(startup, strings.getString(R.string.manual_ntp_shortcuts_only),
-                strings.getString(R.string.manual_ntp_shortcuts_only_summary),
+                "",
                 () -> store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY), value -> {
                     store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value);
                     NtpShortcutsPolicy.sync(store);
                 });
         Object grid = prefs.toggle(startup, strings.getString(R.string.ntp_grid),
-                strings.getString(R.string.ntp_grid_summary), () -> store.chrome(ChromeFlag.NTP_GRID),
+                strings.getString(R.string.restart_chrome_to_apply), () -> store.chrome(ChromeFlag.NTP_GRID),
                 value -> store.setChrome(ChromeFlag.NTP_GRID, value));
         Object entries = prefs.category(strings.getString(R.string.shortcuts));
         Object qrScan = prefs.toggle(entries, strings.getString(R.string.qr_replace),
                 strings.getString(R.string.qr_summary), () -> store.chrome(ChromeFlag.QR_SCAN),
                 value -> store.setChrome(ChromeFlag.QR_SCAN, value));
-        Object pageInfoEntry = prefs.toggle(entries, strings.getString(R.string.site_controls),
-                ChromePageInfoHooks.isActive()
-                        ? strings.getString(R.string.site_controls_summary)
-                        : strings.getString(R.string.site_controls_unavailable),
-                () -> store.chrome(ChromeFlag.PAGE_INFO_ENTRY), value -> {
-                    store.setChrome(ChromeFlag.PAGE_INFO_ENTRY, value);
-                    page.refresh.run();
-                });
+        prefs.linkWithArrow(entries, strings.getString(R.string.site_controls), "site_controls_settings");
+        boolean siteControlsAvailable = ChromePageInfoHooks.isActive();
         Object appMenuEntry = prefs.toggle(entries, strings.getString(R.string.menu_entry),
-                strings.getString(R.string.menu_summary),
+                siteControlsAvailable ? strings.getString(R.string.menu_summary) : "",
                 () -> store.chrome(ChromeFlag.APP_MENU_ENTRY), value -> {
                     store.setChrome(ChromeFlag.APP_MENU_ENTRY, value);
                     page.refresh.run();
@@ -85,6 +79,7 @@ final class ChromeSettingsPage {
                 () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
                 value -> {
                     store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
+                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
                     page.refresh.run();
                 });
         Object downloads = prefs.category(strings.getString(R.string.downloads));
@@ -117,7 +112,6 @@ final class ChromeSettingsPage {
             prefs.checked(manualShortcuts, store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY));
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(qrScan, store.chrome(ChromeFlag.QR_SCAN));
-            prefs.checked(pageInfoEntry, store.chrome(ChromeFlag.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.chrome(ChromeFlag.APP_MENU_ENTRY));
             boolean bottomOn = store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
             boolean addressOn = store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
@@ -127,7 +121,7 @@ final class ChromeSettingsPage {
             boolean customOn = store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES);
             prefs.checked(customEngines, customOn);
             prefs.summary(customEngines, customSearchEnginesSummary(strings::getString,
-                    customOn, SearchEnginePolicy.isActive(), store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)));
+                    customOn, SearchEnginePolicy.isActive()));
             choice.refresh();
             boolean webRtcBlocked = store.webRtcBlocked();
             prefs.checked(webRtc, webRtcBlocked);
@@ -139,10 +133,28 @@ final class ChromeSettingsPage {
     }
 
     static String customSearchEnginesSummary(java.util.function.IntFunction<String> labeler,
-            boolean enabled, boolean active, boolean barEnabled) {
-        if (!enabled) return labeler.apply(R.string.off);
-        if (!active) return labeler.apply(R.string.custom_search_engines_summary);
-        return labeler.apply(barEnabled ? R.string.omnibox_engine_bar : R.string.enabled);
+            boolean enabled, boolean active) {
+        return enabled && !active ? labeler.apply(R.string.restart_chrome_to_apply) : "";
+    }
+
+    static void buildSiteControls(ScriptStore store, ChromeSettingsPages.Page page, NativePreferences prefs) {
+        var strings = ModuleStrings.forHost(page.activity);
+        Object display = prefs.category(strings.getString(R.string.site_controls_display));
+        prefs.toggle(display, strings.getString(R.string.keep_site_controls),
+                strings.getString(R.string.restart_chrome_to_apply),
+                () -> store.chrome(ChromeFlag.KEEP_SITE_CONTROLS),
+                value -> store.setChrome(ChromeFlag.KEEP_SITE_CONTROLS, value));
+        prefs.toggle(display, strings.getString(R.string.site_controls_entry),
+                ChromePageInfoHooks.isActive() ? "" : strings.getString(R.string.site_controls_unavailable),
+                () -> store.chrome(ChromeFlag.PAGE_INFO_ENTRY),
+                value -> store.setChrome(ChromeFlag.PAGE_INFO_ENTRY, value));
+        Object hidden = prefs.category(strings.getString(R.string.site_controls_hidden));
+        prefs.toggle(hidden, strings.getString(R.string.site_controls_about), "",
+                () -> store.chrome(ChromeFlag.HIDE_SITE_ABOUT),
+                value -> store.setChrome(ChromeFlag.HIDE_SITE_ABOUT, value));
+        prefs.toggle(hidden, strings.getString(R.string.site_controls_history), "",
+                () -> store.chrome(ChromeFlag.HIDE_SITE_HISTORY),
+                value -> store.setChrome(ChromeFlag.HIDE_SITE_HISTORY, value));
     }
 
     static void buildSearchEngineSettings(NativeScriptUi ui, ChromeSettingsPages.Page page,
@@ -153,10 +165,11 @@ final class ChromeSettingsPage {
         SearchEnginePolicy.finalizePendingResetIfNeeded();
         Object customEngines = prefs.toggle(prefs.screen,
                 strings.getString(R.string.custom_search_engines),
-                strings.getString(R.string.custom_search_engines_summary),
+                strings.getString(R.string.restart_chrome_to_apply),
                 () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
                 value -> {
                     store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
+                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
                     page.refresh.run();
                 });
         Object features = prefs.category(strings.getString(R.string.features));
@@ -180,6 +193,7 @@ final class ChromeSettingsPage {
                     if (value && SearchEnginePolicy.isActive() && !ChromeSearchEngineHooks.isInstalled()) {
                         ChromeSearchEngineHooks.install(ui);
                     }
+                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
                     page.refresh.run();
                 });
         Object engineDirect = prefs.toggle(features, strings.getString(R.string.omnibox_engine_direct_search),
@@ -197,8 +211,6 @@ final class ChromeSettingsPage {
             prefs.enabled(resetEngines, canReset);
             prefs.summary(resetEngines, store.pendingSearchEngineReset()
                     ? strings.getString(R.string.reset_default_search_engine_pending_summary) : "");
-            prefs.summary(manageEngines, customOn && !active
-                    ? strings.getString(R.string.custom_search_engines_summary) : "");
             prefs.checked(engineBar, barOn);
             prefs.enabled(engineBar, customOn);
             prefs.checked(engineDirect, store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH));

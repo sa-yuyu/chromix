@@ -98,7 +98,8 @@ public final class HookStatus {
         define("startup_tab_load", HookStatus.Group.PAGE, "新标签页首次导航脚本预注册", io.github.chromix.R.string.hook_startup_tab_load);
         define("startup_tab_restore", HookStatus.Group.PAGE, "历史标签页恢复", io.github.chromix.R.string.hook_startup_tab_restore);
         define("menu_build", HookStatus.Group.MENU, "用户脚本菜单构建", io.github.chromix.R.string.hook_menu_build); define("menu_click", HookStatus.Group.MENU, "用户脚本菜单点击", io.github.chromix.R.string.hook_menu_click);
-        define("page_info", HookStatus.Group.PAGE_INFO, "网站控件快捷入口", io.github.chromix.R.string.hook_page_info);
+        define("site_controls", HookStatus.Group.PAGE_INFO, "始终显示网站控件", io.github.chromix.R.string.keep_site_controls);
+        define("page_info", HookStatus.Group.PAGE_INFO, "网站控件面板", io.github.chromix.R.string.hook_page_info);
         define("omnibox_basic", HookStatus.Group.OMNIBOX, "普通候选模型", io.github.chromix.R.string.hook_omnibox_basic);
         define("omnibox_publish", HookStatus.Group.OMNIBOX, "下拉列表更新", io.github.chromix.R.string.hook_omnibox_publish);
         define("omnibox_build", HookStatus.Group.OMNIBOX, "候选列表构建", io.github.chromix.R.string.hook_omnibox_build);
@@ -114,6 +115,7 @@ public final class HookStatus {
         define("bottom_bar_top_hide", HookStatus.Group.BOTTOM_BAR, "顶部返回与三点菜单隐藏", io.github.chromix.R.string.hook_bottom_bar_top_hide);
         define("bottom_address_content", HookStatus.Group.BOTTOM_BAR, "新标签页地址栏按钮和提示", io.github.chromix.R.string.hook_bottom_address_content);
         define("bottom_address_input", HookStatus.Group.BOTTOM_BAR, "底部输入框建议顺序", io.github.chromix.R.string.hook_bottom_address_input);
+        define("bottom_address_inset", HookStatus.Group.BOTTOM_BAR, "新标签页底部地址栏高度", io.github.chromix.R.string.hook_bottom_address_inset);
         define("bottom_address_ntp", HookStatus.Group.BOTTOM_BAR, "新标签页保持底部地址栏", io.github.chromix.R.string.hook_bottom_address_ntp);
         define("bottom_address_menu", HookStatus.Group.BOTTOM_BAR, "底部地址栏菜单", io.github.chromix.R.string.hook_bottom_address_menu);
         define("bottom_address_tabs", HookStatus.Group.BOTTOM_BAR, "底部地址栏标签按钮", io.github.chromix.R.string.hook_bottom_address_tabs);

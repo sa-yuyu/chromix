@@ -17,7 +17,9 @@ import java.util.Objects;
 public final class BrowserTabs {
     public record Tab(Object handle, Object group, boolean selected) {}
     public record Group(Object id, String title, int color, int size) {}
-    public record Page(String title, String domain, Bitmap icon) {}
+    public record Page(String title, String domain, Bitmap icon) {
+        public boolean isNewTab() { return "newtab".equals(domain); }
+    }
 
     private final Activity activity;
     private final Object model;
@@ -113,8 +115,12 @@ public final class BrowserTabs {
         String spec = ChromeHost.urlSpec(callMethod(tab, "getUrl"));
         Uri url = spec == null ? Uri.EMPTY : Uri.parse(spec);
         String domain = url.getHost();
-        if ("newtab".equals(domain) && !"chrome".equals(url.getScheme())
-                && !"chrome-native".equals(url.getScheme())) domain = null;
+        if ("newtab".equals(domain)) {
+            if ("chrome".equals(url.getScheme()) || "chrome-native".equals(url.getScheme())) {
+                return new Page(title, domain, null);
+            }
+            domain = null;
+        }
         Bitmap icon = null;
         try {
             Class<?> favicon = ChromeHost.type(tab, "org.chromium.chrome.browser.tab.TabFavicon");
@@ -156,6 +162,21 @@ public final class BrowserTabs {
         return targets;
     }
 
+    // Opening a tab can trigger model observers. Only accept the original snapshot plus the new tab.
+    static void checkReplacement(List<Tab> snapshot, Object added, int count, java.util.function.IntFunction<Object> at,
+            java.util.function.Function<Object, Object> groupOf) {
+        require(added != null && count == snapshot.size() + 1 && groupOf.apply(added) == null);
+        int original = 0;
+        for (int i = 0; i < count; i++) {
+            Object tab = at.apply(i);
+            if (tab == added) continue;
+            require(original < snapshot.size());
+            Tab saved = snapshot.get(original++);
+            require(tab == saved.handle && Objects.equals(groupOf.apply(tab), saved.group));
+        }
+        require(original == snapshot.size());
+    }
+
     public boolean close(Tab single) throws Exception {
         check();
         Object builder;
@@ -168,6 +189,14 @@ public final class BrowserTabs {
             List<Object> targets = confirmedTabs(tabs, before, this::at, t -> callMethod(t, "getTabGroupId"), incognito);
             for (Object tab : targets) require(!ScriptBrowser.closed(tab) && ChromeHost.incognito(tab) == incognito);
             builder = call("tabs_multiple", null, targets);
+            if (!incognito) {
+                // Chrome may finish the window as soon as the last tab starts closing.
+                Object added = ChromeHost.open(activity, "chrome://newtab/", null, before, true, false);
+                check();
+                before = count();
+                checkReplacement(tabs, added, before, this::at, t -> callMethod(t, "getTabGroupId"));
+                require(!ScriptBrowser.closed(added) && !ChromeHost.incognito(added));
+            }
         }
         return remove(builder, before);
     }

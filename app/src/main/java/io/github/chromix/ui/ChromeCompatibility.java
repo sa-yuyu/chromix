@@ -114,7 +114,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
             case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY);
             case BOTTOM_BAR -> switch (id) {
                 case "bottom_bar_activation" -> true;
-                case "bottom_address_content", "bottom_address_ntp" -> on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
+                case "bottom_address_content", "bottom_address_ntp", "bottom_address_inset" -> on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
                 case "bottom_address_tabs", "bottom_address_swipe" ->
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_TABS);
                 case "bottom_address_input" ->
@@ -126,7 +126,9 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                         || (on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_MENU));
                 default -> on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
             };
-            case PAGE_INFO -> on.test(ChromeFlag.PAGE_INFO_ENTRY);
+            case PAGE_INFO -> "site_controls".equals(id) ? on.test(ChromeFlag.KEEP_SITE_CONTROLS)
+                    : on.test(ChromeFlag.PAGE_INFO_ENTRY) || on.test(ChromeFlag.HIDE_SITE_ABOUT)
+                            || on.test(ChromeFlag.HIDE_SITE_HISTORY);
             case DOWNLOAD_HOME -> on.test(ChromeFlag.DOWNLOADER_ENABLED);
             case DOWNLOAD -> on.test(ChromeFlag.DOWNLOADER_ENABLED) || on.test(ChromeFlag.CONFIRM_DOWNLOAD);
             case INSTALL, SYSTEM -> scripts;

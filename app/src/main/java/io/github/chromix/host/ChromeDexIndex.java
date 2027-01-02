@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 74;
+    public static final int SCHEMA = 78;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -43,6 +43,7 @@ public final class ChromeDexIndex {
             "address_regular_context", "address_status_provider", "address_show_engine",
             "address_top_preference", "address_transition", "address_ntp_inline",
             "address_toolbar_manager", "address_controller", "address_reposition", "address_refresh_visuals",
+            "address_top_inset", "address_controller_toolbar",
             "address_status_coordinator", "address_status_mediator",
             "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
             "address_suggestions_manager", "address_suggestions_reverse",
@@ -73,9 +74,10 @@ public final class ChromeDexIndex {
             "menu_set", "menu_click", "nav_primary", "nav_same_document", "nav_transition", "nav_gesture",
             "nav_contents", "nav_error", "nav_committed", "nav_page", "lifecycle_resume", "lifecycle_pause",
             "lifecycle_destroy", "menu_key_id", "menu_key_title", "menu_key_description", "menu_key_icon",
-            "download_home", "download_in_chrome", "page_info_update", "page_info_view", "page_info_row", "page_info_contents",
+            "download_home", "download_in_chrome", "page_info_in_menu", "page_info_secure_icon", "page_info_update", "page_info_view", "page_info_row", "page_info_contents",
             "page_info_dismiss", "page_info_launch", "page_info_subpage_removed",
             "page_info_row_icon", "page_info_row_title", "page_info_row_subtitle",
+            "page_info_about_id", "page_info_history_id",
             "profile_manager_regular", "profile_manager_initialized", "user_prefs_get",
             "pref_service_get_string", "pref_service_set_string",
             "pref_service_get_boolean", "pref_service_set_boolean", "pref_service_clear",

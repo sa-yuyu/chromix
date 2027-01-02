@@ -86,12 +86,16 @@ final class NativePreferences {
     Object link(Object parent, String title, String summary, String route) {
         return row(parent, title, summary, () -> navigate.accept(route));
     }
-    Consumer<ChromeCompatibility.Status> compatibility(Object parent) {
-        Row row = (Row) link(parent, string(activity, R.string.compatibility_status), "", "hooks");
+    Object linkWithArrow(Object parent, String title, String route) {
+        Row row = (Row) link(parent, title, "", route);
         View arrow = AboutPage.chevronView(context, NativeUi.color(context, android.R.attr.textColorSecondary));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(18), dp(18));
         params.setMarginStart(dp(12));
         row.addView(arrow, params);
+        return row;
+    }
+    Consumer<ChromeCompatibility.Status> compatibility(Object parent) {
+        Row row = (Row) linkWithArrow(parent, string(activity, R.string.compatibility_status), "hooks");
         row.description.setCompoundDrawablePadding(dp(6));
         return status -> {
             row.summary(string(activity, status.label));

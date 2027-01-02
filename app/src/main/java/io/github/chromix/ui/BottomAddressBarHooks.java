@@ -35,12 +35,13 @@ final class BottomAddressBarHooks {
     static boolean install(NativeScriptUi ui, boolean enabled) {
         boolean wasReady = NewTabAddressBar.installed();
         if (!enabled) {
-            for (String id : new String[]{NTP, NewTabAddressBar.ID, BottomSuggestions.ID, MENU, BUTTON, SWIPE}) {
+            for (String id : new String[]{NTP, NewTabAddressBar.ID, NewTabAddressBar.INSET, BottomSuggestions.ID, MENU, BUTTON, SWIPE}) {
                 if (!HookStatus.isInstalled(id)) HookStatus.disabled(id);
             }
             return false;
         }
         if (!wasReady) installNewTabPosition(ui);
+        NewTabAddressBar.installInsets();
         BottomSuggestions.install(ui, NewTabAddressBar.installed());
         if (!HookStatus.isInstalled(MENU)) {
             if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU)) installMenu(ui);

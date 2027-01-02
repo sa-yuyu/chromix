@@ -53,12 +53,32 @@ final class ChromeSearchEngineHooks {
 
     private static Method statusMedUpdateRef;
 
+    // StatusView finishes the previous crossfade before starting a new one. Binding
+    // Chrome's intermediate COMPACT plus would therefore make it the first frame.
+    static final class IconUpdate {
+        private final Object model;
+        private HookInstaller.Call pending;
+
+        IconUpdate(Object model) { this.model = model; }
+
+        boolean defer(HookInstaller.Call bind, Object iconKey) {
+            if (model == null || bind.args[0] != model || bind.args[2] != iconKey) return false;
+            pending = bind;
+            return true;
+        }
+
+        void finish(Method binder) throws ReflectiveOperationException {
+            if (pending != null) binder.invoke(pending.thisObject, pending.args);
+        }
+    }
+
     private ChromeSearchEngineHooks() {}
 
     static boolean isInstalled() { return installed; }
 
     static void onActivityPaused(Activity activity) {
         if (activity == null) return;
+        stopObservingSearchBox(activity);
         NewTabAddressBar.pause(activity);
         for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) {
             if (holder.owns(activity)) holder.onActivityPaused();
@@ -67,6 +87,7 @@ final class ChromeSearchEngineHooks {
 
     static void onActivityDestroyed(Activity activity) {
         if (activity == null) return;
+        stopObservingSearchBox(activity);
         statusByActivity.remove(activity);
         Iterator<Map.Entry<Object, SessionHolder>> it = sessionsByMediator.entrySet().iterator();
         while (it.hasNext()) {
@@ -81,6 +102,9 @@ final class ChromeSearchEngineHooks {
     static void refreshActiveStatusIcons() {
         Method update = statusMedUpdateRef;
         if (update == null || Looper.myLooper() != Looper.getMainLooper()) return;
+        for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) {
+            if (holder.sessionActive) holder.updateSearchHint();
+        }
         for (WeakReference<Object> ref : new ArrayList<>(statusByActivity.values())) {
             Object statusMed = ref.get();
             if (statusMed == null) continue;
@@ -200,21 +224,26 @@ final class ChromeSearchEngineHooks {
                 }
             });
 
-            // Hook B: Replace leading status icon when Omnibox is focused, wiring dropdown click.
+            // Confine each batch to a single synchronous tablet status update on the UI thread.
             HookInstaller.method(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
-                @Override protected void beforeCall(HookInstaller.Call call) {
+                @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                     if (Looper.myLooper() != Looper.getMainLooper()
                             || updatingStatus || !switcherEnabled(ui)) return;
-                    try {
-                        if (statusMedUrlFocus.getBoolean(call.thisObject)) {
-                            Boolean prev = suppressFusebox.get();
-                            suppressFusebox.set(Boolean.TRUE);
-                            call.cleanup = () -> {
-                                if (prev == null) suppressFusebox.remove();
-                                else suppressFusebox.set(prev);
-                            };
-                        }
-                    } catch (Throwable ignored) {}
+                    boolean focused = statusMedUrlFocus.getBoolean(call.thisObject);
+                    boolean tablet = NewTabAddressBar.tabletEngine(safeContext(statusMedContext, call.thisObject),
+                            call.thisObject);
+                    IconUpdate previous = bridge.iconUpdate;
+                    if (!focused && !tablet && previous == null) return;
+                    Boolean prev = suppressFusebox.get();
+                    IconUpdate update = tablet ? new IconUpdate(statusMedModel.get(call.thisObject)) : null;
+                    bridge.iconUpdate = update;
+                    suppressFusebox.set(focused);
+                    call.cleanup = () -> {
+                        if (prev == null) suppressFusebox.remove();
+                        else suppressFusebox.set(prev);
+                        bridge.iconUpdate = previous;
+                        if (update != null) update.finish(binderBind);
+                    };
                 }
 
                 @Override protected void afterCall(HookInstaller.Call call) {
@@ -233,6 +262,11 @@ final class ChromeSearchEngineHooks {
 
             // Hook C: Ensure StatusView accessibility & clickable=true, focusable=false for SwitcherClickListener.
             HookInstaller.method(binderBind, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void beforeCall(HookInstaller.Call call) {
+                    if (bridge.iconUpdate != null && Looper.myLooper() == Looper.getMainLooper()
+                            && bridge.iconUpdate.defer(call, iconKey)) call.setResult(null);
+                }
+
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || call.args.length < 3
                             || (call.args[2] != clickKey && call.args[2] != iconKey)) return;
@@ -281,7 +315,7 @@ final class ChromeSearchEngineHooks {
                                         providerProfile, providerContents, textGet, inputGetSite,
                                         inputSetSite, inputUserText, inputPageClass, inputSessionMode,
                                         inputCurrentUrl, inputZeroSuggest, sessionModeFn,
-                                        controllerNativePtr, controllerStart, syncJni, main, statusMedUpdate);
+                                        controllerNativePtr, controllerStart, syncJni, main, statusMedUpdate, bridge);
                                 sessionsByMediator.put(med, holder);
                             }
                         }
@@ -301,9 +335,10 @@ final class ChromeSearchEngineHooks {
             HookInstaller.method(inputSetSite, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
-                    if (call.args.length < 1 || call.args[0] == null) return;
                     SessionHolder holder = findHolderByInput(call.thisObject);
-                    if (holder != null) holder.onSiteSearchEntered();
+                    if (holder == null) return;
+                    if (call.args[0] != null) holder.onSiteSearchEntered();
+                    main.post(holder::updateSearchHint);
                 }
             });
 
@@ -408,6 +443,7 @@ final class ChromeSearchEngineHooks {
             }
 
             installed = true;
+            onActivityResumed(ChromeUiHooks.lastResumedActivity(), ui);
         } catch (Throwable failure) {
             HookStatus.failed(BAR_ID, failure);
             HookStatus.failed(ENTER_ID, failure);
@@ -593,7 +629,75 @@ final class ChromeSearchEngineHooks {
                 target.displayName(), target.keyword());
     }
 
+    // The new-tab search box is separate from the editable address bar. Only
+    // shorten a named Chrome hint. Never edit the field text or a generic hint.
+    static void shortenNamedHint(TextView box) {
+        if (box.length() != 0 || box.getHint() == null) return;
+        String text = box.getHint().toString();
+        String suffix;
+        if (text.startsWith("在 ") && text.endsWith(" 中搜索或输入网址")) {
+            suffix = "或输入网址";
+        } else if (text.startsWith("Search ") && text.endsWith(" or type URL")) {
+            suffix = " or type URL";
+        } else if (text.startsWith("Search ") && text.endsWith(" or enter URL")) {
+            suffix = " or enter URL";
+        } else {
+            return;
+        }
+        int end = text.length() - suffix.length();
+        int prefix = text.startsWith("Search ") ? "Search ".length() : "在  中搜索".length();
+        if (end > prefix) box.setHint(text.substring(0, end));
+    }
+
+    // Chrome creates the NTP search box after the first toolbar update and
+    // can replace it when changing tabs. Observe only the resumed window.
+    private static final WeakHashMap<Activity, SearchBoxObserver> searchBoxes = new WeakHashMap<>();
+
+    static void onActivityResumed(Activity activity, NativeScriptUi ui) {
+        if (activity == null || !switcherEnabled(ui)
+                || !"org.chromium.chrome.browser.ChromeTabbedActivity".equals(activity.getClass().getName())
+                || searchBoxes.containsKey(activity)) return;
+        int id = ChromeBottomBarHooks.hostId(activity, "search_box_text");
+        if (id == 0) return;
+        View root = activity.getWindow().getDecorView();
+        SearchBoxObserver observer = new SearchBoxObserver(root, id);
+        searchBoxes.put(activity, observer);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(observer);
+        observer.onGlobalLayout();
+    }
+
+    private static void stopObservingSearchBox(Activity activity) {
+        SearchBoxObserver observer = searchBoxes.remove(activity);
+        if (observer == null) return;
+        var tree = activity.getWindow().getDecorView().getViewTreeObserver();
+        if (tree.isAlive()) tree.removeOnGlobalLayoutListener(observer);
+    }
+
+    private static final class SearchBoxObserver implements android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        private final WeakReference<View> root;
+        private final int id;
+        private WeakReference<TextView> field = new WeakReference<>(null);
+
+        SearchBoxObserver(View root, int id) {
+            this.root = new WeakReference<>(root);
+            this.id = id;
+        }
+
+        @Override public void onGlobalLayout() {
+            View view = root.get();
+            if (view == null) return;
+            TextView box = field.get();
+            if (box == null || !box.isAttachedToWindow()) {
+                if (!(view.findViewById(id) instanceof TextView current)) return;
+                box = current;
+                field = new WeakReference<>(current);
+            }
+            shortenNamedHint(box);
+        }
+    }
+
     private static final class StatusBridge {
+        private IconUpdate iconUpdate;
         private final NativeScriptUi ui;
         private final Method statusMedUpdate, statusMedSetClick, statusMedVisibility;
         private final Field statusMedModel, statusMedContext, statusMedUrlFocus;
@@ -648,18 +752,21 @@ final class ChromeSearchEngineHooks {
                 if (activity != null) {
                     statusByActivity.put(activity, new WeakReference<>(statusMed));
                 }
+                boolean urlHasFocus = statusMedUrlFocus.getBoolean(statusMed);
+                if (!urlHasFocus) NewTabAddressBar.checkTabletSelection(activity);
                 if (!switcherEnabled(ui)) return;
 
                 Object model = statusMedModel.get(statusMed);
                 if (model == null) return;
-                boolean urlHasFocus = statusMedUrlFocus.getBoolean(statusMed);
                 Object currentClick = modelGet.invoke(model, clickKey);
                 Object fuseboxClick = statusMedFuseboxClick.get(statusMed);
                 boolean replaceable = currentClick == null || currentClick instanceof EngineClick
                         || (fuseboxClick != null && currentClick == fuseboxClick);
                 if (!replaceable) return;
                 if (!urlHasFocus) {
-                    if (NewTabAddressBar.idleEngine(statusMed)) bindIdleEngine(statusMed, currentClick);
+                    if (NewTabAddressBar.tabletEngine(ctx, statusMed) || NewTabAddressBar.idleEngine(statusMed)) {
+                        bindIdleEngine(statusMed, currentClick);
+                    }
                     return;
                 }
                 SessionHolder holder = findHolderForStatus(statusMed, activity);
@@ -668,9 +775,7 @@ final class ChromeSearchEngineHooks {
                 if (!holder.canSwitch()) return;
 
                 SiteSearchInfo site = readSiteInfo(holder.input);
-                if (site != null) {
-                    holder.onSiteSearchEntered();
-                }
+                if (site != null) holder.onSiteSearchEntered();
                 Object nativeSiteIcon = site != null ? statusMedSiteIcon.get(statusMed) : null;
                 IconPlan plan = planStatusIcon(site, nativeSiteIcon != null,
                         holder.tempEngine, holder.defaultEngine(), holder.engines);
@@ -707,23 +812,25 @@ final class ChromeSearchEngineHooks {
 
         private final class IdleEngineClick implements EngineClick {
             @Override public void onClick(View anchor) {
-                NewTabAddressBar.openSwitcher(anchor);
+                NewTabAddressBar.openSwitcher(ui, anchor);
             }
         }
 
         private SiteSearchInfo readSiteInfo(Object input) {
             if (input == null) return null;
             try {
-                Object siteData = inputGetSite.invoke(input);
-                if (siteData == null) return null;
-                String kw = siteKeyword.get(siteData) instanceof String s ? s : "";
-                if (kw.isEmpty()) return null;
-                String fullName = siteFullName.get(siteData) instanceof String s ? s : "";
-                int starterId = siteStarterId.getInt(siteData);
-                return new SiteSearchInfo(kw, fullName, starterId);
+                return siteInfo(inputGetSite.invoke(input));
             } catch (Throwable ignored) {
                 return null;
             }
+        }
+
+        private SiteSearchInfo siteInfo(Object siteData) throws IllegalAccessException {
+            if (siteData == null) return null;
+            String kw = siteKeyword.get(siteData) instanceof String s ? s : "";
+            if (kw.isEmpty()) return null;
+            String fullName = siteFullName.get(siteData) instanceof String s ? s : "";
+            return new SiteSearchInfo(kw, fullName, siteStarterId.getInt(siteData));
         }
 
         private SessionHolder findHolderForStatus(Object statusMed, Activity activity) {
@@ -828,6 +935,35 @@ final class ChromeSearchEngineHooks {
         NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
     }
 
+    // Restore only a hint we still own. Chrome may already have switched to site search.
+    static final class SearchHint {
+        private CharSequence previous;
+        private String applied;
+
+        void apply(TextView bar, SiteSearchInfo site) {
+            if (bar.length() != 0) return;
+            if (site != null && (site.isStarterPack() || site.displayName().isEmpty())) {
+                restore(bar);
+                return;
+            }
+            var strings = ModuleStrings.forHost(bar.getContext());
+            String hint = site == null ? strings.getString(R.string.omnibox_search_hint)
+                    : strings.getString(R.string.omnibox_site_search_hint, site.displayName());
+            if (android.text.TextUtils.equals(bar.getHint(), hint)) return;
+            if (applied == null || !android.text.TextUtils.equals(bar.getHint(), applied)) previous = bar.getHint();
+            applied = hint;
+            bar.setHint(hint);
+        }
+
+        void restore(TextView bar) {
+            if (applied != null && android.text.TextUtils.equals(bar.getHint(), applied)) {
+                bar.setHint(previous);
+            }
+            previous = null;
+            applied = null;
+        }
+    }
+
     private static final class SessionHolder {
         private final NativeScriptUi ui;
         private final WeakReference<Activity> activityRef;
@@ -840,6 +976,7 @@ final class ChromeSearchEngineHooks {
         private final Field inputCurrentUrl, inputZeroSuggest, controllerNativePtr;
         private final Method sessionModeFn, controllerStart, syncJni, statusMedUpdate;
         private final Handler main;
+        private final StatusBridge bridge;
         private final OmniboxEngineDropdown dropdown;
         private final SwitcherClickListener clickListener;
         private final Set<String> pendingIconKeys = new HashSet<>();
@@ -854,8 +991,7 @@ final class ChromeSearchEngineHooks {
         private boolean sessionActive;
         private Engine tempEngine;
         private NewTabAddressBar.Selection selection;
-        private CharSequence savedHint;
-        private boolean hintOverridden;
+        private final SearchHint searchHint = new SearchHint();
         private WeakReference<TextView> watchedUrlBar = new WeakReference<>(null);
         private TextWatcher hintWatcher;
 
@@ -866,7 +1002,7 @@ final class ChromeSearchEngineHooks {
                 Method inputSetSite, Method inputUserText, Method inputPageClass,
                 Method inputSessionMode, Field inputCurrentUrl, Field inputZeroSuggest,
                 Method sessionModeFn, Field controllerNativePtr, Method controllerStart,
-                Method syncJni, Handler main, Method statusMedUpdate) {
+                Method syncJni, Handler main, Method statusMedUpdate, StatusBridge bridge) {
             this.ui = ui;
             this.activityRef = new WeakReference<>(activity);
             this.coordEnter = coordEnter;
@@ -892,6 +1028,7 @@ final class ChromeSearchEngineHooks {
             this.controllerStart = controllerStart;
             this.syncJni = syncJni;
             this.main = main;
+            this.bridge = bridge;
             this.statusMedUpdate = statusMedUpdate;
             this.clickListener = new SwitcherClickListener(this);
             this.dropdown = new OmniboxEngineDropdown(activity,
@@ -924,28 +1061,28 @@ final class ChromeSearchEngineHooks {
             this.sessionActive = newInput != null;
             if (!sessionActive) {
                 selection = null;
-                clearTempEngine(false);
-                savedHint = null;
+                tempEngine = null;
+                detachHintWatcher();
                 dropdown.dismiss();
                 detachObserver();
                 return;
             }
             if (inputChanged) {
                 selection = NewTabAddressBar.takeSelection(activityRef.get());
-                clearTempEngine(false);
-                savedHint = null;
-                captureHintIfNeeded();
+                tempEngine = null;
+                detachHintWatcher();
             }
             refreshProfileAndEngines();
+            updateSearchHint();
             refreshStatusIcon();
             main.post(() -> {
-                captureHintIfNeeded();
                 syncProfileIfNeeded();
+                updateSearchHint();
                 refreshStatusIcon();
             });
             main.postDelayed(() -> {
-                captureHintIfNeeded();
                 syncProfileIfNeeded();
+                updateSearchHint();
                 refreshStatusIcon();
             }, 60);
         }
@@ -956,8 +1093,8 @@ final class ChromeSearchEngineHooks {
 
         void destroy() {
             sessionActive = false;
-            clearTempEngine(false);
-            savedHint = null;
+            tempEngine = null;
+            detachHintWatcher();
             dropdown.dismiss();
             detachObserver();
             pendingIconKeys.clear();
@@ -986,9 +1123,8 @@ final class ChromeSearchEngineHooks {
         }
 
         void onSiteSearchEntered() {
-            if (tempEngine != null) {
-                clearTempEngine(false);
-            }
+            tempEngine = null;
+            updateSearchHint();
         }
 
         String tempKeyword() {
@@ -1085,8 +1221,8 @@ final class ChromeSearchEngineHooks {
                 try {
                     if (sessionActive && canSwitch() && !SearchEnginePolicy.isOffTheRecord(profile)
                             && inputGetSite.invoke(input) == null) {
-                        Engine selected = pending.resolve(activityRef.get(), engines);
-                        if (selected != null) setTempEngine(selected);
+                        Engine selected = pending.resolve(ui, activityRef.get(), engines);
+                        if (selected != null) tempEngine = selected;
                     }
                 } catch (Exception | LinkageError failure) {
                     HookStatus.error(BAR_ID, failure);
@@ -1102,12 +1238,13 @@ final class ChromeSearchEngineHooks {
                     }
                 }
                 if (matched == null || matched.isDefault()) {
-                    clearTempEngine(false);
+                    tempEngine = null;
                 } else {
                     tempEngine = matched;
                 }
             }
             prewarmIcons();
+            updateSearchHint();
             refreshStatusIcon();
         }
 
@@ -1147,7 +1284,7 @@ final class ChromeSearchEngineHooks {
                 }
 
                 if (direct && !targetDefault && shouldInterceptTempQuery(userText, engine.keyword())) {
-                    setTempEngine(engine);
+                    tempEngine = engine;
                     refreshStatusIcon();
                     Object controller = medController.get(mediator);
                     Object provider = medProvider.get(mediator);
@@ -1171,7 +1308,7 @@ final class ChromeSearchEngineHooks {
                     return;
                 }
 
-                setTempEngine(targetDefault ? null : engine);
+                tempEngine = targetDefault ? null : engine;
                 refreshStatusIcon();
                 if (!userText.trim().isEmpty() && !OmniboxEngineDropdown.looksLikeUrl(userText)) {
                     Object controller = medController.get(mediator);
@@ -1186,50 +1323,26 @@ final class ChromeSearchEngineHooks {
             }
         }
 
-        private void setTempEngine(Engine engine) {
-            if (engine == null) {
-                clearTempEngine(true);
+        private void updateSearchHint() {
+            if (!sessionActive || !switcherEnabled(ui)) {
+                detachHintWatcher();
                 return;
             }
-            captureHintIfNeeded();
-            tempEngine = engine;
-            attachHintWatcher();
-            applyTempHintIfEmpty();
-        }
-
-        private void clearTempEngine(boolean restoreHint) {
-            detachHintWatcher();
-            tempEngine = null;
-            if (!hintOverridden) return;
-            TextView urlBar = findUrlBar();
-            if (urlBar != null && (restoreHint || !sessionActive || urlBar.getText().length() == 0)) {
-                CharSequence fallback = savedHint;
-                if (fallback == null || fallback.length() == 0) {
-                    Engine def = defaultEngine();
-                    Activity activity = activityRef.get();
-                    if (def != null && activity != null) {
-                        fallback = ModuleStrings.forHost(activity)
-                                .getString(R.string.omnibox_search_hint, def.displayName());
-                    }
-                }
-                if (fallback != null) urlBar.setHint(fallback);
-            }
-            hintOverridden = false;
-        }
-
-        private void captureHintIfNeeded() {
-            if (hintOverridden || (savedHint != null && savedHint.length() > 0)) return;
-            TextView urlBar = findUrlBar();
-            if (urlBar == null) return;
-            CharSequence hint = urlBar.getHint();
-            if (hint != null && hint.length() > 0) {
-                savedHint = hint;
+            TextView bar = findUrlBar();
+            if (bar == null) return;
+            attachHintWatcher(bar);
+            if (bar.length() != 0) return;
+            try {
+                Object data = inputGetSite.invoke(input);
+                SiteSearchInfo site = data == null ? null : bridge.siteInfo(data);
+                if (data != null && site == null) searchHint.restore(bar);
+                else searchHint.apply(bar, site);
+            } catch (ReflectiveOperationException | RuntimeException failure) {
+                searchHint.restore(bar);
             }
         }
 
-        private void attachHintWatcher() {
-            TextView urlBar = findUrlBar();
-            if (urlBar == null) return;
+        private void attachHintWatcher(TextView urlBar) {
             TextView prev = watchedUrlBar.get();
             if (prev == urlBar && hintWatcher != null) return;
             detachHintWatcher();
@@ -1237,11 +1350,7 @@ final class ChromeSearchEngineHooks {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                 @Override public void afterTextChanged(Editable s) {
-                    if (s != null && s.length() == 0 && tempEngine != null) {
-                        main.post(() -> {
-                            if (sessionActive && tempEngine != null) applyTempHintIfEmpty();
-                        });
-                    }
+                    if (s != null && s.length() == 0) main.post(SessionHolder.this::updateSearchHint);
                 }
             };
             urlBar.addTextChangedListener(hintWatcher);
@@ -1251,25 +1360,12 @@ final class ChromeSearchEngineHooks {
         private void detachHintWatcher() {
             TextView prev = watchedUrlBar.get();
             if (prev != null && hintWatcher != null) {
+                searchHint.restore(prev);
                 try { prev.removeTextChangedListener(hintWatcher); }
                 catch (Throwable ignored) {}
             }
             watchedUrlBar = new WeakReference<>(null);
             hintWatcher = null;
-        }
-
-        private void applyTempHintIfEmpty() {
-            if (tempEngine == null || !sessionActive) return;
-            if (!currentUserText().isEmpty()) return;
-            TextView urlBar = findUrlBar();
-            if (urlBar == null || urlBar.getText().length() != 0) return;
-            Activity activity = activityRef.get();
-            if (activity == null) return;
-            captureHintIfNeeded();
-            String hint = ModuleStrings.forHost(activity)
-                    .getString(R.string.omnibox_search_hint, tempEngine.displayName());
-            urlBar.setHint(hint);
-            hintOverridden = true;
         }
 
         private TextView findUrlBar() {
@@ -1284,8 +1380,7 @@ final class ChromeSearchEngineHooks {
 
         private void handleLongPress(Engine engine) {
             confirmDefault(ui, activityRef.get(), service, engine, () -> {
-                clearTempEngine(false);
-                savedHint = null;
+                tempEngine = null;
                 try {
                     if (input != null && inputGetSite.invoke(input) != null) {
                         inputSetSite.invoke(input, (Object) null);

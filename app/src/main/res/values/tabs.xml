@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tabs_regular">Tabs</string>
-    <string name="tabs_private">Private</string>
+    <string name="tabs_private">Incognito</string>
     <string name="tabs_groups">Groups</string>
     <string name="tabs_new">New tab</string>
-    <string name="tabs_new_private">New incognito tab</string>
+    <string name="tabs_new_private">New Incognito tab</string>
     <string name="tabs_new_group">New group</string>
     <string name="tabs_new_in_group">New tab in group</string>
     <string name="tabs_native">Open Chrome tab switcher</string>
@@ -16,8 +16,8 @@
     <string name="tabs_close">Close %1$s</string>
     <string name="tabs_close_all">Close all</string>
     <plurals name="tabs_confirm_regular">
-        <item quantity="one">Close %1$d ungrouped tab?</item>
-        <item quantity="other">Close all %1$d ungrouped tabs?</item>
+        <item quantity="one">Close %1$d ungrouped tab and open a new tab?</item>
+        <item quantity="other">Close all %1$d ungrouped tabs and open a new tab?</item>
     </plurals>
     <plurals name="tabs_confirm_private">
         <item quantity="one">Close %1$d incognito tab?</item>

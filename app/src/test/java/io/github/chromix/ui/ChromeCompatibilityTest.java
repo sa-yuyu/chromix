@@ -12,6 +12,18 @@ import static io.github.chromix.ui.ChromeCompatibility.*;
 import static org.junit.Assert.*;
 
 public final class ChromeCompatibilityTest {
+    @Test public void siteControlsPlacementIsIndependentOfModuleShortcuts() {
+        var group = HookStatus.Group.PAGE_INFO;
+        assertTrue(enabled("site_controls", group, false, false, flag -> flag == ChromeFlag.KEEP_SITE_CONTROLS));
+        assertFalse(enabled("site_controls", group, true, true, flag -> flag == ChromeFlag.PAGE_INFO_ENTRY));
+        assertFalse(enabled("page_info", group, true, true, flag -> flag == ChromeFlag.KEEP_SITE_CONTROLS));
+        assertTrue(enabled("page_info", group, false, false, flag -> flag == ChromeFlag.PAGE_INFO_ENTRY));
+        for (var hidden : List.of(ChromeFlag.HIDE_SITE_ABOUT, ChromeFlag.HIDE_SITE_HISTORY)) {
+            assertTrue(enabled("page_info", group, false, false, flag -> flag == hidden));
+            assertFalse(enabled("site_controls", group, false, false, flag -> flag == hidden));
+        }
+    }
+
     @After public void reset() { HookStatusFixture.resetHooks(); }
 
     @Test public void initializedCoreCanUseFallbackWhileOtherCallbacksWaitForUserInput() {
@@ -105,6 +117,7 @@ public final class ChromeCompatibilityTest {
             assertEquals(toolbar, enabled("bottom_bar_top_hide", group, false, false, on));
             assertEquals(address, enabled("bottom_address_content", group, false, false, on));
             assertEquals(address, enabled("bottom_address_ntp", group, false, false, on));
+            assertEquals(address, enabled("bottom_address_inset", group, false, false, on));
             assertEquals(address && (mask & 64) != 0, enabled("bottom_address_input", group, false, false, on));
             assertEquals(addressTabs, enabled("bottom_address_tabs", group, false, false, on));
             assertEquals(addressTabs, enabled("bottom_address_swipe", group, false, false, on));

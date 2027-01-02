@@ -400,7 +400,7 @@ final class BackupTransferController {
 
     private void showRestore(Activity target, ScriptStore.BackupPreview preview) {
         Context context = target.getApplicationContext();
-        BackupPage.showRestoreDialog(target, ui.dialog(target, string(target, R.string.restore_backup_label), false), ui.material, preview, (chosenParts, mode) -> {
+        BackupPage.showRestoreDialog(target, ui.dialog(target, string(target, R.string.restore_backup), false), ui.material, preview, (chosenParts, mode) -> {
             ui.toast(target, mode == ScriptStore.RestoreMode.MERGE ? string(target, R.string.merging_backup) : string(target, R.string.restoring));
             runFile(() -> {
                 try {
@@ -419,6 +419,8 @@ final class BackupTransferController {
                                 .filter(part -> part != BackupArchive.Part.SEARCH_ENGINES)
                                 .map(part -> BackupPage.partTitle(target, part))
                                 .collect(java.util.stream.Collectors.joining(string(target, R.string.script_list_separator)));
+                        String result = BackupPage.restoreResult(ModuleStrings.forHost(target)::getString,
+                                chosenParts, mode, otherParts);
                         if (restoreEngines) {
                             java.util.List<SearchEnginePolicy.CustomEngine> entries = new java.util.ArrayList<>();
                             for (SearchEngineBackup.Entry entry : preview.searchEngines().entries()) {
@@ -436,18 +438,11 @@ final class BackupTransferController {
                                     engineText = strings.getString(R.string.backup_search_engines_restored,
                                             summary.added(), summary.skipped());
                                 }
-                                String message = otherParts.isEmpty()
-                                        ? engineText
-                                        : strings.getString(
-                                                mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary,
-                                                otherParts) + " · " + engineText;
-                                ui.toast(context, message);
+                                ui.toast(context, result.isEmpty() ? engineText : result + "\n" + engineText);
                             });
                             return;
                         }
-                        ui.toast(context, ModuleStrings.forHost(target).getString(
-                                mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary,
-                                otherParts));
+                        ui.toast(context, result);
                     });
                 } catch (Exception failure) {
                     ui.main.post(() -> {

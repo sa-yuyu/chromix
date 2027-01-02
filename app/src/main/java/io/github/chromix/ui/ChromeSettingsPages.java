@@ -282,6 +282,7 @@ final class ChromeSettingsPages {
             case "incognito_settings" -> R.string.incognito_settings;
             case "hooks" -> R.string.hooks;
             case "backups" -> R.string.backups;
+            case "site_controls_settings" -> R.string.site_controls;
             case "search_engine_settings" -> R.string.custom_search_engines;
             case BottomBarSettingsPage.TOOLBAR_ROUTE -> R.string.bottom_toolbar;
             case BottomBarSettingsPage.ADDRESS_ROUTE -> R.string.bottom_address;

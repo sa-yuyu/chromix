@@ -29,8 +29,9 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
     private final View container;
     private final View locationBar;
     private final ImageView image;
+    final boolean tablet;
     private final BooleanSupplier applies;
-    private final Consumer<String> select;
+    private final Consumer<Engine> select;
     private final Rect bounds = new Rect();
     private final int size;
     private boolean attached;
@@ -40,7 +41,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
     private WeakReference<Object> tab = new WeakReference<>(null);
 
     NewTabEngineIcon(NativeScriptUi ui, Activity owner, TextView field, ViewGroup slot,
-            View container, ImageView image, BooleanSupplier applies, Consumer<String> select) {
+            View container, ImageView image, boolean tablet, BooleanSupplier applies, Consumer<Engine> select) {
         this.ui = ui;
         this.owner = owner;
         this.field = field;
@@ -48,6 +49,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
         this.container = container;
         this.locationBar = slot.getParent() instanceof View parent ? parent : null;
         this.image = image;
+        this.tablet = tablet;
         this.applies = applies;
         this.select = select;
         size = NativeUi.dp(slot.getContext(), 20);
@@ -68,6 +70,10 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
         field.removeOnAttachStateChangeListener(this);
         ViewTreeObserver observer = field.getViewTreeObserver();
         if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+        clearGlyph();
+    }
+
+    private void clearGlyph() {
         if (glyph != null) {
             slot.getOverlay().remove(glyph);
             if (image.getAlpha() == 0f) image.setAlpha(1f);
@@ -92,21 +98,24 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
 
     @Override public boolean onPreDraw() {
         if (field.hasFocus() || field.length() != 0) {
+            if (tablet && !field.hasFocus() && !keyword.isEmpty()) select.accept(null);
             detach();
             return true;
         }
         if (!attached || (slot.isAttachedToWindow() && !image.isAttachedToWindow())) return true;
-        // Chrome translates the whole LocationBarPhone by the DSE width on NTP
-        // blur. Its background and home button stay in their unfocused positions.
-        // The idle NTP keeps the logo, so both drawing and hit testing must use
-        // the normal layout bounds. Leave the focused expansion to Chrome.
-        if (locationBar != null && locationBar.getTranslationX() != 0f) locationBar.setTranslationX(0f);
-        if (image.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
-        if (glyph == null) {
-            restoreVisibility(slot, image);
-        } else {
-            if (slot.getVisibility() != View.VISIBLE) slot.setVisibility(View.VISIBLE);
-            if (slot.getAlpha() != 1f) slot.setAlpha(1f);
+        if (!tablet) {
+            // LocationBarPhone shifts the bar by the DSE width on blur. The tablet
+            // owns its layout and default logo, even when the picker is open.
+            if (locationBar != null && locationBar.getTranslationX() != 0f) locationBar.setTranslationX(0f);
+            if (image.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
+            if (glyph == null) {
+                restoreVisibility(slot, image);
+            } else {
+                if (slot.getVisibility() != View.VISIBLE) slot.setVisibility(View.VISIBLE);
+                if (slot.getAlpha() != 1f) slot.setAlpha(1f);
+            }
+        }
+        if (glyph != null) {
             if (image.getAlpha() != 0f) image.setAlpha(0f);
             image.getDrawingRect(bounds);
             if (image.getParent() != null) slot.offsetDescendantRectToMyCoords(image, bounds);
@@ -128,6 +137,10 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
 
     void load() {
         if (!keyword.isEmpty()) return;
+        if (tablet) {
+            clearGlyph();
+            return;
+        }
         if (glyph == null && image.getDrawable() == null) {
             ChromeUiIcon search = new ChromeUiIcon(slot.getContext(), Icon.SEARCH);
             search.setTint(NativeUi.color(slot.getContext(), android.R.attr.textColorSecondary));
@@ -226,7 +239,7 @@ final class NewTabEngineIcon implements ViewTreeObserver.OnPreDrawListener, View
                         reset();
                     } else {
                         keyword = engine.keyword();
-                        select.accept(keyword);
+                        select.accept(engine);
                         render(profile, engine.templateUrl(), engine.displayName());
                     }
                 }, engine -> {

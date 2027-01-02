@@ -16,7 +16,7 @@
     <string name="tabs_close">关闭 %1$s</string>
     <string name="tabs_close_all">全部关闭</string>
     <plurals name="tabs_confirm_regular">
-        <item quantity="other">关闭全部 %1$d 个未分组标签页？</item>
+        <item quantity="other">关闭全部 %1$d 个未分组标签页并打开一个新标签页？</item>
     </plurals>
     <plurals name="tabs_confirm_private">
         <item quantity="other">关闭全部 %1$d 个无痕标签页？</item>
@@ -42,7 +42,7 @@
         <item>青色</item>
         <item>橙色</item>
     </string-array>
-    <string name="tabs_ungroup">取消分组并保留标签</string>
+    <string name="tabs_ungroup">取消分组并保留标签页</string>
     <string name="tabs_group_actions">分组操作</string>
     <string name="tabs_close_all_groups">关闭全部分组</string>
     <plurals name="tabs_confirm_all_groups">

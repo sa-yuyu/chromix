@@ -8,6 +8,52 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class TabSheetSwipeDeviceTest extends InstrumentationTestCase {
+    public void testOpenCentersActiveTabOnceAndClampsAtEnds() throws Throwable {
+        runTestOnUiThread(() -> {
+            var context = getInstrumentation().getTargetContext();
+            int row = NativeUi.dp(context, UiMetrics.ROW_HEIGHT);
+            var list = new TabSheet.TabList(context);
+            list.setDivider(null);
+            list.setPadding(0, 0, 0, 0);
+            list.setAdapter(new android.widget.BaseAdapter() {
+                @Override public int getCount() { return 100; }
+                @Override public Object getItem(int position) { return position; }
+                @Override public long getItemId(int position) { return position; }
+                @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
+                    View item = recycled == null ? new View(context) : recycled;
+                    item.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, row));
+                    return item;
+                }
+            });
+            var saved = new TabSheetPosition(TabSheetPosition.Mode.REGULAR, null,
+                    TabSheetPosition.Sort.ORIGINAL, 8, -10);
+            Runnable layout = () -> {
+                int spec = View.MeasureSpec.makeMeasureSpec(5 * row, View.MeasureSpec.EXACTLY);
+                list.measure(spec, spec);
+                list.layout(0, 0, 5 * row, 5 * row);
+            };
+            list.openAt(50, saved, false);
+            layout.run();
+            assertEquals(48, list.getFirstVisiblePosition());
+            assertEquals(2 * row, list.getChildAt(2).getTop());
+            list.setSelectionFromTop(10, 0);
+            layout.run();
+            assertEquals(10, list.getFirstVisiblePosition());
+            list.openAt(99, saved, false);
+            layout.run();
+            assertEquals(99, list.getLastVisiblePosition());
+            assertEquals(5 * row, list.getChildAt(list.getChildCount() - 1).getBottom());
+            list.openAt(0, saved, false);
+            layout.run();
+            assertEquals(0, list.getFirstVisiblePosition());
+            assertEquals(0, list.getChildAt(0).getTop());
+            list.openAt(TabSheet.TabList.INVALID_POSITION, saved, false);
+            layout.run();
+            assertEquals(8, list.getFirstVisiblePosition());
+            assertEquals(-10, list.getChildAt(0).getTop());
+        });
+    }
+
     private static void gesture(View view, int y, int dx, int dy, int end) {
         int x = view.getWidth() / 2;
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, end}) {

@@ -143,6 +143,35 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         });
     }
 
+    public void testTabletPickerPreservesNativeLayoutAndReleasesTemporaryIcon() throws Throwable {
+        runTestOnUiThread(() -> {
+            Context ctx = context(Locale.SIMPLIFIED_CHINESE, true, 1f);
+            FrameLayout bar = new FrameLayout(ctx);
+            FrameLayout slot = new FrameLayout(ctx);
+            bar.addView(slot);
+            android.widget.ImageView image = new android.widget.ImageView(ctx);
+            slot.addView(image);
+            TextView field = new TextView(ctx);
+            NewTabEngineIcon binding = new NewTabEngineIcon(null, null, field, slot, slot, image,
+                    true, () -> true, ignored -> {});
+            bar.setTranslationX(12f);
+            slot.setAlpha(.75f);
+            binding.attach();
+            binding.onPreDraw();
+            assertEquals(12f, bar.getTranslationX(), 0f);
+            assertEquals(.75f, slot.getAlpha(), 0f);
+            binding.draw(new GradientDrawable());
+            binding.onPreDraw();
+            assertEquals(0f, image.getAlpha(), 0f);
+            assertEquals(.75f, slot.getAlpha(), 0f);
+            binding.load();
+            assertEquals(1f, image.getAlpha(), 0f);
+            field.setText("example");
+            binding.onPreDraw();
+            assertFalse(binding.attached());
+        });
+    }
+
     public void testNewTabGlyphSurvivesNativeDrawableClearAndReleasesOnDetach() throws Throwable {
         runTestOnUiThread(() -> {
             Context ctx = context(Locale.ENGLISH, true, 1f);
@@ -159,7 +188,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             container.layout(0, 0, 120, 120);
             image.layout(10, 10, 110, 110);
             NewTabEngineIcon binding = new NewTabEngineIcon(null, null, field, slot, container, image,
-                    () -> true, ignored -> {});
+                    false, () -> true, ignored -> {});
             binding.attach();
             GradientDrawable glyph = new GradientDrawable();
             binding.draw(glyph);
@@ -184,6 +213,48 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         });
     }
 
+    public void testSearchHintKeepsUserTextAndNativeSiteSearch() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1.5f);
+                var field = new android.widget.EditText(ctx);
+                var hint = new ChromeSearchEngineHooks.SearchHint();
+                field.setHint("Chrome");
+                hint.apply(field, null);
+                hint.apply(field, null);
+                String expected = locale == Locale.ENGLISH ? "Search or enter URL" : "搜索或输入网址";
+                assertEquals(expected, field.getHint().toString());
+                String named = locale == Locale.ENGLISH ? "Search Example" : "在 Example 中搜索";
+                var site = new ChromeSearchEngineHooks.SiteSearchInfo("ex", "Example", 0);
+                hint.apply(field, site);
+                assertEquals(named, field.getHint().toString());
+                hint.apply(field, null);
+                assertEquals(expected, field.getHint().toString());
+                hint.restore(field);
+                assertEquals("Chrome", field.getHint().toString());
+                field.setText("query");
+                field.setSelection(2);
+                hint.apply(field, null);
+                assertEquals("Chrome", field.getHint().toString());
+                assertEquals("query", field.getText().toString());
+                assertEquals(2, field.getSelectionStart());
+                field.setText("");
+                hint.apply(field, null);
+                field.setHint("Site search");
+                hint.restore(field);
+                assertEquals("Site search", field.getHint().toString());
+                hint.apply(field, new ChromeSearchEngineHooks.SiteSearchInfo("@tabs", "Tabs", 1));
+                assertEquals("Site search", field.getHint().toString());
+                field.setHint(named + (locale == Locale.ENGLISH ? " or type URL" : "或输入网址"));
+                ChromeSearchEngineHooks.shortenNamedHint(field);
+                assertEquals(named, field.getHint().toString());
+                field.setHint(expected);
+                ChromeSearchEngineHooks.shortenNamedHint(field);
+                assertEquals(expected, field.getHint().toString());
+            }
+        });
+    }
+
     public void testNewTabAddressBarRestoresHintAndClearsBlurOffset() throws Throwable {
         runTestOnUiThread(() -> {
             for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
@@ -191,7 +262,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 TextView url = new TextView(ctx);
                 url.setFocusableInTouchMode(true);
                 url.setHint("original");
-                String hint = ctx.getString(R.string.bottom_address_hint);
+                String hint = ctx.getString(R.string.omnibox_search_hint);
                 NewTabAddressBar state = new NewTabAddressBar(url, hint);
                 state.update();
                 state.update();

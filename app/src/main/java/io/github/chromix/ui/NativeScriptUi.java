@@ -336,7 +336,7 @@ public final class NativeScriptUi {
                 case "detail" -> new ScriptDetailsPage(this, page).root;
                 case "adblock" -> AdBlockSettingsPage.overview(this, page);
                 case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings", "search_engine_settings",
-                        BottomBarSettingsPage.TOOLBAR_ROUTE, BottomBarSettingsPage.ADDRESS_ROUTE -> nativeSettings(page);
+                        "site_controls_settings", BottomBarSettingsPage.TOOLBAR_ROUTE, BottomBarSettingsPage.ADDRESS_ROUTE -> nativeSettings(page);
                 case BottomBarSettingsPage.MENU_ORDER_ROUTE -> new BottomBarSettingsPage.MenuOrderView(this, page).root;
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
@@ -454,14 +454,13 @@ public final class NativeScriptUi {
 
     static String incognitoSummary(java.util.function.IntFunction<String> labeler,
             boolean enabled, boolean adblock, boolean scripts, boolean downloader) {
-        if (!enabled) return labeler.apply(R.string.off);
+        if (!enabled) return "";
         List<String> active = new ArrayList<>(3);
         if (adblock) active.add(labeler.apply(R.string.adblock));
         if (scripts) active.add(labeler.apply(R.string.userscripts));
         if (downloader) active.add(labeler.apply(R.string.external_downloader));
         if (active.isEmpty()) return labeler.apply(R.string.incognito_master_on_none);
-        return String.format(java.util.Locale.ROOT, labeler.apply(R.string.incognito_enabled_summary),
-                String.join(labeler.apply(R.string.script_list_separator), active));
+        return String.join(labeler.apply(R.string.script_list_separator), active);
     }
 
     private void preferences(ChromeSettingsPages.Page page, NativePreferences prefs) {
@@ -470,7 +469,7 @@ public final class NativeScriptUi {
         switch (page.args.getString(ChromeSettingsPages.ROUTE, "")) {
             case "module" -> {
                 Object features = prefs.category(strings.getString(R.string.features));
-                Object scripts = prefs.linkToggle(features, strings.getString(R.string.enable_scripts), strings.getString(R.string.permissions_summary),
+                Object scripts = prefs.linkToggle(features, strings.getString(R.string.enable_scripts), "",
                         () -> pages.open(activity, "script_settings"), () -> store.allowed("global"), value -> {
                             store.policy("global", value);
                             toast(activity, strings.getString(R.string.refresh_scripts));
@@ -553,6 +552,7 @@ public final class NativeScriptUi {
                 };
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
+            case "site_controls_settings" -> ChromeSettingsPage.buildSiteControls(store, page, prefs);
             case "search_engine_settings" -> ChromeSettingsPage.buildSearchEngineSettings(this, page, prefs);
             case BottomBarSettingsPage.TOOLBAR_ROUTE -> BottomBarSettingsPage.buildToolbarSettings(this, page, prefs);
             case BottomBarSettingsPage.ADDRESS_ROUTE -> BottomBarSettingsPage.buildAddressSettings(this, page, prefs);

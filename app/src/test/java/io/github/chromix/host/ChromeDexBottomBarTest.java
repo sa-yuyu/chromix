@@ -16,6 +16,7 @@ public final class ChromeDexBottomBarTest {
             "address_regular_context", "address_status_provider", "address_show_engine",
             "address_top_preference", "address_transition", "address_ntp_inline",
             "address_toolbar_manager", "address_controller", "address_reposition", "address_refresh_visuals",
+            "address_top_inset", "address_controller_toolbar",
             "address_status_coordinator", "address_status_mediator",
             "address_suggestions_measure", "address_suggestions_touch", "address_suggestions_list",
             "address_suggestions_manager", "address_suggestions_reverse",
@@ -65,6 +66,27 @@ public final class ChromeDexBottomBarTest {
         assertEquals("c", result.members().get("bottom_bar_enabled").name());
         assertTrue(result.members().get("bottom_bar_enabled").isStatic());
         var members = result.members();
+        var about = members.get("page_info_about_id");
+        var history = members.get("page_info_history_id");
+        assertNotNull(result.failures().get("page_info_about_id"), about);
+        assertNotNull(result.failures().get("page_info_history_id"), history);
+        assertEquals("Ltdj;", about.owner());
+        assertEquals("Lhfj;", history.owner());
+        assertTrue(about.isStatic() && history.isStatic());
+        var placement = members.get("page_info_in_menu");
+        assertNotNull(result.failures().get("page_info_in_menu"), placement);
+        assertEquals("Ljn3;", placement.owner());
+        assertEquals("b", placement.name());
+        assertTrue(placement.isStatic());
+        assertEquals("Z", placement.result());
+        assertEquals(List.of(ChromeDexIndex.CONTEXT), placement.parameters());
+        assertNotEquals(members.get("bottom_bar_tablet"), placement);
+        var secure = members.get("page_info_secure_icon");
+        assertNotNull(result.failures().get("page_info_secure_icon"), secure);
+        assertEquals("Q0", secure.name());
+        assertEquals(members.get("status_med_update").owner(), secure.owner());
+        assertFalse(secure.isStatic());
+        assertEquals("Z", secure.result());
         assertEquals("a0", members.get("address_toolbar_provider").name());
         assertEquals("isIncognito", members.get("address_model_private").name());
         assertEquals("k", members.get("address_model_url").name());
@@ -119,6 +141,15 @@ public final class ChromeDexBottomBarTest {
         assertEquals(members.get("address_controller").result(), members.get("address_reposition").owner());
         assertEquals("f", members.get("address_reposition").name());
         assertEquals(List.of("Z"), members.get("address_reposition").parameters());
+        var inset = members.get("address_top_inset");
+        assertEquals(members.get("address_reposition").owner(), inset.owner());
+        assertEquals("d", inset.name());
+        assertEquals(List.of("I", "I", "Z"), inset.parameters());
+        assertEquals("Z", inset.result());
+        assertFalse(inset.isStatic());
+        assertEquals(inset.owner(), members.get("address_controller_toolbar").owner());
+        assertEquals("d0", members.get("address_controller_toolbar").name());
+        assertEquals("Lpbt;", members.get("address_controller_toolbar").result());
         assertEquals("U", members.get("address_refresh_visuals").name());
         assertEquals(ChromeDexBottomBar.TOOLBAR_PHONE, members.get("address_refresh_visuals").owner());
         assertEquals(members.get("address_status_coordinator").result(), members.get("address_status_mediator").owner());

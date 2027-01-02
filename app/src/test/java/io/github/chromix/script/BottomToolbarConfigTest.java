@@ -20,6 +20,17 @@ public final class BottomToolbarConfigTest {
             BottomToolbarConfig.SYNTHETIC_USERSCRIPTS,
             BottomToolbarConfig.SYNTHETIC_ADBLOCK);
 
+    @Test public void bottomBarMastersDefaultOffAndAllChildrenDefaultOn() {
+        assertFalse(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM.defaultValue);
+        assertFalse(ChromeFlag.BOTTOM_ADDRESS_CUSTOM.defaultValue);
+        for (ChromeFlag flag : new ChromeFlag[]{
+                ChromeFlag.BOTTOM_TOOLBAR_TABS, ChromeFlag.BOTTOM_TOOLBAR_MENU,
+                ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK, ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU,
+                ChromeFlag.BOTTOM_ADDRESS_INPUT, ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU}) {
+            assertTrue(flag.name(), flag.defaultValue);
+        }
+    }
+
     @Test public void defaultPageOneShowsExactTenPriorityItemsWithoutToolbarDuplicates() {
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
                 REGULAR_PAGE_LIVE, s -> s, List.of(), BottomToolbarConfig.defaults().menuHidden());
@@ -143,7 +154,7 @@ public final class BottomToolbarConfigTest {
         JSONObject data = new JSONObject().put("disableWebRtc", false)
                 .put("bottomToolbarCustom", true).put("bottomAddressCustom", true);
         for (ChromeFlag flag : flags) {
-            assertFalse(flag.defaultValue);
+            assertTrue(flag.defaultValue);
             assertFalse(ChromeBackup.parse(data).flags().containsKey(flag));
         }
         for (int mask = 0; mask < (1 << flags.length); mask++) {

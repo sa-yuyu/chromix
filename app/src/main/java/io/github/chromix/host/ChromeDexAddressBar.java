@@ -19,6 +19,33 @@ final class ChromeDexAddressBar {
     ChromeDexAddressBar(ChromeDexIndex index) { this.index = index; }
 
     void discover() {
+        // BrowserUiUtils.isPageInfoMovedToAppMenu controls both the secure
+        // icon and the native page-info listener. A separate form-factor
+        // check in the same method selects the NTP plus button.
+        index.resolve("page_info_in_menu", () -> {
+            Method update = addressMethod("status_med_update");
+            var calls = references(update);
+            Method moved = index.referenced(update, ref -> signature(ref, "Z", CONTEXT)
+                    && Collections.frequency(calls, ref) >= 2);
+            var checks = references(moved);
+            if (instance(moved) || checks.size() != 2 || !signature(checks.get(0), "Z")
+                    || !checks.get(1).getDefiningClass().equals("Lorg/chromium/ui/base/DeviceFormFactor;")
+                    || !signature(checks.get(1), "Z", CONTEXT)) {
+                throw new IllegalStateException("Unknown page info placement policy");
+            }
+            return moved;
+        });
+        // mShowStatusIconForSecureOrigins is read by both icon selection and
+        // visibility. Exclude focus and the transient security-view state.
+        index.resolveField("page_info_secure_icon", () -> {
+            Method update = addressMethod("status_med_update");
+            var visibility = fieldReferences(addressMethod("status_med_visibility"), "iget-boolean");
+            var written = fieldReferences(update, "iput-boolean");
+            Member focus = index.require("status_med_url_focus");
+            return uniqueField(fieldReferences(update, "iget-boolean"), field ->
+                    field.getDefiningClass().equals(update.getDefiningClass())
+                            && visibility.contains(field) && !fieldMatches(field, focus) && !written.contains(field));
+        });
         discoverAddressPosition();
         discoverAddressRefresh();
         discoverSuggestions();
@@ -32,6 +59,31 @@ final class ChromeDexAddressBar {
             Method top = addressMethod("address_top_preference");
             return unique(index.methods(transition.getDefiningClass()), m -> instance(m)
                     && signature(m, "V", "Z") && references(m).contains(transition) && references(m).contains(top));
+        });
+        // R8 moves consumeTopInset after layoutType. Match the bottom reset call
+        // and the phone override that updates both height and padding.
+        index.resolve("address_top_inset", () -> {
+            Method update = addressMethod("address_reposition");
+            Method inset = index.referenced(update, ref -> ref.getDefiningClass().equals(update.getDefiningClass())
+                    && signature(ref, "Z", "I", "I", "Z"));
+            if (!instance(inset) || !strings(inset).contains("The top padding to add on the toolbar is ")) {
+                throw new IllegalStateException("Unknown toolbar inset callback");
+            }
+            return inset;
+        });
+        index.resolveField("address_controller_toolbar", () -> {
+            Method inset = addressMethod("address_top_inset");
+            String layout = index.definition(TOOLBAR_PHONE).getSuperclass();
+            Method apply = index.referenced(inset, ref -> ref.getDefiningClass().equals(layout)
+                    && signature(ref, "V", "I"));
+            Method phone = index.named(TOOLBAR_PHONE, apply.getName(), "V", "I");
+            var calls = references(phone);
+            if (!instance(phone) || calls.stream().noneMatch(r -> r.getName().equals("setLayoutParams"))
+                    || calls.stream().noneMatch(r -> r.getName().equals("setPaddingRelative"))) {
+                throw new IllegalStateException("Unknown phone inset layout");
+            }
+            return uniqueField(fieldReferences(inset, "iget-object"), f ->
+                    f.getDefiningClass().equals(inset.getDefiningClass()) && f.getType().equals(layout));
         });
         index.resolveField("address_controller", () -> {
             Method update = addressMethod("address_reposition");

@@ -601,9 +601,8 @@ public final class ModuleBackupDeviceTest extends AndroidTestCase {
 
     public void testAllChromeSwitchesRoundTripAcrossRestart() throws Exception {
         for (ChromeFlag flag : ChromeFlag.values()) {
-            boolean expected = flag == ChromeFlag.PAGE_INFO_ENTRY || flag == ChromeFlag.APP_MENU_ENTRY;
-            assertEquals(expected, store.chrome(flag));
-            store.setChrome(flag, !expected);
+            assertEquals(flag.name(), flag.defaultValue, store.chrome(flag));
+            store.setChrome(flag, !flag.defaultValue);
         }
         String json = store.backup();
         for (ChromeFlag flag : ChromeFlag.values()) store.setChrome(flag, flag.defaultValue);

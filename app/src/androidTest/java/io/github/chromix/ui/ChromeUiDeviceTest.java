@@ -12,10 +12,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CompoundButton;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 import io.github.chromix.R;
 import io.github.chromix.core.ModuleLog;
+import io.github.chromix.host.BrowserTabs;
 import io.github.chromix.script.ScriptStore;
 import java.util.Locale;
 import java.util.function.Predicate;
@@ -42,6 +44,31 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
             }
         }
         return null;
+    }
+
+    public void testNewTabToolbarPositionFollowsHairlineDuringKeyboardTranslation() throws Throwable {
+        runTestOnUiThread(() -> {
+            var toolbar = new View(getInstrumentation().getTargetContext());
+            assertFalse(NewTabAddressBar.atBottom(toolbar));
+            var layout = new ViewGroup.MarginLayoutParams(1280, 334);
+            toolbar.setLayoutParams(layout);
+            toolbar.setPaddingRelative(0, 152, 0, 0);
+            assertFalse(NewTabAddressBar.atBottom(toolbar));
+            assertFalse(NewTabAddressBar.atTop(toolbar));
+            layout.bottomMargin = 3;
+            assertTrue(NewTabAddressBar.atTop(toolbar));
+            assertFalse(NewTabAddressBar.atBottom(toolbar));
+            layout.topMargin = 3;
+            assertFalse(NewTabAddressBar.atTop(toolbar));
+            assertFalse(NewTabAddressBar.atBottom(toolbar));
+            layout.bottomMargin = 0;
+            assertTrue(NewTabAddressBar.atBottom(toolbar));
+            toolbar.setTranslationY(-1100);
+            layout.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            assertTrue(NewTabAddressBar.atBottom(toolbar));
+            toolbar.setPaddingRelative(0, 0, 0, 0);
+            assertTrue(NewTabAddressBar.atBottom(toolbar));
+        });
     }
 
     public void testRejectedSiteExceptionRevertsSwitchWithoutAnotherWrite() throws Throwable {
@@ -214,6 +241,40 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
         return bitmap;
     }
 
+    public void testTabIconGridAndRecycledWebsiteRow() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (boolean dark : new boolean[]{true, false}) {
+                Context context = narrowTheme(dark ? Locale.ENGLISH : Locale.SIMPLIFIED_CHINESE, dark);
+                ImageView view = new ImageView(context);
+                view.layout(0, 0, 72, 72);
+                Bitmap icon = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(icon);
+                Bitmap site = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
+                site.eraseColor(0xff21964a);
+                int accent = NativeUi.accent(context);
+                int secondary = NativeUi.color(context, android.R.attr.textColorSecondary);
+                for (boolean active : new boolean[]{true, false}) {
+                    TabSheet.bindTabIcon(view, new BrowserTabs.Page("", "newtab", site), active, accent, secondary);
+                    icon.eraseColor(0);
+                    view.draw(canvas);
+                    for (int x : new int[]{21, 51}) for (int y : new int[]{21, 51}) {
+                        assertEquals(active ? accent : secondary, icon.getPixel(x, y));
+                        assertEquals(0, icon.getPixel(x, 36));
+                        assertEquals(0, icon.getPixel(36, y));
+                    }
+                }
+                TabSheet.bindTabIcon(view, new BrowserTabs.Page("", "example.test", null), true, accent, secondary);
+                icon.eraseColor(0);
+                view.draw(canvas);
+                assertEquals(secondary, icon.getPixel(36, 36));
+                assertEquals(0, icon.getPixel(36, 25));
+                TabSheet.bindTabIcon(view, new BrowserTabs.Page("", "example.test", site), true, accent, secondary);
+                view.draw(canvas);
+                assertTrue(site.sameAs(icon));
+            }
+        });
+    }
+
     public void testGlyphsAreVisibleAndOnlyAddDrawsAPlus() {
         Context context = getInstrumentation().getTargetContext();
         Bitmap empty = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
@@ -265,6 +326,71 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
             assertEquals(i, changes[0]);
             if (i < 2) assertTrue(row.performClick());
         }
+    }
+
+    public void testHiddenSiteRowStaysDetachedAfterLateHistoryResult() throws Throwable {
+        runTestOnUiThread(() -> {
+            var context = getInstrumentation().getTargetContext();
+            var parent = new android.widget.LinearLayout(context);
+            var connection = new View(context);
+            var about = new View(context);
+            var history = new View(context);
+            var other = new View(context);
+            for (var row : new View[]{connection, about, history, other}) {
+                row.setId(View.generateViewId());
+                parent.addView(row);
+            }
+            history.setVisibility(View.GONE);
+            ChromePageInfoHooks.removeRow(parent, connection, View.NO_ID);
+            ChromePageInfoHooks.removeRow(parent, connection, connection.getId());
+            assertEquals(4, parent.getChildCount());
+            ChromePageInfoHooks.removeRow(parent, connection, history.getId());
+            history.setVisibility(View.VISIBLE);
+            assertNull(history.getParent());
+            assertSame(parent, about.getParent());
+            ChromePageInfoHooks.removeRow(parent, connection, about.getId());
+            ChromePageInfoHooks.removeRow(parent, connection, about.getId());
+            assertEquals(2, parent.getChildCount());
+            assertSame(connection, parent.getChildAt(0));
+            assertSame(other, parent.getChildAt(1));
+        });
+    }
+
+    public void testSiteControlsLabelsFitAndIdentifyEachSwitch() throws Throwable {
+        runTestOnUiThread(() -> {
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+                    for (boolean dark : new boolean[]{false, true}) {
+                        Context theme = narrowTheme(locale, dark);
+                        Host host = new Host(theme);
+                        var pages = new ChromeSettingsPages(theme.getClassLoader(), null);
+                        var page = pages.new Page(null, host, ChromeSettingsPages.args("site_controls_settings"));
+                        assertEquals(R.string.site_controls, ChromeSettingsPages.titleResource(page.args));
+                        var prefs = new NativePreferences(page, route -> {});
+                        var strings = ModuleStrings.forHost(host);
+                        Object group = prefs.category(strings.getString(R.string.shortcuts));
+                        for (int id : new int[]{R.string.keep_site_controls, R.string.site_controls_entry,
+                                R.string.site_controls_about, R.string.site_controls_history, R.string.menu_entry}) {
+                            String title = strings.getString(id);
+                            View row = (View) prefs.toggle(group, title, "", () -> true, checked -> {});
+                            assertEquals(title, find(row, CompoundButton.class, v -> true).getContentDescription());
+                            TextView label = find(row, TextView.class, v -> title.contentEquals(v.getText()));
+                            assertNotNull(label);
+                            int width = NativeUi.dp(theme, 280);
+                            row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                            row.layout(0, 0, width, row.getMeasuredHeight());
+                            int last = label.getLineCount() - 1;
+                            assertTrue(last >= 0);
+                            assertEquals(0, label.getLayout().getEllipsisCount(last));
+                            assertEquals(title.length(), label.getLayout().getLineEnd(last));
+                            assertTrue(label.getLayout().getLineBottom(last) <= label.getHeight());
+                        }
+                    }
+                }
+            } finally { ModuleStrings.initialize(null); }
+        });
     }
 
     public void testCompatibilityRowUpdatesAndOpensHookDetails() throws Throwable {

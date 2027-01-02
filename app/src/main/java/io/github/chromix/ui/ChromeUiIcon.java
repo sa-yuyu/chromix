@@ -205,6 +205,18 @@ final class ChromeUiIcon extends Drawable {
             case ADD -> { line(5, 12, 19, 12); line(12, 5, 12, 19); }
             case FORWARD -> { line(5, 12, 19, 12); line(12, 5, 19, 12, 12, 19); }
             case TAB_SWITCHER -> path.addRoundRect(5, 5, 19, 19, 3, 3, Path.Direction.CW);
+            case NEW_TAB -> {
+                paint.setStyle(Paint.Style.FILL);
+                path.addRoundRect(3, 3, 11, 11, 2.25f, 2.25f, Path.Direction.CW);
+                path.addRoundRect(13, 3, 21, 11, 2.25f, 2.25f, Path.Direction.CW);
+                path.addRoundRect(3, 13, 11, 21, 2.25f, 2.25f, Path.Direction.CW);
+                path.addRoundRect(13, 13, 21, 21, 2.25f, 2.25f, Path.Direction.CW);
+            }
+            case GLOBE -> {
+                path.addCircle(12, 12, 8.5f, Path.Direction.CW);
+                path.addOval(8.5f, 3.5f, 15.5f, 20.5f, Path.Direction.CW);
+                line(3.5f, 12, 20.5f, 12);
+            }
             case MENU -> { line(4, 7, 20, 7); line(4, 12, 20, 12); line(4, 17, 20, 17); }
             case BOOKMARK -> { line(6, 4, 18, 4, 18, 20, 12, 16, 6, 20); path.close(); }
             case HISTORY -> {

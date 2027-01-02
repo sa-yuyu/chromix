@@ -14,6 +14,18 @@ public final class ChromeBackupTest {
         assertEquals(Boolean.FALSE, ChromeBackup.parse(data.put("qrScan", false)).flags().get(QR_SCAN));
     }
 
+    @Test public void hidingSiteRowsIsOptInAndIndependentOfShortcuts() throws Exception {
+        assertFalse(HIDE_SITE_ABOUT.defaultValue);
+        assertFalse(HIDE_SITE_HISTORY.defaultValue);
+        JSONObject data = new JSONObject().put("disableWebRtc", false).put("pageInfoEntry", false);
+        assertFalse(ChromeBackup.parse(data).flags().containsKey(HIDE_SITE_ABOUT));
+        assertFalse(ChromeBackup.parse(data).flags().containsKey(HIDE_SITE_HISTORY));
+        var flags = ChromeBackup.parse(data.put("hideSiteAbout", true).put("hideSiteHistory", false)).flags();
+        assertTrue(flags.get(HIDE_SITE_ABOUT));
+        assertFalse(flags.get(HIDE_SITE_HISTORY));
+        assertFalse(flags.get(PAGE_INFO_ENTRY));
+    }
+
     @Test public void legacySelectionOnlySuppliesAbsentSwitch() throws Exception {
         JSONObject data = new JSONObject().put("disableWebRtc", true);
         assertEquals(1, ChromeBackup.parse(data).flags().size());

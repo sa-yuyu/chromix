@@ -16,6 +16,7 @@ import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
+import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.core.ChromixPolicy;
 import android.app.Activity;
@@ -34,7 +35,9 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Map;
 import java.lang.reflect.Proxy;
 
 /** Reuses Chrome's native PageInfoRowView and PageInfo subpage container for Userscript & AdBlock entries. */
@@ -64,6 +67,46 @@ public final class ChromePageInfoHooks {
         return ui.store.chrome(ChromeFlag.APP_MENU_ENTRY)
                 || !active
                 || !ui.store.chrome(ChromeFlag.PAGE_INFO_ENTRY);
+    }
+
+    // Chrome caches the initial placement in StatusMediator. Keep the
+    // decision stable until restart, including menu, padding and accessibility.
+    static void installPlacement(NativeScriptUi ui) {
+        String id = "site_controls";
+        if (HookStatus.isInstalled(id)) return;
+        try {
+            if (!ui.store.chrome(ChromeFlag.KEEP_SITE_CONTROLS)) {
+                HookStatus.disabled(id);
+                return;
+            }
+            Method placement = ChromeHostResolver.require("page_info_in_menu");
+            Method update = ChromeHostResolver.require("status_med_update");
+            Field secureIcon = ChromeHostResolver.requireField("page_info_secure_icon");
+            HookInstaller.group(Map.of(
+                    placement, new HookInstaller.Callback(id) {
+                        @Override protected void beforeCall(HookInstaller.Call call) {
+                            call.setResult(false);
+                        }
+                    },
+                    update, new HookInstaller.Callback(id) {
+                        @Override protected void beforeCall(HookInstaller.Call call) throws IllegalAccessException {
+                            // The mediator may have cached the original flag before DEX discovery.
+                            if (!secureIcon.getBoolean(call.thisObject)) secureIcon.setBoolean(call.thisObject, true);
+                        }
+                    }));
+            Activity owner = ChromeUiHooks.lastResumedActivity();
+            if (owner != null && ui.alive(owner) && ChromeHostResolver.has("address_status_coordinator")
+                    && ChromeHostResolver.has("address_status_mediator")) {
+                View bar = owner.findViewById(ChromeBottomBarHooks.hostId(owner, "location_bar"));
+                Field coordinator = ChromeHostResolver.requireField("address_status_coordinator");
+                if (!coordinator.getDeclaringClass().isInstance(bar)) return;
+                Object current = coordinator.get(bar);
+                Object status = current == null ? null : ChromeHostResolver.get("address_status_mediator", current);
+                if (status != null && !secureIcon.getBoolean(status)) update.invoke(status, 0);
+            }
+        } catch (Throwable failure) {
+            HookStatus.failed(id, failure);
+        }
     }
 
     static void install(NativeScriptUi ui) {
@@ -104,6 +147,9 @@ public final class ChromePageInfoHooks {
         if (!(anchorRow instanceof View rowView)) return;
         ViewGroup parent = resolveRowContainer(pageInfoView, rowView);
         if (parent == null) return;
+
+        if (ui.store.chrome(ChromeFlag.HIDE_SITE_ABOUT)) hideRow(parent, rowView, "page_info_about_id");
+        if (ui.store.chrome(ChromeFlag.HIDE_SITE_HISTORY)) hideRow(parent, rowView, "page_info_history_id");
 
         View existingScripts = parent.findViewWithTag(TAG_SCRIPTS);
         View existingAdblock = parent.findViewWithTag(TAG_ADBLOCK);
@@ -230,6 +276,24 @@ public final class ChromePageInfoHooks {
             }
         }
         return candidate;
+    }
+
+    private static void hideRow(ViewGroup parent, View anchor, String key) {
+        if (!ChromeHostResolver.has(key)) return;
+        try {
+            removeRow(parent, anchor, (int) ChromeHostResolver.get(key, null));
+        } catch (RuntimeException | LinkageError failure) {
+            HookInstaller.error(failure);
+        }
+    }
+
+    // A late history result can call setVisibility(VISIBLE). Detach just this popup's row
+    // so Chrome can finish binding it without restoring it or leaving a gap.
+    static void removeRow(ViewGroup parent, View anchor, int id) {
+        if (id <= 0) return;
+        View row = parent.findViewById(id);
+        if (row != null && row != anchor && row.getParent() == parent && row.getClass() == anchor.getClass()
+                && !isOwnRow(row)) parent.removeView(row);
     }
 
     private static int lastNativeRowIndex(ViewGroup group) {

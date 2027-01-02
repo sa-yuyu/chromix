@@ -271,7 +271,7 @@ final class BackupPage {
         Context ctx = dialog.getContext();
 
         LinearLayout box = NativeUi.dialogContainer(ctx);
-        box.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.restore_backup_label), false),
+        box.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.restore_backup), false),
                 new LinearLayout.LayoutParams(-1, -2));
 
         String meta = formatManifestMeta(activity, preview);
@@ -293,14 +293,18 @@ final class BackupPage {
         Button mergeChip = material.button(ctx, false);
         TextView modeHint = label(ctx, "", 12, false, secondary(ctx));
         modeHint.setLineSpacing(0f, 1.3f);
+        modeHint.setPadding(0, 0, 0, dp(ctx, 8));
+
+        EnumSet<BackupArchive.Part> available = preview.availableParts();
+        EnumSet<BackupArchive.Part> chosen = EnumSet.copyOf(available);
+        boolean enginesAvailable = SearchEnginePolicy.canBackupRestore();
+        if (!enginesAvailable) chosen.remove(BackupArchive.Part.SEARCH_ENGINES);
 
         Runnable syncMode = () -> {
             boolean isReplace = mode[0] == ScriptStore.RestoreMode.REPLACE;
             NativeUi.styleFilterChip(replaceChip, isReplace, string(activity, R.string.replace_label));
             NativeUi.styleFilterChip(mergeChip, !isReplace, string(activity, R.string.merge));
-            modeHint.setText(isReplace
-                    ? string(activity, R.string.replace_existing_data_in_the_selected_sections_other)
-                    : string(activity, R.string.keep_existing_data_and_update_scripts_and_rules));
+            modeHint.setText(restoreHint(ModuleStrings.forHost(activity)::getString, chosen, mode[0]));
         };
         replaceChip.setOnClickListener(v -> { mode[0] = ScriptStore.RestoreMode.REPLACE; syncMode.run(); });
         mergeChip.setOnClickListener(v -> { mode[0] = ScriptStore.RestoreMode.MERGE; syncMode.run(); });
@@ -310,19 +314,10 @@ final class BackupPage {
         modeRow.addView(mergeChip, new LinearLayout.LayoutParams(-2, -2));
         box.addView(modeRow, modeLp);
 
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
-        hintLp.topMargin = dp(ctx, 2);
-        box.addView(modeHint, hintLp);
-
-        // Available Sections inside the chosen backup
-        EnumSet<BackupArchive.Part> available = preview.availableParts();
-        EnumSet<BackupArchive.Part> chosen = EnumSet.copyOf(available);
-        boolean enginesAvailable = SearchEnginePolicy.canBackupRestore();
-        if (!enginesAvailable) chosen.remove(BackupArchive.Part.SEARCH_ENGINES);
-
         ScrollView scroll = NativeUi.boundedScroll(ctx, 0.42f);
         LinearLayout sectionBox = new LinearLayout(ctx);
         sectionBox.setOrientation(LinearLayout.VERTICAL);
+        sectionBox.addView(modeHint, new LinearLayout.LayoutParams(-1, -2));
 
         TextView securityBanner = label(ctx, "", 12, false, NativeUi.warning(ctx));
         securityBanner.setLineSpacing(0f, 1.3f);
@@ -333,6 +328,8 @@ final class BackupPage {
         confirmBtn.setText(string(activity, R.string.restore));
 
         Runnable syncSelection = () -> {
+            syncMode.run();
+            modeHint.setVisibility(chosen.isEmpty() ? View.GONE : View.VISIBLE);
             confirmBtn.setEnabled(!chosen.isEmpty());
             int cookies = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? preview.strippedHttpOnlyPermissions : 0;
             int incognito = chosen.contains(BackupArchive.Part.USERSCRIPTS) ? preview.strippedIncognitoPermissions : 0;
@@ -391,10 +388,32 @@ final class BackupPage {
         actions.addView(confirmBtn, okLp);
         box.addView(actions, actLp);
 
-        syncMode.run();
         syncSelection.run();
 
         NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
+    }
+
+    static String restoreHint(java.util.function.IntFunction<String> label,
+            EnumSet<BackupArchive.Part> chosen, ScriptStore.RestoreMode mode) {
+        var lines = new java.util.ArrayList<String>();
+        if (chosen.contains(BackupArchive.Part.USERSCRIPTS) || chosen.contains(BackupArchive.Part.ADBLOCK)) {
+            lines.add(label.apply(mode == ScriptStore.RestoreMode.REPLACE
+                    ? R.string.restore_replace_hint : R.string.restore_merge_hint));
+        }
+        if (chosen.contains(BackupArchive.Part.CHROME)) lines.add(label.apply(R.string.restore_chrome_hint));
+        if (chosen.contains(BackupArchive.Part.SEARCH_ENGINES)) lines.add(label.apply(R.string.restore_engines_hint));
+        return String.join("\n", lines);
+    }
+
+    static String restoreResult(java.util.function.IntFunction<String> label,
+            java.util.Set<BackupArchive.Part> chosen, ScriptStore.RestoreMode mode, String sections) {
+        if (sections.isEmpty()) return "";
+        boolean pages = chosen.contains(BackupArchive.Part.USERSCRIPTS) || chosen.contains(BackupArchive.Part.ADBLOCK);
+        boolean chrome = chosen.contains(BackupArchive.Part.CHROME);
+        int result = !chrome && pages && mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary;
+        int hint = chrome ? (pages ? R.string.restore_reload_and_restart : R.string.restore_restart)
+                : R.string.restore_reload;
+        return String.format(java.util.Locale.ROOT, label.apply(result), sections) + " " + label.apply(hint);
     }
 
     static String securityNote(java.util.function.IntFunction<String> labeler, int cookies, int incognito, int trusted) {

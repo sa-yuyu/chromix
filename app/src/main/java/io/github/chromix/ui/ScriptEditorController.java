@@ -254,7 +254,6 @@ final class ScriptEditorController {
                 ? ScriptStore.Entry.editBase(page.args.getString("scriptId"), source,
                         page.args.getString("sourceUrl", ""), page.args.getLong("updatedAt")) : null;
         LinearLayout layout = ui.pageLayout(activity); Context context = layout.getContext();
-        ui.text(layout, string(activity, R.string.supports_match_include_exclude_and_run_at_including), 13);
         ScriptEditorBuffer buffer = new ScriptEditorBuffer(draft.read());
         int[] part = {Math.max(0, Math.min(page.args.getInt("part", 0), buffer.count() - 1))};
         EditText code = ui.material.input(context); code.setText(buffer.page(part[0])); code.setHint(string(activity, R.string.paste_the_complete_user_js_source_including_metadata));

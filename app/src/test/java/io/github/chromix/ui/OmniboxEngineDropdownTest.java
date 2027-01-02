@@ -2,6 +2,7 @@
 package io.github.chromix.ui;
 
 import io.github.chromix.R;
+import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.SearchEnginePolicy.Engine;
 import io.github.chromix.ui.ChromeSearchEngineHooks.IconPlan;
 import io.github.chromix.ui.ChromeSearchEngineHooks.SiteSearchInfo;
@@ -14,6 +15,39 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OmniboxEngineDropdownTest {
+    public static final class RecordingBinder {
+        final java.util.ArrayList<Object> frames = new java.util.ArrayList<>();
+        public void bind(Object model, Object view, Object key) {
+            frames.add(((Object[]) model)[0]);
+        }
+    }
+
+    @Test public void tabletFocusBindsOnlyTheFinalEngineWithoutAnIntermediatePlus() throws Exception {
+        Object[] model = {"plus"};
+        Object iconKey = new Object();
+        RecordingBinder binder = new RecordingBinder();
+        var method = RecordingBinder.class.getMethod("bind", Object.class, Object.class, Object.class);
+        var update = new ChromeSearchEngineHooks.IconUpdate(model);
+        var bind = new HookInstaller.Call(binder, new Object[]{model, new Object(), iconKey});
+        assertFalse(update.defer(bind, new Object()));
+        assertFalse(update.defer(new HookInstaller.Call(binder, new Object[]{new Object(), null, iconKey}), iconKey));
+        update.finish(method);
+        assertTrue(binder.frames.isEmpty());
+        assertTrue(update.defer(bind, iconKey));
+        model[0] = "engine";
+        assertTrue(update.defer(bind, iconKey));
+        assertTrue(binder.frames.isEmpty());
+        update.finish(method);
+        assertEquals(List.of("engine"), binder.frames);
+
+        // Without a replacement, the host must still render its own icon.
+        var fallback = new ChromeSearchEngineHooks.IconUpdate(model);
+        model[0] = "host";
+        assertTrue(fallback.defer(bind, iconKey));
+        fallback.finish(method);
+        assertEquals(List.of("engine", "host"), binder.frames);
+    }
+
     @Test public void idleChoiceIsBoundToTheOriginalTab() {
         Object tab = new Object();
         Engine alternate = new Engine("one", "One", false, false, true, null);
@@ -149,14 +183,11 @@ public final class OmniboxEngineDropdownTest {
         assertEquals(R.string.custom_search_engines,
                 ChromeSettingsPages.titleResource("search_engine_settings", false));
         java.util.function.IntFunction<String> idStr = String::valueOf;
-        assertEquals(String.valueOf(R.string.off),
-                ChromeSettingsPage.customSearchEnginesSummary(idStr, false, false, false));
-        assertEquals(String.valueOf(R.string.custom_search_engines_summary),
-                ChromeSettingsPage.customSearchEnginesSummary(idStr, true, false, true));
-        assertEquals(String.valueOf(R.string.omnibox_engine_bar),
-                ChromeSettingsPage.customSearchEnginesSummary(idStr, true, true, true));
-        assertEquals(String.valueOf(R.string.enabled),
-                ChromeSettingsPage.customSearchEnginesSummary(idStr, true, true, false));
+        assertEquals("", ChromeSettingsPage.customSearchEnginesSummary(idStr, false, false));
+        assertEquals("", ChromeSettingsPage.customSearchEnginesSummary(idStr, false, true));
+        assertEquals(String.valueOf(R.string.restart_chrome_to_apply),
+                ChromeSettingsPage.customSearchEnginesSummary(idStr, true, false));
+        assertEquals("", ChromeSettingsPage.customSearchEnginesSummary(idStr, true, true));
     }
 
     @Test public void plansStatusIconForSiteSearchStarterPacksAndTempEngines() {

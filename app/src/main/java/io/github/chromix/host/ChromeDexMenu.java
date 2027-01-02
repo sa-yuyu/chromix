@@ -101,6 +101,44 @@ final class ChromeDexMenu {
                 field -> !staticField(field) && field.getType().equals("Landroid/widget/ImageView;")));
         index.resolveField("page_info_row_title", () -> pageInfoRowTextField(true));
         index.resolveField("page_info_row_subtitle", () -> pageInfoRowTextField(false));
+        index.resolveField("page_info_about_id", () -> additionalRowId(false));
+        index.resolveField("page_info_history_id", () -> additionalRowId(true));
+    }
+
+    // Chrome inlines createAdditionalRowViews into PageInfoController. These are generated
+    // view IDs, not APK resources. Match the owning controller, never the row order.
+    private FieldReference additionalRowId(boolean history) {
+        Method setup = unique(index.methods(PAGE_INFO), method -> references(method).stream().anyMatch(
+                ref -> PAGE_INFO_ROW.equals(ref.getDefiningClass()) && ref.getName().equals("<init>")));
+        List<FieldReference> ids = new ArrayList<>();
+        Instruction previous = null;
+        for (Instruction instruction : setup.getImplementation().getInstructions()) {
+            if (instruction instanceof ReferenceInstruction invoke && invoke.getReference() instanceof MethodReference call
+                    && call.getName().equals("setId") && signature(call, "V", "I")
+                    && previous instanceof ReferenceInstruction read && read.getOpcode() == Opcode.SGET
+                    && read.getReference() instanceof FieldReference field && field.getType().equals("I")) {
+                ids.add(field);
+            }
+            previous = instruction;
+        }
+        return uniqueField(ids, field -> {
+            String owner = field.getDefiningClass();
+            if (!index.classes.containsKey(owner)) return false;
+            var fields = index.fields(owner);
+            if (fields.stream().noneMatch(f -> f.getType().equals(PAGE_INFO_ROW))
+                    || fields.stream().noneMatch(f -> f.getType().equals(PAGE_INFO))) return false;
+            if (history) {
+                if (fields.stream().noneMatch(f -> f.getType().equals(
+                        "Lorg/chromium/chrome/browser/history/BrowsingHistoryBridge;"))) return false;
+            } else if (!index.definition(owner).getInterfaces().isEmpty()
+                    || fields.stream().noneMatch(f -> f.getType().equals(CONTENTS))
+                    || !strings(setup).contains("Could not parse proto: %s")) return false;
+            Method init = index.named(owner, "<clinit>", "V");
+            var writes = fieldReferences(init, "sput");
+            return writes.contains(field) && writes.stream().filter(f -> f.getType().equals("I")).count() == 1
+                    && references(init).stream().anyMatch(ref -> ref.getDefiningClass().equals("Landroid/view/View;")
+                            && ref.getName().equals("generateViewId") && signature(ref, "I"));
+        });
     }
 
     private List<FieldReference> cachedPageInfoRowTextFields;

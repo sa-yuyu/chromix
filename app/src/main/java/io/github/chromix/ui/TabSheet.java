@@ -7,6 +7,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.InsetDrawable;
@@ -56,7 +57,7 @@ final class TabSheet extends Dialog {
     private final LinearLayout card;
     private final LinearLayout header;
     private final FrameLayout actions, content;
-    private final ListView rows;
+    private final TabList rows;
     private final TextView empty;
     private final Rows adapter = new Rows();
     private int primary, secondary, accent, selected, pill, panel, chip;
@@ -180,7 +181,7 @@ final class TabSheet extends Dialog {
         header.setPadding(dp(20), 0, dp(20), dp(6));
         header.setMinimumHeight(dp(54));
         card.addView(header, -1, -2);
-        rows = new ListView(ctx);
+        rows = new TabList(ctx);
         rows.setDivider(null);
         rows.setSelector(new ColorDrawable(Color.TRANSPARENT));
         rows.setAdapter(adapter);
@@ -293,7 +294,7 @@ final class TabSheet extends Dialog {
         model = locked ? null : new BrowserTabs(activity, secret);
         tabs.clear();
         groups.clear();
-        int selectedIndex = 0;
+        int selectedIndex = ListView.INVALID_POSITION;
         if (!locked) {
             if (inside != null && model.group(inside) == null) inside = null;
             if (folders()) {
@@ -329,13 +330,40 @@ final class TabSheet extends Dialog {
         empty.setOnClickListener(locked && nativeTabs != null ? v -> openNative() : null);
         empty.setClickable(locked && nativeTabs != null);
         adapter.notifyDataSetChanged();
-        if (saved != null && !locked) {
-            TabSheetPosition restored = saved.restore(inside != null, adapter.getCount());
-            rows.setSelectionFromTop(restored.first(), restored.offset());
-        } else if (keep) {
+        if (keep) {
             rows.setSelectionFromTop(Math.min(first, Math.max(0, adapter.getCount() - 1)), top);
         } else {
-            rows.setSelection(selectedIndex);
+            rows.openAt(selectedIndex, locked ? null : saved, inside != null);
+        }
+    }
+
+    static final class TabList extends ListView {
+        private int pending = INVALID_POSITION;
+
+        TabList(Context context) { super(context); }
+
+        void openAt(int selectedIndex, TabSheetPosition saved, boolean insideGroup) {
+            pending = selectedIndex;
+            if (pending != INVALID_POSITION) {
+                requestLayout();
+            } else if (saved != null) {
+                TabSheetPosition restored = saved.restore(insideGroup, getCount());
+                setSelectionFromTop(restored.first(), restored.offset());
+            } else {
+                setSelection(0);
+            }
+        }
+
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            // Only the first layout knows the sheet's available height. Let ListView
+            // clamp at either end and leave subsequent scrolls and row edits alone.
+            if (pending != INVALID_POSITION) {
+                int space = bottom - top - getListPaddingTop() - getListPaddingBottom();
+                int offset = Math.max(0, (space - NativeUi.dp(getContext(), UiMetrics.ROW_HEIGHT)) / 2);
+                setSelectionFromTop(pending, offset);
+                pending = INVALID_POSITION;
+            }
+            super.onLayout(changed, left, top, right, bottom);
         }
     }
 
@@ -408,9 +436,8 @@ final class TabSheet extends Dialog {
         boolean add = glyph == Icon.ADD;
         button.setImageDrawable(new ChromeUiIcon(ctx, glyph, add ? 28 : 24));
         button.setScaleType(ImageView.ScaleType.CENTER);
-        int onAccent = mode == Mode.PRIVATE && !NativeUi.dark(ctx) ? panel : NativeUi.onAccent(ctx);
-        button.setColorFilter(add ? onAccent : primary);
-        if (add) button.setBackground(NativeUi.shape(ctx, accent, 24));
+        button.setColorFilter(add ? accent : primary);
+        if (add) button.setBackground(NativeUi.shape(ctx, selected, 24));
         button.setContentDescription(label);
         button.setTooltipText(label);
         NativeUi.selectable(button, 24);
@@ -452,8 +479,8 @@ final class TabSheet extends Dialog {
     }
 
     private void close(Tab tab) throws Exception {
-        if (model.close(tab)) render(tab != null);
-        else dismiss();
+        if (!model.close(tab) || (tab == null && mode == Mode.REGULAR)) dismiss();
+        else render(tab != null);
     }
 
     private void options(View anchor, Group group) {
@@ -570,6 +597,17 @@ final class TabSheet extends Dialog {
         }
     }
 
+    static void bindTabIcon(ImageView view, BrowserTabs.Page page, boolean active, int accent, int secondary) {
+        if (!page.isNewTab() && page.icon() != null && !page.icon().isRecycled()) {
+            view.clearColorFilter();
+            view.setImageBitmap(page.icon());
+            return;
+        }
+        Icon icon = page.isNewTab() ? Icon.NEW_TAB : Icon.GLOBE;
+        view.setImageDrawable(new ChromeUiIcon(view.getContext(), icon, 24));
+        view.setColorFilter(active && page.isNewTab() ? accent : secondary, PorterDuff.Mode.SRC_IN);
+    }
+
     private final class Row extends LinearLayout {
         final ImageView favicon = new ImageView(ctx);
         final View dot = new View(ctx);
@@ -611,7 +649,6 @@ final class TabSheet extends Dialog {
             end.setColorFilter(secondary);
             name.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             dot.setVisibility(GONE);
-            favicon.clearColorFilter();
             if (item instanceof Group g) {
                 name.setText(title(g));
                 detail.setText(countLabel(g.size()));
@@ -628,16 +665,12 @@ final class TabSheet extends Dialog {
             BrowserTabs.Page page;
             try { page = model.page(tab); }
             catch (Exception | LinkageError ignored) { page = new BrowserTabs.Page(s(R.string.unavailable), "", null); }
-            boolean ntp = "newtab".equals(page.domain());
+            boolean ntp = page.isNewTab();
             name.setText(ntp || TextUtils.isEmpty(page.title())
                     ? s(mode == Mode.PRIVATE ? R.string.tabs_new_private : R.string.tabs_new) : page.title());
             detail.setText(ntp ? "" : page.domain());
             detail.setVisibility(TextUtils.isEmpty(detail.getText()) ? GONE : VISIBLE);
-            if (page.icon() != null && !page.icon().isRecycled()) favicon.setImageBitmap(page.icon());
-            else {
-                favicon.setImageDrawable(new ChromeUiIcon(ctx, Icon.TAB_SWITCHER, 24));
-                favicon.setColorFilter(secondary);
-            }
+            bindTabIcon(favicon, page, active, accent, secondary);
             Group g = model.group(tab.group());
             if (g != null && inside == null) {
                 var badge = NativeUi.shape(ctx, color(g), 6);
