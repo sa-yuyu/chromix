@@ -32,37 +32,38 @@ final class BottomAddressBarHooks {
 
     static boolean needsRefresh() { return buttonReady || NewTabAddressBar.installed(); }
 
-    // Called on startup and when an option is enabled. Retry only missing registrations.
     static boolean install(NativeScriptUi ui, boolean enabled) {
         boolean wasReady = NewTabAddressBar.installed();
         if (!enabled) {
-            for (String id : new String[]{NTP, NewTabAddressBar.ID, NewTabAddressBar.INSET, BottomSuggestions.ID, MENU, BUTTON, SWIPE, ANIMATION}) {
-                if (!HookStatus.isInstalled(id)) HookStatus.disabled(id);
-            }
-            return false;
+            unbindAll();
+            BottomSuggestions.disable();
+            NewTabAddressBar.disable();
+            HookInstaller.disable(NTP);
+        } else {
+            if (!wasReady) installNewTabPosition(ui);
+            NewTabAddressBar.installInsets();
+            BottomSuggestions.install(ui, NewTabAddressBar.installed());
         }
-        if (!wasReady) installNewTabPosition(ui);
-        NewTabAddressBar.installInsets();
-        BottomSuggestions.install(ui, NewTabAddressBar.installed());
-        if (!HookStatus.isInstalled(MENU)) {
-            if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU)) installMenu(ui);
-            else HookStatus.disabled(MENU);
-        }
-        if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_TABS)) {
+        if (enabled && ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU)) {
+            if (!HookStatus.isInstalled(MENU)) installMenu(ui);
+        } else HookInstaller.disable(MENU);
+        if (enabled && ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_TABS)) {
             if (!HookStatus.isInstalled(BUTTON)) installButton(ui);
             if (!HookStatus.isInstalled(SWIPE)) installSwipe(ui);
             if (!HookStatus.isInstalled(ANIMATION)) installAnimation(ui);
         } else {
-            if (!HookStatus.isInstalled(BUTTON)) HookStatus.disabled(BUTTON);
-            if (!HookStatus.isInstalled(SWIPE)) HookStatus.disabled(SWIPE);
-            if (!HookStatus.isInstalled(ANIMATION)) HookStatus.disabled(ANIMATION);
+            buttonReady = false;
+            unbindTabs();
+            HookInstaller.disable(BUTTON);
+            HookInstaller.disable(SWIPE);
+            HookInstaller.disable(ANIMATION);
         }
         return !wasReady && NewTabAddressBar.installed();
     }
 
     private static void installMenu(NativeScriptUi ui) {
         try {
-            HookInstaller.method(ChromeHostResolver.require("address_menu_show"), new HookInstaller.Callback(MENU) {
+            HookInstaller.optionalMethod(ChromeHostResolver.require("address_menu_show"), new HookInstaller.Callback(MENU) {
                 @Override protected void beforeCall(HookInstaller.Call hook) throws Exception {
                     Activity owner = ChromeUiHooks.lastResumedActivity();
                     if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU)
@@ -79,7 +80,7 @@ final class BottomAddressBarHooks {
 
     private static void installButton(NativeScriptUi ui) {
         try {
-            HookInstaller.method(ChromeHostResolver.require("tabs_button_init"), new HookInstaller.Callback(BUTTON) {
+            HookInstaller.optionalMethod(ChromeHostResolver.require("tabs_button_init"), new HookInstaller.Callback(BUTTON) {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || !tabsEnabled(ui)) return;
                     Activity owner = ChromeUiHooks.lastResumedActivity();
@@ -94,7 +95,7 @@ final class BottomAddressBarHooks {
 
     private static void installAnimation(NativeScriptUi ui) {
         try {
-            HookInstaller.method(ChromeHostResolver.require("tabs_animation_rects"), new HookInstaller.Callback(ANIMATION) {
+            HookInstaller.optionalMethod(ChromeHostResolver.require("tabs_animation_rects"), new HookInstaller.Callback(ANIMATION) {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || !tabsEnabled(ui)) return;
                     int start = (int) hook.args[0];
@@ -145,7 +146,7 @@ final class BottomAddressBarHooks {
         try {
             Method swipe = ChromeHostResolver.require("tabs_toolbar_swipe");
             Field manager = ChromeHostResolver.requireField("tabs_layout_manager");
-            HookInstaller.method(ChromeHostResolver.require("tabs_show_layout"), new HookInstaller.Callback(SWIPE) {
+            HookInstaller.optionalMethod(ChromeHostResolver.require("tabs_show_layout"), new HookInstaller.Callback(SWIPE) {
                 @Override protected void beforeCall(HookInstaller.Call hook) throws Exception {
                     if ((int) hook.args[0] != LAYOUT_HUB || !Boolean.TRUE.equals(hook.args[1])
                             || !tabsEnabled(ui)) return;
@@ -179,7 +180,7 @@ final class BottomAddressBarHooks {
             Method inline = ChromeHostResolver.require("address_ntp_inline");
             // Keep the two changes atomic. Moving the toolbar alone leaves its URL
             // field translated to the search box in the middle of the new tab page.
-            HookInstaller.group(Map.of(
+            HookInstaller.optionalGroup(Map.of(
                     transition, new HookInstaller.Callback(NTP) {
                         @Override protected void beforeCall(HookInstaller.Call hook) {
                             if (NewTabAddressBar.installed() && ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM)) {

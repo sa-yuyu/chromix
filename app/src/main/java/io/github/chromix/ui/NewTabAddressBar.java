@@ -33,6 +33,12 @@ final class NewTabAddressBar {
 
     private static volatile Policy installedPolicy;
 
+    static void disable() {
+        installedPolicy = null;
+        HookInstaller.disable(INSET);
+        HookInstaller.disable(ID);
+    }
+
     static boolean installed() { return installedPolicy != null; }
 
     private final WeakReference<TextView> url;
@@ -198,7 +204,7 @@ final class NewTabAddressBar {
                     }
                 });
             }
-            HookInstaller.sharedGroup(hooks, ChromeHostResolver.require("status_med_update"),
+            HookInstaller.optionalGroup(hooks, ChromeHostResolver.require("status_med_update"),
                     ChromeHostResolver.require("status_fusebox_enabled"));
             installedPolicy = policy;
         } catch (Throwable failure) {
@@ -216,7 +222,7 @@ final class NewTabAddressBar {
             Field toolbar = ChromeHostResolver.requireField("address_controller_toolbar");
             boolean direct = inset.getParameterCount() == 1;
             var suppressed = new WeakHashMap<View, Integer>();
-            HookInstaller.group(Map.of(
+            HookInstaller.optionalGroup(Map.of(
                     inset, new HookInstaller.Callback(INSET) {
                         @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                             Object receiver = direct ? call.thisObject : toolbar.get(call.thisObject);

@@ -137,22 +137,13 @@ public final class ChromeUiHooks {
     }
 
     public static void install(ClassLoader loader, NativeScriptUi ui) {
-        try {
-            ChromeOmniboxHooks.install(ui);
-        } catch (Throwable failure) {
-            for (String id : new String[]{"omnibox_basic", "omnibox_publish", "omnibox_build", "omnibox_show"}) {
-                if (HookStatus.entry(id).health == HookStatus.Health.PENDING) {
-                    HookStatus.failed(id, failure);
-                }
-            }
-            log(failure);
-        }
+        safely(() -> ChromeOmniboxHooks.sync(ui));
         safely(() -> ChromeSearchEngineHooks.install(ui));
         safely(() -> SiteSearchDialogHooks.install(ui));
         safely(() -> ChromeBottomBarHooks.install(ui));
-        installGroup(HookStatus.Group.MENU, () -> installMenu(ui));
+        installMenu(ui);
         ChromePageInfoHooks.installPlacement(ui);
-        installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
+        syncPageInfo(ui);
         installHostActivityResult(loader, ui);
         installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));
         ui.pages.markSettingsAttempted();
@@ -162,16 +153,62 @@ public final class ChromeUiHooks {
         });
     }
 
-    public static void installDownload(ClassLoader loader, NativeScriptUi ui, java.util.function.Consumer<Object> downloadAllowed) {
-        installGroup(HookStatus.Group.DOWNLOAD, () -> {
-            try { ChromeDownloadHooks.install(loader, ui, downloadAllowed); }
-            catch (Exception failure) { throw new IllegalStateException("Download hook unavailable", failure); }
-        });
+    public static void bindOptions(ClassLoader loader, NativeScriptUi ui,
+            java.util.function.Consumer<Object> downloadAllowed, java.util.function.LongSupplier remaining) {
+        Runnable downloads = () -> ChromeDownloadHooks.sync(loader, ui, downloadAllowed, remaining.getAsLong());
+        ui.syncDownloads = downloads;
+        ui.store.onChromeChanged(flag -> ui.post(() -> safely(() -> {
+            if (flag == ChromeFlag.CONFIRM_DOWNLOAD || flag == ChromeFlag.DOWNLOADER_ENABLED) downloads.run();
+            if (!ChromeHostResolver.ready()) return;
+            switch (flag) {
+                case HIDE_SEARCH_HISTORY -> ChromeOmniboxHooks.sync(ui);
+                case APP_MENU_ENTRY, DOWNLOADER_ENABLED -> installMenu(ui);
+                case PAGE_INFO_ENTRY, HIDE_SITE_ABOUT, HIDE_SITE_HISTORY -> syncPageInfo(ui);
+                case BOTTOM_ADDRESS_CUSTOM, BOTTOM_ADDRESS_INPUT, BOTTOM_ADDRESS_MENU, BOTTOM_ADDRESS_TABS,
+                        BOTTOM_TOOLBAR_CUSTOM, BOTTOM_TOOLBAR_HIDE_TOP_BACK, BOTTOM_TOOLBAR_HIDE_TOP_MENU,
+                        BOTTOM_TOOLBAR_MENU, BOTTOM_TOOLBAR_TABS -> syncBars(ui);
+                default -> { }
+            }
+        })));
+        long delay = remaining.getAsLong();
+        downloads.run();
+        if (delay > 0) ui.main.postDelayed(() -> safely(downloads), delay);
+    }
+
+    static void syncOptions(NativeScriptUi ui) {
+        if (ui.syncDownloads != null) ui.syncDownloads.run();
+        ChromeOmniboxHooks.sync(ui);
+        syncPageInfo(ui);
+        syncBars(ui);
+    }
+
+    private static void syncBars(NativeScriptUi ui) {
+        safely(() -> ChromeBottomBarHooks.install(ui));
+        ChromeBottomBarHooks.refreshAll(ui);
+        installMenu(ui);
+    }
+
+    private static void syncPageInfo(NativeScriptUi ui) {
+        try { ChromePageInfoHooks.install(ui); }
+        catch (Throwable failure) { HookStatus.failed("page_info", failure); log(failure); }
     }
 
     private static void installMenu(NativeScriptUi ui) {
+        for (String id : new String[]{"menu_click", "menu_build"}) {
+            if (!ChromeCompatibility.enabled(id, HookStatus.Group.MENU, false, false, ui.store::chrome)) {
+                HookInstaller.disable(id);
+            } else if (!HookStatus.isInstalled(id)) {
+                try {
+                    if ("menu_click".equals(id)) installMenuClick(ui);
+                    else installMenuBuild(ui);
+                } catch (Throwable failure) { HookStatus.failed(id, failure); log(failure); }
+            }
+        }
+    }
+
+    private static void installMenuClick(NativeScriptUi ui) {
         // Download routing only needs menu_click, even if the menu model has changed.
-        HookInstaller.method(ChromeHostResolver.require("menu_click"), new HookInstaller.Callback("menu_click") {
+        HookInstaller.optionalMethod(ChromeHostResolver.require("menu_click"), new HookInstaller.Callback("menu_click") {
             @Override protected void beforeCall(HookInstaller.Call hook) {
                 int id = (Integer) hook.args[0];
                 if (!(hook.thisObject instanceof Activity activity)) return;
@@ -191,11 +228,14 @@ public final class ChromeUiHooks {
                 }
             }
         });
+    }
+
+    private static void installMenuBuild(NativeScriptUi ui) {
         for (String key : new String[]{"menu_build", "menu_group", "menu_builder", "menu_model", "menu_set"}) ChromeHostResolver.require(key);
         for (String key : new String[]{"menu_context", "menu_items", "menu_handler", "menu_model_values", "menu_row_model",
                 "menu_key_id", "menu_key_title", "menu_key_description", "menu_key_icon"}) ChromeHostResolver.requireField(key);
         Class<?> item = ChromeHostResolver.requireField("menu_row_model").getDeclaringClass();
-        HookInstaller.method(ChromeHostResolver.require("menu_build"), new HookInstaller.Callback("menu_build") {
+        HookInstaller.optionalMethod(ChromeHostResolver.require("menu_build"), new HookInstaller.Callback("menu_build") {
             @Override protected void afterCall(HookInstaller.Call hook) {
                 if (hook.hasThrowable() || hook.getResult() == null) return;
                 safely(() -> {

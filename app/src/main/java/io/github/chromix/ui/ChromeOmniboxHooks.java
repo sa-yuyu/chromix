@@ -3,6 +3,7 @@ package io.github.chromix.ui;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
+import io.github.chromix.host.HookStatus;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -26,7 +27,25 @@ final class ChromeOmniboxHooks {
         }
     }
 
-    static void install(NativeScriptUi ui) {
+    private static final List<String> IDS = List.of("omnibox_basic", "omnibox_publish", "omnibox_build", "omnibox_show");
+
+    static void sync(NativeScriptUi ui) {
+        if (!ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) {
+            for (String id : IDS) HookInstaller.disable(id);
+            return;
+        }
+        if (IDS.stream().allMatch(HookStatus::isInstalled)) return;
+        try {
+            install(ui);
+        } catch (RuntimeException | LinkageError failure) {
+            for (String id : IDS) {
+                if (HookInstaller.disable(id)) HookStatus.failed(id, failure);
+            }
+            HookInstaller.error(failure);
+        }
+    }
+
+    private static void install(NativeScriptUi ui) {
         Method build = ChromeHostResolver.require("omnibox_build");
         Method basic = ChromeHostResolver.require("omnibox_basic");
         Method publish = ChromeHostResolver.require("omnibox_publish");
@@ -47,7 +66,7 @@ final class ChromeOmniboxHooks {
         Object index = ChromeHostResolver.get("omnibox_group_index", null);
         Object size = ChromeHostResolver.get("omnibox_group_size", null);
         ThreadLocal<Build> current = new ThreadLocal<>();
-        HookInstaller.method(basic, new HookInstaller.Callback("omnibox_basic") {
+        HookInstaller.optionalMethod(basic, new HookInstaller.Callback("omnibox_basic") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 Build scope = current.get();
                 if (scope == null || type.getInt(call.args[1]) != SEARCH_HISTORY) return;
@@ -58,7 +77,7 @@ final class ChromeOmniboxHooks {
                 scope.hidden.add(call.args[2]);
             }
         });
-        HookInstaller.method(publish, new HookInstaller.Callback("omnibox_publish") {
+        HookInstaller.optionalMethod(publish, new HookInstaller.Callback("omnibox_publish") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 Build scope = current.get();
                 if (scope == null || scope.hidden == null) return;
@@ -92,10 +111,10 @@ final class ChromeOmniboxHooks {
                 scope.empty = visible.isEmpty();
             }
         });
-        HookInstaller.method(build, new HookInstaller.Callback("omnibox_build") {
+        HookInstaller.optionalMethod(build, new HookInstaller.Callback("omnibox_build") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 Build scope = current.get();
-                if (!ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) {
+                if (!ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) {
                     if (scope != null) {
                         current.remove();
                         call.cleanup = () -> current.set(scope);
@@ -117,9 +136,9 @@ final class ChromeOmniboxHooks {
                 if (scope.empty && !call.hasThrowable()) call.setResult(false);
             }
         });
-        HookInstaller.method(show, new HookInstaller.Callback("omnibox_show") {
+        HookInstaller.optionalMethod(show, new HookInstaller.Callback("omnibox_show") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                if (!ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
+                if (!ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
                 if (call.args[1] == null || !(matches.get(call.args[1]) instanceof List<?> list) || list.isEmpty()) return;
                 Object first = list.get(0);
                 if (type.getInt(first) != SEARCH_HISTORY || !defaultAllowed.getBoolean(first)) return;
@@ -128,7 +147,7 @@ final class ChromeOmniboxHooks {
                 defaultAllowed.setBoolean(first, false);
             }
             @Override protected void afterCall(HookInstaller.Call call) throws Exception {
-                if (call.hasThrowable() || !ui.omniboxHistoryAvailable || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
+                if (call.hasThrowable() || !ui.store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY)) return;
                 Object batch = result.get(call.thisObject);
                 if (batch != null && matches.get(batch) instanceof List<?> list && !list.isEmpty()
                         && type.getInt(list.get(0)) == SEARCH_HISTORY) {
@@ -138,7 +157,6 @@ final class ChromeOmniboxHooks {
                 }
             }
         });
-        ui.omniboxHistoryAvailable = true;
     }
 
     static void restyleGroup(Map<Object,Object> first, List<Map<Object,Object>> kept,

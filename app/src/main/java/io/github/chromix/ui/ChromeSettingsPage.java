@@ -63,13 +63,9 @@ final class ChromeSettingsPage {
         Object bottomAddress = BottomBarSettingsPage.entry(ui, page, prefs, entries, true);
         prefs.linkWithArrow(entries, strings.getString(R.string.site_controls), "site_controls_settings");
         Object omnibox = prefs.category(strings.getString(R.string.omnibox));
-        if (ui.omniboxHistoryAvailable) {
-            prefs.toggle(omnibox, strings.getString(R.string.hide_history), "",
-                    () -> store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY),
-                    value -> store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value));
-        } else {
-            prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
-        }
+        prefs.toggle(omnibox, strings.getString(R.string.hide_history), "",
+                () -> store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY),
+                value -> store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value));
         Object customEngines = prefs.linkToggle(omnibox,
                 strings.getString(R.string.custom_search_engines),
                 "",
@@ -143,7 +139,7 @@ final class ChromeSettingsPage {
                 () -> store.chrome(ChromeFlag.KEEP_SITE_CONTROLS),
                 value -> store.setChrome(ChromeFlag.KEEP_SITE_CONTROLS, value));
         prefs.toggle(display, strings.getString(R.string.site_controls_entry),
-                ChromePageInfoHooks.isActive() ? "" : strings.getString(R.string.site_controls_unavailable),
+                !store.chrome(ChromeFlag.PAGE_INFO_ENTRY) || ChromePageInfoHooks.isActive() ? "" : strings.getString(R.string.site_controls_unavailable),
                 () -> store.chrome(ChromeFlag.PAGE_INFO_ENTRY),
                 value -> store.setChrome(ChromeFlag.PAGE_INFO_ENTRY, value));
         Object hidden = prefs.category(strings.getString(R.string.site_controls_hidden));

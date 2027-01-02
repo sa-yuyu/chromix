@@ -68,6 +68,8 @@ final class CreatedWindowNavigation {
         } catch (Exception | LinkageError ignored) { /* Keep the ordinary page registration. */ }
     }
 
+    boolean busy() { return candidate != null || !pending.isEmpty(); }
+
     void install(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroidImpl", false, loader);
         Class<?> contents = Class.forName("org.chromium.content_public.browser.WebContents", false, loader);
@@ -77,7 +79,7 @@ final class CreatedWindowNavigation {
                 Class.forName("org.chromium.chrome.browser.util.PictureInPictureWindowOptions", false, loader));
         Method decision = HostReflection.declaredMethod(type, "shouldResumeRequestsForCreatedWindow");
         if (add.getReturnType() != boolean.class || decision.getReturnType() != boolean.class) return;
-        HookInstaller.method(decision, new HookInstaller.Callback("created_window_resume") {
+        HookInstaller.optionalMethod(decision, new HookInstaller.Callback("created_window_resume") {
             @Override protected void afterCall(HookInstaller.Call call) {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 Window window = candidate;
@@ -103,7 +105,7 @@ final class CreatedWindowNavigation {
                 }
             }
         });
-        HookInstaller.method(add, new HookInstaller.Callback("created_window") {
+        HookInstaller.optionalMethod(add, new HookInstaller.Callback("created_window") {
             @Override protected void beforeCall(HookInstaller.Call call) {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 if (order.onAdd(call.thisObject)) ScriptBrowser.rememberOpener(call.args[1]);

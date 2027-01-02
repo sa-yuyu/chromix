@@ -13,7 +13,7 @@ public final class HookRegistrationTest {
     static final class Framework {
         final List<String> ids = new ArrayList<>();
         int attempts, removed;
-        boolean failSecond;
+        boolean failSecond, failRemoval;
         boolean wrongTarget, wrongId;
         final List<XposedInterface.Hooker> callbacks = new ArrayList<>();
         final XposedInterface api = (XposedInterface) Proxy.newProxyInstance(
@@ -38,7 +38,10 @@ public final class HookRegistrationTest {
                                             switch (operation.getName()) {
                                                 case "getExecutable": return wrongTarget ? null : executable;
                                                 case "getId": return wrongId ? "another_hook" : id[0];
-                                                case "unhook": removed++; return null;
+                                                case "unhook":
+                                                    if (failRemoval) throw new IllegalStateException("busy");
+                                                    removed++;
+                                                    return null;
                                                 case "hashCode": return System.identityHashCode(handle);
                                                 case "equals": return handle == values[0];
                                                 default: throw new UnsupportedOperationException(operation.getName());
@@ -49,6 +52,62 @@ public final class HookRegistrationTest {
                     });
         }
     }
+    @Test public void disablingRetiresRegistrationChecks() throws Exception {
+        Framework framework = new Framework();
+        HookInstaller.initialize(framework.api);
+        String id = "omnibox_publish";
+        var handle = HookInstaller.method(Host.class.getDeclaredMethod("event", int.class),
+                new HookInstaller.Callback(id) {});
+        handle.unhook();
+        HookStatus.disabled(id);
+        assertEquals(0, HookStatus.entry(id).registered);
+        assertEquals(HookStatus.Health.OFF, HookStatus.entry(id).health);
+    }
+
+    @Test public void optionalGroupReleasesOnlyItsOwnListenersAndCanReopen() throws Exception {
+        Framework framework = new Framework();
+        HookInstaller.initialize(framework.api);
+        var shared = Host.class.getDeclaredMethod("event", int.class);
+        var local = Host.class.getDeclaredMethod("event", String.class);
+        var owner = HookInstaller.sharedMethod(shared, new HookInstaller.Callback("document_navigation") {});
+        String id = "bottom_bar_nav_sync";
+        var callback = new HookInstaller.Callback(id) {};
+        java.util.Map<Executable, HookInstaller.Callback> methods = java.util.Map.of(shared, callback, local, callback);
+        try {
+            for (int i = 1; i <= 2; i++) {
+                HookInstaller.optionalGroup(methods, shared);
+                HookInstaller.optionalGroup(methods, shared);
+                assertEquals(i + 1, framework.attempts);
+                assertEquals(2, HookStatus.entry(id).registered);
+                assertTrue(HookInstaller.disable(id));
+                assertEquals(i, framework.removed);
+                assertEquals(0, HookStatus.entry(id).registered);
+                assertTrue(HookStatus.isInstalled("document_navigation"));
+            }
+        } finally {
+            HookInstaller.disable(id);
+            owner.run();
+        }
+        assertEquals(3, framework.removed);
+    }
+
+    @Test public void failedRemovalKeepsTheHandleForRetry() throws Exception {
+        Framework framework = new Framework();
+        HookInstaller.initialize(framework.api);
+        var method = Host.class.getDeclaredMethod("event", int.class);
+        String id = "omnibox_build";
+        var callback = new HookInstaller.Callback(id) {};
+        HookInstaller.optionalGroup(java.util.Map.of(method, callback), method);
+        framework.failRemoval = true;
+        assertFalse(HookInstaller.disable(id));
+        assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
+        assertThrows(IllegalStateException.class, () -> HookInstaller.optionalMethod(method, callback));
+        assertEquals(1, framework.attempts);
+        framework.failRemoval = false;
+        assertTrue(HookInstaller.disable(id));
+        assertEquals(1, framework.removed);
+    }
+
     @Test public void namedOverloadsRollbackOnPartialInstallationFailure() {
         Framework framework = new Framework(); framework.failSecond = true;
         HookInstaller.initialize(framework.api);

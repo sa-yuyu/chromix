@@ -12,11 +12,11 @@ import io.github.chromix.core.CdpClient;
 import io.github.chromix.host.ChromeHost;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.HookInstaller;
+import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.NavigationReadiness;
 import io.github.chromix.host.StartupScriptNavigation;
-import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import io.github.chromix.script.ScriptEngine;
@@ -27,6 +27,7 @@ import org.json.JSONObject;
 final class StartupRestoreReload {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long deadline = Process.getStartElapsedRealtime() + 4000;
+
     private final ScriptEngine scripts;
     private final AdBlockService ads;
     private final java.util.function.BooleanSupplier incognitoScripts;
@@ -43,7 +44,7 @@ final class StartupRestoreReload {
     private AdBlockSession preparing, prepared;
     private final Runnable check = this::check;
     private final Runnable timeout = this::finish;
-    private HookHandle restoreHook;
+
     private Runnable pendingRestore;
     private Runnable forgetProxy;
     private Object restoreOwner, restoreTab;
@@ -61,8 +62,10 @@ final class StartupRestoreReload {
         this.incognitoFilter = incognitoFilter != null ? incognitoFilter : () -> false;
     }
 
+    long remainingMillis() { return Math.max(0, deadline - SystemClock.elapsedRealtime()); }
+
     void start(Activity activity) {
-        long remaining = deadline - SystemClock.elapsedRealtime();
+        long remaining = remainingMillis();
         if (remaining <= 0) return;
         window = new WeakReference<>(activity);
         active = true;
@@ -74,8 +77,14 @@ final class StartupRestoreReload {
         }
     }
 
+    synchronized boolean disableWhenIdle() {
+        if (pendingRestore != null) return false;
+        HookInstaller.disable("startup_tab_restore");
+        return true;
+    }
+
     synchronized void install(ClassLoader loader) {
-        if (restoreHook != null) return;
+        if (HookStatus.isInstalled("startup_tab_restore")) return;
         try {
             Class<?> type = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
             Method load = HostReflection.declaredMethod(type, "loadIfNeeded", boolean.class);
@@ -83,7 +92,7 @@ final class StartupRestoreReload {
             String marker = "https://example.invalid/";
             Field spec = StartupScriptNavigation.markedString(
                     HostReflection.constructor(getUrl.getReturnType(), true, String.class).newInstance(marker), marker);
-            restoreHook = HookInstaller.method(load, new HookInstaller.Callback("startup_tab_restore") {
+            HookInstaller.optionalMethod(load, new HookInstaller.Callback("startup_tab_restore") {
                 private HookInstaller.Call armed;
                 private String address;
                 private long armedAt;
@@ -99,6 +108,7 @@ final class StartupRestoreReload {
                         if (tab == restoreTab || !(boolean) HostReflection.callMethod(restoreTab, "isHidden")) return;
                         releaseRestore();
                     }
+                    if (!NativeDevToolsBridge.restoreAvailable()) return;
                     boolean incognito = (boolean) HostReflection.callMethod(tab, "isIncognito");
                     if (incognito && !incognitoScripts.getAsBoolean() && !incognitoFilter.getAsBoolean()) return;
                     String target = (String) spec.get(getUrl.invoke(tab));

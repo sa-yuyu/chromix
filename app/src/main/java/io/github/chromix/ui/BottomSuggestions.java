@@ -20,6 +20,16 @@ import java.util.WeakHashMap;
 final class BottomSuggestions {
     static final String ID = "bottom_address_input";
     private static volatile boolean ready;
+    private static Runnable restoreStyles;
+
+    static void disable() {
+        ready = false;
+        HookInstaller.disable(ID);
+        if (restoreStyles != null) {
+            restoreStyles.run();
+            restoreStyles = null;
+        }
+    }
 
     private BottomSuggestions() {}
 
@@ -28,11 +38,11 @@ final class BottomSuggestions {
     }
 
     static void install(NativeScriptUi ui, boolean positionReady) {
-        if (ready) return;
         if (!ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_INPUT)) {
-            HookStatus.disabled(ID);
+            disable();
             return;
         }
+        if (ready) return;
         if (!positionReady) {
             HookStatus.failed(ID, new IllegalStateException("Address bar unavailable"));
             return;
@@ -48,7 +58,7 @@ final class BottomSuggestions {
             Field height = ChromeHostResolver.requireField("address_suggestions_divider_height");
             // The container spans the available space. Only the list wraps its content.
             WeakHashMap<View, BottomSuggestionStyle> styles = new WeakHashMap<>();
-            HookInstaller.group(Map.of(
+            HookInstaller.optionalGroup(Map.of(
                     measure, new HookInstaller.Callback(ID) {
                         @Override protected void beforeCall(HookInstaller.Call hook) throws Exception {
                             View container = (View) hook.thisObject;
@@ -86,6 +96,23 @@ final class BottomSuggestions {
                             if (styles.containsKey(hook.thisObject)) hook.setResult(false);
                         }
                     }));
+            restoreStyles = () -> {
+                for (View container : new java.util.ArrayList<>(styles.keySet())) {
+                    try {
+                        if (!(dropdown.get(container) instanceof ViewGroup list) || list.getParent() != container
+                                || !(list.getLayoutParams() instanceof FrameLayout.LayoutParams params)) continue;
+                        Object target = manager.get(list);
+                        if (target != null) reverse.setBoolean(target, false);
+                        BottomSuggestionStyle saved = styles.get(container);
+                        params.gravity = saved.gravity;
+                        saved.restore(list);
+                        list.requestLayout();
+                    } catch (Exception | LinkageError failure) {
+                        HookInstaller.error(failure);
+                    }
+                }
+                styles.clear();
+            };
             ready = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID, failure);

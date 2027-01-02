@@ -411,11 +411,7 @@ final class BackupTransferController {
                             ChromeNetworkPolicy.sync(store);
                             PlusHomepage.sync(store);
                             NtpShortcutsPolicy.sync(store);
-                            if (store.chrome(io.github.chromix.script.ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)
-                                    || store.chrome(io.github.chromix.script.ChromeFlag.BOTTOM_ADDRESS_CUSTOM)) {
-                                ChromeBottomBarHooks.install(ui);
-                            }
-                            ChromeBottomBarHooks.refreshAll(ui);
+                            ChromeUiHooks.syncOptions(ui);
                         }
                         ui.notifyUpdates();
                         boolean restoreEngines = chosenParts.contains(BackupArchive.Part.SEARCH_ENGINES)

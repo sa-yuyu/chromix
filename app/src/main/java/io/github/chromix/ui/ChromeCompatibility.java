@@ -117,6 +117,9 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                     || ("menu_click".equals(id) && on.test(ChromeFlag.DOWNLOADER_ENABLED));
             case BOTTOM_BAR -> switch (id) {
                 case "bottom_bar_activation" -> true;
+                case "bottom_bar_top_hide" -> on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)
+                        && (on.test(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK)
+                        || on.test(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
                 case "bottom_address_content", "bottom_address_ntp", "bottom_address_inset" -> on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
                 case "bottom_address_tabs", "bottom_address_swipe", "bottom_address_animation" ->
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_TABS);

@@ -56,7 +56,7 @@ public final class StartupScriptNavigation {
     private PendingLoad replaying;
     private final long expires = SystemClock.uptimeMillis() + 5000;
     private HookHandle viewHook;
-    private HookHandle loadHook;
+    private boolean loadInstalled;
     private CreatedWindowNavigation createdWindows;
     private Runnable unregisterLaunchCallback;
     static final class ColdStart {
@@ -147,7 +147,7 @@ public final class StartupScriptNavigation {
         if (!delegate.isWebUrl(address)) return;
         try {
             if (!delegate.hasEarlyScript(address) && !delegate.needsFilter(address)) return;
-            if (loadHook == null) install(activity.createContextForSplit("chrome").getClassLoader());
+            if (!loadInstalled) install(activity.createContextForSplit("chrome").getClassLoader());
         } catch (Exception | LinkageError failure) {
             // If the split isn't ready yet, install() retries with the observer's loader.
             HookInstaller.log("STARTUP_NAVIGATION " + failure.getClass().getSimpleName());
@@ -156,8 +156,19 @@ public final class StartupScriptNavigation {
         }
     }
 
+    public synchronized boolean disableWhenIdle() {
+        // Keep the original owner until every deferred navigation has resumed or been superseded.
+        if (!pending.isEmpty() || replaying != null || (createdWindows != null && createdWindows.busy())) return false;
+        HookInstaller.disable("created_window");
+        HookInstaller.disable("created_window_resume");
+        HookInstaller.disable("startup_tab_load");
+        createdWindows = null;
+        loadInstalled = false;
+        return true;
+    }
+
     public synchronized void install(ClassLoader loader) throws Exception {
-        if (loadHook != null) return;
+        if (loadInstalled) return;
         Class<?> tab = Class.forName("org.chromium.chrome.browser.tab.TabImpl", false, loader);
         String marker = "https://example.invalid/";
         Method getUrl = HostReflection.publicMethod(tab, "getUrl");
@@ -180,7 +191,7 @@ public final class StartupScriptNavigation {
         Constructor<?> newLoad = HostReflection.constructor(params, true, String.class, int.class);
         Object sample = newLoad.newInstance(marker, 0);
         Field url = markedString(sample, marker);
-        loadHook = HookInstaller.method(loadUrl, new HookInstaller.Callback("startup_tab_load") {
+        HookInstaller.optionalMethod(loadUrl, new HookInstaller.Callback("startup_tab_load") {
             @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                 if (Looper.myLooper() != Looper.getMainLooper()) return;
                 Object tab = call.thisObject;
@@ -239,10 +250,15 @@ public final class StartupScriptNavigation {
                 call.args[0] = warmup;
             }
         });
+        loadInstalled = true;
         try {
             createdWindows = new CreatedWindowNavigation(delegate, main, loadUrl, newLoad, getUrl, visibleUrl);
             createdWindows.install(loader);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            HookInstaller.disable("created_window_resume");
+            HookInstaller.disable("created_window");
+            HookStatus.failed("created_window_resume", unavailable);
+            HookStatus.failed("created_window", unavailable);
             HookInstaller.log("CREATED_WINDOW_UNAVAILABLE " + unavailable.getClass().getSimpleName());
         }
     }

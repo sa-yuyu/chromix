@@ -56,13 +56,13 @@ public final class NativeScriptUi {
     final NativeUi material;
     final ChromeSettingsPages pages;
     final ScriptStore store;
-    boolean omniboxHistoryAvailable;
     private final ScriptEngine engine;
     void notificationIntent(Intent intent) { engine.notificationIntent(intent); }
     public void attachLoader(ClassLoader loader) { pages.attachLoader(loader); }
     void externalLaunchIntent(Intent intent) { pages.externalLaunchIntent(intent); }
     void consumeExternalLaunch(Activity activity) { pages.consumeExternalLaunch(activity); }
     final AdBlockService adblock;
+    Runnable syncDownloads;
     final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newFixedThreadPool(3, ReloadWorkers.named("Script-updates"));
     private final ScriptRemote remote = new ScriptRemote();

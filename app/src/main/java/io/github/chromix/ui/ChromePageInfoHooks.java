@@ -103,7 +103,12 @@ public final class ChromePageInfoHooks {
     }
 
     static void install(NativeScriptUi ui) {
-        active = false;
+        if (!ChromeCompatibility.enabled("page_info", HookStatus.Group.PAGE_INFO, false, false, ui.store::chrome)) {
+            active = false;
+            HookInstaller.disable("page_info");
+            return;
+        }
+        if (active) return;
         launchMethod = null;
         removedMethod = null;
         for (String key : new String[]{"page_info_update", "page_info_dismiss"}) ChromeHostResolver.require(key);
@@ -118,7 +123,7 @@ public final class ChromePageInfoHooks {
             launchMethod = null;
             removedMethod = null;
         }
-        HookInstaller.method(ChromeHostResolver.require("page_info_update"), new HookInstaller.Callback("page_info") {
+        HookInstaller.optionalMethod(ChromeHostResolver.require("page_info_update"), new HookInstaller.Callback("page_info") {
             @Override protected void afterCall(HookInstaller.Call hook) {
                 if (hook.hasThrowable() || hook.thisObject == null) return;
                 try {

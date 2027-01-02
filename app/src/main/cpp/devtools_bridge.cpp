@@ -58,6 +58,7 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
 
 std::string prepare(bool supported_host, int chrome_major, const std::string& cache_path, bool watch_service) {
     std::lock_guard<std::mutex> lock(prepare_mutex);
+    if (inline_resolved && !watch_service && !inheritance_resolved) return "disabled";
     if (inline_resolved && inheritance_resolved) {
         return inheritance::prepared() ? "prepared" : inheritance_result;
     }
@@ -75,6 +76,8 @@ std::string prepare(bool supported_host, int chrome_major, const std::string& ca
     search.build_id = extractBuildId(search.base, search.phdr, search.phnum);
 
     verified::LocatorCacheSession cache(cache_path, search.build_id, chrome_major, supported_host);
+    // Service startup and child-frame inheritance have the same consumers.
+    cache.preserveUnscanned(inline_resolved, watch_service);
     bool dl_hit = false;
     bool inh_hit = false;
 
@@ -111,7 +114,7 @@ std::string prepare(bool supported_host, int chrome_major, const std::string& ca
                             targets.frame_port.dispatch ? "located" : "unavailable",
                             targets.restore_cached ? "hit" : "miss", targets.frame_port_cached ? "hit" : "miss");
     }
-    if (!inheritance_resolved) {
+    if (watch_service && !inheritance_resolved) {
         inheritance_result = inheritance::prepare(
                 image, search.base, search.build_id, supported_host, chrome_major, cache.current(), cache.update(), &inh_hit);
         inheritance_resolved = true;
@@ -119,7 +122,7 @@ std::string prepare(bool supported_host, int chrome_major, const std::string& ca
     if (!cache.commit()) {
         __android_log_print(ANDROID_LOG_WARN, "ChromixDevTools", "locator cache update failed");
     }
-    return inheritance_result;
+    return inheritance_resolved ? inheritance_result : "disabled";
 }
 }  // namespace
 

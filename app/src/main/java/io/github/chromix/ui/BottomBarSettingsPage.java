@@ -148,8 +148,6 @@ final class BottomBarSettingsPage {
 
     private static void setFlag(NativeScriptUi ui, ChromeSettingsPages.Page page, ChromeFlag flag, boolean value) {
         ui.store.setChrome(flag, value);
-        if (value) ChromeBottomBarHooks.install(ui);
-        ChromeBottomBarHooks.refreshAll(ui);
         page.refresh.run();
     }
 

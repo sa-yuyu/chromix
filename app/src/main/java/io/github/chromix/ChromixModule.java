@@ -136,14 +136,7 @@ public final class ChromixModule extends XposedModule {
         userscripts.prepareStartupScripts();
         var moduleInfo = getModuleApplicationInfo();
         ModuleStrings.initialize(moduleInfo);
-        NativeDevToolsBridge.watchServiceAtStartup(() -> {
-            try {
-                return store.allowed("global") || store.adBlockConfig().enabled;
-            } catch (Exception failure) {
-                error("CDP_STARTUP_CONFIG", failure);
-                return false;
-            }
-        });
+        NativeDevToolsBridge.watchServiceAtStartup(this::pageFeaturesEnabled);
         NativeDevToolsBridge.prepareAndActivate(moduleInfo, app.getPackageName(), chromeMajor, nativeCachePath);
         adblock = new AdBlockService(app, store, moduleLog, moduleInfo);
         startupReload = new StartupRestoreReload(userscripts, adblock, store::incognitoScripts, store::incognitoAdBlock);
@@ -156,7 +149,9 @@ public final class ChromixModule extends XposedModule {
             @Override public boolean canWaitForFilter(Object contents, String url, boolean observed) {
                 return adblock.canWaitForFilter(contents, url, observed);
             }
-            @Override public void launcherStart(android.app.Activity activity) { startupReload.start(activity); }
+            @Override public void launcherStart(android.app.Activity activity) {
+                if (pageFeaturesEnabled()) startupReload.start(activity);
+            }
             @Override public boolean startupNewTabEnabled() { return store.chrome(ChromeFlag.STARTUP_NEW_TAB); }
             @Override public boolean incognitoScriptsEnabled() { return store.incognitoScripts(); }
             @Override public boolean incognitoFilterEnabled() { return store.incognitoAdBlock(); }
@@ -215,20 +210,64 @@ public final class ChromixModule extends XposedModule {
         }
     }
 
-    private synchronized void install(Class<?> type) {
-        if (!hookAttempted.compareAndSet(false, true)) return;
+    private boolean pageFeaturesEnabled() {
+        try { return store.allowed("global") || store.adBlockConfig().enabled; }
+        catch (Exception failure) {
+            error("CDP_STARTUP_CONFIG", failure);
+            return true; // Leave per-page policy checks in control on a transient read failure.
+        }
+    }
+
+    private void syncPageHooks(Class<?> type, android.os.Handler main) {
+        // The split loader may arrive after the initial native library lookup.
         NativeDevToolsBridge.prepareAndActivate(
                 getModuleApplicationInfo(), application.getPackageName(), chromeMajor, nativeCachePath);
+        if (!pageFeaturesEnabled()) {
+            boolean navigationIdle = startupNavigation.disableWhenIdle();
+            boolean restoreIdle = startupReload.disableWhenIdle();
+            if (!navigationIdle || !restoreIdle) {
+                main.postDelayed(() -> syncPageHooks(type, main), 2000);
+            }
+        } else {
+            try {
+                startupReload.install(type.getClassLoader());
+                startupNavigation.install(type.getClassLoader());
+            } catch (Exception | LinkageError unavailable) {
+                error("STARTUP_NAVIGATION", unavailable);
+            }
+        }
+        if (!store.allowed("global")) {
+            HookInstaller.disable("script_visibility");
+            return;
+        }
+        if (HookStatus.isInstalled("script_visibility")) return;
+        // Optional fast path. The periodic refresh remains available on incompatible hosts.
+        try {
+            var visible = HostReflection.findMethodExact(type, "onVisibilityChanged", int.class);
+            HookInstaller.optionalMethod(visible, new HookInstaller.Callback("script_visibility") {
+                @Override protected void afterCall(HookInstaller.Call hook) {
+                    if (hook.hasThrowable() || (Integer) hook.args[0] != VISIBLE
+                            || Looper.myLooper() != Looper.getMainLooper()) return;
+                    if (!store.allowed("global")) return;
+                    Object contents = owner(hook.thisObject);
+                    if (contents != null) userscripts.onContentsVisible(contents);
+                }
+            });
+        } catch (RuntimeException | LinkageError unavailable) {
+            HookStatus.failed("script_visibility", unavailable);
+            error("SCRIPT_VISIBILITY", unavailable);
+        }
+    }
+
+    private synchronized void install(Class<?> type) {
+        if (!hookAttempted.compareAndSet(false, true)) return;
         List<HookHandle> added = new ArrayList<>();
         List<String> addedIds = new ArrayList<>();
         ClassLoader loader = type.getClassLoader();
         resolvedStep("BOTTOM_BAR_STARTUP", () -> BottomBarStartup.install(application, loader));
-        if (startupNavigation != null) try {
-            startupReload.install(loader);
-            startupNavigation.install(loader);
-        } catch (Exception | LinkageError unavailable) {
-            error("STARTUP_NAVIGATION", unavailable);
-        }
+        android.os.Handler main = new android.os.Handler(Looper.getMainLooper());
+        store.onPageFeaturesChanged(() -> main.post(() -> syncPageHooks(type, main)));
+        syncPageHooks(type, main);
         try {
             Class<?> page = Class.forName("org.chromium.content_public.browser.Page", false, loader);
             Method dom = HostReflection.declaredMethod(type, "documentLoadedInPrimaryMainFrame",
@@ -298,19 +337,6 @@ public final class ChromixModule extends XposedModule {
             HookStatus.failed("document_navigation", failure);
             error("NAVIGATION_HOOK", failure);
         }
-        // Optional fast path. The periodic refresh remains available on incompatible hosts.
-        try {
-            HookInstaller.find(type, "onVisibilityChanged", int.class, new HookInstaller.Callback("script_visibility") {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || (Integer) hook.args[0] != VISIBLE
-                            || Looper.myLooper() != Looper.getMainLooper()) return;
-                    Object contents = owner(hook.thisObject);
-                    if (contents != null) userscripts.onContentsVisible(contents);
-                }
-            });
-        } catch (RuntimeException | LinkageError unavailable) {
-            error("SCRIPT_VISIBILITY", unavailable);
-        }
         // System callbacks were registered in initializeHost; attach the split ClassLoader now.
         try {
             if (ui == null) {
@@ -319,7 +345,7 @@ public final class ChromixModule extends XposedModule {
             } else {
                 ui.attachLoader(loader);
             }
-            ChromeUiHooks.installDownload(loader, ui, startupReload::downloadAllowed);
+            ChromeUiHooks.bindOptions(loader, ui, startupReload::downloadAllowed, startupReload::remainingMillis);
         } catch (Throwable failure) {
             HookStatus.unavailable(HookStatus.Group.SYSTEM, failure, false);
             error("UI_LIFECYCLE", failure);

@@ -152,17 +152,36 @@ final class ChromeBottomBarHooks {
         activeUi = ui;
         boolean toolbar = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
         boolean address = ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
+        boolean top = toolbar && (ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK)
+                || ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU));
         if (toolbar) {
             if (!layoutReady) installLayoutGroup(ui);
-            if (!navReady) installNavSyncGroup(ui);
-            if (!topHideReady) {
-                if (layoutReady && navReady) installTopHideGroup(ui);
-                else HookStatus.failed(ID_TOP_HIDE, new IllegalStateException("Bottom navigation unavailable"));
-            }
+            if (layoutReady && !navReady) installNavSyncGroup(ui);
+            if (!layoutReady) HookStatus.failed(ID_NAV, new IllegalStateException("Bottom layout unavailable"));
         } else {
-            if (!layoutReady) HookStatus.disabled(ID_LAYOUT);
-            if (!navReady) HookStatus.disabled(ID_NAV);
-            if (!topHideReady) HookStatus.disabled(ID_TOP_HIDE);
+            navReady = layoutReady = false;
+            HookInstaller.disable(ID_NAV);
+            HookInstaller.disable(ID_LAYOUT);
+            for (BarState state : new ArrayList<>(bars.values())) {
+                state.bar.removeOnLayoutChangeListener(state.onLayout);
+                safely(() -> restoreNativeOrder(state));
+            }
+            bars.clear();
+            containerOwner.clear();
+        }
+        if (!top) {
+            topHideReady = false;
+            HookInstaller.disable(ID_TOP_HIDE);
+            for (View toolbarView : new ArrayList<>(toolbars.keySet())) safely(() -> refreshTopMenu(toolbarView));
+            for (View bar : new ArrayList<>(locationBars.keySet())) {
+                if (Boolean.TRUE.equals(locationBars.get(bar))) setTopBackVisible(bar, true);
+            }
+            toolbars.clear();
+            locationBars.clear();
+            topMenuControllers.clear();
+        } else if (!topHideReady) {
+            if (layoutReady && navReady) installTopHideGroup(ui);
+            else HookStatus.failed(ID_TOP_HIDE, new IllegalStateException("Bottom navigation unavailable"));
         }
         boolean firstAddressInstall = BottomAddressBarHooks.install(ui, address);
         installed = layoutReady || BottomAddressBarHooks.needsRefresh();
@@ -345,7 +364,7 @@ final class ChromeBottomBarHooks {
                     }
                 }
             });
-            HookInstaller.group(group);
+            HookInstaller.optionalGroup(group);
             layoutReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_LAYOUT, failure);
@@ -382,7 +401,7 @@ final class ChromeBottomBarHooks {
                     });
                 }
             }
-            HookInstaller.sharedGroup(group, shared.toArray(new Method[0]));
+            HookInstaller.optionalGroup(group, shared.toArray(new Method[0]));
             navReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_NAV, failure);
@@ -430,7 +449,7 @@ final class ChromeBottomBarHooks {
                     }
                 }
             });
-            HookInstaller.group(group);
+            HookInstaller.optionalGroup(group);
             topHideReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_TOP_HIDE, failure);

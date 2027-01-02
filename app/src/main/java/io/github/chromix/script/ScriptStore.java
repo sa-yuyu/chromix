@@ -234,6 +234,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public synchronized void selectDownloader(String target, boolean enabled) {
         settings.selectDownloader(target, enabled);
+        if (chromeListener != null) chromeListener.accept(ChromeFlag.DOWNLOADER_ENABLED);
     }
 
     public synchronized AdBlockConfig adBlockConfig() throws JSONException {
@@ -242,6 +243,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public synchronized void saveAdBlockConfig(AdBlockConfig config) throws JSONException {
         settings.saveAdBlockConfig(config);
+        if (pageListener != null) pageListener.run();
     }
 
     @Override public synchronized void setAdBlockSiteEnabled(String site, boolean enabled) throws JSONException {
@@ -254,15 +256,28 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             if (!active.getAsBoolean()) throw new java.util.concurrent.CancellationException();
             return latest.withField(field, value);
         });
+        if ("enabled".equals(field) && pageListener != null) pageListener.run();
     }
 
     public boolean chrome(ChromeFlag flag) {
         return flag.policyKey == null ? settings.flag(flag) : policies.policyValue(flag.policyKey, flag.defaultValue);
     }
 
+    private Runnable pageListener;
+    private java.util.function.Consumer<ChromeFlag> chromeListener;
+
+    public synchronized void onPageFeaturesChanged(Runnable listener) {
+        pageListener = listener;
+    }
+
+    public synchronized void onChromeChanged(java.util.function.Consumer<ChromeFlag> listener) {
+        chromeListener = listener;
+    }
+
     public synchronized void setChrome(ChromeFlag flag, boolean enabled) {
         if (flag.policyKey == null) settings.setFlag(flag, enabled);
         else policy(flag.policyKey, enabled);
+        if (chromeListener != null) chromeListener.accept(flag);
     }
 
     public synchronized boolean pendingSearchEngineReset() {
@@ -470,6 +485,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
 
     public synchronized void policy(String key, boolean enabled) {
         policies.policy(key, enabled);
+        if ("global".equals(key) && pageListener != null) pageListener.run();
         if (ScriptPolicies.isScriptPolicyKey(key)) scriptRevision.incrementAndGet();
     }
 
@@ -613,7 +629,9 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     public synchronized int restore(BackupPreview preview, Set<BackupArchive.Part> chosenParts, RestoreMode mode) throws JSONException {
-        return backups.restore(preview.backup, chosenParts, mode);
+        int result = backups.restore(preview.backup, chosenParts, mode);
+        if (pageListener != null) pageListener.run();
+        return result;
     }
 
     void restoredPolicies(boolean doScripts, boolean doChrome) {

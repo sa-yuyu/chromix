@@ -118,11 +118,12 @@ public final class ChromeCompatibilityTest {
 
     @Test public void bottomControlsCanBeEnabledIndependently() {
         var group = HookStatus.Group.BOTTOM_BAR;
-        for (int mask = 0; mask < 128; mask++) {
+        for (int mask = 0; mask < 512; mask++) {
             var flags = java.util.EnumSet.noneOf(ChromeFlag.class);
             ChromeFlag[] options = { ChromeFlag.BOTTOM_TOOLBAR_CUSTOM, ChromeFlag.BOTTOM_ADDRESS_CUSTOM,
                     ChromeFlag.BOTTOM_TOOLBAR_TABS, ChromeFlag.BOTTOM_TOOLBAR_MENU,
-                    ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU, ChromeFlag.BOTTOM_ADDRESS_INPUT };
+                    ChromeFlag.BOTTOM_ADDRESS_TABS, ChromeFlag.BOTTOM_ADDRESS_MENU, ChromeFlag.BOTTOM_ADDRESS_INPUT,
+                    ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK, ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_MENU };
             for (int i = 0; i < options.length; i++) if ((mask & (1 << i)) != 0) flags.add(options[i]);
             boolean toolbar = (mask & 1) != 0;
             boolean address = (mask & 2) != 0;
@@ -131,7 +132,7 @@ public final class ChromeCompatibilityTest {
             boolean addressMenu = address && (mask & 32) != 0;
             java.util.function.Predicate<ChromeFlag> on = flags::contains;
             assertEquals(toolbar, enabled("bottom_bar_layout", group, false, false, on));
-            assertEquals(toolbar, enabled("bottom_bar_top_hide", group, false, false, on));
+            assertEquals(toolbar && (mask & 384) != 0, enabled("bottom_bar_top_hide", group, false, false, on));
             assertEquals(address, enabled("bottom_address_content", group, false, false, on));
             assertEquals(address, enabled("bottom_address_ntp", group, false, false, on));
             assertEquals(address, enabled("bottom_address_inset", group, false, false, on));

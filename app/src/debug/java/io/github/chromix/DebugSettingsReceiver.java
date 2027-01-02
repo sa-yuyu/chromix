@@ -32,7 +32,8 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.customSearchEngines", "chrome.omniboxEngineBar",
+            "chrome.appMenuEntry", "chrome.pageInfoEntry", "chrome.hideSiteAbout", "chrome.hideSiteHistory",
+            "chrome.externalDownloaderEnabled", "chrome.hideSearchHistory", "chrome.customSearchEngines", "chrome.omniboxEngineBar",
             "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
             "chrome.qrScan", "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic",
@@ -322,6 +323,26 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.keepStartupTabs" -> {
                 if (value != null) store.setChrome(ChromeFlag.KEEP_STARTUP_TABS, value);
                 yield store.chrome(ChromeFlag.KEEP_STARTUP_TABS);
+            }
+            case "chrome.externalDownloaderEnabled" -> {
+                if (value != null) store.setChrome(ChromeFlag.DOWNLOADER_ENABLED, value);
+                yield store.chrome(ChromeFlag.DOWNLOADER_ENABLED);
+            }
+            case "chrome.appMenuEntry" -> {
+                if (value != null) store.setChrome(ChromeFlag.APP_MENU_ENTRY, value);
+                yield store.chrome(ChromeFlag.APP_MENU_ENTRY);
+            }
+            case "chrome.pageInfoEntry" -> {
+                if (value != null) store.setChrome(ChromeFlag.PAGE_INFO_ENTRY, value);
+                yield store.chrome(ChromeFlag.PAGE_INFO_ENTRY);
+            }
+            case "chrome.hideSiteAbout" -> {
+                if (value != null) store.setChrome(ChromeFlag.HIDE_SITE_ABOUT, value);
+                yield store.chrome(ChromeFlag.HIDE_SITE_ABOUT);
+            }
+            case "chrome.hideSiteHistory" -> {
+                if (value != null) store.setChrome(ChromeFlag.HIDE_SITE_HISTORY, value);
+                yield store.chrome(ChromeFlag.HIDE_SITE_HISTORY);
             }
             case "chrome.hideSearchHistory" -> {
                 if (value != null) store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value);

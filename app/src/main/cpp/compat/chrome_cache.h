@@ -155,6 +155,14 @@ public:
     const LocatorCache* current() const { return loaded_ ? &previous_ : nullptr; }
     LocatorCache* update() { return enabled_ ? &next_ : nullptr; }
 
+    // A later, inheritance-only pass must retain the independently verified inline hints.
+    void preserveUnscanned(bool inline_done, bool need_inheritance) {
+        if (!loaded_ || (!inline_done && need_inheritance)) return;
+        constexpr uint32_t inheritance = LocatorCache::kHasInheritance | LocatorCache::kHasPage;
+        next_ = previous_;
+        next_.flags &= (inline_done ? ~inheritance : inheritance);
+    }
+
     void service(uintptr_t base, uintptr_t entry, bool requested) {
         if (!enabled_) return;
         if (!requested && loaded_ && (previous_.flags & LocatorCache::kHasService)) {

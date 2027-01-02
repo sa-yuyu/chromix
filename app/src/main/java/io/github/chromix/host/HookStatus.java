@@ -243,7 +243,13 @@ public final class HookStatus {
         }
     }
     public static synchronized void removed(String id) { get(id).phase = Phase.REMOVED; }
-    public static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
+    public static synchronized void disabled(String id) {
+        Mutable old = get(id);
+        if (old.phase == Phase.OFF) return;
+        Mutable off = new Mutable(id, old.group, old.title, old.titleResource);
+        off.phase = Phase.OFF;
+        entries.put(id, off);
+    }
     static synchronized void restartRequired(String id) { get(id).phase = Phase.RESTART; }
     public static synchronized void rolledBack(String id, Throwable failure) {
         Mutable value = get(id);

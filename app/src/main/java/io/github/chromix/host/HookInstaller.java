@@ -185,10 +185,44 @@ public final class HookInstaller {
     }
 
     /** Only explicitly shared methods join a chain. Rollback removes this group's listeners only. */
-    public static void sharedGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
+    public static Set<Runnable> sharedGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
         Set<Executable> keys = Set.of(shared);
-        group(methods, (method, callback) -> keys.contains(method)
+        return group(methods, (method, callback) -> keys.contains(method)
                 ? subscribe(method, callback) : (Runnable) register(method, callback)::unhook, Runnable::run);
+    }
+
+    // Only opt-in groups have a switchable lifetime. Each id owns its own subscriptions.
+    private static final Map<String, Set<Runnable>> optional = new HashMap<>();
+
+    public static void optionalMethod(Executable method, Callback callback) {
+        optionalGroup(Map.of(method, callback));
+    }
+
+    public static synchronized void optionalGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
+        String id = methods.values().iterator().next().id;
+        if (optional.containsKey(id)) {
+            if (HookStatus.isInstalled(id)) return;
+            if (!disable(id)) throw new IllegalStateException("Previous hook removal failed");
+        }
+        optional.put(id, sharedGroup(methods, shared));
+    }
+
+    public static synchronized boolean disable(String id) {
+        Set<Runnable> handles = optional.get(id);
+        if (handles != null) {
+            for (var it = handles.iterator(); it.hasNext();) {
+                try {
+                    it.next().run();
+                    it.remove();
+                } catch (RuntimeException | LinkageError failure) {
+                    HookStatus.failed(id, failure);
+                }
+            }
+            if (!handles.isEmpty()) return false;
+            optional.remove(id);
+        }
+        HookStatus.disabled(id);
+        return true;
     }
 
     public static Runnable sharedMethod(Executable member, Callback callback) {
@@ -280,11 +314,11 @@ public final class HookInstaller {
             synchronized (sharedHooks) {
                 var remaining = new java.util.ArrayList<>(java.util.Arrays.asList(entry.listeners));
                 if (!remaining.remove(listener)) return;
-                entry.listeners = remaining.toArray(new Listener[0]);
                 if (remaining.isEmpty()) {
                     entry.handle.unhook();
                     sharedHooks.remove(method);
                 }
+                entry.listeners = remaining.toArray(new Listener[0]);
             }
         };
     }

@@ -204,6 +204,21 @@ public final class NativeDevToolsBridge {
 
     public static boolean isActive() { return prepareState.active; }
 
+    private static volatile boolean downloadRequested;
+
+    public static void setDownloadConfirmation(boolean enabled) {
+        downloadRequested = enabled;
+        if (!enabled || !"prepared".equals(downloadState)) return;
+        if (onUiThread()) activateDownloadIfNeeded();
+        else new Handler(Looper.getMainLooper()).post(NativeDevToolsBridge::activateDownloadIfNeeded);
+    }
+
+    private static void activateDownloadIfNeeded() {
+        if (!downloadRequested || !"prepared".equals(downloadState)) return;
+        try { downloadState = nativeActivateDownload(); }
+        catch (LinkageError missing) { downloadState = "jni_unavailable"; }
+    }
+
     public static boolean downloadInstalled() { return "installed".equals(downloadState); }
 
     public static String downloadStatus() { return prepareState.loaded ? downloadState : state; }
@@ -233,8 +248,8 @@ public final class NativeDevToolsBridge {
         synchronized (NativeDevToolsBridge.class) {
             retry = prepareState.finishOrConsumeRetry();
             if (retry != null) {
-                if (!downloadInstalled()) downloadState = "preparing";
-                if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
+                if (!downloadInstalled() && !"prepared".equals(downloadState)) downloadState = "preparing";
+                if (!restoreAvailable()) restoreState = "preparing";
             }
         }
         if (retry != null) {
@@ -265,6 +280,7 @@ public final class NativeDevToolsBridge {
 
     public static String status() {
         if (!prepareState.loaded) return state;
+        if ("disabled".equals(state)) return state;
         try { return nativeStatus(); }
         catch (Throwable ignored) { return state; }
     }
@@ -335,8 +351,8 @@ public final class NativeDevToolsBridge {
         ensureLoaded(moduleInfo);
         synchronized (NativeDevToolsBridge.class) {
             if (!prepareState.beginOrQueue(moduleInfo, hostPackage, chromeMajor, cachePath)) return;
-            if (!downloadInstalled()) downloadState = "preparing";
-            if (!isRestoreInstalled(restoreState)) restoreState = "preparing";
+            if (!downloadInstalled() && !"prepared".equals(downloadState)) downloadState = "preparing";
+            if (!restoreAvailable()) restoreState = "preparing";
         }
         startPrepareWorker(hostPackage, chromeMajor, cachePath);
     }
@@ -353,18 +369,21 @@ public final class NativeDevToolsBridge {
                 downloadState = nativeInlineStatus(true);
                 if (!"libchrome_not_loaded".equals(result) && !"invalid_elf_image".equals(result)) {
                     if (new Handler(Looper.getMainLooper()).post(() -> {
-                        prepareState.preparedOnce = true;
+                        // Inline lookup is independent. A later page feature may still need inheritance.
+                        prepareState.preparedOnce = !"disabled".equals(result);
                         try {
                             if (watchService) {
                                 try { serviceState = nativeWatchService(); }
                                 catch (LinkageError missing) { serviceState = "jni_unavailable"; }
                                 Log.i(TAG, "service watch=" + serviceState);
                             }
-                            if ("prepared".equals(downloadState)) {
-                                try { downloadState = nativeActivateDownload(); }
-                                catch (LinkageError missing) { downloadState = "jni_unavailable"; }
-                            }
+                            activateDownloadIfNeeded();
                             Log.i(TAG, "download=" + downloadState + " restore=" + restoreState);
+                            if ("disabled".equals(result)) {
+                                degraded = false;
+                                degradeReason = DegradeReason.NONE;
+                                return;
+                            }
                             String activated = nativeActivateOnUiThread();
                             state = activated;
                             boolean isActive = "installed".equals(activated);
