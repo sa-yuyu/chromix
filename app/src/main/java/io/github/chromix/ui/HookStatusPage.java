@@ -33,6 +33,7 @@ import java.util.List;
 /** Scannable M3 Expressive status page for Java hooks, native bridge, and AdBlock runtime entries. */
 public final class HookStatusPage {
     record Item(String title, String summary, String details, HookStatus.Health health, String badge) { }
+    record HealthCounts(int ok, int pending, int degraded, int errors, int done, int inactive) { }
 
     final View root;
     private final ChromeSettingsPages.Page page;
@@ -78,6 +79,7 @@ public final class HookStatusPage {
         ChromeCompatibility snapshot = ChromeCompatibility.inspect(ui);
 
         List<Item> coreItems = new ArrayList<>();
+        List<Item> chromeItems = new ArrayList<>();
         List<Item> settingsItems = new ArrayList<>();
         List<Item> initItems = new ArrayList<>();
         List<Item> adItems = new ArrayList<>();
@@ -86,8 +88,15 @@ public final class HookStatusPage {
         if (snapshot.bridge() != HookStatus.Health.OFF) coreItems.add(nativeBridgeItem(snapshot.bridge()));
         for (var capability : snapshot.capabilities()) {
             String summary = string(context, capability.summary());
-            coreItems.add(new Item(string(context, capability.title()), summary, summary, capability.health(),
-                    string(context, badgeFor(capability.health()))));
+            Item item = new Item(string(context, capability.title()), summary, summary, capability.health(),
+                    string(context, badgeFor(capability.health())));
+            switch (capability.bucket()) {
+                case "adblock" -> adItems.add(item);
+                case "chrome" -> chromeItems.add(item);
+                case "settings" -> settingsItems.add(item);
+                case "init" -> initItems.add(item);
+                default -> coreItems.add(item);
+            }
         }
         for (HookStatus.Entry entry : snapshot.hooks()) {
             boolean off = entry.health == HookStatus.Health.OFF;
@@ -98,6 +107,7 @@ public final class HookStatusPage {
             switch (bucket(entry)) {
                 case "init" -> initItems.add(item);
                 case "core" -> coreItems.add(item);
+                case "chrome" -> chromeItems.add(item);
                 default -> settingsItems.add(item);
             }
         }
@@ -106,27 +116,25 @@ public final class HookStatusPage {
                     entry.health(), string(context, badgeFor(entry.health()))));
         }
 
-        int ok = 0, pending = 0, degraded = 0, errors = 0, done = 0;
-        List<Item> all = new ArrayList<>(coreItems.size() + adItems.size() + settingsItems.size() + initItems.size());
+        List<Item> all = new ArrayList<>(coreItems.size() + adItems.size() + chromeItems.size()
+                + settingsItems.size() + initItems.size());
         all.addAll(coreItems);
         all.addAll(adItems);
+        all.addAll(chromeItems);
         all.addAll(settingsItems);
         all.addAll(initItems);
+        HealthCounts counts = countHealth(all);
         for (Item item : all) {
-            switch (item.health) {
-                case OK -> ok++;
-                case PENDING -> pending++;
-                case DEGRADED -> { degraded++; errorItems.add(item); }
-                case ERROR -> { errors++; errorItems.add(item); }
-                case DONE, OFF, NO_RULES -> done++;
+            if (item.health == HookStatus.Health.DEGRADED || item.health == HookStatus.Health.ERROR) {
+                errorItems.add(item);
             }
         }
 
-        String headline = errors > 0 ? string(context, R.string.detected) + errors + string(context, R.string.errors)
-                : pending > 0 ? string(context, R.string.running) + pending + string(context, R.string.pending)
-                : degraded > 0 ? string(context, R.string.running) + degraded + string(context, R.string.degraded_count)
-                : ok > 0 ? string(context, R.string.all_entry_points_healthy) : string(context, R.string.no_active_entry_points);
-        HookStatus.Health overall = overallHealth(ok, pending, degraded, errors);
+        String headline = counts.errors() > 0 ? string(context, R.string.detected) + counts.errors() + string(context, R.string.errors)
+                : counts.pending() > 0 ? string(context, R.string.running) + counts.pending() + string(context, R.string.pending)
+                : counts.degraded() > 0 ? string(context, R.string.running) + counts.degraded() + string(context, R.string.degraded_count)
+                : counts.ok() > 0 ? string(context, R.string.all_entry_points_healthy) : string(context, R.string.no_active_entry_points);
+        HookStatus.Health overall = overallHealth(counts.ok(), counts.pending(), counts.degraded(), counts.errors());
 
         contents.removeAllViews();
 
@@ -151,11 +159,12 @@ public final class HookStatusPage {
         hero.addView(headlineRow, new LinearLayout.LayoutParams(-1, -2));
 
         StringBuilder metrics = new StringBuilder();
-        metrics.append(string(context, R.string.ok)).append(ok)
-                .append(string(context, R.string.pending_label)).append(pending);
-        if (degraded > 0) metrics.append(string(context, R.string.degraded_label)).append(degraded);
-        metrics.append(string(context, R.string.errors_label)).append(errors);
-        if (done > 0) metrics.append(string(context, R.string.finished)).append(done);
+        metrics.append(string(context, R.string.ok)).append(counts.ok())
+                .append(string(context, R.string.pending_label)).append(counts.pending());
+        if (counts.degraded() > 0) metrics.append(string(context, R.string.degraded_label)).append(counts.degraded());
+        metrics.append(string(context, R.string.errors_label)).append(counts.errors());
+        if (counts.done() > 0) metrics.append(string(context, R.string.finished)).append(counts.done());
+        if (counts.inactive() > 0) metrics.append(string(context, R.string.inactive_label)).append(counts.inactive());
         TextView metricView = label(metrics.toString(), 13, false, secondary());
         LinearLayout.LayoutParams metricLp = new LinearLayout.LayoutParams(-1, -2);
         metricLp.topMargin = dp(6);
@@ -197,9 +206,10 @@ public final class HookStatusPage {
         envLp.bottomMargin = dp(16);
         contents.addView(envCard, envLp);
 
-        // 4. Consolidated 4 Expressive Groups
+        // 4. Consolidated 5 Expressive Groups
         addSection("core", R.string.browser_and_core, coreItems);
         addSection("adblock", R.string.ad_blocking_hooks, adItems);
+        addSection("chrome", R.string.chrome_enhancements, chromeItems);
         addSection("settings", R.string.settings_and_system, settingsItems);
         addSection("startup", R.string.startup, initItems);
 
@@ -516,13 +526,27 @@ public final class HookStatusPage {
         return ok > 0 ? HookStatus.Health.OK : HookStatus.Health.DONE;
     }
 
+    static HealthCounts countHealth(List<Item> items) {
+        int ok = 0, pending = 0, degraded = 0, errors = 0, done = 0, inactive = 0;
+        for (Item item : items) {
+            switch (item.health) {
+                case OK -> ok++;
+                case PENDING -> pending++;
+                case DEGRADED -> degraded++;
+                case ERROR -> errors++;
+                case DONE -> done++;
+                case OFF, NO_RULES -> inactive++;
+            }
+        }
+        return new HealthCounts(ok, pending, degraded, errors, done, inactive);
+    }
+
     public static String bucket(HookStatus.Entry entry) {
-        return switch (entry.id) {
-            case "attach", "loader", "startup_view", "startup_new_tab" -> "init";
-            default -> switch (entry.group) {
-                case PAGE, MENU, PAGE_INFO, INSTALL -> "core";
-                default -> "settings";
-            };
+        return switch (entry.group) {
+            case STARTUP -> "init";
+            case PAGE, INSTALL -> "core";
+            case NTP, MENU, PAGE_INFO, OMNIBOX, BOTTOM_BAR, DOWNLOAD -> "chrome";
+            case SETTINGS, SYSTEM -> "settings";
         };
     }
 

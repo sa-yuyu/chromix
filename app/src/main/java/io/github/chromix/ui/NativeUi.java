@@ -170,8 +170,13 @@ public final class NativeUi {
 
     /** M3 Expressive grouped-list item shape: 20dp outer corners, 5dp inner corners. */
     public static GradientDrawable groupedItemShape(Context context, int color, int index, int total) {
-        float top = dp(context, index == 0 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
-        float bottom = dp(context, index == total - 1 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+        return groupedItemShape(context, color, index, total, UiMetrics.GROUP_RADIUS, UiMetrics.INNER_RADIUS);
+    }
+
+    public static GradientDrawable groupedItemShape(Context context, int color, int index, int total,
+                                                    int outerRadiusDp, int innerRadiusDp) {
+        float top = dp(context, index == 0 ? outerRadiusDp : innerRadiusDp);
+        float bottom = dp(context, index == total - 1 ? outerRadiusDp : innerRadiusDp);
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
@@ -185,19 +190,47 @@ public final class NativeUi {
         selectable(view, 0);
     }
     public static void selectable(View view, int radius) {
-        int tint = accent(view.getContext());
-        view.setForeground(new RippleDrawable(ColorStateList.valueOf((tint & 0xffffff) | 0x20000000),
+        selectable(view, radius, accent(view.getContext()));
+    }
+    public static void selectable(View view, int radius, int rippleColor) {
+        int alpha = dark(view.getContext()) ? 0x3A000000 : 0x2E000000;
+        view.setForeground(new RippleDrawable(ColorStateList.valueOf((rippleColor & 0xffffff) | alpha),
                 null, shape(view.getContext(), Color.WHITE, radius)));
         view.setFocusable(true);
     }
     public static void selectable(View view, float[] radii) {
         int tint = accent(view.getContext());
+        int alpha = dark(view.getContext()) ? 0x3A000000 : 0x2E000000;
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);
         mask.setCornerRadii(radii);
-        view.setForeground(new RippleDrawable(ColorStateList.valueOf((tint & 0xffffff) | 0x20000000),
+        view.setForeground(new RippleDrawable(ColorStateList.valueOf((tint & 0xffffff) | alpha),
                 null, mask));
         view.setFocusable(true);
+    }
+
+    /** Tactile press-scale feedback using StateListAnimator without animating elevation. */
+    public static void pressable(View view, float pressedScale) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            view.setStateListAnimator(null);
+            return;
+        }
+        android.animation.StateListAnimator sla = new android.animation.StateListAnimator();
+        android.animation.AnimatorSet down = new android.animation.AnimatorSet();
+        down.playTogether(
+                android.animation.ObjectAnimator.ofFloat(view, View.SCALE_X, pressedScale),
+                android.animation.ObjectAnimator.ofFloat(view, View.SCALE_Y, pressedScale));
+        down.setDuration(90);
+        down.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        android.animation.AnimatorSet up = new android.animation.AnimatorSet();
+        up.playTogether(
+                android.animation.ObjectAnimator.ofFloat(view, View.SCALE_X, 1f),
+                android.animation.ObjectAnimator.ofFloat(view, View.SCALE_Y, 1f));
+        up.setDuration(160);
+        up.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+        sla.addState(new int[]{android.R.attr.state_pressed}, down);
+        sla.addState(new int[0], up);
+        view.setStateListAnimator(sla);
     }
     public static void selectableGrouped(View view, int index, int total) {
         Context context = view.getContext();
@@ -294,7 +327,7 @@ public final class NativeUi {
         button.setMinWidth(minW); button.setMinimumWidth(minW);
         button.setMinHeight(dp(themed, UiMetrics.CONTROL_HEIGHT)); button.setMinimumHeight(dp(themed, UiMetrics.CONTROL_HEIGHT));
         button.setPaddingRelative(padH, 0, padH, 0);
-        button.setElevation(0); button.setStateListAnimator(null);
+        button.setElevation(0); pressable(button, 0.97f);
         button.setBackgroundTintList(null);
 
         ColorStateList contentColors = new ColorStateList(ENABLED_STATES,
@@ -320,8 +353,9 @@ public final class NativeUi {
         states.addState(new int[]{android.R.attr.state_focused}, focusedBg);
         states.addState(new int[]{}, normalBg);
 
+        int rippleAlpha = dark(themed) ? 0x38000000 : 0x2C000000;
         RippleDrawable ripple = new RippleDrawable(
-                ColorStateList.valueOf((textColor & 0xffffff) | 0x26000000),
+                ColorStateList.valueOf((textColor & 0xffffff) | rippleAlpha),
                 states, shape(themed, Color.WHITE, radius));
         button.setBackground(insetVertical(themed, ripple, insetV));
         return button;
@@ -549,7 +583,7 @@ public final class NativeUi {
         button.setMinWidth(0); button.setMinimumWidth(0);
         button.setMinHeight(dp(themed, UiMetrics.CONTROL_HEIGHT)); button.setMinimumHeight(dp(themed, UiMetrics.CONTROL_HEIGHT));
         button.setPadding(0, 0, 0, 0);
-        button.setElevation(0); button.setStateListAnimator(null);
+        button.setElevation(0); pressable(button, 0.92f);
         button.setBackgroundTintList(null);
         button.setContentDescription(description);
         button.setTooltipText(description);
@@ -588,8 +622,9 @@ public final class NativeUi {
         states.addState(new int[]{android.R.attr.state_focused}, focusedBg);
         states.addState(new int[]{}, normalBg);
 
+        int rippleAlpha = dark(themed) ? 0x38000000 : 0x2C000000;
         RippleDrawable ripple = new RippleDrawable(
-                ColorStateList.valueOf((iconColor & 0xffffff) | 0x26000000),
+                ColorStateList.valueOf((iconColor & 0xffffff) | rippleAlpha),
                 states, mask);
         button.setBackground(insetVertical(themed, ripple, 2));
         centeredIcon(button, iconName);
@@ -675,6 +710,36 @@ public final class NativeUi {
         toggle.setThumbDrawable(new SwitchThumbDrawable(colors.switchThumb, dp(context, 24), dp(context, 32)));
         toggle.setTrackDrawable(track);
         toggle.setSplitTrack(false); toggle.setSwitchMinWidth(dp(context, 56));
+        toggle.setGravity(Gravity.CENTER_VERTICAL);
+        toggle.setBackground(new RippleDrawable(ColorStateList.valueOf((colors.primary & 0xffffff) | 0x20000000),
+                null, shape(context, Color.WHITE, 24)));
+        return toggle;
+    }
+
+    /** Proportionate 42x24dp switch for compact inline drawers, preserving a 48dp touch target. */
+    public CompoundButton compactToggle(Context context) {
+        context = settingsContext(context);
+        Switch toggle = new Switch(context);
+        toggle.setShowText(false); toggle.setTextSize(UiMetrics.INPUT);
+        toggle.setTextColor(enabledColors(color(context, android.R.attr.textColorPrimary)));
+        toggle.setMinHeight(dp(context, UiMetrics.CONTROL_HEIGHT)); toggle.setMinimumWidth(dp(context, 48));
+        toggle.setSwitchPadding(dp(context, 8));
+        UiPalette colors = palette(context);
+        int inset = dp(context, 3);
+        GradientDrawable track = new GradientDrawable() {
+            @Override public boolean getPadding(android.graphics.Rect padding) {
+                padding.set(inset, 0, inset, 0);
+                return true;
+            }
+        };
+        // Native Switch reserves two handle widths plus track padding: 18 * 2 + 3 * 2 = 42dp.
+        track.setCornerRadius(dp(context, 12)); track.setSize(dp(context, 42), dp(context, 24));
+        int strokePx = Math.max(1, Math.round(1.5f * context.getResources().getDisplayMetrics().density));
+        track.setColor(colors.switchTrack); track.setStroke(strokePx, colors.switchOutline);
+        toggle.setThumbTintList(null); toggle.setTrackTintList(null);
+        toggle.setThumbDrawable(new SwitchThumbDrawable(colors.switchThumb, dp(context, 18), dp(context, 24)));
+        toggle.setTrackDrawable(track);
+        toggle.setSplitTrack(false); toggle.setSwitchMinWidth(dp(context, 42));
         toggle.setGravity(Gravity.CENTER_VERTICAL);
         toggle.setBackground(new RippleDrawable(ColorStateList.valueOf((colors.primary & 0xffffff) | 0x20000000),
                 null, shape(context, Color.WHITE, 24)));

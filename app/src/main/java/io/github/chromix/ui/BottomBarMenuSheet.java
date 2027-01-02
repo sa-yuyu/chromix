@@ -165,18 +165,20 @@ final class BottomBarMenuSheet {
                     ui.pages.openFromPanel(activity, BottomBarSettingsPage.MENU_ORDER_ROUTE);
                 }
                 @Override public void exit() {
-                    ui.confirm(activity, ModuleStrings.string(ctx, R.string.menu_exit_confirm), null,
-                            ModuleStrings.string(ctx, R.string.menu_exit), ModuleStrings.string(ctx, R.string.cancel),
-                            () -> {
-                                if (!current()) return;
-                                dialog.dismiss();
-                                activity.finishAndRemoveTask();
-                            });
+                    if (!current()) return;
+                    dialog.dismiss();
+                    activity.finishAndRemoveTask();
                 }
                 @Override public NativeScriptUi.PanelSession panel(boolean scripts, LinearLayout container,
                         NativeScriptUi.PanelHost host) {
                     return scripts ? ui.buildScriptPanelContent(activity, ctx, container, host)
                             : AdBlockPanels.buildPanelContent(ui, activity, ctx, container, host);
+                }
+                @Override public BottomMenuContent.LiveBadge adblockBadge() {
+                    return readAdblockBadge(ui, ctx, activeTab, initialUrl, privateTab);
+                }
+                @Override public BottomMenuContent.LiveBadge scriptsBadge() {
+                    return readScriptsBadge(ui, ctx, initialUrl, privateTab);
                 }
             };
             dialog.menu = new BottomMenuContent(ctx, merged, page, actions);
@@ -234,6 +236,76 @@ final class BottomBarMenuSheet {
             ui.store.updateBottomMenuCatalog(updates, false);
             titles.putAll(updates);
         } catch (Exception ignored) {}
+    }
+
+    static BottomMenuContent.LiveBadge readAdblockBadge(NativeScriptUi ui, Context ctx, Object activeTab,
+            String url, boolean privateTab) {
+        try {
+            if (ui.adblock == null) return null;
+            if (privateTab && !ui.adblock.incognitoEnabled()) {
+                return new BottomMenuContent.LiveBadge("—",
+                        ModuleStrings.string(ctx, R.string.menu_bento_incognito_off), true);
+            }
+            if (!ui.adblock.enabled()) {
+                return new BottomMenuContent.LiveBadge("—",
+                        ModuleStrings.string(ctx, R.string.off), true);
+            }
+            String site = io.github.chromix.core.RemoteUrls.site(url);
+            if (!site.isEmpty() && activeTab != null) {
+                if (!ui.adblock.storedSiteEnabled(site)) {
+                    return new BottomMenuContent.LiveBadge("—",
+                            ModuleStrings.string(ctx, R.string.menu_bento_paused), true);
+                }
+                Object contents = HostReflection.callMethod(activeTab, "getWebContents");
+                String count = ui.adblock.tabBlocked(contents, url);
+                if (count != null && !count.isEmpty()) {
+                    String value = count;
+                    try {
+                        value = BottomMenuContent.formatCompactCount(
+                                Long.parseLong(count), ModuleStrings.locale(ctx));
+                    } catch (NumberFormatException ignored) { }
+                    return new BottomMenuContent.LiveBadge(value,
+                            ModuleStrings.string(ctx, R.string.menu_bento_blocked_sub), "—".equals(count));
+                }
+            }
+            long rules = ui.adblock.ruleCount();
+            if (rules > 0) {
+                return new BottomMenuContent.LiveBadge(
+                        BottomMenuContent.formatCompactCount(rules, ModuleStrings.locale(ctx)),
+                        ModuleStrings.string(ctx, R.string.menu_bento_rules_sub), false);
+            }
+            return new BottomMenuContent.LiveBadge("—",
+                    ModuleStrings.string(ctx, R.string.menu_bento_ready), true);
+        } catch (Exception | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    static BottomMenuContent.LiveBadge readScriptsBadge(NativeScriptUi ui, Context ctx,
+            String url, boolean privateTab) {
+        try {
+            if (ui.store == null) return null;
+            if (privateTab && !ui.store.incognitoScripts()) {
+                return new BottomMenuContent.LiveBadge("—",
+                        ModuleStrings.string(ctx, R.string.menu_bento_incognito_off), true);
+            }
+            String site = io.github.chromix.core.RemoteUrls.site(url);
+            boolean webPage = !site.isEmpty();
+            int count = 0;
+            for (io.github.chromix.script.ScriptStore.Entry entry : ui.store.all()) {
+                if (webPage) {
+                    if (entry.script.matches(url) && ui.store.runnable(entry, url)) count++;
+                } else if (entry.enabled) {
+                    count++;
+                }
+            }
+            String num = String.format(ModuleStrings.locale(ctx), "%d", count);
+            String sub = ModuleStrings.string(ctx, webPage
+                    ? R.string.menu_bento_scripts_sub : R.string.menu_bento_scripts_enabled_sub);
+            return new BottomMenuContent.LiveBadge(num, sub, count == 0);
+        } catch (Exception | LinkageError ignored) {
+            return null;
+        }
     }
 
     static boolean canCopySiteUrl(BottomToolbarConfig config, String url) {

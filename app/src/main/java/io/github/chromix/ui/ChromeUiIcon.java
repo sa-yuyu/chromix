@@ -306,6 +306,17 @@ final class ChromeUiIcon extends Drawable {
                 line(2, 18, 13, 18);
                 path.addRoundRect(15, 9, 21, 18, 1, 1, Path.Direction.CW);
             }
+            case GRID_VIEW -> {
+                path.addRoundRect(4, 4, 11, 11, 1.8f, 1.8f, Path.Direction.CW);
+                path.addRoundRect(13, 4, 20, 11, 1.8f, 1.8f, Path.Direction.CW);
+                path.addRoundRect(4, 13, 11, 20, 1.8f, 1.8f, Path.Direction.CW);
+                path.addRoundRect(13, 13, 20, 20, 1.8f, 1.8f, Path.Direction.CW);
+            }
+            case LIST_VIEW -> {
+                line(4.5f, 7, 19.5f, 7);
+                line(4.5f, 12, 19.5f, 12);
+                line(4.5f, 17, 19.5f, 17);
+            }
         }
     }
 

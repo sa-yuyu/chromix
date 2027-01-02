@@ -109,4 +109,26 @@ public final class HookStatusReportAndLaunchTest {
         assertEquals("模块设置", other.value);
         assertEquals(2, created[0]);
     }
+
+    @Test public void healthCountsSeparateInactiveEntriesFromFinishedEntries() {
+        List<HookStatusPage.Item> items = List.of(
+                new HookStatusPage.Item("ok1", "", "", OK, ""),
+                new HookStatusPage.Item("ok2", "", "", OK, ""),
+                new HookStatusPage.Item("pending", "", "", PENDING, ""),
+                new HookStatusPage.Item("degraded", "", "", DEGRADED, ""),
+                new HookStatusPage.Item("error", "", "", ERROR, ""),
+                new HookStatusPage.Item("done", "", "", DONE, ""),
+                new HookStatusPage.Item("off", "", "", OFF, ""),
+                new HookStatusPage.Item("norules", "", "", NO_RULES, "")
+        );
+
+        HookStatusPage.HealthCounts counts = HookStatusPage.countHealth(items);
+
+        assertEquals(2, counts.ok());
+        assertEquals(1, counts.pending());
+        assertEquals(1, counts.degraded());
+        assertEquals(1, counts.errors());
+        assertEquals(1, counts.done());
+        assertEquals(2, counts.inactive());
+    }
 }

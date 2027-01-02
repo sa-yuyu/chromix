@@ -6,22 +6,22 @@ final class TabSheetPosition {
     private TabSheetPosition() {}
 
     enum Mode {
-        PRIVATE, REGULAR, GROUPS;
+        REGULAR, PRIVATE;
+
+        static Mode initial(boolean incognito) {
+            return incognito ? PRIVATE : REGULAR;
+        }
 
         static Mode initial(boolean incognito, Object activeGroup) {
-            if (incognito) return PRIVATE;
-            return activeGroup == null ? REGULAR : GROUPS;
+            return incognito ? PRIVATE : REGULAR;
         }
 
         Mode adjacent(int step, boolean rtl) {
             int delta = rtl ? -step : step;
             if (delta == 0) return this;
-            return switch (this) {
-                case PRIVATE -> delta > 0 ? REGULAR : this;
-                case REGULAR -> delta > 0 ? GROUPS : PRIVATE;
-                case GROUPS -> delta < 0 ? REGULAR : this;
-            };
+            return delta > 0 ? PRIVATE : REGULAR;
         }
     }
+
     enum Sort { ORIGINAL, NAME, COUNT }
 }

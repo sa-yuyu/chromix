@@ -19,6 +19,10 @@ public final class HookStatusFixture {
         HookStatus.completed(point, null);
     }
 
+    public static void attempting(String id, String target) {
+        HookStatus.attempting(id, target);
+    }
+
     public static void populate() {
         makeOkHook("document_dom");
         HookStatus.attempting("menu_click", "Host#pending()");

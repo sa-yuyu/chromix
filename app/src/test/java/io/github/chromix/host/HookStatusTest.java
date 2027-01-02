@@ -324,7 +324,7 @@ public final class HookStatusTest {
         assertEquals("core", HookStatusPage.bucket(HookStatus.entry("document_dom")));
         assertEquals("core", HookStatusPage.bucket(HookStatus.entry("startup_tab_load")));
         assertEquals("core", HookStatusPage.bucket(HookStatus.entry("startup_tab_restore")));
-        assertEquals("core", HookStatusPage.bucket(HookStatus.entry("menu_click")));
+        assertEquals("chrome", HookStatusPage.bucket(HookStatus.entry("menu_click")));
         assertEquals("settings", HookStatusPage.bucket(HookStatus.entry("settings_main")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("loader")));
         assertEquals("init", HookStatusPage.bucket(HookStatus.entry("startup_view")));
@@ -368,5 +368,62 @@ public final class HookStatusTest {
         assertEquals(HookStatus.Health.OK, HookStatusPage.overallHealth(33, 0, 0, 0));
         assertEquals(HookStatus.Health.ERROR, HookStatusPage.overallHealth(16, 17, 1, 1));
         assertEquals(HookStatus.Health.DONE, HookStatusPage.overallHealth(0, 0, 0, 0));
+    }
+
+    @Test public void everyDefinedHookMapsToExpectedPageBucket() {
+        java.util.Map<String, String> expected = new java.util.LinkedHashMap<>();
+        for (String id : java.util.List.of("attach", "loader", "startup_frame", "startup_first_draw",
+                "webrtc_profile", "startup_view", "startup_new_tab")) {
+            expected.put(id, "init");
+        }
+        for (String id : java.util.List.of("document_dom", "document_page", "document_navigation",
+                "script_visibility", "script_port", "created_window", "created_window_resume",
+                "startup_tab_load", "startup_tab_restore", "install_link")) {
+            expected.put(id, "core");
+        }
+        for (String id : java.util.List.of("plus_homepage", "ntp_grid", "ntp_limit", "manual_ntp_shortcuts_only",
+                "menu_build", "menu_click", "site_controls", "page_info",
+                "omnibox_basic", "omnibox_publish", "omnibox_build", "omnibox_show",
+                "omnibox_site_search_native", "omnibox_site_search_flag",
+                "omnibox_engine_bar", "omnibox_engine_enter", "omnibox_site_search_add",
+                "bottom_bar_activation", "bottom_bar_layout", "bottom_bar_nav_sync", "bottom_bar_top_hide",
+                "bottom_address_content", "bottom_address_input", "bottom_address_inset", "bottom_address_ntp",
+                "bottom_address_menu", "bottom_address_tabs", "bottom_address_animation", "bottom_address_swipe",
+                "download_delegate")) {
+            expected.put(id, "chrome");
+        }
+        for (String id : java.util.List.of("ui_intent",
+                "settings_title_view", "settings_view", "settings_view_created",
+                "settings_resume", "settings_pause", "settings_destroy",
+                "settings_back_activity", "settings_back_host", "settings_main",
+                "settings_result_activity", "settings_result_host")) {
+            expected.put(id, "settings");
+        }
+
+        var entries = HookStatus.all();
+        assertEquals(expected.size(), entries.size());
+        for (HookStatus.Entry entry : entries) {
+            assertEquals(entry.id, expected.get(entry.id), HookStatusPage.bucket(entry));
+        }
+    }
+
+    @Test public void pageGroupUnavailableDoesNotAffectNtpOrStartupHooks() {
+        var ntpIds = java.util.List.of("plus_homepage", "ntp_grid", "ntp_limit", "manual_ntp_shortcuts_only");
+        var startupIds = java.util.List.of("startup_frame", "startup_first_draw", "startup_view", "startup_new_tab");
+        for (String id : ntpIds) assertEquals(id, HookStatus.Group.NTP, HookStatus.entry(id).group);
+        for (String id : startupIds) assertEquals(id, HookStatus.Group.STARTUP, HookStatus.entry(id).group);
+
+        active("document_dom", () -> {});
+        for (String id : ntpIds) active(id, () -> {});
+        for (String id : startupIds) active(id, () -> {});
+
+        HookStatus.unavailable(HookStatus.Group.PAGE, new NoSuchMethodException("missing"), false);
+        for (String id : ntpIds) assertNotEquals(id, "不可用（前置失败）", HookStatus.entry(id).state);
+        for (String id : startupIds) assertNotEquals(id, "不可用（前置失败）", HookStatus.entry(id).state);
+
+        HookStatus.unavailable(HookStatus.Group.PAGE, new NoSuchMethodException("missing"), true);
+        assertEquals("已回滚", HookStatus.entry("document_dom").state);
+        for (String id : ntpIds) assertTrue(id, HookStatus.isInstalled(id));
+        for (String id : startupIds) assertTrue(id, HookStatus.isInstalled(id));
     }
 }

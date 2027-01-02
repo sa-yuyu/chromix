@@ -44,6 +44,8 @@ public final class ChromeCompatibilityTest {
         assertEquals(Status.FULL, classify(true, hooks, List.of(), OFF, List.of()));
         assertEquals(Status.FULL, classify(true, hooks, List.of(), OK, List.of(port(true, true), port(false, true))));
         assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), OK, List.of(port(true, true), port(false, false))));
+        assertEquals("core", port(true, true).bucket());
+        assertEquals("core", port(false, false).bucket());
         assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), DEGRADED, List.of()));
         assertEquals(Status.NONE, classify(true, HookStatus.all(), List.of(), DEGRADED, List.of()));
     }
@@ -77,7 +79,9 @@ public final class ChromeCompatibilityTest {
             caps.clear();
             addNativeCapabilities(caps, OK, true, status, "pageRestore=ready");
             assertEquals(DEGRADED, caps.get(0).health());
+            assertEquals("core", caps.get(0).bucket());
             assertEquals(OK, caps.get(1).health());
+            assertEquals("adblock", caps.get(1).bucket());
             assertEquals(Status.PARTIAL, classify(true, hooks, List.of(), OK, caps));
         }
     }
@@ -89,6 +93,8 @@ public final class ChromeCompatibilityTest {
         addNativeCapabilities(caps, PENDING, true, "preparing", "");
         assertEquals(2, caps.size());
         assertTrue(caps.stream().allMatch(c -> c.health() == PENDING));
+        assertEquals("core", caps.get(0).bucket());
+        assertEquals("adblock", caps.get(1).bucket());
         assertEquals(Status.UNKNOWN, classify(true, hooks, List.of(), PENDING, caps));
         caps.clear();
         addNativeCapabilities(caps, OK, true, "installed_cached", "status=installed pageRestore=ready pageSeeded=0 pageSkipped=1");
@@ -156,5 +162,52 @@ public final class ChromeCompatibilityTest {
             assertEquals(addressMenu, enabled("bottom_address_menu", group, false, false, on));
             assertEquals(toolbarMenu || addressMenu, enabled("menu_build", HookStatus.Group.MENU, false, false, on));
         }
+    }
+
+    @Test public void startupNtpSystemInstallAndSettingsVisibilityMatchActualLifecycle() {
+        assertTrue(enabled("ui_intent", HookStatus.Group.SYSTEM, false, false, flag -> false));
+        assertTrue(enabled("settings_main", HookStatus.Group.SETTINGS, false, false, flag -> false));
+        assertFalse(enabled("install_link", HookStatus.Group.INSTALL, false, true, flag -> false));
+        assertTrue(enabled("install_link", HookStatus.Group.INSTALL, true, false, flag -> false));
+
+        assertFalse(enabled("startup_view", HookStatus.Group.STARTUP, false, false, flag -> false));
+        assertTrue(enabled("startup_view", HookStatus.Group.STARTUP, true, false, flag -> false));
+        assertTrue(enabled("startup_view", HookStatus.Group.STARTUP, false, true, flag -> false));
+        assertTrue(enabled("startup_view", HookStatus.Group.STARTUP, false, false,
+                flag -> flag == ChromeFlag.STARTUP_NEW_TAB));
+        assertFalse(enabled("webrtc_profile", HookStatus.Group.STARTUP, true, true, flag -> false));
+        assertTrue(enabled("webrtc_profile", HookStatus.Group.STARTUP, false, false,
+                flag -> flag == ChromeFlag.DISABLE_WEB_RTC));
+        assertTrue(enabled("webrtc_profile", HookStatus.Group.STARTUP, false, false,
+                flag -> flag == ChromeFlag.DISABLE_QUIC));
+        assertTrue(enabled("startup_new_tab", HookStatus.Group.STARTUP, false, false,
+                flag -> flag == ChromeFlag.STARTUP_NEW_TAB));
+        assertFalse(enabled("startup_new_tab", HookStatus.Group.STARTUP, true, true, flag -> false));
+
+        assertFalse(enabled("plus_homepage", HookStatus.Group.NTP, true, true, flag -> false));
+        assertTrue(enabled("plus_homepage", HookStatus.Group.NTP, false, false,
+                flag -> flag == ChromeFlag.PLUS_HOMEPAGE));
+        assertTrue(enabled("ntp_grid", HookStatus.Group.NTP, false, false,
+                flag -> flag == ChromeFlag.NTP_GRID));
+        assertTrue(enabled("ntp_limit", HookStatus.Group.NTP, false, false,
+                flag -> flag == ChromeFlag.NTP_GRID));
+        assertTrue(enabled("manual_ntp_shortcuts_only", HookStatus.Group.NTP, false, false,
+                flag -> flag == ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY));
+        assertFalse(enabled("unknown_ntp", HookStatus.Group.NTP, true, true, flag -> true));
+
+        for (String id : List.of("startup_frame", "startup_first_draw")) {
+            HookStatus.disabled(id);
+            assertFalse(id, visible(HookStatus.entry(id), true, true, flag -> true));
+            HookStatusFixture.attempting(id, "Host#draw()");
+            assertTrue(id, visible(HookStatus.entry(id), false, false, flag -> false));
+            HookStatus.removed(id);
+            assertTrue(id, visible(HookStatus.entry(id), false, false, flag -> false));
+            HookStatus.failed(id, new IllegalStateException("fail"));
+            assertTrue(id, visible(HookStatus.entry(id), false, false, flag -> false));
+        }
+
+        HookStatus.disabled("ntp_grid");
+        assertTrue(visible(HookStatus.entry("ntp_grid"), false, false, flag -> flag == ChromeFlag.NTP_GRID));
+        assertFalse(visible(HookStatus.entry("ntp_grid"), false, false, flag -> false));
     }
 }

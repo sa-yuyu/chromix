@@ -460,10 +460,12 @@
     <string name="degraded_label">" · Degraded: "</string>
     <string name="errors_label">" · Errors: "</string>
     <string name="finished">" · Finished: "</string>
+    <string name="inactive_label">" · Disabled: "</string>
     <string name="check_again">Check again</string>
     <string name="copy_report">Copy report</string>
-    <string name="browser_and_core">Browser and core</string>
-    <string name="ad_blocking_hooks">Ad blocking hooks</string>
+    <string name="browser_and_core">Web and core</string>
+    <string name="ad_blocking_hooks">Ad blocking</string>
+    <string name="chrome_enhancements">Chrome enhancements</string>
     <string name="settings_and_system">Settings and system</string>
     <string name="startup">Startup</string>
     <string name="checked">"Checked · "</string>
@@ -929,13 +931,13 @@
     <string name="license_camera">Camera preview, lifecycle and photo selection</string>
     <string name="license_zxing">Offline QR code recognition</string>
     <string name="menu_exit">Exit</string>
-    <string name="menu_exit_confirm">Exit the browser?</string>
     <string name="menu_collapse">Collapse</string>
     <string name="menu_tools_page">Common tools · %1$d/%2$d</string>
     <string name="menu_running">%1$d of %2$d running</string>
-    <string name="menu_blocked">%1$s blocked</string>
     <string name="menu_page_count">This page</string>
     <string name="menu_filter_settings">Ad settings</string>
+    <string name="menu_find_scripts">Find scripts</string>
+    <string name="menu_script_settings">Script settings</string>
     <string name="bottom_menu_customize_ntp">Customize new tab page</string>
     <string name="menu_read_aloud">Read aloud</string>
     <string name="menu_reader">Reading mode</string>
@@ -943,4 +945,11 @@
     <string name="menu_recent_tabs">Recent tabs</string>
     <string name="menu_add_group">Add to new group</string>
     <string name="menu_install">Add to Home</string>
+    <string name="menu_bento_blocked_sub">Blocked here</string>
+    <string name="menu_bento_rules_sub">Active rules</string>
+    <string name="menu_bento_scripts_sub">Running</string>
+    <string name="menu_bento_scripts_enabled_sub">Enabled</string>
+    <string name="menu_bento_paused">Paused</string>
+    <string name="menu_bento_incognito_off">Off in Incognito</string>
+    <string name="menu_bento_ready">Ready</string>
 </resources>

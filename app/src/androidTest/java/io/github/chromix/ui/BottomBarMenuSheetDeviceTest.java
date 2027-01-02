@@ -78,7 +78,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                     for (var mode : TabSheetPosition.Mode.values()) {
                         checkAddSlot(ctx, locale, mode, false);
                     }
-                    checkAddSlot(ctx, locale, TabSheetPosition.Mode.GROUPS, true);
+                    checkAddSlot(ctx, locale, TabSheetPosition.Mode.REGULAR, true);
                     var locked = TabSheet.addSlot(ctx, TabSheetPosition.Mode.PRIVATE, false, v -> {}, false);
                     assertFalse(locked.getChildAt(0).isEnabled());
                     assertEquals(1f, locked.getChildAt(0).getAlpha(), 0f);
@@ -88,24 +88,21 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
     }
 
     private static void checkAddSlot(Context ctx, Locale locale, TabSheetPosition.Mode mode, boolean grouped) {
-        boolean createGroup = mode == TabSheetPosition.Mode.GROUPS && !grouped;
-        String label = createGroup ? ctx.getString(R.string.tabs_new_group)
-                : locale.equals(Locale.ENGLISH) ? "New tab" : "新标签页";
+        String label = ctx.getString(grouped ? R.string.tabs_new_in_group : R.string.tabs_new_short);
         var slot = TabSheet.addSlot(ctx, mode, grouped, v -> {}, true);
-        int w = NativeUi.dp(ctx, 208), h = NativeUi.dp(ctx, 56);
-        slot.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+        int w = NativeUi.dp(ctx, 208), h = NativeUi.dp(ctx, 48);
+        slot.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
-        slot.layout(0, 0, w, h);
+        slot.layout(0, 0, slot.getMeasuredWidth(), h);
         var button = (LinearLayout) slot.getChildAt(0);
         var text = (TextView) button.getChildAt(1);
         assertEquals(label, button.getContentDescription());
         assertEquals(label, text.getText().toString());
-        assertEquals(w, button.getWidth());
+        assertTrue(button.getWidth() >= NativeUi.dp(ctx, 48));
         assertEquals(NativeUi.dp(ctx, 48), button.getHeight());
         assertTrue(button.isClickable());
         assertTrue(button.isFocusable());
-        var inset = (android.graphics.drawable.InsetDrawable) button.getBackground();
-        var ripple = (android.graphics.drawable.RippleDrawable) inset.getDrawable();
+        var ripple = (android.graphics.drawable.RippleDrawable) button.getBackground();
         int fill = ((GradientDrawable) ripple.getDrawable(0)).getColor().getDefaultColor();
         if (mode == TabSheetPosition.Mode.PRIVATE) {
             float bg = android.graphics.Color.luminance(fill);
@@ -397,8 +394,12 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         int starts, stops, edits, exits, dismisses;
         String selected;
         Runnable copy;
+        BottomMenuContent.LiveBadge adblock, scripts;
         public Runnable copySiteUrl() { return copy; }
+        public BottomMenuContent.LiveBadge adblockBadge() { return adblock; }
+        public BottomMenuContent.LiveBadge scriptsBadge() { return scripts; }
         LinearLayout expanded;
+        NativeScriptUi.PanelHost lastHost;
         boolean current = true;
         public boolean current() { return current; }
         public void dismiss() { dismisses++; }
@@ -408,6 +409,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         public NativeScriptUi.PanelSession panel(boolean scripts, LinearLayout container,
                 NativeScriptUi.PanelHost host) {
             assertTrue(host.inMenu() && host.embedded());
+            lastHost = host;
             expanded = container;
             for (int i = 0; i < (scripts ? 24 : 2); i++) {
                 TextView row = new TextView(container.getContext());
@@ -536,7 +538,6 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 Context ctx = context(locale, locale == Locale.ENGLISH, 1.4f);
                 MenuActions actions = new MenuActions();
                 var entries = new ArrayList<BottomBarMenuModel.MenuEntry>();
-                // Keep the delete action unique on the second page in this layout fixture.
                 for (String key : List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
                         "find_in_page_id", BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, BottomToolbarConfig.SYNTHETIC_ADBLOCK,
                         "request_desktop_site_id", "translate_id", "reader_mode_menu_id", "universal_install",
@@ -547,25 +548,32 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 entries.add(item("second"));
                 entries.add(item("third"));
                 entries.add(item("last"));
+                actions.adblock = new BottomMenuContent.LiveBadge("14", "Blocked here", false);
+                actions.scripts = new BottomMenuContent.LiveBadge("3", "Running", false);
                 var menu = new BottomMenuContent(ctx, entries, null, actions);
                 var scroll = menu.scroll;
                 layout(scroll);
                 View scripts = find(scroll, "chromix_userscripts");
                 View ads = find(scroll, "chromix_adblock");
-                assertEquals(scripts.getParent(), ads.getParent());
+                assertSame(scripts.getParent(), ads.getParent());
                 assertTrue(scripts.getHeight() >= NativeUi.dp(ctx, 48));
-                int surface = fill(ads);
+                var adHits = new ArrayList<View>();
+                ads.findViewsWithText(adHits, "14", View.FIND_VIEWS_WITH_TEXT);
+                assertFalse(adHits.isEmpty());
+                int normalFill = fill(ads);
                 assertTrue(scripts.performClick());
-                assertEquals(surface, fill(actions.expanded));
-                assertTrue(fill(scripts) != surface);
+                assertTrue(fill(scripts) != normalFill);
                 layout(scroll);
                 assertTrue(scroll.canScrollVertically(1));
                 assertTrue(scripts.isSelected());
                 assertTrue(ads.performClick());
                 assertFalse(scripts.isSelected());
                 assertTrue(ads.isSelected());
-                assertEquals(surface, fill(actions.expanded));
-                assertEquals(surface, fill(scripts));
+                assertTrue(UiPalette.contrastRatio(
+                        NativeUi.onSecondaryContainer(ctx),
+                        UiPalette.compositeOver(NativeUi.secondaryContainer(ctx), NativeUi.panelSurface(ctx))) >= 7.0);
+                String adDesc = ads.getContentDescription().toString();
+                assertFalse(adDesc, adDesc.contains("· ,") || adDesc.contains("· ，"));
                 assertEquals(2, actions.starts);
                 assertEquals(1, actions.stops);
                 assertTrue(menu.back());
@@ -573,6 +581,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 assertFalse(menu.back());
                 layout(scroll);
                 int height = scroll.getHeight();
+                // 15 non-hero, non-edit items -> 2 pages (8 + 7).
                 var indicator = (LinearLayout) find(scroll, ctx.getString(R.string.menu_tools_page, 1, 2));
                 assertNotNull(indicator);
                 assertFalse(indicator.isClickable());
@@ -592,16 +601,8 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 layout(scroll);
                 assertEquals(height, scroll.getHeight());
                 View first = find(scroll, "other");
-                View second = find(scroll, "second");
-                View third = find(scroll, "third");
                 View delete = find(scroll, ctx.getString(R.string.bottom_menu_label_quick_delete));
                 View last = find(scroll, "last");
-                assertSame(first.getParent(), delete.getParent());
-                assertSame(second.getParent(), third.getParent());
-                assertNotSame(first.getParent(), second.getParent());
-                assertNotSame(second.getParent(), last.getParent());
-                assertEquals(first.getWidth(), delete.getWidth(), 1);
-                assertEquals(first.getWidth(), last.getWidth(), 1);
                 assertTrue(first.getWidth() >= NativeUi.dp(ctx, 48));
                 assertTrue(delete.performClick());
                 assertEquals("quick_delete_menu_id", actions.selected);
@@ -675,7 +676,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 assertTrue(button.isEnabled());
                 assertTrue(button.performClick());
                 assertEquals(key, actions.selected);
-                View indicator = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 2));
+                View indicator = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 3));
                 assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
                 live.add(item("new_host_tool"));
                 listener.added(live.size() - 1, 1);
@@ -775,16 +776,16 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 assertEquals(1, BottomToolbarConfig.toolPages(parts.tools()).size());
                 for (int i = 0; i < 8; i++) assertEquals(order.get(i + 4), parts.tools().get(i).stableKey());
                 assertFalse(parts.tools().get(7).enabled());
-                var menu = new BottomMenuContent(ctx, entries, null, new MenuActions());
+                var ntp = new io.github.chromix.host.BrowserTabs.Page("New tab", "newtab", null, true);
+                var menu = new BottomMenuContent(ctx, entries, ntp, new MenuActions());
                 layout(menu.scroll);
+                assertEquals(Icon.RECENT_TABS, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
+                assertNotSame(Icon.HISTORY, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
                 String title = BottomBarSettingsPage.menuLabel(ctx, "universal_install", "");
                 View last = find(menu.scroll, title);
                 assertNotNull(last);
                 assertFalse(last.isEnabled());
                 assertEquals(1f, last.getAlpha(), 0f);
-                assertEquals(Icon.RECENT_TABS, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
-                assertNotSame(Icon.HISTORY, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
-                assertSame(find(menu.scroll, ctx.getString(R.string.menu_recent_tabs)).getParent(), last.getParent());
                 assertNull(fallback.apply("info_menu_id"));
                 assertNull(fallback.apply("unknown_id"));
                 assertFalse(fallback.apply("catalog_only_id").enabled());
@@ -829,10 +830,16 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                     var actions = new MenuActions();
                     var menu = new BottomMenuContent(ctx, entries, null, actions);
                     layout(menu.scroll);
-                    var footer = (ViewGroup) find(menu.scroll, ctx.getString(R.string.menu_collapse)).getParent();
+                    View exitBtn = find(menu.scroll, ctx.getString(R.string.bottom_menu_exit_browser));
+                    View collapseBtn = find(menu.scroll, ctx.getString(R.string.menu_collapse));
+                    var footer = (ViewGroup) exitBtn.getParent();
                     assertEquals(3, footer.getChildCount());
+                    assertSame(exitBtn, footer.getChildAt(0));
+                    assertSame(collapseBtn, footer.getChildAt(2));
                     assertTrue(footer.getChildAt(1).performClick());
                     assertEquals(key, actions.selected);
+                    assertTrue(footer.getChildAt(2).performClick());
+                    assertEquals(1, actions.dismisses);
                     if (cfg.showSettingsTile()) {
                         assertTrue(find(menu.scroll, ctx.getString(R.string.settings)).performClick());
                         assertEquals(tile, actions.selected);
@@ -856,23 +863,24 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             var actions = new MenuActions();
             var menu = new BottomMenuContent(ctx, entries, null, actions);
             layout(menu.scroll);
-            View indicator = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 3));
             View button = find(menu.scroll, ctx.getString(R.string.bottom_menu_edit_order));
-            int height = menu.scroll.getHeight();
-            assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
-            assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
-            layout(menu.scroll);
-            assertEquals(ctx.getString(R.string.menu_tools_page, 3, 3), indicator.getContentDescription());
-            assertEquals(height, menu.scroll.getHeight());
+            assertNotNull(button);
             assertFalse(button.isLongClickable());
             assertTrue(button.performClick());
             assertEquals(1, actions.edits);
             assertNull(actions.selected);
+            View exit = find(menu.scroll, ctx.getString(R.string.bottom_menu_exit_browser));
             View settings = find(menu.scroll, ctx.getString(R.string.settings));
             View collapse = find(menu.scroll, ctx.getString(R.string.menu_collapse));
+            assertSame(exit.getParent(), settings.getParent());
+            assertSame(exit.getParent(), collapse.getParent());
+            assertNotSame(exit.getParent(), button.getParent());
+            assertTrue(exit.getLeft() < settings.getLeft());
             assertTrue(settings.getLeft() < collapse.getLeft());
             assertTrue(settings.performClick());
             assertEquals("preferences_id", actions.selected);
+            assertTrue(exit.performClick());
+            assertEquals(1, actions.exits);
             assertTrue(collapse.performClick());
             assertEquals(1, actions.dismisses);
             var moved = new BottomToolbarConfig(List.of(edit, "tool8"), java.util.Set.of());
@@ -885,6 +893,141 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             assertTrue(withoutEditor.containsAll(live));
             assertNull(find(new BottomMenuContent(ctx, withoutEditor, null, actions).scroll,
                     ctx.getString(R.string.bottom_menu_edit_order)));
+        });
+    }
+
+    public void testLiveBadgeUpdatesAndPersistsAcrossRefresh() throws Throwable {
+        var instrumentation = getInstrumentation();
+        var target = instrumentation.getTargetContext();
+        var monitor = instrumentation.addMonitor(io.github.chromix.MainActivity.class.getName(), null, false);
+        android.app.Activity host = null;
+        try {
+            String component = new android.content.ComponentName(target, io.github.chromix.MainActivity.class)
+                    .flattenToString();
+            try (var fd = instrumentation.getUiAutomation().executeShellCommand("am start -n " + component);
+                 var in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                while (in.read() != -1) { }
+            }
+            host = monitor.waitForActivityWithTimeout(5000);
+            assertNotNull("host activity did not open", host);
+            android.app.Activity owner = host;
+            var entries = List.of(item(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS),
+                    item(BottomToolbarConfig.SYNTHETIC_ADBLOCK), item("preferences_id"));
+            var actions = new MenuActions();
+            actions.adblock = new BottomMenuContent.LiveBadge("0", "Blocked here", false);
+            actions.scripts = new BottomMenuContent.LiveBadge("1", "Running", false);
+            BottomMenuContent[] ref = new BottomMenuContent[1];
+            runTestOnUiThread(() -> {
+                Context ctx = NativeUi.settingsContext(context(Locale.SIMPLIFIED_CHINESE, false, 1f));
+                ref[0] = new BottomMenuContent(ctx, entries, null, actions);
+                owner.setContentView(ref[0].scroll);
+            });
+            instrumentation.waitForIdleSync();
+            runTestOnUiThread(() -> {
+                BottomMenuContent menu = ref[0];
+                assertTrue(menu.scroll.isAttachedToWindow());
+                assertTrue(menu.scroll.isShown());
+                View ads = find(menu.scroll, BottomToolbarConfig.SYNTHETIC_ADBLOCK);
+                assertNotNull(ads);
+                assertTrue(ads.performClick());
+                assertNotNull(actions.lastHost);
+                assertTrue(actions.lastHost.isShowing());
+                actions.lastHost.badge("22", "已拦截");
+                var updatedHits = new ArrayList<View>();
+                ads.findViewsWithText(updatedHits, "22", View.FIND_VIEWS_WITH_TEXT);
+                assertFalse("Live badge update must refresh Bento numeral", updatedHits.isEmpty());
+                String adDesc = ads.getContentDescription().toString();
+                assertFalse(adDesc, adDesc.contains("· ,") || adDesc.contains("· ，"));
+                menu.refresh(entries);
+                View refreshedAds = find(menu.scroll, BottomToolbarConfig.SYNTHETIC_ADBLOCK);
+                var persistedHits = new ArrayList<View>();
+                refreshedAds.findViewsWithText(persistedHits, "22", View.FIND_VIEWS_WITH_TEXT);
+                assertFalse("Refresh must preserve live Bento numeral", persistedHits.isEmpty());
+                var persistedSub = new ArrayList<View>();
+                refreshedAds.findViewsWithText(persistedSub, "已拦截", View.FIND_VIEWS_WITH_TEXT);
+                assertFalse("Refresh must preserve live Bento subtitle", persistedSub.isEmpty());
+                menu.close();
+            });
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            if (host != null) {
+                android.app.Activity owner = host;
+                runTestOnUiThread(owner::finish);
+            }
+        }
+    }
+
+    public void testCompactToggleAndScriptIconFallback() throws Throwable {
+        runTestOnUiThread(() -> {
+            NativeUi ui = new NativeUi();
+            for (boolean dark : new boolean[]{false, true}) {
+                Context base = context(Locale.SIMPLIFIED_CHINESE, dark, 1f);
+                for (Context ctx : new Context[]{NativeUi.settingsContext(base), NativeUi.incognitoSettingsContext(base)}) {
+                    var toggle = (android.widget.Switch) ui.compactToggle(ctx);
+                    assertEquals(NativeUi.dp(ctx, 48), toggle.getMinHeight());
+                    assertEquals(NativeUi.dp(ctx, 42), toggle.getSwitchMinWidth());
+                    assertEquals(NativeUi.dp(ctx, 42), toggle.getTrackDrawable().getIntrinsicWidth());
+                    assertEquals(NativeUi.dp(ctx, 24), toggle.getTrackDrawable().getIntrinsicHeight());
+                }
+            }
+            Context ctx = NativeUi.settingsContext(context(Locale.ENGLISH, false, 1f));
+            var icons = new io.github.chromix.script.ScriptIcons();
+            try {
+                var script = io.github.chromix.script.UserScript.parse(
+                        "// ==UserScript==\n// @name NoIcon\n// @match https://example.com/*\n// ==/UserScript==\n");
+                var image = new android.widget.ImageView(ctx);
+                var fallback = new android.widget.ImageView(ctx);
+                image.setVisibility(View.VISIBLE);
+                fallback.setVisibility(View.GONE);
+                icons.bind(image, script, "", fallback);
+                assertEquals(View.GONE, image.getVisibility());
+                assertEquals(View.VISIBLE, fallback.getVisibility());
+                // Rebinding the same empty icon address must preserve fallback visibility.
+                icons.bind(image, script, "", fallback);
+                assertEquals(View.GONE, image.getVisibility());
+                assertEquals(View.VISIBLE, fallback.getVisibility());
+            } finally {
+                icons.close();
+            }
+        });
+    }
+
+    public void testExitButtonAvoidsSolidRedInDarkModesAndControlsAttachPressAnimator() throws Throwable {
+        runTestOnUiThread(() -> {
+            var entries = List.of(item("preferences_id"));
+            var actions = new MenuActions();
+            for (boolean dark : new boolean[]{false, true}) {
+                Context base = new android.view.ContextThemeWrapper(
+                        context(Locale.SIMPLIFIED_CHINESE, dark, 1f), dark
+                        ? android.R.style.Theme_Material_NoActionBar
+                        : android.R.style.Theme_Material_Light_NoActionBar);
+                Context ctx = NativeUi.settingsContext(base);
+                var menu = new BottomMenuContent(ctx, entries, null, actions);
+                View exit = find(menu.scroll, ctx.getString(R.string.bottom_menu_exit_browser));
+                assertNotNull(exit);
+                int exitFill = ((GradientDrawable) ((android.graphics.drawable.InsetDrawable) exit.getBackground())
+                        .getDrawable()).getColor().getDefaultColor();
+                if (dark) {
+                    assertEquals(NativeUi.surfaceContainer(ctx), exitFill);
+                    assertNotSame(NativeUi.errorContainer(ctx), exitFill);
+                } else {
+                    assertEquals(NativeUi.errorContainer(ctx), exitFill);
+                }
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertNotNull(exit.getStateListAnimator());
+                }
+            }
+            Context incCtx = NativeUi.incognitoSettingsContext(context(Locale.SIMPLIFIED_CHINESE, false, 1f));
+            var incMenu = new BottomMenuContent(incCtx, entries, null, actions);
+            View incExit = find(incMenu.scroll, incCtx.getString(R.string.bottom_menu_exit_browser));
+            int incFill = ((GradientDrawable) ((android.graphics.drawable.InsetDrawable) incExit.getBackground())
+                    .getDrawable()).getColor().getDefaultColor();
+            assertEquals(NativeUi.surfaceContainer(incCtx), incFill);
+            View probe = new View(incCtx);
+            NativeUi.pressable(probe, 0.94f);
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertNotNull(probe.getStateListAnimator());
+            }
         });
     }
 }

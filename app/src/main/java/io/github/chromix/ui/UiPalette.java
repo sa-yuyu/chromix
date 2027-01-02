@@ -138,8 +138,15 @@ final class UiPalette {
         secondaryContainer = semantic(host, "colorSecondaryContainer", 0,
                 dynamic(host, "secondary_container", dark ? "accent2_700" : "accent2_100",
                         alpha(primary, dark ? .24f : .14f)));
-        onSecondaryContainer = semantic(host, "colorOnSecondaryContainer", 0,
+        int effectiveSecondary = compositeOver(secondaryContainer, panel);
+        int resolvedOnSecondary = semantic(host, "colorOnSecondaryContainer", 0,
                 dynamic(host, "on_secondary_container", dark ? "accent2_100" : "accent2_900", text));
+        onSecondaryContainer = ensureContrast(
+                resolvedOnSecondary,
+                effectiveSecondary,
+                systemColor(host, dark ? "system_accent2_100" : "system_accent2_900"),
+                text,
+                7.0);
         inverseSurface = semantic(host, "colorInverseSurface", 0,
                 dynamic(host, "inverse_surface", dark ? "neutral1_100" : "neutral1_800",
                         dark ? 0xFFE2E5EE : 0xFF2D313A));
@@ -252,8 +259,37 @@ final class UiPalette {
         } finally { if (values != null) values.recycle(); }
     }
 
+    static int compositeOver(int overlay, int background) {
+        int a = (overlay >>> 24) & 0xFF;
+        if (a == 255) return overlay;
+        int inv = 255 - a;
+        int r = (((overlay >>> 16) & 0xFF) * a + ((background >>> 16) & 0xFF) * inv + 127) / 255;
+        int g = (((overlay >>> 8) & 0xFF) * a + ((background >>> 8) & 0xFF) * inv + 127) / 255;
+        int b = ((overlay & 0xFF) * a + (background & 0xFF) * inv + 127) / 255;
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    static double contrastRatio(int fg, int bg) {
+        double l1 = luminance(compositeOver(fg, bg));
+        double l2 = luminance(bg);
+        double lighter = Math.max(l1, l2);
+        double darker = Math.min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+    }
+
+    static int ensureContrast(int candidate, int background, Integer preferredFallback,
+                              int ultimateFallback, double minRatio) {
+        if (contrastRatio(candidate, background) >= minRatio) return candidate;
+        if (preferredFallback != null && contrastRatio(preferredFallback, background) >= minRatio) {
+            return preferredFallback;
+        }
+        return ultimateFallback;
+    }
+
     private static double luminance(int color) {
-        return .2126 * linear(Color.red(color)) + .7152 * linear(Color.green(color)) + .0722 * linear(Color.blue(color));
+        return .2126 * linear((color >>> 16) & 0xFF)
+                + .7152 * linear((color >>> 8) & 0xFF)
+                + .0722 * linear(color & 0xFF);
     }
     private static double linear(int channel) {
         double value = channel / 255.0;

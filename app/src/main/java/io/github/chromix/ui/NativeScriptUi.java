@@ -609,6 +609,7 @@ public final class NativeScriptUi {
         default boolean embedded() { return false; }
         default boolean inMenu() { return false; }
         default void summary(String text) { }
+        default void badge(String numeral, String summary) { summary(summary); }
     }
     record PanelSession(Runnable start, Runnable cleanup) { }
 
@@ -686,6 +687,19 @@ public final class NativeScriptUi {
 
     void panelSwitch(LinearLayout parent, String label, boolean checked, java.util.function.Consumer<Boolean> change) {
         panelSwitch(parent, label, checked).setOnCheckedChangeListener(
+                (view, enabled) -> attempt(parent.getContext(), () -> change.accept(enabled)));
+    }
+
+    CompoundButton compactPanelSwitch(LinearLayout parent, String label, boolean checked) {
+        CompoundButton toggle = material.compactToggle(parent.getContext());
+        toggle.setChecked(checked); toggle.setMinHeight(dp(parent.getContext(), 48));
+        toggle.setContentDescription(label); toggle.setTooltipText(label);
+        parent.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+        return toggle;
+    }
+
+    void compactPanelSwitch(LinearLayout parent, String label, boolean checked, java.util.function.Consumer<Boolean> change) {
+        compactPanelSwitch(parent, label, checked).setOnCheckedChangeListener(
                 (view, enabled) -> attempt(parent.getContext(), () -> change.accept(enabled)));
     }
 

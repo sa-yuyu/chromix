@@ -5,7 +5,7 @@ import java.util.*;
 /** Entry checks and callback evidence for the current installation of each logical hook. */
 public final class HookStatus {
     public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
-    public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, BOTTOM_BAR, SETTINGS, INSTALL, DOWNLOAD }
+    public enum Group { STARTUP, PAGE, NTP, SYSTEM, MENU, PAGE_INFO, OMNIBOX, BOTTOM_BAR, SETTINGS, INSTALL, DOWNLOAD }
     private enum Phase { WAITING, RESTART, INSTALLING, ACTIVE, SYNCED, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
     public interface Check { void run() throws Throwable; }
     public static final class Target {
@@ -97,12 +97,12 @@ public final class HookStatus {
         define("script_visibility", HookStatus.Group.PAGE, "切回标签页时恢复脚本连接", io.github.chromix.R.string.hook_script_visibility);
         define("script_port", HookStatus.Group.PAGE, "用户脚本二进制传输", io.github.chromix.R.string.hook_script_port);
         define("ui_intent", HookStatus.Group.SYSTEM, "通知 Intent 交付", io.github.chromix.R.string.hook_ui_intent);
-        define("startup_view", HookStatus.Group.PAGE, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);
-        define("startup_new_tab", HookStatus.Group.PAGE, "启动时打开新标签页", io.github.chromix.R.string.startup_new_tab);
-        define("plus_homepage", HookStatus.Group.PAGE, "点按加号打开主页", io.github.chromix.R.string.plus_homepage);
-        define("ntp_grid", HookStatus.Group.PAGE, "多行快捷方式", io.github.chromix.R.string.ntp_grid);
-        define("ntp_limit", HookStatus.Group.PAGE, "添加更多快捷方式", io.github.chromix.R.string.ntp_limit);
-        define(NtpShortcutsPolicy.ID, HookStatus.Group.PAGE, "仅显示手动添加的快捷方式",
+        define("startup_view", HookStatus.Group.STARTUP, "外部链接冷启动", io.github.chromix.R.string.hook_startup_view);
+        define("startup_new_tab", HookStatus.Group.STARTUP, "启动时打开新标签页", io.github.chromix.R.string.startup_new_tab);
+        define("plus_homepage", HookStatus.Group.NTP, "点按加号打开主页", io.github.chromix.R.string.plus_homepage);
+        define("ntp_grid", HookStatus.Group.NTP, "多行快捷方式", io.github.chromix.R.string.ntp_grid);
+        define("ntp_limit", HookStatus.Group.NTP, "添加更多快捷方式", io.github.chromix.R.string.ntp_limit);
+        define(NtpShortcutsPolicy.ID, HookStatus.Group.NTP, "仅显示手动添加的快捷方式",
                 io.github.chromix.R.string.manual_ntp_shortcuts_only);
         define("created_window", HookStatus.Group.PAGE, "网页新窗口脚本预注册", io.github.chromix.R.string.hook_created_window);
         define("created_window_resume", HookStatus.Group.PAGE, "网页新窗口导航恢复", io.github.chromix.R.string.hook_created_window_resume);

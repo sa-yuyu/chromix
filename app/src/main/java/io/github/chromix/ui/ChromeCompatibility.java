@@ -27,7 +27,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
         Status(int label) { this.label = label; }
     }
 
-    record Capability(int title, int summary, Health health) {}
+    record Capability(int title, int summary, Health health, String bucket) {}
 
     static String version(Context context) {
         try {
@@ -47,7 +47,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
         boolean ready = ChromeHostResolver.ready();
         List<HookStatus.Entry> hooks = new ArrayList<>();
         for (var entry : HookStatus.all()) {
-            if (enabled(entry.id, entry.group, scripts, filter, store::chrome)) hooks.add(entry);
+            if (visible(entry, scripts, filter, store::chrome)) hooks.add(entry);
         }
         var ads = ui.adblock.hookStatus();
         Health nativeHealth = HookStatusPage.nativeBridgeHealth(
@@ -61,49 +61,72 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
             capabilities.add(port(true, ChromeMessagePort.available(true)));
             if (nativeReady) capabilities.add(port(false, ChromeMessagePort.available(false)));
             if (!ChromeHostResolver.has("replace_warmup_entry"))
-                capabilities.add(new Capability(R.string.hook_startup_tab_load, R.string.warm_entry_fallback, Health.DEGRADED));
+                capabilities.add(new Capability(R.string.hook_startup_tab_load, R.string.warm_entry_fallback, Health.DEGRADED, "core"));
         }
         if (nativeReady && (scripts || filter) && !NativeDevToolsBridge.restoreAvailable())
-            capabilities.add(new Capability(R.string.hook_startup_tab_restore, R.string.native_restore_fallback, Health.DEGRADED));
+            capabilities.add(new Capability(R.string.hook_startup_tab_restore, R.string.native_restore_fallback, Health.DEGRADED, "core"));
         if (nativeReady && store.chrome(ChromeFlag.CONFIRM_DOWNLOAD) && !NativeDevToolsBridge.downloadInstalled())
-            capabilities.add(new Capability(R.string.confirm_before_download, R.string.native_download_fallback, Health.DEGRADED));
+            capabilities.add(new Capability(R.string.confirm_before_download, R.string.native_download_fallback, Health.DEGRADED, "chrome"));
         if (store.webRtcBlocked() && ChromeNetworkPolicy.webRtcState() == ChromeNetworkPolicy.State.UNAVAILABLE)
-            capabilities.add(new Capability(R.string.disable_webrtc, R.string.unavailable, Health.ERROR));
+            capabilities.add(new Capability(R.string.disable_webrtc, R.string.unavailable, Health.ERROR, "chrome"));
         if (store.quicDisabled() && ChromeNetworkPolicy.quicState() == ChromeNetworkPolicy.State.UNAVAILABLE)
-            capabilities.add(new Capability(R.string.disable_quic, R.string.unavailable, Health.ERROR));
+            capabilities.add(new Capability(R.string.disable_quic, R.string.unavailable, Health.ERROR, "chrome"));
         return new ChromeCompatibility(classify(ready, hooks, ads, bridge, capabilities), hooks, ads, bridge, capabilities);
     }
 
     static Capability port(boolean main, boolean available) {
         return new Capability(main ? R.string.port_main : R.string.port_child,
-                available ? R.string.port_available : R.string.port_fallback, available ? Health.OK : Health.DEGRADED);
+                available ? R.string.port_available : R.string.port_fallback, available ? Health.OK : Health.DEGRADED, "core");
     }
 
     static void addNativeCapabilities(List<Capability> capabilities, Health bridge, boolean filter,
                                       String service, String nativeStatus) {
         if (bridge == Health.OFF) return;
         if (bridge == Health.PENDING) {
-            capabilities.add(new Capability(R.string.native_service_callback, R.string.preparing, Health.PENDING));
-            if (filter) capabilities.add(new Capability(R.string.ad_page_restore, R.string.preparing, Health.PENDING));
+            capabilities.add(new Capability(R.string.native_service_callback, R.string.preparing, Health.PENDING, "core"));
+            if (filter) capabilities.add(new Capability(R.string.ad_page_restore, R.string.preparing, Health.PENDING, "adblock"));
             return;
         }
         // The service hook installs independently of subframe inheritance.
         boolean installed = "installed_dynamic".equals(service) || "installed_cached".equals(service);
         int summary = installed ? R.string.native_service_installed
                 : "disabled".equals(service) ? R.string.native_service_restart : R.string.native_service_fallback;
-        capabilities.add(new Capability(R.string.native_service_callback, summary, installed ? Health.OK : Health.DEGRADED));
+        capabilities.add(new Capability(R.string.native_service_callback, summary, installed ? Health.OK : Health.DEGRADED, "core"));
         if (filter) {
             // A root may legitimately have no scriptlets. Per-session counters do not measure availability.
             boolean ready = bridge == Health.OK && (" " + nativeStatus + " ").contains(" pageRestore=ready ");
             capabilities.add(new Capability(R.string.ad_page_restore,
                     ready ? R.string.ad_page_restore_ready : R.string.ad_page_restore_fallback,
-                    ready ? Health.OK : Health.DEGRADED));
+                    ready ? Health.OK : Health.DEGRADED, "adblock"));
         }
+    }
+
+    static boolean visible(HookStatus.Entry entry, boolean scripts, boolean filter,
+                           Predicate<ChromeFlag> on) {
+        if (!enabled(entry.id, entry.group, scripts, filter, on)) return false;
+        return entry.health != Health.OFF
+                || (!"startup_frame".equals(entry.id) && !"startup_first_draw".equals(entry.id));
     }
 
     static boolean enabled(String id, HookStatus.Group group, boolean scripts, boolean filter,
                            Predicate<ChromeFlag> on) {
         return switch (group) {
+            case STARTUP -> switch (id) {
+                case "webrtc_profile" -> on.test(ChromeFlag.DISABLE_WEB_RTC) || on.test(ChromeFlag.DISABLE_QUIC);
+                case "startup_new_tab" -> on.test(ChromeFlag.STARTUP_NEW_TAB);
+                case "startup_view" -> scripts || filter || on.test(ChromeFlag.STARTUP_NEW_TAB);
+                default -> true;
+            };
+            case PAGE -> switch (id) {
+                case "script_port", "script_visibility" -> scripts;
+                default -> scripts || filter;
+            };
+            case NTP -> switch (id) {
+                case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
+                case "ntp_grid", "ntp_limit" -> on.test(ChromeFlag.NTP_GRID);
+                case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
+                default -> false;
+            };
             case OMNIBOX -> switch (id) {
                 case "omnibox_site_search_native", "omnibox_site_search_flag", "omnibox_site_search_add" ->
                         on.test(ChromeFlag.CUSTOM_SEARCH_ENGINES);
@@ -133,16 +156,8 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                     : on.test(ChromeFlag.PAGE_INFO_ENTRY) || on.test(ChromeFlag.HIDE_SITE_ABOUT)
                             || on.test(ChromeFlag.HIDE_SITE_HISTORY);
             case DOWNLOAD -> on.test(ChromeFlag.DOWNLOADER_ENABLED) || on.test(ChromeFlag.CONFIRM_DOWNLOAD);
-            case INSTALL, SYSTEM -> scripts;
-            default -> switch (id) {
-                case "webrtc_profile" -> on.test(ChromeFlag.DISABLE_WEB_RTC) || on.test(ChromeFlag.DISABLE_QUIC);
-                case "startup_new_tab" -> on.test(ChromeFlag.STARTUP_NEW_TAB);
-                case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
-                case "ntp_grid", "ntp_limit" -> on.test(ChromeFlag.NTP_GRID);
-                case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
-                case "script_port", "script_visibility" -> scripts;
-                default -> group != HookStatus.Group.PAGE || scripts || filter;
-            };
+            case INSTALL -> scripts;
+            case SYSTEM, SETTINGS -> true;
         };
     }
 

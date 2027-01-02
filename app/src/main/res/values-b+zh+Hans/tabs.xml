@@ -22,7 +22,6 @@
     </plurals>
     <string name="tabs_empty">暂无标签页</string>
     <string name="tabs_empty_private">暂无无痕标签页</string>
-    <string name="tabs_empty_groups">暂无分组</string>
     <string name="tabs_group_name">分组名称</string>
     <plurals name="tabs_count">
         <item quantity="other">%1$d 个标签页</item>
@@ -50,4 +49,14 @@
     <string name="tabs_by_name">按名称</string>
     <string name="tabs_by_count">按标签数量</string>
     <string name="tabs_locked">前往 Chrome 查看无痕标签页</string>
+    <string name="tabs_back_all">返回全部</string>
+    <string name="tabs_search_hint">搜索标题或域名…</string>
+    <string name="tabs_search_empty">无匹配的标签页</string>
+    <string name="tabs_view_cards">卡片视图</string>
+    <string name="tabs_view_list">列表视图</string>
+    <string name="tabs_private_badge">隐私保护</string>
+    <string name="tabs_new_short">新建</string>
+    <string name="tabs_new_in_group">组内新建</string>
+    <string name="tabs_header_regular">个标签页</string>
+    <string name="tabs_header_private">个无痕标签</string>
 </resources>

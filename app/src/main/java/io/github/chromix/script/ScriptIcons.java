@@ -32,10 +32,19 @@ public final class ScriptIcons {
     };
     private final LruCache<String, Long> failed = new LruCache<>(128);
     private final Map<String, List<WeakReference<View>>> pending = new HashMap<>();
+    private final java.util.WeakHashMap<View, WeakReference<View>> fallbacks = new java.util.WeakHashMap<>();
 
-    public void close() { worker.shutdownNow(); main.removeCallbacksAndMessages(null); pending.clear(); }
+    public void close() {
+        worker.shutdownNow(); main.removeCallbacksAndMessages(null); pending.clear(); fallbacks.clear();
+    }
 
     public void bind(ImageView view, UserScript script, String sourceUrl) {
+        bind(view, script, sourceUrl, null);
+    }
+
+    public void bind(ImageView view, UserScript script, String sourceUrl, View fallback) {
+        if (fallback != null) fallbacks.put(view, new WeakReference<>(fallback));
+        else fallbacks.remove(view);
         bind(view, ScriptDetails.icon(script, sourceUrl), null);
     }
 
@@ -46,10 +55,16 @@ public final class ScriptIcons {
     private void bind(View view, String source, Drawable fallback) {
         String address = ScriptImageSource.address(source);
         Object previous = view.getTag();
-        if (address.equals(previous)) return;
+        if (address.equals(previous)) {
+            if (view instanceof ImageView) {
+                setFallbackVisibility(view, view.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+            return;
+        }
         view.setTag(address);
         if (view instanceof ImageView) {
             ((ImageView) view).setImageDrawable(null); view.setVisibility(View.GONE);
+            setFallbackVisibility(view, View.VISIBLE);
         } else ((TextView) view).setCompoundDrawablesRelative(fallback, null, null, null);
         if (address.isEmpty()) return;
         Bitmap saved = cache.get(address);
@@ -75,15 +90,22 @@ public final class ScriptIcons {
         }); } catch (java.util.concurrent.RejectedExecutionException busy) { pending.remove(address); }
     }
 
-    private static void display(View view, Bitmap bitmap) {
+    private void display(View view, Bitmap bitmap) {
         if (view instanceof ImageView) {
             ((ImageView) view).setImageBitmap(bitmap); view.setVisibility(View.VISIBLE);
+            setFallbackVisibility(view, View.GONE);
         } else {
             Drawable drawable = new BitmapDrawable(view.getResources(), bitmap);
             int size = Math.round(18 * view.getResources().getDisplayMetrics().density);
             drawable.setBounds(0, 0, size, size);
             ((TextView) view).setCompoundDrawablesRelative(drawable, null, null, null);
         }
+    }
+
+    private void setFallbackVisibility(View image, int visibility) {
+        WeakReference<View> ref = fallbacks.get(image);
+        View fallback = ref == null ? null : ref.get();
+        if (fallback != null) fallback.setVisibility(visibility);
     }
 
     static Bitmap decode(byte[] bytes) {

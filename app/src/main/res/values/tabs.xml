@@ -24,7 +24,6 @@
     </plurals>
     <string name="tabs_empty">No open tabs</string>
     <string name="tabs_empty_private">No incognito tabs</string>
-    <string name="tabs_empty_groups">No tab groups</string>
     <string name="tabs_group_name">Group name</string>
     <plurals name="tabs_count">
         <item quantity="one">%1$d tab</item>
@@ -54,4 +53,14 @@
     <string name="tabs_by_name">By name</string>
     <string name="tabs_by_count">By tab count</string>
     <string name="tabs_locked">Open incognito tabs in Chrome</string>
+    <string name="tabs_back_all">All tabs</string>
+    <string name="tabs_search_hint">Search title or domain…</string>
+    <string name="tabs_search_empty">No matching tabs</string>
+    <string name="tabs_view_cards">Card view</string>
+    <string name="tabs_view_list">List view</string>
+    <string name="tabs_private_badge">Private</string>
+    <string name="tabs_new_short">New</string>
+    <string name="tabs_new_in_group">New in group</string>
+    <string name="tabs_header_regular">tabs</string>
+    <string name="tabs_header_private">incognito</string>
 </resources>

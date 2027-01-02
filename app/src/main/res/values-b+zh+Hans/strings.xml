@@ -459,10 +459,12 @@
     <string name="degraded_label">" · 降级 "</string>
     <string name="errors_label">" · 异常 "</string>
     <string name="finished">" · 已结束 "</string>
+    <string name="inactive_label">" · 未启用 "</string>
     <string name="check_again">重新检查</string>
     <string name="copy_report">复制报告</string>
     <string name="browser_and_core">网页与核心</string>
-    <string name="ad_blocking_hooks">广告拦截入口</string>
+    <string name="ad_blocking_hooks">广告拦截</string>
+    <string name="chrome_enhancements">Chrome 增强</string>
     <string name="settings_and_system">设置与系统</string>
     <string name="startup">启动与初始化</string>
     <string name="checked">"已刷新 · "</string>
@@ -928,13 +930,13 @@
     <string name="license_camera">相机预览、生命周期与图片选择</string>
     <string name="license_zxing">离线二维码识别</string>
     <string name="menu_exit">退出</string>
-    <string name="menu_exit_confirm">退出浏览器？</string>
     <string name="menu_collapse">收起</string>
     <string name="menu_tools_page">常用工具 · %1$d/%2$d</string>
     <string name="menu_running">运行 %1$d / %2$d 个</string>
-    <string name="menu_blocked">已拦截 %1$s 次</string>
     <string name="menu_page_count">本页拦截</string>
     <string name="menu_filter_settings">拦截设置</string>
+    <string name="menu_find_scripts">查找脚本</string>
+    <string name="menu_script_settings">脚本设置</string>
     <string name="bottom_menu_customize_ntp">自定义新标签页页面</string>
     <string name="menu_read_aloud">朗读</string>
     <string name="menu_reader">阅读模式</string>
@@ -942,4 +944,11 @@
     <string name="menu_recent_tabs">最近的标签页</string>
     <string name="menu_add_group">添加到新分组</string>
     <string name="menu_install">添加到桌面</string>
+    <string name="menu_bento_blocked_sub">本页已拦截</string>
+    <string name="menu_bento_rules_sub">已就绪规则</string>
+    <string name="menu_bento_scripts_sub">运行中</string>
+    <string name="menu_bento_scripts_enabled_sub">已启用脚本</string>
+    <string name="menu_bento_paused">本站已暂停</string>
+    <string name="menu_bento_incognito_off">无痕未启用</string>
+    <string name="menu_bento_ready">引擎就绪</string>
 </resources>

@@ -39,10 +39,17 @@ final class AdBlockPanels {
 
     static void siteSwitch(NativeScriptUi ui, LinearLayout parent, String site,
                            java.util.function.Consumer<Boolean> changed) {
+        siteSwitch(ui, parent, site, false, changed);
+    }
+
+    static void siteSwitch(NativeScriptUi ui, LinearLayout parent, String site, boolean compact,
+                           java.util.function.Consumer<Boolean> changed) {
         Context context = parent.getContext();
         try {
-            var toggle = ui.panelSwitch(parent, string(context, R.string.enable_ad_blocking_on_this_site),
-                    ui.adblock.storedSiteEnabled(site));
+            String desc = string(context, R.string.enable_ad_blocking_on_this_site);
+            boolean checked = ui.adblock.storedSiteEnabled(site);
+            var toggle = compact ? ui.compactPanelSwitch(parent, desc, checked)
+                    : ui.panelSwitch(parent, desc, checked);
             toggle.setOnCheckedChangeListener((view, enabled) -> {
                 try {
                     ui.adblock.siteEnabled(site, enabled);
@@ -117,8 +124,8 @@ final class AdBlockPanels {
             statusCard.setOrientation(LinearLayout.HORIZONTAL);
             statusCard.setGravity(Gravity.CENTER_VERTICAL);
             if (host.inMenu()) {
-                statusCard.setPaddingRelative(NativeUi.dp(ctx, 6), NativeUi.dp(ctx, 8),
-                        NativeUi.dp(ctx, 2), NativeUi.dp(ctx, 4));
+                statusCard.setPaddingRelative(NativeUi.dp(ctx, 6), NativeUi.dp(ctx, 2),
+                        NativeUi.dp(ctx, 2), NativeUi.dp(ctx, 6));
             } else {
                 statusCard.setBackground(NativeUi.shape(ctx, NativeUi.surface(ctx), 20));
                 statusCard.setClipToOutline(true);
@@ -144,12 +151,13 @@ final class AdBlockPanels {
             status.setIncludeFontPadding(false);
             status.setPadding(0, NativeUi.dp(ctx, 4), 0, 0);
 
-            siteSwitch(ui, statusCard, site, value -> host.notifyChanged(
+            siteSwitch(ui, statusCard, site, host.inMenu(), value -> host.notifyChanged(
                     (value ? string(activity, R.string.resumed) : string(activity, R.string.paused))
                             + string(activity, R.string.ad_blocking_on_this_site),
                     () -> ui.reloadTab(activity, tab, contents, host::dismiss)));
             if (host.inMenu()) {
                 LinearLayout stats = ui.actions(container);
+                ((LinearLayout.LayoutParams) stats.getLayoutParams()).topMargin = NativeUi.dp(ctx, 4);
                 pageCount = counter(ui, stats, R.string.menu_page_count);
                 if (!privateTab) totalCount = counter(ui, stats, R.string.total_blocked);
             } else if (host.embedded()) {
@@ -225,7 +233,20 @@ final class AdBlockPanels {
                 }
                 if (currentPage != null) {
                     if (!TextUtils.equals(currentPage.getText(), count)) currentPage.setText(count);
-                    host.summary(ModuleStrings.forHost(ctx).getString(R.string.menu_blocked, count));
+                    boolean globalOn = ui.adblock.enabled();
+                    boolean siteOn = true;
+                    try { siteOn = ui.adblock.storedSiteEnabled(site); }
+                    catch (Exception ignored) { }
+                    if (!globalOn || !siteOn) {
+                        host.badge("—", ModuleStrings.string(ctx, !globalOn ? R.string.off : R.string.menu_bento_paused));
+                    } else {
+                        String badgeCount = count;
+                        try {
+                            badgeCount = BottomMenuContent.formatCompactCount(
+                                    Long.parseLong(count), ModuleStrings.locale(ctx));
+                        } catch (NumberFormatException ignored) { }
+                        host.badge(badgeCount, ModuleStrings.string(ctx, R.string.menu_bento_blocked_sub));
+                    }
                     if (total != null) {
                         long n = ui.adblock.totalBlocked();
                         String value = n < 0 ? "—" : Long.toString(n);
@@ -254,15 +275,27 @@ final class AdBlockPanels {
 
     private static TextView counter(NativeScriptUi ui, LinearLayout stats, int label) {
         Context ctx = stats.getContext();
+        int innerCardFill = NativeUi.dark(ctx) ? NativeUi.surface(ctx) : NativeUi.panelSurface(ctx);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(0, NativeUi.dp(ctx, 8), 0, 0);
-        stats.addView(box, new LinearLayout.LayoutParams(0, -2, 1));
+        box.setBackground(NativeUi.shape(ctx, innerCardFill, 14));
+        box.setPadding(NativeUi.dp(ctx, 10), NativeUi.dp(ctx, 10),
+                NativeUi.dp(ctx, 10), NativeUi.dp(ctx, 10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        if (stats.getChildCount() > 0) lp.setMarginStart(NativeUi.dp(ctx, 6));
+        stats.addView(box, lp);
         TextView value = ui.text(box, "—", 20);
+        value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        value.setFontFeatureSettings("tnum");
+        value.setIncludeFontPadding(false);
         value.setTextColor(NativeUi.accent(ctx));
         value.setGravity(Gravity.CENTER);
-        ui.secondary(box, string(ctx, label)).setGravity(Gravity.CENTER);
+        TextView caption = ui.secondary(box, string(ctx, label));
+        caption.setTextSize(11.5f);
+        caption.setIncludeFontPadding(false);
+        caption.setPadding(0, NativeUi.dp(ctx, 3), 0, 0);
+        caption.setGravity(Gravity.CENTER);
         return value;
     }
 
