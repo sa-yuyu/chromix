@@ -33,7 +33,7 @@ public final class BottomToolbarConfigTest {
 
     @Test public void editorUsesMenuBoundariesWithoutCountingHiddenOrFixedActions() throws Exception {
         var order = new java.util.ArrayList<>(BottomToolbarConfig.DEFAULT_MENU_ORDER);
-        order.addAll(List.of("new_tab_menu_id", "recent_tabs_menu_id", "help_id"));
+        order.add("help_id");
         var hidden = Set.of("downloads_menu_id", "share_menu_id", "preferences_id", "help_id");
         var config = new BottomToolbarConfig(order, hidden);
         var parts = config.editorSections();
@@ -43,8 +43,8 @@ public final class BottomToolbarConfigTest {
         assertEquals(List.of("downloads_menu_id", "help_id"), parts.hidden());
         assertEquals(4, parts.quick().size());
         var pages = BottomToolbarConfig.toolPages(parts.tools());
-        assertEquals(1, pages.size());
-        assertEquals("recent_tabs_menu_id", pages.get(0).get(6));
+        assertEquals(List.of(8, 7), pages.stream().map(List::size).toList());
+        assertEquals("new_incognito_tab_menu_id", pages.get(0).get(7));
         assertEquals(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, parts.quick().get(3));
         java.util.Collections.swap(order, order.indexOf(parts.quick().get(3)), order.indexOf(parts.tools().get(0)));
         var restored = BottomToolbarConfig.fromStorage(new BottomToolbarConfig(order, hidden).toJson().toString());
@@ -59,6 +59,28 @@ public final class BottomToolbarConfigTest {
         assertEquals(order.size() - 5, empty.hidden().size());
     }
 
+    @Test public void builtInLayoutKeepsTwoToolPagesOnResetAndRestore() throws Exception {
+        var defaults = BottomToolbarConfig.defaults();
+        var restored = BottomToolbarConfig.fromStorage(defaults.toJson().toString());
+        for (var config : List.of(defaults, BottomToolbarConfig.fromStorage(""), restored)) {
+            var merged = BottomToolbarConfig.mergeMenuItemsWithPlaceholders(
+                    List.of("future_menu_id", "offline_page_id", "readaloud_menu_id"), key -> key,
+                    config.menuOrder(), config.menuHidden(), key -> key);
+            var sections = BottomToolbarConfig.sections(merged, key -> key);
+            assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id",
+                    "downloads_menu_id", "find_in_page_id"), sections.quick());
+            var pages = BottomToolbarConfig.toolPages(sections.tools());
+            assertEquals(List.of("chromix_userscripts", "chromix_adblock", "request_desktop_site_id",
+                    "translate_id", "reader_mode_menu_id", "universal_install", "quick_delete_menu_id",
+                    "recent_tabs_menu_id"), pages.get(0));
+            assertEquals(List.of("new_incognito_tab_menu_id", "new_tab_menu_id", "offline_page_id",
+                    "add_to_group_menu_id", "ntp_customization_id", "readaloud_menu_id",
+                    "chromix_settings", "chromix_edit_menu"), pages.get(1));
+            assertEquals(List.of("future_menu_id"), pages.get(2));
+            assertEquals(5, sections.fixed().size());
+        }
+    }
+
     @Test public void visibleSectionsKeepHostActionsSeparateAndNeverRepeatItems() {
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
                 REGULAR_PAGE_LIVE, s -> s, List.of(), BottomToolbarConfig.defaults().menuHidden());
@@ -69,9 +91,9 @@ public final class BottomToolbarConfigTest {
                 "find_in_page_id"), parts.quick());
         var pages = BottomToolbarConfig.toolPages(parts.tools());
         assertEquals(List.of("chromix_userscripts", "chromix_adblock", "request_desktop_site_id",
-                "translate_id", "offline_page_id", "new_tab_menu_id", "new_incognito_tab_menu_id",
-                "quick_delete_menu_id"), pages.get(0));
-        assertEquals(List.of("recent_tabs_menu_id"), pages.get(1));
+                "translate_id", "quick_delete_menu_id", "recent_tabs_menu_id", "new_incognito_tab_menu_id",
+                "new_tab_menu_id"), pages.get(0));
+        assertEquals(List.of("offline_page_id"), pages.get(1));
         assertFalse(merged.contains("back_menu_id"));
         assertFalse(merged.contains("forward_menu_id"));
         assertFalse(merged.contains("homepage_menu_id"));
@@ -88,9 +110,9 @@ public final class BottomToolbarConfigTest {
         }
     }
 
-    @Test public void settingsTileIsOptInIndependentlyOfLegacyFooterVisibility() throws Exception {
+    @Test public void settingsTileDefaultAndLegacyFooterVisibilityAreIndependent() throws Exception {
         String tile = BottomToolbarConfig.SYNTHETIC_SETTINGS;
-        assertFalse(BottomToolbarConfig.defaults().showSettingsTile());
+        assertTrue(BottomToolbarConfig.defaults().showSettingsTile());
         var legacy = new BottomToolbarConfig(List.of("settings_menu_id"), Set.of("preferences_id"));
         assertFalse(legacy.showSettingsTile());
         assertTrue(legacy.editorSections().hidden().isEmpty());
@@ -171,8 +193,8 @@ public final class BottomToolbarConfigTest {
                 "downloads_menu_id", "preferences_id", "new_tab_menu_id", "recent_tabs_menu_id");
         List<String> merged = BottomToolbarConfig.mergeMenuItems(
                 ntpLive, s -> s, List.of(), Set.of("downloads_menu_id"));
-        assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id", "preferences_id",
-                "new_tab_menu_id", "recent_tabs_menu_id"), merged);
+        assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id",
+                "recent_tabs_menu_id", "new_tab_menu_id", "preferences_id"), merged);
     }
 
     @Test public void placeholdersKeepExactPageOneOrderWithoutOverridingHiddenItems() {
@@ -183,9 +205,12 @@ public final class BottomToolbarConfigTest {
         List<String> merged = BottomToolbarConfig.mergeMenuItemsWithPlaceholders(
                 ntpLive, s -> s, List.of(), Set.of(),
                 key -> BottomToolbarConfig.DEFAULT_MENU_KEY_SET.contains(key) ? "placeholder:" + key : null);
-        assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER, merged.subList(0, 15).stream()
+        int defaults = BottomToolbarConfig.DEFAULT_MENU_ORDER.size();
+        assertTrue(merged.contains("placeholder:readaloud_menu_id"));
+        assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER, merged.subList(0, defaults).stream()
                 .map(item -> item.replace("placeholder:", "")).toList());
-        assertEquals(List.of("new_tab_menu_id", "recent_tabs_menu_id"), merged.subList(15, 17));
+        assertEquals(defaults, merged.size());
+        assertTrue(merged.containsAll(ntpLive));
 
         List<String> filtered = BottomToolbarConfig.mergeMenuItemsWithPlaceholders(
                 ntpLive, s -> s, List.of(), Set.of("translate_id", "share_menu_id"),

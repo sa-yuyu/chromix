@@ -8,6 +8,8 @@ import io.github.chromix.R;
 import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.script.BottomToolbarConfig;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +65,9 @@ final class BottomBarMenuModel {
         }
     }
 
-    static List<MenuEntry> readLiveEntries(Activity activity, Object delegate) throws IllegalAccessException {
+    record LiveMenu(Object model, List<MenuEntry> entries) {}
+
+    static LiveMenu readLiveEntries(Activity activity, Object delegate) throws IllegalAccessException {
         // Chrome inlines getMenuItems() into its menu presenter. Reproduce its state
         // transition before any asynchronous readability update can use the list.
         Object modelList = BottomBarMenuModel.build(delegate,
@@ -71,10 +75,49 @@ final class BottomBarMenuModel {
                 ChromeHostResolver.requireField("app_menu_delegate_readaloud_added"),
                 ChromeHostResolver.requireField("app_menu_delegate_model_list"),
                 () -> ChromeHostResolver.call("menu_build", delegate));
-        return extractOrDismiss(delegate, () -> extractEntries(activity, modelList), BottomBarMenuModel::dismissDelegate);
+        return extractOrDismiss(delegate, () -> new LiveMenu(modelList, extractEntries(activity, modelList)),
+                BottomBarMenuModel::dismissDelegate);
     }
 
-    private static List<MenuEntry> extractEntries(Activity activity, Object modelList) {
+    static Runnable observe(Object model, Runnable changed) {
+        if (!ChromeHostResolver.has("menu_list_add_observer")
+                || !ChromeHostResolver.has("menu_list_remove_observer")) return null;
+        return observe(model, ChromeHostResolver.require("menu_list_add_observer"),
+                ChromeHostResolver.require("menu_list_remove_observer"), changed);
+    }
+
+    static Runnable observe(Object model, Method add, Method remove, Runnable changed) {
+        if (add.getParameterCount() != 1 || remove.getParameterCount() != 1
+                || !add.getDeclaringClass().isInstance(model) || !remove.getDeclaringClass().isInstance(model)) return null;
+        Class<?> type = add.getParameterTypes()[0];
+        if (!type.isInterface() || remove.getParameterTypes()[0] != type) return null;
+        try {
+            for (Method method : type.getMethods()) {
+                if (!java.lang.reflect.Modifier.isStatic(method.getModifiers()) && method.getReturnType() != void.class)
+                    return null;
+            }
+            Object observer = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
+                if (method.getDeclaringClass() == Object.class) {
+                    return switch (method.getName()) {
+                        case "equals" -> proxy == args[0];
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        default -> "ChromixMenuObserver";
+                    };
+                }
+                changed.run();
+                return null;
+            });
+            add.invoke(model, observer);
+            return () -> {
+                try { remove.invoke(model, observer); }
+                catch (ReflectiveOperationException | RuntimeException ignored) {}
+            };
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    static List<MenuEntry> extractEntries(Activity activity, Object modelList) {
         @SuppressWarnings("unchecked")
         List<Object> rows = (List<Object>) ChromeHostResolver.get("menu_items", modelList);
         if (rows == null || rows.isEmpty()) return ensureSyntheticEntries(activity, new ArrayList<>());

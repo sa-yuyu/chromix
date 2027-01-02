@@ -38,6 +38,7 @@ public final class ChromeDexBottomBarTest {
             "location_bar_set_back_visible",
             "activity_tab_set",
             "tab_can_go_back", "tab_go_back", "tab_can_go_forward", "tab_go_forward",
+            "menu_list_add_observer", "menu_list_remove_observer",
             "app_menu_delegate_ctor", "app_menu_item_extras",
             "menu_key_title_condensed", "menu_key_enabled", "menu_key_checkable",
             "menu_key_checked", "menu_key_icon_show_badge", "menu_key_icon_no_tint",
@@ -66,6 +67,12 @@ public final class ChromeDexBottomBarTest {
         assertEquals("c", result.members().get("bottom_bar_enabled").name());
         assertTrue(result.members().get("bottom_bar_enabled").isStatic());
         var members = result.members();
+        var add = members.get("menu_list_add_observer");
+        var remove = members.get("menu_list_remove_observer");
+        assertEquals(add.owner(), remove.owner());
+        assertEquals(add.parameters(), remove.parameters());
+        assertEquals("c", add.name());
+        assertEquals("s", remove.name());
         var about = members.get("page_info_about_id");
         var history = members.get("page_info_history_id");
         assertNotNull(result.failures().get("page_info_about_id"), about);

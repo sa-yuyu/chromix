@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 79;
+    public static final int SCHEMA = 80;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -70,6 +70,7 @@ public final class ChromeDexIndex {
             "settings_back_host", "preference_find", "preference_add", "preference_key", "preference_summary",
             "preference_title", "preference_order_value", "preference_order", "preference_children",
             "preference_extras", "preference_fragment", "menu_build", "menu_group", "menu_context", "menu_items",
+            "menu_list_add_observer", "menu_list_remove_observer",
             "menu_template", "menu_builder", "menu_model", "menu_handler", "menu_model_values", "menu_row_model",
             "menu_set", "menu_click", "nav_primary", "nav_same_document", "nav_transition", "nav_gesture",
             "nav_contents", "nav_error", "nav_committed", "nav_page", "lifecycle_resume", "lifecycle_pause",

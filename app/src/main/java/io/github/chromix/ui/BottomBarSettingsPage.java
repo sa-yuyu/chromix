@@ -65,7 +65,9 @@ final class BottomBarSettingsPage {
             case "preferences_id", BottomToolbarConfig.SYNTHETIC_SETTINGS -> Icon.SETTINGS;
             case "reload_menu_id" -> Icon.UPDATE;
             case "info_menu_id" -> Icon.GLOBE;
+            case "ntp_customization_id" -> Icon.EDIT;
             case "reader_mode_menu_id" -> Icon.READER;
+            case BottomToolbarConfig.READ_ALOUD -> Icon.READ_ALOUD;
             case "new_tab_menu_id" -> Icon.NEW_TAB;
             case "new_incognito_tab_menu_id" -> Icon.PRIVATE;
             case "add_to_group_menu_id" -> Icon.FOLDER;
@@ -91,7 +93,7 @@ final class BottomBarSettingsPage {
             case "universal_install" -> R.string.menu_install;
             case "all_bookmarks_menu_id", "downloads_menu_id", "open_history_menu_id", "find_in_page_id",
                     "translate_id", "request_desktop_site_id", "offline_page_id", "new_tab_menu_id",
-                    "quick_delete_menu_id" -> fallbackMenuLabelRes(key);
+                    "quick_delete_menu_id", BottomToolbarConfig.READ_ALOUD -> fallbackMenuLabelRes(key);
             default -> 0;
         };
         return res == 0 ? hostTitle : string(context, res);
@@ -119,7 +121,9 @@ final class BottomBarSettingsPage {
             case "recent_tabs_menu_id" -> R.string.bottom_menu_label_recent_tabs;
             case "reload_menu_id" -> R.string.bottom_bar_action_reload;
             case "find_in_page_id" -> R.string.bottom_bar_action_find_in_page;
+            case "ntp_customization_id" -> R.string.bottom_menu_customize_ntp;
             case "reader_mode_menu_id" -> R.string.bottom_menu_label_reader_mode;
+            case BottomToolbarConfig.READ_ALOUD -> R.string.menu_read_aloud;
             case "universal_install" -> R.string.bottom_menu_label_install_app;
             case "help_id" -> R.string.bottom_menu_label_help;
             case "homepage_menu_id" -> R.string.bottom_bar_action_home;

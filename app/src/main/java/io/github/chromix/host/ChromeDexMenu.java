@@ -22,6 +22,8 @@ final class ChromeDexMenu {
         index.resolve("menu_group", () -> index.referenced(index.implementation(index.require("menu_build")), ref -> ref.getDefiningClass().equals(index.definition(index.require("menu_build").owner()).getSuperclass()) && signature(ref,"I")));
         index.resolveField("menu_context", () -> uniqueField(index.hierarchyFields(index.require("menu_build").owner()), field -> !staticField(field) && field.getType().equals(CONTEXT)));
         index.resolveField("menu_items", () -> uniqueField(index.hierarchyFields(index.require("menu_build").result()), field -> !staticField(field) && field.getType().equals("Ljava/util/ArrayList;")));
+        index.resolve("menu_list_add_observer", () -> listObserverMethod("add"));
+        index.resolve("menu_list_remove_observer", () -> listObserverMethod("remove"));
         index.resolve("menu_template", () -> index.referenced(index.implementation(index.require("menu_build")), ref -> signature(ref,PROPERTY,CONTEXT,"I","I","I","I")));
         index.resolve("menu_builder", () -> unique(index.methods(index.require("menu_template").owner()), method -> !instance(method) && method.getParameterTypes().size()==3
                 && method.getParameterTypes().get(0).toString().startsWith("L") && method.getParameterTypes().subList(1,3).equals(List.of("I","Z")) && method.getReturnType().startsWith("L")));
@@ -41,6 +43,27 @@ final class ChromeDexMenu {
             Method base=unique(index.activityMethods(), method -> strings(method).contains("MobileMenuSettings") && method.getReturnType().equals("Z")
                     && method.getParameterTypes().size()==4 && method.getParameterTypes().subList(0,3).equals(List.of("I","Z",BUNDLE)));
             return unique(index.methods("Lorg/chromium/chrome/browser/ChromeTabbedActivity;"), method -> method.getName().equals(base.getName()) && method.getParameterTypes().equals(base.getParameterTypes()) && method.getReturnType().equals("Z"));
+        });
+    }
+
+    // ListModelBase inherits ListObservableImpl. Both registration methods delegate to
+    // ObserverList, whose mutations are distinguishable even after name obfuscation.
+    private Method listObserverMethod(String mutation) {
+        String base = index.definition(index.require("menu_items").owner()).getSuperclass();
+        return unique(index.methods(base), method -> {
+            if (!instance(method) || !method.getReturnType().equals("V")
+                    || method.getParameterTypes().size() != 1) return false;
+            String type = method.getParameterTypes().get(0).toString();
+            if (!index.classes.containsKey(type) || (index.definition(type).getAccessFlags() & 0x200) == 0)
+                return false;
+            var calls = references(method);
+            if (calls.size() != 1) return false;
+            var call = calls.iterator().next();
+            if (!signature(call, "Z", "Ljava/lang/Object;")
+                    || !index.classes.containsKey(call.getDefiningClass())) return false;
+            Method change = index.referenced(method, ref -> ref.equals(call));
+            return references(change).stream().anyMatch(ref ->
+                    ref.getDefiningClass().equals("Ljava/util/ArrayList;") && ref.getName().equals(mutation));
         });
     }
 

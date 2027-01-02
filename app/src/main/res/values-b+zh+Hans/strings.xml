@@ -936,6 +936,8 @@
     <string name="menu_blocked">已拦截 %1$s 次</string>
     <string name="menu_page_count">本页拦截</string>
     <string name="menu_filter_settings">拦截设置</string>
+    <string name="bottom_menu_customize_ntp">自定义新标签页页面</string>
+    <string name="menu_read_aloud">朗读</string>
     <string name="menu_reader">阅读模式</string>
     <string name="menu_private_tab">新建无痕页</string>
     <string name="menu_recent_tabs">最近的标签页</string>

@@ -937,6 +937,8 @@
     <string name="menu_blocked">%1$s blocked</string>
     <string name="menu_page_count">This page</string>
     <string name="menu_filter_settings">Ad settings</string>
+    <string name="bottom_menu_customize_ntp">Customize new tab page</string>
+    <string name="menu_read_aloud">Read aloud</string>
     <string name="menu_reader">Reading mode</string>
     <string name="menu_private_tab">Incognito tab</string>
     <string name="menu_recent_tabs">Recent tabs</string>

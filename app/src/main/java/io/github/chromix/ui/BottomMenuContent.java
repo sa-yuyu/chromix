@@ -50,7 +50,7 @@ final class BottomMenuContent {
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Context ctx;
     private final Actions actions;
-    private final BottomToolbarConfig.Sections<MenuEntry> sections;
+    private BottomToolbarConfig.Sections<MenuEntry> sections;
     private final BrowserTabs.Page page;
     final ScrollView scroll;
     private final LinearLayout body;
@@ -67,7 +67,18 @@ final class BottomMenuContent {
         body = column();
         body.setPadding(dp(16), 0, dp(16), dp(12));
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        home();
+        home(0);
+    }
+
+    void refresh(List<MenuEntry> entries) {
+        if (!actions.current()) return;
+        int oldIndex = pager == null ? 0 : pager.index;
+        sections = BottomToolbarConfig.sections(entries, MenuEntry::stableKey);
+        pager = null;
+        body.removeAllViews();
+        home(oldIndex);
+        // The old grid can still have a parent in the detached pager.
+        if (expansion != null && expansion.group.getRootView() != scroll.getRootView()) close();
     }
 
     private int dp(int n) { return NativeUi.dp(ctx, n); }
@@ -256,13 +267,13 @@ final class BottomMenuContent {
         append(body, header, 0);
     }
 
-    private void home() {
+    private void home(int index) {
         identity();
         if (!sections.quick().isEmpty()) rows(section(14), sections.quick(), 4);
         List<List<MenuEntry>> pages = BottomToolbarConfig.toolPages(sections.tools());
         if (pages.size() == 1) rows(section(SECTION_GAP), pages.get(0), 2);
         if (pages.size() > 1) {
-            pager = new ToolPager(pages);
+            pager = new ToolPager(pages, index);
             append(body, pager, SECTION_GAP);
         }
         LinearLayout footer = row();
@@ -293,8 +304,9 @@ final class BottomMenuContent {
         final LinearLayout dots = row();
         int index;
 
-        ToolPager(List<List<MenuEntry>> pages) {
+        ToolPager(List<List<MenuEntry>> pages, int initialIndex) {
             super(ctx);
+            index = Math.min(initialIndex, pages.size() - 1);
             addView(grids, new LinearLayout.LayoutParams(-1, -2));
             HorizontalScrollView strip = new HorizontalScrollView(ctx);
             strip.setHorizontalScrollBarEnabled(false);
@@ -451,6 +463,7 @@ final class BottomMenuContent {
                 View button = tile(item, columns, group, line);
                 slot(line, button);
             }
+            if (expansion != null && expansion.line == line) group.addView(expansion.container);
             if (columns == 2 && line.getChildCount() == 1) {
                 View spacer = new View(ctx);
                 spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -488,8 +501,19 @@ final class BottomMenuContent {
             TextView note = text("", 12, muted());
             note.setVisibility(View.GONE);
             if (!quick) append(labels, note, 1);
-            Expansion panel = new Expansion(key, button, arrow, note, group, line, normal, title);
-            panel.style(false);
+            Expansion panel;
+            if (expansion != null && expansion.key.equals(key)) {
+                panel = expansion;
+                panel.group.removeView(panel.container);
+                note.setText(panel.note.getText());
+                note.setVisibility(panel.note.getVisibility());
+                panel.bind(button, arrow, note, group, line, normal, title);
+                panel.style(true);
+            } else {
+                panel = new Expansion(key);
+                panel.bind(button, arrow, note, group, line, normal, title);
+                panel.style(false);
+            }
             button.setOnClickListener(v -> {
                 if (!actions.current()) { actions.dismiss(); return; }
                 boolean collapse = expansion == panel;
@@ -503,17 +527,19 @@ final class BottomMenuContent {
     }
 
     private final class Expansion {
-        final String key, title;
-        final LinearLayout button, group, line;
-        final ImageView arrow;
-        final TextView note;
-        final int normal;
+        final String key;
+        String title;
+        LinearLayout button, group, line;
+        ImageView arrow;
+        TextView note;
+        int normal;
         NativeScriptUi.PanelSession session;
         LinearLayout container;
 
-        Expansion(String key, LinearLayout button, ImageView arrow, TextView note,
+        Expansion(String key) { this.key = key; }
+
+        void bind(LinearLayout button, ImageView arrow, TextView note,
                 LinearLayout group, LinearLayout line, int normal, String title) {
-            this.key = key;
             this.title = title;
             this.button = button;
             this.arrow = arrow;

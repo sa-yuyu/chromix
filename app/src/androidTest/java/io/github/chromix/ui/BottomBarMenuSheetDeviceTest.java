@@ -506,9 +506,12 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 Context ctx = context(locale, locale == Locale.ENGLISH, 1.4f);
                 MenuActions actions = new MenuActions();
                 var entries = new ArrayList<BottomBarMenuModel.MenuEntry>();
-                for (String key : io.github.chromix.script.BottomToolbarConfig.DEFAULT_MENU_ORDER) entries.add(item(key));
-                entries.add(item("seventh"));
-                entries.add(item("eighth"));
+                // Keep the delete action unique on the second page in this layout fixture.
+                for (String key : List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
+                        "find_in_page_id", BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, BottomToolbarConfig.SYNTHETIC_ADBLOCK,
+                        "request_desktop_site_id", "translate_id", "reader_mode_menu_id", "universal_install",
+                        "offline_page_id", "recent_tabs_menu_id")) entries.add(item(key));
+                entries.add(item("info_menu_id"));
                 entries.add(item("other"));
                 entries.add(item("quick_delete_menu_id"));
                 entries.add(item("second"));
@@ -586,6 +589,98 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         });
     }
 
+    public interface Changes {
+        void added(int index, int count);
+        void removed(int index, int count);
+        void changed(int index, int count, Object payload);
+    }
+
+    public static final class LiveRows {
+        final List<Changes> listeners = new ArrayList<>();
+        public void add(Changes listener) { listeners.add(listener); }
+        public void remove(Changes listener) { listeners.remove(listener); }
+    }
+
+    public void testNativeListChangesRefreshReadAloudAndKeepPanelsAndPages() throws Throwable {
+        var addMethod = LiveRows.class.getMethod("add", Changes.class);
+        var removeMethod = LiveRows.class.getMethod("remove", Changes.class);
+        runTestOnUiThread(() -> {
+            for (Locale locale : List.of(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
+                boolean zh = locale.equals(Locale.SIMPLIFIED_CHINESE);
+                Context ctx = context(locale, !zh, 1.3f);
+                String label = zh ? "朗读" : "Read aloud";
+                String key = BottomToolbarConfig.READ_ALOUD;
+                assertEquals(Icon.READ_ALOUD, BottomBarSettingsPage.fallbackMenuIcon(key));
+                assertEquals(label, BottomBarSettingsPage.menuLabel(ctx, key, "Host title"));
+                var live = new ArrayList<BottomBarMenuModel.MenuEntry>();
+                for (String id : BottomToolbarConfig.DEFAULT_MENU_ORDER) {
+                    if (!id.equals(key) && !id.equals(BottomToolbarConfig.SYNTHETIC_EDIT)
+                            && !id.equals(BottomToolbarConfig.SYNTHETIC_SETTINGS)) live.add(item(id));
+                }
+                var rows = new LiveRows();
+                var actions = new MenuActions();
+                java.util.function.Function<String, BottomBarMenuModel.MenuEntry> placeholder =
+                        id -> BottomBarMenuSheet.buildPlaceholder(ctx, id, java.util.Map.of());
+                java.util.function.Supplier<List<BottomBarMenuModel.MenuEntry>> entries = () ->
+                        BottomBarMenuSheet.menuEntries(ctx, live, BottomToolbarConfig.defaults(), placeholder);
+                var menu = new BottomMenuContent(ctx, entries.get(), null, actions);
+                layout(menu.scroll);
+                assertFalse(find(menu.scroll, label).isEnabled());
+                var remove = BottomBarMenuModel.observe(rows, addMethod, removeMethod,
+                        () -> menu.refresh(entries.get()));
+                assertNotNull(remove);
+                var listener = rows.listeners.get(0);
+                assertTrue(find(menu.scroll, BottomToolbarConfig.SYNTHETIC_USERSCRIPTS).performClick());
+                var original = actions.expanded;
+                live.add(item(key));
+                listener.added(live.size() - 1, 1);
+                layout(menu.scroll);
+                assertSame(original, actions.expanded);
+                assertNotNull(original.getParent());
+                assertEquals(1, actions.starts);
+                assertEquals(0, actions.stops);
+                assertTrue(menu.back());
+                assertEquals(1, actions.stops);
+                View button = find(menu.scroll, label);
+                assertTrue(button.isEnabled());
+                assertTrue(button.performClick());
+                assertEquals(key, actions.selected);
+                View indicator = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 1, 2));
+                assertTrue(indicator.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+                live.add(item("new_host_tool"));
+                listener.added(live.size() - 1, 1);
+                layout(menu.scroll);
+                View updated = find(menu.scroll, ctx.getString(R.string.menu_tools_page, 2, 3));
+                assertNotNull(updated);
+                assertTrue(updated.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+                layout(menu.scroll);
+                assertTrue(find(menu.scroll, "new_host_tool").performClick());
+                assertEquals("new_host_tool", actions.selected);
+                live.removeIf(i -> key.equals(i.stableKey()));
+                listener.removed(0, 1);
+                assertFalse(find(menu.scroll, label).isEnabled());
+                actions.current = false;
+                live.add(item(key));
+                listener.changed(0, 1, null);
+                assertFalse(find(menu.scroll, label).isEnabled());
+                remove.run();
+                assertTrue(rows.listeners.isEmpty());
+                live.add(item("extra"));
+                var legacy = new BottomToolbarConfig(List.of("extra"), java.util.Set.of());
+                live.removeIf(i -> key.equals(i.stableKey()));
+                var migrated = BottomBarMenuSheet.menuEntries(ctx, live, legacy, placeholder);
+                assertEquals("extra", migrated.get(0).stableKey());
+                assertEquals(key, migrated.get(1).stableKey());
+                assertFalse(migrated.get(1).enabled());
+                live.add(item(key));
+                var hidden = new BottomToolbarConfig(List.of("extra"), java.util.Set.of(key));
+                assertFalse(BottomBarMenuSheet.menuEntries(ctx, live, hidden, placeholder).stream()
+                        .anyMatch(i -> key.equals(i.stableKey())));
+                menu.close();
+            }
+        });
+    }
+
     public void testEmptyMenuStillReachesEditorAndExit() throws Throwable {
         runTestOnUiThread(() -> {
             Context ctx = context(Locale.SIMPLIFIED_CHINESE, false, 1f);
@@ -603,6 +698,30 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         });
     }
 
+    public void testBuiltInMenuKeepsTwoFullPagesOnNewTabsWithoutCatalog() throws Throwable {
+        runTestOnUiThread(() -> {
+            for (Locale locale : List.of(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
+                Context ctx = context(locale, locale == Locale.ENGLISH, 1.3f);
+                var host = item("preferences_id");
+                var entries = BottomBarMenuSheet.menuEntries(ctx, List.of(host), BottomToolbarConfig.defaults(),
+                        id -> BottomBarMenuSheet.buildPlaceholder(ctx, id, java.util.Map.of()));
+                var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
+                assertSame(host, parts.fixed().get("preferences_id"));
+                assertEquals(4, parts.quick().size());
+                var pages = BottomToolbarConfig.toolPages(parts.tools());
+                assertEquals(2, pages.size());
+                assertEquals(8, pages.get(0).size());
+                assertEquals(8, pages.get(1).size());
+                for (int i = 0; i < 16; i++) {
+                    assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER.get(i + 4), parts.tools().get(i).stableKey());
+                }
+                assertFalse(pages.get(1).get(4).enabled());
+                assertTrue(pages.get(1).get(6).enabled());
+                assertTrue(pages.get(1).get(7).enabled());
+            }
+        });
+    }
+
     public void testNewTabKeepsAllEightConfiguredToolSlots() throws Throwable {
         runTestOnUiThread(() -> {
             for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
@@ -614,7 +733,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 var live = new ArrayList<BottomBarMenuModel.MenuEntry>();
                 for (int i : new int[]{0, 1, 2, 4, 5, 9, 10}) live.add(item(order.get(i)));
                 live.add(item("preferences_id"));
-                var hidden = java.util.Set.of(BottomToolbarConfig.SYNTHETIC_EDIT);
+                var hidden = java.util.Set.of(BottomToolbarConfig.SYNTHETIC_EDIT, BottomToolbarConfig.READ_ALOUD);
                 var config = new BottomToolbarConfig(order, hidden);
                 var catalog = java.util.Map.of("catalog_only_id", "Saved action");
                 java.util.function.Function<String, BottomBarMenuModel.MenuEntry> fallback =
@@ -644,7 +763,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                         BottomBarMenuModel.MenuEntry::stableKey).tools().get(7));
                 live.remove(webAction);
                 var filtered = new BottomToolbarConfig(order,
-                        java.util.Set.of("universal_install", BottomToolbarConfig.SYNTHETIC_EDIT));
+                        java.util.Set.of("universal_install", BottomToolbarConfig.SYNTHETIC_EDIT, BottomToolbarConfig.READ_ALOUD));
                 assertEquals(7, BottomToolbarConfig.sections(BottomBarMenuSheet.menuEntries(ctx, live, filtered,
                         fallback), BottomBarMenuModel.MenuEntry::stableKey).tools().size());
             }
@@ -727,7 +846,9 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             assertEquals(edit, BottomBarMenuSheet.menuEntries(ctx, live, moved, null).get(0).stableKey());
             var hidden = new BottomToolbarConfig(List.of(), java.util.Set.of(edit));
             var withoutEditor = BottomBarMenuSheet.menuEntries(ctx, live, hidden, null);
-            assertEquals(live.size(), withoutEditor.size());
+            assertEquals(live.size() + 1, withoutEditor.size());
+            assertEquals(BottomToolbarConfig.SYNTHETIC_SETTINGS, withoutEditor.get(0).stableKey());
+            assertFalse(withoutEditor.stream().anyMatch(item -> edit.equals(item.stableKey())));
             assertTrue(withoutEditor.containsAll(live));
             assertNull(find(new BottomMenuContent(ctx, withoutEditor, null, actions).scroll,
                     ctx.getString(R.string.bottom_menu_edit_order)));

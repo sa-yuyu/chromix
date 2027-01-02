@@ -22,6 +22,7 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     public static final int MAX_CATALOG_ENTRIES = 120;
     public static final int MAX_JSON_BYTES = 64 * 1024;
 
+    public static final String READ_ALOUD = "readaloud_menu_id";
     public static final String SYNTHETIC_SETTINGS = "chromix_settings";
     public static final String SYNTHETIC_EDIT = "chromix_edit_menu";
     public static final String SYNTHETIC_USERSCRIPTS = "chromix_userscripts";
@@ -43,7 +44,9 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
     public static final List<String> DEFAULT_MENU_ORDER = List.of(
             "all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id", "find_in_page_id",
             SYNTHETIC_USERSCRIPTS, SYNTHETIC_ADBLOCK, "request_desktop_site_id", "translate_id",
-            "reader_mode_menu_id", "offline_page_id",
+            "reader_mode_menu_id", "universal_install", "quick_delete_menu_id", "recent_tabs_menu_id",
+            "new_incognito_tab_menu_id", "new_tab_menu_id", "offline_page_id", "add_to_group_menu_id",
+            "ntp_customization_id", READ_ALOUD, SYNTHETIC_SETTINGS, SYNTHETIC_EDIT,
             "info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id", "preferences_id");
 
     public static final Set<String> DEFAULT_MENU_KEY_SET = Set.copyOf(DEFAULT_MENU_ORDER);
@@ -67,9 +70,10 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
                 List.copyOf(hidden), List.copyOf(movable));
     }
 
-    /** Older menus only had a switch for the footer. The extra tile is opt-in. */
+    /** A saved order without the extra Settings tile keeps its original layout. */
     public boolean showSettingsTile() {
-        return menuOrder.contains(SYNTHETIC_SETTINGS) && !menuHidden.contains(SYNTHETIC_SETTINGS);
+        List<String> order = menuOrder.isEmpty() ? DEFAULT_MENU_ORDER : menuOrder;
+        return order.contains(SYNTHETIC_SETTINGS) && !menuHidden.contains(SYNTHETIC_SETTINGS);
     }
 
     public static boolean fixedPosition(String key) {

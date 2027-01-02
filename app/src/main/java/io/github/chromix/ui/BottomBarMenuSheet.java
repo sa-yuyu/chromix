@@ -92,7 +92,7 @@ final class BottomBarMenuSheet {
         Object delegate = ChromeBottomBarHooks.menuDelegate(activity);
         if (delegate == null) return false;
 
-        List<MenuEntry> liveEntries;
+        BottomBarMenuModel.LiveMenu live;
         Object activeTab;
         boolean incognito = false;
         boolean regularTab = false;
@@ -103,7 +103,7 @@ final class BottomBarMenuSheet {
                 incognito = isOtr;
                 regularTab = !isOtr;
             }
-            liveEntries = BottomBarMenuModel.readLiveEntries(activity, delegate);
+            live = BottomBarMenuModel.readLiveEntries(activity, delegate);
         } catch (Throwable failure) {
             Log.i(ChromixPolicy.LOG_TAG, "US_BOTTOM_MENU_FAILED type=" + failure.getClass().getName());
             for (StackTraceElement frame : failure.getStackTrace()) {
@@ -117,20 +117,12 @@ final class BottomBarMenuSheet {
 
         boolean shown = false;
         try {
-            if (regularTab && !liveEntries.isEmpty()) {
-                Map<String, String> catalog = new LinkedHashMap<>();
-                for (MenuEntry entry : liveEntries) {
-                    if (!entry.stableKey().isEmpty() && !entry.title().isEmpty()) {
-                        catalog.putIfAbsent(entry.stableKey(), entry.title());
-                    }
-                }
-                try { ui.store.updateBottomMenuCatalog(catalog, false); } catch (Exception ignored) {}
-            }
-
+            boolean remember = regularTab;
             Map<String, String> catalogTitles = new LinkedHashMap<>();
             for (BottomToolbarConfig.CatalogEntry entry : ui.store.bottomMenuCatalog()) {
                 catalogTitles.putIfAbsent(entry.key(), entry.title());
             }
+            if (remember) rememberEntries(ui, live.entries(), catalogTitles);
 
             Context ctx = incognito ? NativeUi.darkSettingsContext(activity) : NativeUi.settingsContext(activity);
             MenuDialog dialog = new MenuDialog(ctx);
@@ -147,7 +139,7 @@ final class BottomBarMenuSheet {
             View handle = (View) BottomSheet.addHandle(card, dialog).getParent();
             handle.getLayoutParams().height = NativeUi.dp(ctx, 48);
             BottomToolbarConfig config = ui.store.bottomToolbarConfig();
-            List<MenuEntry> merged = menuEntries(ctx, liveEntries, config,
+            List<MenuEntry> merged = menuEntries(ctx, live.entries(), config,
                     key -> buildPlaceholder(ctx, key, catalogTitles));
             BrowserTabs.Page page = null;
             String url = null;
@@ -159,7 +151,7 @@ final class BottomBarMenuSheet {
             }
             String initialUrl = url;
             boolean privateTab = incognito;
-            dialog.menu = new BottomMenuContent(ctx, merged, page, new BottomMenuContent.Actions() {
+            var actions = new BottomMenuContent.Actions() {
                 @Override public boolean current() {
                     return dialog.isShowing() && ui.alive(activity) && ui.activeTab(activity) == activeTab
                             && (initialUrl == null || ui.current(activity, activeTab, initialUrl));
@@ -192,12 +184,14 @@ final class BottomBarMenuSheet {
                     return scripts ? ui.buildScriptPanelContent(activity, ctx, container, host)
                             : AdBlockPanels.buildPanelContent(ui, activity, ctx, container, host);
                 }
-            });
+            };
+            dialog.menu = new BottomMenuContent(ctx, merged, page, actions);
             handle.setOnClickListener(v -> dialog.onBackPressed());
             card.addView(dialog.menu.scroll, new LinearLayout.LayoutParams(-1, -2));
 
             if (incognito) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             dialog.setOnDismissListener(ignored -> {
+                dialog.stopWatching();
                 dialog.menu.close();
                 card.removeAllViews();
                 if (activeDialog != null && activeDialog.get() == dialog) {
@@ -220,10 +214,32 @@ final class BottomBarMenuSheet {
                 return false;
             }
             shown = true;
+            dialog.watch(live.model(), () -> {
+                if (delegateOwners.get(delegate) != dialog || !actions.current()
+                        || ChromeHostResolver.get("app_menu_delegate_model_list", delegate) != live.model()) return;
+                var entries = BottomBarMenuModel.extractEntries(activity, live.model());
+                if (remember) rememberEntries(ui, entries, catalogTitles);
+                dialog.menu.refresh(menuEntries(ctx, entries, config,
+                        key -> buildPlaceholder(ctx, key, catalogTitles)));
+            });
             return true;
         } finally {
             if (!shown) BottomBarMenuModel.dismissDelegate(delegate);
         }
+    }
+
+    private static void rememberEntries(NativeScriptUi ui, List<MenuEntry> entries, Map<String, String> titles) {
+        Map<String, String> updates = new LinkedHashMap<>();
+        for (MenuEntry entry : entries) {
+            String key = BottomToolbarConfig.canonicalKey(entry.stableKey());
+            if (!key.isEmpty() && !entry.title().isEmpty()) updates.putIfAbsent(key, entry.title());
+        }
+        updates.entrySet().removeIf(e -> e.getValue().equals(titles.get(e.getKey())));
+        if (updates.isEmpty()) return;
+        try {
+            ui.store.updateBottomMenuCatalog(updates, false);
+            titles.putAll(updates);
+        } catch (Exception ignored) {}
     }
 
     static boolean canCopySiteUrl(BottomToolbarConfig config, String url) {
@@ -235,6 +251,29 @@ final class BottomBarMenuSheet {
 
     private static final class MenuDialog extends Dialog {
         BottomMenuContent menu;
+
+        private Runnable unsubscribe, refresh;
+
+        void watch(Object model, Runnable reload) {
+            // Coalesce range notifications after Chrome finishes mutating the current list.
+            refresh = () -> {
+                if (!isShowing() || unsubscribe == null) return;
+                try { reload.run(); }
+                catch (RuntimeException | LinkageError unavailable) { stopWatching(); }
+            };
+            unsubscribe = BottomBarMenuModel.observe(model, () -> {
+                if (refresh == null || !isShowing()) return;
+                menu.scroll.removeCallbacks(refresh);
+                menu.scroll.post(refresh);
+            });
+        }
+
+        void stopWatching() {
+            if (refresh != null) menu.scroll.removeCallbacks(refresh);
+            refresh = null;
+            if (unsubscribe != null) unsubscribe.run();
+            unsubscribe = null;
+        }
 
         MenuDialog(Context context) { super(context); }
 
@@ -331,7 +370,7 @@ final class BottomBarMenuSheet {
 
     static List<MenuEntry> menuEntries(Context ctx, List<MenuEntry> liveEntries, BottomToolbarConfig config,
             java.util.function.Function<String, MenuEntry> placeholder) {
-        // Append after the live catalog so legacy orders get Edit last without saving a migration.
+        // The built-in order positions Edit. Legacy orders without the key still get it last.
         var entries = new java.util.ArrayList<>(liveEntries);
         entries.add(new MenuEntry(0, BottomToolbarConfig.SYNTHETIC_EDIT,
                 ModuleStrings.string(ctx, R.string.bottom_menu_edit_order), null, true, false, false, false, false, null));
@@ -347,8 +386,14 @@ final class BottomBarMenuSheet {
                 break;
             }
         }
+        // Keep every saved slot intact when upgrading a layout created before Read aloud.
+        List<String> order = config.menuOrder();
+        if (!order.isEmpty() && !order.contains(BottomToolbarConfig.READ_ALOUD)) {
+            order = new java.util.ArrayList<>(order);
+            order.add(BottomToolbarConfig.READ_ALOUD);
+        }
         return BottomToolbarConfig.mergeMenuItemsWithPlaceholders(entries, MenuEntry::stableKey,
-                config.menuOrder(), hidden, placeholder);
+                order, hidden, placeholder);
     }
 
     static MenuEntry buildPlaceholder(Context ctx, String canonKey, Map<String, String> catalogTitles) {
