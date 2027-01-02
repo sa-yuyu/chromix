@@ -16,14 +16,12 @@ final class AdBlockFiltering {
     private final AdBlockSession owner;
     private final AdBlockRequestPolicy policy = new AdBlockRequestPolicy();
     private final AdBlockRequests requests = new AdBlockRequests();
-    private record Waiting(FrameTarget child, String loader, EarlyResource resource) {}
-    private final Map<RequestKey, Waiting> earlyResources = new LinkedHashMap<>();
-    private record EarlyResource(String frameId, String networkId, JSONObject details, String origin,
-                                 ScheduledFuture<?> timeout) {}
+    private final AdBlockEarlyResources earlyResources;
     final AdBlockInitialRequests initial;
 
     AdBlockFiltering(AdBlockSession owner) {
         this.owner = owner;
+        earlyResources = new AdBlockEarlyResources(owner, owner.loop);
         initial = new AdBlockInitialRequests(owner.loop);
     }
 
@@ -37,17 +35,11 @@ final class AdBlockFiltering {
 
     void close() {
         initial.close();
-        for (Waiting wait : earlyResources.values()) wait.resource.timeout().cancel(false);
-        earlyResources.clear();
+        earlyResources.close();
     }
 
     void forgetRequests(String session) {
-        earlyResources.entrySet().removeIf(entry -> {
-            if (session != null && !session.equals(entry.getKey().session())) return false;
-            entry.getValue().resource.timeout().cancel(false);
-            traceWait(entry.getValue(), "discarded", "detached");
-            return true;
-        });
+        earlyResources.forget(session);
         requests.drain(session, item -> {
             if (item.needsRelease()) item.key.browser().allow(item.id);
             AdBlockLogDetails.complete(owner.log, item.logId, item.decision, "unknown");
@@ -78,7 +70,7 @@ final class AdBlockFiltering {
             return;
         }
         RequestKey key = new RequestKey(session, id, null);
-        if (requests.contains(key) || earlyResources.containsKey(key)) return;
+        if (requests.contains(key) || earlyResources.contains(key)) return;
         // Per-session concurrency cap fails open locally without breaking sibling tabs or the shared isolate.
         if (full()) {
             owner.failOpen("queue_full", "inflight=" + requests.inFlight() + " sent=" + requests.sent()
@@ -108,40 +100,8 @@ final class AdBlockFiltering {
         boolean document = "Document".equals(params.optString("resourceType"));
         String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
         boolean supported = !document && worker == null && !"unsupported".equals(details.optString("type"));
-        boolean rootWait = supported && context == owner.rootFrames && (context.awaitingRootCommit(frameId, networkId)
-                || (owner.initialUrl != null && context.root().isEmpty() && !frameId.isEmpty()));
-        boolean childWait = supported && target != null && !target.isRoot() && !target.stopping
-                && owner.children.get(session) == target && details.optString("originURL").isEmpty()
-                && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))
-                && !(target.treeReady && context.root().isEmpty());
-        String loader = childWait ? params.optString("loaderId") : "";
-        if (childWait) {
-            if (loader.isEmpty()) loader = context.requestLoader(networkId);
-            switch (context.initialResource(frameId, networkId, loader)) {
-                case STALE -> childWait = false;
-                case READY -> {
-                    childWait = false;
-                    details.put("originURL", context.documentUrl(frameId)).put("topURL", context.topUrl());
-                }
-            }
-        }
-        if (rootWait || childWait) {
-            // Keep only the normal matching inputs. Never retain raw CDP headers or bodies.
-            ScheduledFuture<?> timeout = owner.loop.schedule(() -> {
-                Waiting wait = earlyResources.get(key);
-                if (wait == null || wait.resource.details() != details) return;
-                earlyResources.remove(key);
-                if (!live(wait)) return;
-                traceWait(wait, "timeout", "release");
-                owner.failOpen("document_timeout", timeoutFields(wait));
-                owner.release(session, "Fetch.continueRequest", AdBlockCosmetics.object("requestId", id), 1500, false);
-            }, AdBlockFrames.EARLY_RESOURCE_MS, TimeUnit.MILLISECONDS);
-            Waiting wait = new Waiting(childWait ? target : null, loader,
-                    new EarlyResource(frameId, networkId, details, origin, timeout));
-            earlyResources.put(key, wait);
-            traceWait(wait, "queued", "pending");
-            return;
-        }
+        if (supported && earlyResources.defer(key, target, frameId, networkId,
+                params.optString("loaderId"), details, origin)) return;
         match(key, context, networkId, frameId, document, details, origin);
     }
 
@@ -166,102 +126,12 @@ final class AdBlockFiltering {
         }
     }
 
-    private boolean live(Waiting wait) {
-        FrameTarget child = wait.child;
-        return !owner.closed && (child == null || !child.stopping && !child.gone
-                && owner.children.get(child.session) == child);
-    }
-
-    private String timeoutFields(Waiting wait) {
-        boolean hasNet = (wait.child != null ? wait.child.frames : owner.rootFrames)
-                .hasNetwork(wait.resource.networkId());
-        if (wait.child != null) {
-            return "target=child wait=" + (wait.child.treeReady ? "parent" : "tree")
-                    + " network=" + hasNet;
-        }
-        return "target=root wait=" + owner.rootFrames.rootWaitState(owner.initialUrl != null)
-                + " network=" + hasNet;
-    }
-
-    private void traceWait(Waiting wait, String event, String result) {
-        if (!io.github.chromix.BuildConfig.DEBUG || wait.child == null || !DebugFilterRules.active()) return;
-        AdBlockFrames frames = wait.child.frames;
-        DebugFilterRules.request(wait.child.session, wait.resource.details().optString("url"), event,
-                !frames.root().isEmpty(), !frames.documentUrl(wait.resource.frameId()).isEmpty(),
-                !frames.topUrl().isEmpty(), "", result);
-    }
-
     void onNetworkEnded(String session, String networkId) {
-        if (earlyResources.isEmpty() || networkId == null || networkId.isEmpty()) return;
-        var iterator = earlyResources.entrySet().iterator();
-        while (iterator.hasNext()) {
-            var entry = iterator.next();
-            Waiting wait = entry.getValue();
-            RequestKey key = entry.getKey();
-            if (!key.session().equals(session) || !networkId.equals(wait.resource.networkId())) continue;
-            iterator.remove();
-            wait.resource.timeout().cancel(false);
-            if (!live(wait)) continue;
-            traceWait(wait, "ended", "release");
-            owner.release(key.session(), "Fetch.continueRequest",
-                    AdBlockCosmetics.object("requestId", key.id()), 1500, false);
-        }
+        earlyResources.onNetworkEnded(session, networkId);
     }
 
     void resumeEarlyResources(String trigger) throws Exception {
-        if (earlyResources.isEmpty()) return;
-        var iterator = earlyResources.entrySet().iterator();
-        while (iterator.hasNext()) {
-            var entry = iterator.next();
-            Waiting wait = entry.getValue();
-            EarlyResource resource = wait.resource;
-            RequestKey key = entry.getKey();
-            if (!live(wait)) {
-                iterator.remove();
-                resource.timeout().cancel(false);
-                continue;
-            }
-            if (wait.child != null) {
-                AdBlockFrames frames = wait.child.frames;
-                var state = frames.initialResource(resource.frameId(), resource.networkId(), wait.loader);
-                if (state == AdBlockFrames.InitialState.WAIT && !(wait.child.treeReady && frames.root().isEmpty())) {
-                    String loader = frames.requestLoader(resource.networkId());
-                    if (wait.loader.isEmpty() && !loader.isEmpty())
-                        entry.setValue(new Waiting(wait.child, loader, resource));
-                    continue;
-                }
-                iterator.remove();
-                resource.timeout().cancel(false);
-                if (state != AdBlockFrames.InitialState.READY) {
-                    traceWait(wait, "stale", "release");
-                    owner.failOpen("stale");
-                    owner.release(key.session(), "Fetch.continueRequest",
-                            AdBlockCosmetics.object("requestId", key.id()), 1500, false);
-                    continue;
-                }
-                traceWait(wait, "resumed", trigger);
-                JSONObject details = resource.details().put("originURL", frames.documentUrl(resource.frameId()))
-                        .put("topURL", frames.topUrl());
-                match(key, frames, resource.networkId(), resource.frameId(), false, details, resource.origin());
-                continue;
-            }
-            String url = owner.rootFrames.committedRootUrl(resource.frameId(), resource.networkId());
-            if (url.isEmpty() && resource.networkId().isEmpty())
-                url = owner.rootFrames.openingDocument(resource.frameId(), owner.initialUrl);
-            if (url.isEmpty()) {
-                if (owner.rootFrames.staleRootResource(resource.frameId(), resource.networkId())) {
-                    iterator.remove();
-                    resource.timeout().cancel(false);
-                    owner.release(key.session(), "Fetch.continueRequest",
-                            AdBlockCosmetics.object("requestId", key.id()), 1500, false);
-                }
-                continue;
-            }
-            iterator.remove();
-            resource.timeout().cancel(false);
-            JSONObject details = resource.details().put("originURL", url).put("topURL", url);
-            match(key, owner.rootFrames, resource.networkId(), resource.frameId(), false, details, resource.origin());
-        }
+        earlyResources.resume(trigger, this);
     }
 
     static AdBlockDecision skipMatch(JSONObject details) {

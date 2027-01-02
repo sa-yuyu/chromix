@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.adblock.AdBlockRequests.RequestKey;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.RecordingCdp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -38,6 +40,13 @@ public final class AdBlockFilteringTest {
         List<ModuleLog.Entry> entries() {
             return log.query(ModuleLog.Source.ADBLOCK, null, ModuleLog.Kind.REQUEST, "", 0, 10);
         }
+        void assertWrites(int expected) throws Exception {
+            // The writer is serial. A final marker ensures every earlier release has flushed.
+            var marker = new CountDownLatch(1);
+            wire.client.commandAsync("", "Page.getFrameTree", new JSONObject(), 1500, false, marker::countDown);
+            assertTrue(marker.await(2, TimeUnit.SECONDS));
+            assertEquals(expected + 1, wire.writes.get());
+        }
         void pastDeadline() throws Exception {
             owner.loop.schedule(() -> {}, AdBlockFrames.EARLY_RESOURCE_MS + 10, TimeUnit.MILLISECONDS)
                     .get(2, TimeUnit.SECONDS);
@@ -47,6 +56,109 @@ public final class AdBlockFilteringTest {
             filtering.close();
             owner.close();
             owner.awaitClosed();
+        }
+    }
+
+    @Test public void reusedKeyAndDetailsKeepTheirOwnTimeoutAfterLoaderArrives() throws Exception {
+        try (Remote r = new Remote(); var timers = new ManualResourceTimers()) {
+            var early = new AdBlockEarlyResources(r.owner, timers);
+            var key = new RequestKey("s", "r", null);
+            var details = new JSONObject("{url:'https://cdn.test/a.js',type:'script'}");
+            assertTrue(early.defer(key, r.child, "remote", "n", "", details, ""));
+            assertTrue(early.defer(key, r.child, "remote", "n", "", details, ""));
+            assertEquals(1, timers.callbacks.size());
+            early.onNetworkEnded("", "n");
+            assertEquals(1, early.size());
+            early.onNetworkEnded("s", "n");
+            assertTrue(timers.timers.get(0).isCancelled());
+            assertEquals(0, early.size());
+
+            assertTrue(early.defer(key, r.child, "remote", "n", "", details, ""));
+            r.child.frames.event("Network.requestWillBeSent", new JSONObject(
+                    "{requestId:'n',frameId:'remote',loaderId:'L',type:'Script'}"));
+            early.resume("network", r.filtering);
+            timers.callbacks.get(0).run();
+            assertEquals(2, timers.callbacks.size());
+            assertTrue(early.contains(key));
+            assertFalse(timers.timers.get(1).isCancelled());
+            assertEquals(0, r.owner.failOpenRequests);
+            timers.callbacks.get(1).run();
+            timers.callbacks.get(1).run();
+            early.onNetworkEnded("s", "n");
+            assertEquals(0, early.size());
+            assertEquals(1, r.owner.failOpenRequests);
+            assertTrue(r.entries().isEmpty());
+            r.assertWrites(2);
+        }
+    }
+
+    @Test public void lateLoaderBindsTheFirstTreeAndRetiresTheOriginalTimer() throws Exception {
+        for (String loader : List.of("L", "other")) {
+            try (Remote r = new Remote(); var timers = new ManualResourceTimers()) {
+                var early = new AdBlockEarlyResources(r.owner, timers);
+                var key = new RequestKey("s", "r", null);
+                var details = new JSONObject("{url:'https://cdn.test/a.js',type:'script'}");
+                assertTrue(early.defer(key, r.child, "remote", "n", "", details, ""));
+                r.child.frames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'n',frameId:'remote',type:'Script'}").put("loaderId", loader));
+                early.resume("network", r.filtering);
+                // A subsequent Network event must not replace the loader captured while waiting.
+                r.child.frames.event("Network.requestWillBeSent", new JSONObject(
+                        "{requestId:'n',frameId:'remote',type:'Script',loaderId:'L'}"));
+                early.resume("network", r.filtering);
+                r.tree();
+                early.resume("tree", r.filtering);
+                assertEquals(0, early.size());
+                assertEquals(1, timers.callbacks.size());
+                assertTrue(timers.timers.get(0).isCancelled());
+                timers.callbacks.get(0).run();
+                early.resume("tree", r.filtering);
+                assertEquals("L".equals(loader) ? 1 : 0, r.entries().size());
+                assertEquals("L".equals(loader) ? 0 : 1, r.owner.failOpenRequests);
+                r.assertWrites(1);
+            }
+        }
+    }
+
+    @Test public void rootAndChildWithSameIdsDrainIndependentlyDespiteLateTimers() throws Exception {
+        try (Remote r = new Remote(); var timers = new ManualResourceTimers()) {
+            var early = new AdBlockEarlyResources(r.owner, timers);
+            var child = new RequestKey("s", "r", null);
+            var root = new RequestKey("", "r", null);
+            var details = new JSONObject("{url:'https://cdn.test/a.js',type:'script'}");
+            assertTrue(early.defer(child, r.child, "remote", "n", "", details, ""));
+            r.owner.rootFrames.event("Network.requestWillBeSent", new JSONObject(
+                    "{requestId:'nav2',frameId:'top',loaderId:'topL2',type:'Document'}"));
+            assertTrue(early.defer(root, null, "top", "n", "", details, ""));
+            early.forget("s");
+            assertTrue(timers.timers.get(0).isCancelled());
+            assertFalse(timers.timers.get(1).isCancelled());
+            assertEquals(1, early.size());
+            early.onNetworkEnded("", "n");
+            assertTrue(timers.timers.get(1).isCancelled());
+            assertTrue(early.defer(root, null, "top", "n", "", details, ""));
+            timers.callbacks.get(1).run();
+            assertTrue(early.contains(root));
+            early.close();
+            early.close();
+            assertTrue(timers.timers.get(2).isCancelled());
+            timers.callbacks.forEach(Runnable::run);
+            assertEquals(0, early.size());
+            assertEquals(0, r.owner.failOpenRequests);
+            r.assertWrites(1);
+        }
+    }
+
+    @Test public void rejectedEarlyTimeoutLeavesNoReservation() throws Exception {
+        try (Remote r = new Remote(); var timers = new ManualResourceTimers()) {
+            var early = new AdBlockEarlyResources(r.owner, timers);
+            timers.shutdown();
+            assertThrows(RejectedExecutionException.class, () -> early.defer(
+                    new RequestKey("s", "r", null), r.child, "remote", "", "",
+                    new JSONObject("{url:'https://cdn.test/a.js'}"), ""));
+            assertEquals(0, early.size());
+            early.close();
+            r.assertWrites(0);
         }
     }
 

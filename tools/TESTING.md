@@ -70,6 +70,15 @@ python3 -B tools/test case adblock.frames.neither --chrome-package com.chrome.be
 
 Run one browser at a time. The runner only stops the selected package. It verifies that the browser PID owns the listening DevTools socket, checks the installed version against CDP, and shares that forward with frame observers. The restart case binds again after relaunch. If ownership cannot be verified, the run is blocked. Keep separate report directories and check the package in `plan.json`, the version and socket type in `events.jsonl`, and both `summary.json` and `cleanup.json` before comparing results.
 
+To check both complete runs offline, pass the original report directories in Stable then Beta order. Replace the two run IDs with the directory names printed by the runner.
+
+```sh
+PYTHONPATH=tools python3 -B -m regression.dual_chrome_report \
+  build/reports/regression/STABLE_RUN_ID build/reports/regression/BETA_RUN_ID
+```
+
+The check reads the plan, summary, cleanup and events without contacting the device. Each run must cover the current `dual_chrome` selection exactly once, with passing results and successful cleanup. It checks the approved model, ABI and module digest across runs, and the browser APK digests within each run. Each case needs one DevTools connection matching the selected package and installed version. `scripts.compat.restart` needs two and a confirmed restart. Missing or inconsistent evidence returns a nonzero exit code. The output omits device identifiers and raw events. The reports cannot establish a unique physical device or repeat the browser assertions.
+
 For `adblock.lifecycle.frames` and `adblock.lifecycle.disabled`, a final document assertion failure still triggers the release check after browser and tab verification. In `events.jsonl`, `lifecycle_error` records the failing stage (`documents` or `release`) in order. A later `released` event confirms the connection state only. The case retains the original failure.
 
 ## CI results

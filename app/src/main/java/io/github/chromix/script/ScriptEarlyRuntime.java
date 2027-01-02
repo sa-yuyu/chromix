@@ -905,15 +905,8 @@ public final class ScriptEarlyRuntime {
 
                     stage = "prepare";
                     // Phase 2 (lock-free): prepare scripts while Chrome makes the first target available.
-                    Map<String, ScriptStore.Entry> selected = new LinkedHashMap<>();
-                    if (store.allowed("global")) for (ScriptStore.Entry entry : store.all()) {
-                        if (entry.enabled && entry.script.limitations.isEmpty() && entry.script.preRegisterBody())
-                            selected.put(entry.id, entry);
-                    }
-                    List<Prepared> toInstall = new ArrayList<>();
-                    Set<String> failedIds = new HashSet<>();
-                    if (values.deferFailed()) previous.deferScripts(selected.keySet(), failedIds);
-                    ScriptPreparation.PrepareResult preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
+                    ScriptRegistrationPlan plan = scripts.prepareScripts(configRevision, existingById,
+                            values.deferFailed() ? previous : ScriptPreparationState.NONE);
                     String lastFailure = null;
                     Throwable lastRegisterError = null;
                     stage = "connect";
@@ -944,12 +937,10 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         children.initializePending(attached, client);
-                        for (Prepared old : new ArrayList<>(announcements.active())) {
-                            if (!selected.containsKey(old.entry.id) || failedIds.contains(old.entry.id)) {
-                                announcements.purge(old.entry.id);
-                                remove(old, false);
-                                nativeRootDirty = true;
-                            }
+                        for (Prepared old : plan.toRemove(announcements.active())) {
+                            announcements.purge(old.entry.id);
+                            remove(old, false);
+                            nativeRootDirty = true;
                         }
                         Set<Target> flushTargets = new LinkedHashSet<>();
                         boolean pageEnabled = demand().pageScripts;
@@ -991,7 +982,7 @@ public final class ScriptEarlyRuntime {
                         }
                         Target root = targets.get("");
                         boolean batch = opening != null && root != null && root.initialized && announcements.active().isEmpty();
-                        for (Prepared item : toInstall) {
+                        for (Prepared item : plan.toInstall()) {
                             if (disposed || configRevision != store.scriptConfigurationRevision()) break;
                             try {
                                 // A nested frame can commit during a GM write. Keep the old
@@ -1031,14 +1022,12 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         if (batch && !disposed && configRevision == store.scriptConfigurationRevision()) {
-                            registrations.addMissing(root, client, toInstall, true);
-                            if (toInstall.stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
+                            registrations.addMissing(root, client, plan.toInstall(), true);
+                            if (plan.toInstall().stream().anyMatch(item -> item.realm.equals("page") || item.entry.script.autoWorld()))
                                 flushTargets.add(root);
                         }
                         // Keep installation order for new scripts, then repair any missing registrations.
-                        Set<Prepared> pending = new LinkedHashSet<>(toInstall);
-                        pending.retainAll(new HashSet<>(announcements.active()));
-                        pending.addAll(announcements.active());
+                        Set<Prepared> pending = plan.pending(announcements.active());
                         for (Target target : new ArrayList<>(targets.values())) {
                             if (!target.initialized) continue;
                             if (target.pageFlushRegistration == null) flushTargets.add(target);
@@ -1070,10 +1059,10 @@ public final class ScriptEarlyRuntime {
                             }
                         }
                         if (lastFailure == null) {
-                            if (preparationError != null) {
-                                var update = previous.failed(failedIds, preparationError, System.currentTimeMillis());
+                            if (plan.preparationError() != null) {
+                                var update = previous.failed(plan.failedIds(), plan.preparationError(), System.currentTimeMillis());
                                 if (update.report()) {
-                                    traceFailure("prepare", update.state().attempts(), update.delayMs(), preparationError.failure());
+                                    traceFailure("prepare", update.state().attempts(), update.delayMs(), plan.preparationError().failure());
                                 }
                                 preparationState = update.state();
                                 if (update.scheduleRefresh()) {

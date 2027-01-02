@@ -44,8 +44,12 @@ final class ScriptPreparation {
         return Objects.equals(values, previous.values);
     }
 
-    PrepareResult prepareScripts(long configRevision, Map<String, Prepared> existingById,
-            Map<String, ScriptStore.Entry> selected, List<Prepared> toInstall, Set<String> failedIds) {
+    ScriptRegistrationPlan prepareScripts(long configRevision, Map<String, Prepared> existingById,
+            ScriptPreparationState deferred) {
+        var selected = ScriptRegistrationPlan.select(store.allowed("global") ? store.all() : List.of());
+        List<Prepared> toInstall = new ArrayList<>();
+        Set<String> failedIds = new HashSet<>();
+        deferred.deferScripts(selected.keySet(), failedIds);
         PrepareResult lastFailure = null;
         for (ScriptStore.Entry entry : selected.values()) {
             if (connection.disposed || configRevision != store.scriptConfigurationRevision()) break;
@@ -112,7 +116,7 @@ final class ScriptPreparation {
                 loading = null;
             }
         }
-        return lastFailure;
+        return new ScriptRegistrationPlan(selected.keySet(), failedIds, toInstall, lastFailure);
     }
 
     static PrepareResult mergeFailure(PrepareResult current, PrepareResult next) {
