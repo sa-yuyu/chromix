@@ -33,6 +33,7 @@ To check a specific change, run `python3 tools/test case <id>` with an ID from t
 
 | Case | What to verify |
 | --- | --- |
+| [browser.navigation.warm](test_warm_navigation.py) | The fixture temporarily disables other enabled scripts and restores them on exit. Check `isolatedScripts` in both reports. Only the scope allowing subframes should add a wait on the unmatched page. |
 | [gm.network.body_port](regression/suites/gm/test_body_port.py) | The top document and cross-site child each reuse their own port. Check concurrent transfers, byte integrity, port closure and CDP fallback after a rejected handshake. The server must see each request once. |
 | [scripts.documents.late_frames](regression/suites/scripts/test_late_frames.py) | Install only the fixture’s late content script. Verify one run and one GM reply in each matching frame, no top-level execution and an observed nested cross-process iframe. |
 | `gm.values.capacity` and `scripts.compat.restart` | Check long keys, rejection of an oversized batch and persistence after restarting Chrome. |
@@ -41,6 +42,8 @@ To check a specific change, run `python3 tools/test case <id>` with an ID from t
 | `gm.native.actions` | Route a command beyond the first 50 entries to the correct frame. This case uses a Debug probe. Check panel pagination separately. |
 
 Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for the selected Chrome package. A dry run does not contact the device.
+
+If a hard interruption prevents warm navigation cleanup, the next run refuses to overwrite the `chromix_warm_scripts` snapshot. Confirm no run is active, stop Chrome and use the matching test APK's `ColdStartFixture` with `warm-remove` and the snapshot's `fixture=1` ID under the database owner's UID. This restores saved script flags and removes the fixture in one transaction.
 
 ### Comparing stable Chrome and Chrome Beta
 

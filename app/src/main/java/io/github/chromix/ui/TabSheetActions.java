@@ -55,7 +55,7 @@ final class TabSheetActions extends FrameLayout {
                 case 0 -> first;
                 case 1 -> add;
                 case 2 -> last;
-                default -> throw new IndexOutOfBoundsException(index);
+                default -> throw new IndexOutOfBoundsException(Integer.toString(index));
             };
         }
     }

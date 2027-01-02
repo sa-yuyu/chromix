@@ -14,6 +14,25 @@ runner = runpy.run_path(str(Path(__file__).with_name('test')))
 
 
 class RunnerSafety(unittest.TestCase):
+    def test_android_suite_discovers_all_test_packages_in_one_process(self):
+        step, = runner['run_android_instrument']('adb', None, no_install=True, use_daemon=False,
+                                                dry_run=True, verbose=False)
+        self.assertEqual('[dry-run] adb shell am instrument -w -e package io.github.chromix '
+                         + runner['TEST_PKG'] + '/android.test.InstrumentationTestRunner', step.output)
+        for source in runner['ANDROID_TEST_DIR'].rglob('*.java'):
+            with self.subTest(source=source):
+                self.assertRegex(source.read_text(encoding='utf-8'),
+                                 r'(?m)^package\s+io\.github\.chromix(?:\.\w+)*\s*;')
+
+    def test_android_suite_preserves_explicit_filters(self):
+        resolve = runner['resolve_android_test_filter']
+        self.assertEqual(['-e', 'package', 'io.github.chromix'], resolve('io.github.chromix'))
+        self.assertEqual(['-e', 'package', 'io.github.chromix.ui'], resolve('ui'))
+        name = 'io.github.chromix.ui.QrScanToolsDeviceTest'
+        self.assertEqual(['-e', 'class', name], resolve('QrScanToolsDeviceTest'))
+        method = name + '#testEqualCirclesAndStableTorchLabel'
+        self.assertEqual(['-e', 'class', method], resolve(method))
+
     def test_cleanup_keeps_original_failure_and_all_restore_errors(self):
         for name in ('func:hooks+webrtc', 'func:off-state'):
             for ok in (True, False):

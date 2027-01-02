@@ -30,6 +30,17 @@ public final class BottomSheetLayoutTest {
         }
     }
 
+    @Test public void childMapsTheThreeActionsAndReportsInvalidIndices() {
+        var actions = Placement.fit(320, 48, false, null, null);
+        assertEquals(actions.first(), actions.child(0));
+        assertEquals(actions.add(), actions.child(1));
+        assertEquals(actions.last(), actions.child(2));
+        for (int index : new int[]{-1, 3}) {
+            var error = assertThrows(IndexOutOfBoundsException.class, () -> actions.child(index));
+            assertEquals(Integer.toString(index), error.getMessage());
+        }
+    }
+
     @Test public void widerToolbarFallsBackToTheSameAnchorsAsTheAddressBar() {
         for (boolean rtl : new boolean[]{false, true}) {
             var actions = Placement.fit(600, 48, rtl, new Span(0, 200), new Span(800, 1000));

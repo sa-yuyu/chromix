@@ -140,9 +140,10 @@ else {
         if noframes:
             source = source.replace('// @run-at', '// @noframes\n// @run-at')
         stop()
-        cleanup.callback(helper, 'remove', key)
+        # Any other early subframe script would require a wait even on 'unmatched'.
+        cleanup.callback(helper, 'warm-remove', key)
         cleanup.callback(stop)
-        helper('install', key, source)
+        isolated = int(helper('warm-install', key, source))
         cleanup.callback(close_pages, {base + name for name in expected})
 
         def launch(name):
@@ -229,7 +230,8 @@ else {
                 print(name, row, flush=True)
     return dict(passed=not errors and all(row['passed'] for row in rows.values()),
                 errors=errors, missing=sorted(pending), pid=pid, finalPid=current_pid,
-                noframes=noframes, waitsBeforeUnmatched=len(before) if before is not None else None,
+                noframes=noframes, isolatedScripts=isolated,
+                waitsBeforeUnmatched=len(before) if before is not None else None,
                 expectedWaits=rounds + 4 + int(not noframes), waits=waits, rows=rows)
 
 

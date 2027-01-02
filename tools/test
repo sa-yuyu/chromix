@@ -930,8 +930,10 @@ window.addEventListener('load', () => setTimeout(() => {{
 
 
 def resolve_android_test_filter(flt: str | None) -> list[str]:
-    if not flt:
-        return []
+    # Unscoped discovery scans dependency packages on the main thread during
+    # InstrumentationTestRunner.onCreate and can trigger a startup ANR.
+    if not flt or flt == "io.github.chromix":
+        return ["-e", "package", "io.github.chromix"]
     if "#" in flt or "." in flt:
         if "." in flt and not flt.startswith("io.github.chromix."):
             return ["-e", "class", f"io.github.chromix.{flt}"]

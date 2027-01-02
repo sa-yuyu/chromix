@@ -11,6 +11,56 @@ import org.json.JSONObject;
 public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
     private static final String SOURCE = "// ==UserScript==\n// @name undo\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
 
+    public void testWarmNavigationIsolatesOtherEarlyScriptsAndRestoresOnReopen() {
+        String file = "warm-" + java.util.UUID.randomUUID() + ".db";
+        String base = "http://127.0.0.1:1234/warm/";
+        String id = "chromix-cold-" + "a".repeat(32);
+        String other, disabled;
+        try {
+            try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                other = store.save(null, SOURCE, true);
+                disabled = store.save(null, SOURCE.replace("@name undo", "@name disabled"), false);
+                ScriptEarlyRuntime runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+                try {
+                    assertFalse(runtime.hasEarlyMainScript(base + "unmatched"));
+                    assertTrue(runtime.needsRegistration(base + "unmatched"));
+                } finally { runtime.close(); }
+            }
+            for (boolean noframes : new boolean[]{false, true}) {
+                var row = new android.content.ContentValues();
+                row.put("id", id);
+                row.put("enabled", 1);
+                row.put("source", "// ==UserScript==\n// @name warm\n// @include " + base + "match/*\n"
+                        + (noframes ? "// @noframes\n" : "")
+                        + "// @run-at document-start\n// @inject-into content\n// ==/UserScript==\nvoid 0;");
+                try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                    assertEquals(1, ColdStartFixture.installWarm(store.getWritableDatabase(), row));
+                }
+                try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                    assertFalse(store.find(other).enabled);
+                    assertFalse(store.find(disabled).enabled);
+                    ScriptEarlyRuntime runtime = new ScriptEarlyRuntime(store, null, new JSONObject());
+                    try {
+                        assertTrue(runtime.needsRegistration(base + "match/cold"));
+                        assertEquals(!noframes, runtime.needsRegistration(base + "unmatched"));
+                        store.policy("global", false);
+                        assertFalse(runtime.needsRegistration(base + "match/cold"));
+                        assertFalse(runtime.needsRegistration(base + "unmatched"));
+                        store.policy("global", true);
+                    } finally { runtime.close(); }
+                }
+                try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                    ColdStartFixture.remove(store.getWritableDatabase(), id, true);
+                }
+                try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                    assertNull(store.find(id));
+                    assertTrue(store.find(other).enabled);
+                    assertFalse(store.find(disabled).enabled);
+                }
+            }
+        } finally { getContext().deleteDatabase(file); }
+    }
+
     public void testSearchResetSurvivesReopenAndOnlyAcknowledgesCurrentRequest() {
         String file = "reset-" + java.util.UUID.randomUUID() + ".db";
         try {
