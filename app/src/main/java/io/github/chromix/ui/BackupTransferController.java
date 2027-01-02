@@ -11,8 +11,6 @@ import io.github.chromix.script.SearchEngineBackup;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
-import io.github.chromix.host.NtpShortcutsPolicy;
-import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.SearchEnginePolicy;
@@ -409,8 +407,6 @@ final class BackupTransferController {
                         if (chosenParts.contains(BackupArchive.Part.ADBLOCK)) adblock.reload(true);
                         if (chosenParts.contains(BackupArchive.Part.CHROME)) {
                             ChromeNetworkPolicy.sync(store);
-                            PlusHomepage.sync(store);
-                            NtpShortcutsPolicy.sync(store);
                             ChromeUiHooks.syncOptions(ui);
                         }
                         ui.notifyUpdates();

@@ -48,6 +48,19 @@ public final class ChromeCompatibilityTest {
         assertEquals(Status.NONE, classify(true, HookStatus.all(), List.of(), DEGRADED, List.of()));
     }
 
+    @Test public void navigationFailureDegradesOnlyItsOwnCapability() {
+        HookStatusFixture.populate();
+        HookStatus.failed("document_navigation", new IllegalStateException());
+        var dom = HookStatus.entry("document_dom");
+        var navigation = HookStatus.entry("document_navigation");
+        assertEquals(ERROR, navigation.health);
+        assertEquals(Status.PARTIAL, classify(true, List.of(dom, navigation), List.of(), OK, List.of()));
+        assertEquals(Status.FULL, classify(true, List.of(dom), List.of(), OK, List.of()));
+        HookStatus.failed("document_page", new IllegalStateException());
+        assertEquals(Status.NONE, classify(true, List.of(dom, navigation, HookStatus.entry("document_page")),
+                List.of(), OK, List.of()));
+    }
+
     @Test public void serviceCallbackIsSharedAndOnlyInstalledCallbacksCountAsAvailable() {
         HookStatusFixture.populate();
         var hooks = List.of(HookStatus.entry("document_dom"));

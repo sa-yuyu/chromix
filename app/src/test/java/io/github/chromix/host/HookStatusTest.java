@@ -94,9 +94,12 @@ public final class HookStatusTest {
         assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
         HookStatus.completed(target, null);
         HookStatus.checkDependencies(id, key -> !key.equals("site_search_cat_list") && !key.equals("turl_jni_get_all"));
+        assertEquals(java.util.List.of("site_search_cat_list", "turl_jni_get_all"),
+                HookStatus.entry(id).missingRequired);
         assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
-        HookStatus.checkDependencies(id, key -> true);
+        HookStatus.checkDependencies(id, key -> !key.equals("turl_jni_get_all"));
         assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+        assertTrue(HookStatus.entry(id).missingRequired.isEmpty());
         assertEquals(HookStatus.Health.DEGRADED, snapshot.health);
         HookStatus.disabled(id);
         HookStatus.checkDependencies(id, key -> false);
@@ -108,8 +111,12 @@ public final class HookStatusTest {
         known.addAll(java.util.List.of(ChromeDexSearchEngines.JNI_KEYS));
         for (String id : HookDependencies.IDS) {
             active(id, () -> {});
-            HookStatus.checkDependencies(id, key -> false);
+            HookStatus.checkDependencies(id, key -> {
+                assertTrue(id + " -> " + key, known.contains(key));
+                return false;
+            });
             var entry = HookStatus.entry(id);
+            assertTrue(java.util.Collections.disjoint(entry.missingRequired, entry.missingOptional));
             assertFalse(entry.missingRequired.isEmpty() && entry.missingOptional.isEmpty());
             for (var key : entry.missingRequired) assertTrue(key, known.contains(key));
             for (var key : entry.missingOptional) assertTrue(key, known.contains(key));

@@ -10,7 +10,6 @@ import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 import io.github.chromix.R;
@@ -74,13 +73,13 @@ final class BottomBarMenuSheet {
         if (owner == activity) dismissActive();
     }
 
-    static void show(Activity activity, NativeScriptUi ui, LinearLayout bar) {
-        if (ui.alive(activity) && !tryShow(activity, ui, bar)) {
+    static void show(Activity activity, NativeScriptUi ui) {
+        if (ui.alive(activity) && !tryShow(activity, ui)) {
             Toast.makeText(activity, ModuleStrings.string(activity, R.string.unavailable), Toast.LENGTH_SHORT).show();
         }
     }
 
-    static boolean tryShow(Activity activity, NativeScriptUi ui, LinearLayout bar) {
+    static boolean tryShow(Activity activity, NativeScriptUi ui) {
         if (!ui.alive(activity)) return false;
         if (isShowing(activity)) {
             dismissActive();
@@ -274,92 +273,6 @@ final class BottomBarMenuSheet {
 
         @Override public void onBackPressed() {
             if (menu == null || !menu.back()) super.onBackPressed();
-        }
-    }
-
-    static FrameLayout tabActions(Context ctx, LinearLayout bar) {
-        return new ToolbarActions(ctx, bar, 0, 2, 4);
-    }
-
-    /** Align controls with Chrome's slots. Without explicit indices, use the trailing slots. */
-    private static final class ToolbarActions extends FrameLayout {
-        private final int[] slots;
-        private final LinearLayout bar;
-        private final int[] location = new int[2];
-        private final int[] starts = new int[BottomToolbarConfig.SLOT_COUNT];
-        private boolean measuredSlots;
-
-        ToolbarActions(Context ctx, LinearLayout bar, int... slots) {
-            super(ctx);
-            this.bar = bar;
-            this.slots = slots;
-            setMinimumHeight(NativeUi.dp(ctx, 48));
-        }
-
-        private boolean hasFiveSlots() {
-            if (bar == null || bar.getWidth() == 0 || bar.getChildCount() < BottomToolbarConfig.SLOT_COUNT) return false;
-            for (int i = 0; i < BottomToolbarConfig.SLOT_COUNT; i++) {
-                View slot = bar.getChildAt(i);
-                if (slot.getVisibility() != VISIBLE || slot.getWidth() == 0) return false;
-            }
-            return true;
-        }
-
-        private int slotCenter(int index, int width) {
-            if (measuredSlots) {
-                View slot = bar.getChildAt(index);
-                return slot.getLeft() + slot.getWidth() / 2;
-            }
-            int count = BottomToolbarConfig.SLOT_COUNT;
-            int column = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? count - 1 - index : index;
-            int left = width * column / count;
-            return left + (width * (column + 1) / count - left) / 2;
-        }
-
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = MeasureSpec.getSize(widthSpec);
-            int height = resolveSize(Math.max(getMinimumHeight(), bar == null ? 0 : bar.getHeight()), heightSpec);
-            setMeasuredDimension(width, height);
-            measuredSlots = hasFiveSlots();
-            int count = BottomToolbarConfig.SLOT_COUNT;
-            for (int i = 0; i < getChildCount(); i++) {
-                int slotIndex = slots.length == 0 ? count - getChildCount() + i : slots[i];
-                int slotWidth;
-                if (slots.length != 0 && i == 1) {
-                    // Fill the gap between the two 48dp tab controls, including in RTL.
-                    int first = slotCenter(slots[0], width);
-                    int last = slotCenter(slots[2], width);
-                    int size = NativeUi.dp(getContext(), 48);
-                    starts[i] = Math.min(first, last) - size / 2 + size;
-                    slotWidth = Math.max(0, Math.abs(last - first) - size);
-                } else if (measuredSlots) {
-                    View slot = bar.getChildAt(slotIndex);
-                    starts[i] = slot.getLeft();
-                    slotWidth = slot.getWidth();
-                } else {
-                    // The bottom address bar has no slots. Also use equal widths before layout.
-                    int column = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? count - 1 - slotIndex : slotIndex;
-                    starts[i] = width * column / count;
-                    slotWidth = width * (column + 1) / count - starts[i];
-                }
-                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(slotWidth, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-            }
-        }
-
-        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            int offset = 0;
-            if (measuredSlots && bar.isAttachedToWindow()) {
-                getLocationOnScreen(location);
-                int origin = location[0];
-                bar.getLocationOnScreen(location);
-                offset = location[0] - origin;
-            }
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                int x = offset + starts[i];
-                child.layout(x, 0, x + child.getMeasuredWidth(), child.getMeasuredHeight());
-            }
         }
     }
 

@@ -68,14 +68,33 @@ public final class BottomSheetDeviceTest extends InstrumentationTestCase {
                     assertEquals(Math.max(52, keyboard), card.getPaddingBottom());
                     var lp = (ViewGroup.MarginLayoutParams) card.getLayoutParams();
                     assertEquals(60, lp.topMargin);
-                    assertEquals(8, lp.leftMargin);
-                    assertEquals(12, lp.rightMargin);
+                    int narrow = NativeUi.dp(context, 320);
+                    layoutSheet(root, narrow);
+                    assertEquals(8, card.getLeft());
+                    assertEquals(narrow - 12, card.getRight());
                     assertEquals(0, lp.bottomMargin);
+                }
+                int limit = NativeUi.dp(context, UiMetrics.SHEET_MAX_WIDTH);
+                for (int left : new int[]{80, 0}) {
+                    root.dispatchApplyWindowInsets(new WindowInsets.Builder()
+                            .setInsets(WindowInsets.Type.systemBars(), Insets.of(left, 60, 80 - left, 52))
+                            .build());
+                    layoutSheet(root, limit + 280);
+                    assertEquals(limit, card.getWidth());
+                    assertEquals(left + 100, card.getLeft());
+                    assertEquals(100 + 80 - left, root.getWidth() - card.getRight());
                 }
             }
             assertTrue(card.getChildAt(0).performClick());
             assertFalse(dialog.isShowing());
         });
+    }
+
+    private static void layoutSheet(View root, int width) {
+        int height = NativeUi.dp(root.getContext(), 640);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, height);
     }
 
     public void testIncognitoSheetUsesLightNavBarIconsOverLightHost() throws Throwable {

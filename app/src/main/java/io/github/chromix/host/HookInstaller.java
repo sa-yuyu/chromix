@@ -187,8 +187,11 @@ public final class HookInstaller {
     /** Only explicitly shared methods join a chain. Rollback removes this group's listeners only. */
     public static Set<Runnable> sharedGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
         Set<Executable> keys = Set.of(shared);
-        return group(methods, (method, callback) -> keys.contains(method)
-                ? subscribe(method, callback) : (Runnable) register(method, callback)::unhook, Runnable::run);
+        return group(methods, (method, callback) -> bind(method, callback, keys), Runnable::run);
+    }
+
+    private static Runnable bind(Executable method, Callback callback, Set<Executable> shared) {
+        return shared.contains(method) ? subscribe(method, callback) : register(method, callback)::unhook;
     }
 
     // Only opt-in groups have a switchable lifetime. Each id owns its own subscriptions.
@@ -199,15 +202,45 @@ public final class HookInstaller {
     }
 
     public static synchronized void optionalGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
-        String id = methods.values().iterator().next().id;
+        Callback first = methods.values().iterator().next();
+        String id = first.id;
         if (optional.containsKey(id)) {
             if (HookStatus.isInstalled(id)) return;
             if (!disable(id)) throw new IllegalStateException("Previous hook removal failed");
         }
-        optional.put(id, sharedGroup(methods, shared));
+        Set<Executable> sharedMethods = Set.of(shared);
+        // Own each handle immediately. A failed rollback must remain retryable before reinstallation.
+        Set<Runnable> handles = new LinkedHashSet<>();
+        optional.put(id, handles);
+        try {
+            install(first, methods.keySet().toString(), () -> {
+                methods.forEach((method, callback) -> {
+                    if (!id.equals(callback.id)) throw new IllegalArgumentException("Mixed hook group");
+                    handles.add(bind(method, callback, sharedMethods));
+                });
+                return handles;
+            });
+        } catch (RuntimeException | Error failure) {
+            release(id, failure);
+            throw failure;
+        }
+    }
+
+    /** A target discovered only when the host creates the corresponding settings page. */
+    public static synchronized void optionalAdditional(Executable method, Callback callback) {
+        Set<Runnable> handles = optional.get(callback.id);
+        if (handles == null || !HookStatus.isInstalled(callback.id))
+            throw new IllegalStateException("Inactive hook group");
+        handles.add(additional(method, callback)::unhook);
     }
 
     public static synchronized boolean disable(String id) {
+        if (!release(id, null)) return false;
+        HookStatus.disabled(id);
+        return true;
+    }
+
+    private static boolean release(String id, Throwable installationFailure) {
         Set<Runnable> handles = optional.get(id);
         if (handles != null) {
             for (var it = handles.iterator(); it.hasNext();) {
@@ -215,22 +248,18 @@ public final class HookInstaller {
                     it.next().run();
                     it.remove();
                 } catch (RuntimeException | LinkageError failure) {
-                    HookStatus.failed(id, failure);
+                    if (installationFailure == null) HookStatus.failed(id, failure);
+                    else if (failure != installationFailure) installationFailure.addSuppressed(failure);
                 }
             }
             if (!handles.isEmpty()) return false;
             optional.remove(id);
         }
-        HookStatus.disabled(id);
         return true;
     }
 
     public static Runnable sharedMethod(Executable member, Callback callback) {
         return install(callback, member.toString(), () -> subscribe(member, callback));
-    }
-
-    public static void sharedAdditional(Executable member, Callback callback) {
-        install(callback, member.toString(), true, () -> subscribe(member, callback));
     }
 
     private static <T> Set<T> group(Map<? extends Executable, Callback> methods,

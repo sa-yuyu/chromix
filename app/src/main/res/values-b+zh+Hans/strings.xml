@@ -820,6 +820,8 @@
     <string name="reset_default_search_engine_done">已恢复默认搜索引擎（%1$s），重启 Chrome 后重建内置列表</string>
     <string name="reset_default_search_engine_done_cleared">已恢复 %1$s 并清除 %2$d 个自定义引擎，重启 Chrome 后重建内置列表</string>
     <string name="reset_default_search_engine_pending_summary">重启 Chrome 后重建内置列表</string>
+    <string name="reset_default_search_engine_partial">已恢复 %1$s，部分自定义搜索引擎未能删除</string>
+    <string name="reset_default_search_engine_not_scheduled">已恢复 %1$s，未能安排重建内置列表</string>
     <string name="reset_default_search_engine_failed">重置默认搜索引擎失败</string>
     <string name="search_engine_name">名称</string>
     <string name="search_engine_name_hint">例如 DuckDuckGo</string>

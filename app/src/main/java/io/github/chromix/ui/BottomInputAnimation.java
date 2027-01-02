@@ -82,10 +82,6 @@ final class BottomInputAnimation implements ViewTreeObserver.OnPreDrawListener, 
         }
     }
 
-    static boolean prematureOffset(int previousIme, int ime, int rise, int fieldHeight) {
-        return previousIme == 0 && ime > 0 && rise > fieldHeight && rise > ime / 2;
-    }
-
     @Override public void onViewAttachedToWindow(View view) {}
     @Override public void onViewDetachedFromWindow(View view) { stop(); }
 

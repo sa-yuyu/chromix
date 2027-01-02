@@ -821,6 +821,8 @@
     <string name="reset_default_search_engine_done">Restored %1$s. Restart Chrome to rebuild the built-in list</string>
     <string name="reset_default_search_engine_done_cleared">Restored %1$s and removed %2$d custom engines. Restart Chrome to rebuild the built-in list</string>
     <string name="reset_default_search_engine_pending_summary">Restart Chrome to rebuild the built-in list.</string>
+    <string name="reset_default_search_engine_partial">Restored %1$s. Some custom search engines could not be removed</string>
+    <string name="reset_default_search_engine_not_scheduled">Restored %1$s. Could not schedule the built-in list rebuild</string>
     <string name="reset_default_search_engine_failed">Could not reset default search engine</string>
     <string name="search_engine_name">Name</string>
     <string name="search_engine_name_hint">e.g. DuckDuckGo</string>

@@ -11,6 +11,33 @@ import org.json.JSONObject;
 public final class ScriptStoreIsolationDeviceTest extends AndroidTestCase {
     private static final String SOURCE = "// ==UserScript==\n// @name undo\n// @match https://example.test/*\n// ==/UserScript==\nvoid 0;";
 
+    public void testSearchResetSurvivesReopenAndOnlyAcknowledgesCurrentRequest() {
+        String file = "reset-" + java.util.UUID.randomUUID() + ".db";
+        try {
+            String first;
+            try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                assertNull(store.searchEngineResetRequest());
+                ModuleSettings.writeModuleSettingInTx(store.getWritableDatabase(), "pending_search_engine_reset", "true");
+                assertEquals("true", store.searchEngineResetRequest());
+                assertTrue(store.completeSearchEngineReset("true"));
+                store.scheduleSearchEngineReset();
+                first = store.searchEngineResetRequest();
+                assertNotNull(first);
+            }
+            try (ScriptStore store = new ScriptStore(getContext(), file)) {
+                assertEquals(first, store.searchEngineResetRequest());
+                store.scheduleSearchEngineReset();
+                String second = store.searchEngineResetRequest();
+                assertNotNull(second);
+                assertFalse(store.completeSearchEngineReset(first));
+                assertEquals(second, store.searchEngineResetRequest());
+                assertTrue(store.completeSearchEngineReset(second));
+                assertNull(store.searchEngineResetRequest());
+                assertFalse(store.completeSearchEngineReset(second));
+            }
+        } finally { getContext().deleteDatabase(file); }
+    }
+
     public void testUndoPreservesDataAndOrderAcrossReopen() throws Exception {
         String file = "undo-" + java.util.UUID.randomUUID() + ".db";
         String before, id;

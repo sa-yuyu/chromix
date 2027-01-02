@@ -827,7 +827,7 @@ final class ChromeBottomBarHooks {
                     }
                 }
                 case MENU -> {
-                    if (ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU)) BottomBarMenuSheet.show(activity, ui, bar);
+                    if (ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU)) BottomBarMenuSheet.show(activity, ui);
                     else clickHostButton(activity, "menu_button");
                 }
                 case HOME -> dispatchChromeMenuId(activity, "homepage_menu_id");

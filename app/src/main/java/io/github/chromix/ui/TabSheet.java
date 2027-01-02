@@ -58,9 +58,9 @@ final class TabSheet extends Dialog {
     private TabGroupColors colors;
     private final Runnable nativeTabs;
     private final boolean fromAddressBar;
-    private static final ThreadLocal<Boolean> addressAdd = new ThreadLocal<>();
+    private static final ThreadLocal<View> addressAdd = new ThreadLocal<>();
 
-    static boolean addingFromAddressBar() { return Boolean.TRUE.equals(addressAdd.get()); }
+    static View addressAddAnchor() { return addressAdd.get(); }
     private final NativeUi material;
     private final LinearLayout card;
     private final LinearLayout header;
@@ -191,7 +191,7 @@ final class TabSheet extends Dialog {
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2, 1);
         listParams.setMargins(dp(10), 0, dp(10), 0);
         card.addView(content, listParams);
-        actions = BottomBarMenuSheet.tabActions(ctx, bar);
+        actions = new TabSheetActions(ctx, bar);
         card.addView(actions, -1, dp(56));
         empty = text(14, secondary);
         empty.setGravity(Gravity.CENTER);
@@ -435,7 +435,7 @@ final class TabSheet extends Dialog {
         action(grouped ? Icon.BACK : Icon.EXPAND, s(grouped ? R.string.tabs_back_groups : R.string.tabs_dismiss),
                 v -> onBackPressed(), true);
         boolean canAdd = !locked && (grouped ? model.canAddToGroup() : folders() ? model.canCreateGroup() : true);
-        actions.addView(addSlot(ctx, mode, grouped, v -> runAction(this::add), canAdd));
+        actions.addView(addSlot(ctx, mode, grouped, v -> runAction(() -> add(v)), canAdd));
         if (grouped) {
             action(Icon.MORE, s(R.string.tabs_options, title(group)), v -> options(v, group), true);
         } else if (folders()) {
@@ -467,7 +467,7 @@ final class TabSheet extends Dialog {
     static FrameLayout actionSlot(Context ctx, Icon glyph, String label, View.OnClickListener click,
             boolean enabled, int fill, int ink) {
         boolean add = glyph == Icon.ADD;
-        int size = NativeUi.dp(ctx, 48);
+        int size = NativeUi.dp(ctx, UiMetrics.CONTROL_HEIGHT);
         FrameLayout slot = new FrameLayout(ctx);
         LinearLayout target = new LinearLayout(ctx) {
             @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
@@ -526,10 +526,10 @@ final class TabSheet extends Dialog {
         menu.show();
     }
 
-    private void add() throws Exception {
+    private void add(View anchor) throws Exception {
         if (folders()) { edit(null); return; }
         // Chrome calculates the launch rectangle synchronously while creating the tab.
-        if (fromAddressBar) addressAdd.set(true);
+        if (fromAddressBar) addressAdd.set(anchor);
         try {
             if (inside != null) model.addToGroup(inside);
             else model.add();

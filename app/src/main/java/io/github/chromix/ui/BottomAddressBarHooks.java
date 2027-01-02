@@ -68,7 +68,7 @@ final class BottomAddressBarHooks {
                     Activity owner = ChromeUiHooks.lastResumedActivity();
                     if (ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU)
                             && hook.args[0] instanceof View menu && eligible(owner, ui, menu)
-                            && menu == find(owner, "menu_button") && BottomBarMenuSheet.tryShow(owner, ui, null)) {
+                            && menu == find(owner, "menu_button") && BottomBarMenuSheet.tryShow(owner, ui)) {
                         hook.setResult(true);
                     }
                 }
@@ -109,8 +109,15 @@ final class BottomAddressBarHooks {
                     if (decor == null) return;
                     int width = decor.getWidth();
                     int x;
-                    if (TabSheet.addingFromAddressBar()) {
-                        x = width / 2;
+                    View anchor = TabSheet.addressAddAnchor();
+                    if (anchor != null) {
+                        // The sheet is in another window and can be inset on just one side.
+                        int[] location = new int[2];
+                        anchor.getLocationOnScreen(location);
+                        int center = location[0] + anchor.getWidth() / 2;
+                        decor.getLocationOnScreen(location);
+                        x = anchor.isAttachedToWindow() && anchor.getWidth() > 0
+                                ? center - location[0] : width / 2;
                     } else {
                         View button = find(owner, "optional_toolbar_button");
                         if (button == null || !button.isPressed() || button.getRootView() != decor) return;
@@ -289,7 +296,10 @@ final class BottomAddressBarHooks {
         Rect tabs = new Rect();
         Rect url = new Rect();
         return button.getGlobalVisibleRect(tabs) && address.getGlobalVisibleRect(url)
-                && tabs.centerY() > button.getRootView().getHeight() / 2
-                && tabs.centerY() >= url.top && tabs.centerY() < url.bottom;
+                && inBottomRow(tabs.centerY(), url.top, url.bottom, button.getRootView().getHeight());
+    }
+
+    static boolean inBottomRow(int center, int top, int bottom, int viewportHeight) {
+        return center > viewportHeight / 2 && center >= top && center < bottom;
     }
 }

@@ -2,18 +2,13 @@
 package io.github.chromix.host;
 
 import android.app.Activity;
-import android.content.ContentValues;
 import android.content.Context;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.SearchEngineBackup;
-import java.io.File;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.*;
@@ -31,9 +26,6 @@ public final class SearchEnginePolicy {
     static final String PREF_DSE_DATA = "default_search_provider_data.template_url_data";
     static final String PREF_DSE_MIRRORED = "default_search_provider_data.mirrored_template_url_data";
     static final String PREF_DSE_RESET_OCCURRED = "default_search_provider.reset_occurred";
-    static final String META_BUILTIN_VERSION = "Builtin Keyword Version";
-    static final String META_BUILTIN_COUNTRY = "Builtin Keyword Country";
-
     private static volatile boolean enabled;
     private static volatile boolean awaitingScan;
     private static volatile boolean active;
@@ -65,15 +57,6 @@ public final class SearchEnginePolicy {
         boolean setDefault(String keyword);
         boolean removeCustom(String keyword);
         Set<String> existingKeywords();
-    }
-
-    interface WebDataOps {
-        boolean hasTable(String name);
-        Set<String> tableColumns(String table);
-        int deleteKeywords(String whereClause);
-        void setMeta(String key, String value);
-        void deleteMeta(String key);
-        void runInTransaction(Runnable work);
     }
 
     private SearchEnginePolicy() {}
@@ -411,7 +394,7 @@ public final class SearchEnginePolicy {
     }
 
     public static ResetResult resetDefaultSearchEngines(Object profile, Object service, ScriptStore store) {
-        Runnable scheduleColdReset = store == null ? null : () -> store.setPendingSearchEngineReset(true);
+        Runnable scheduleColdReset = store == null ? null : store::scheduleSearchEngineReset;
         return resetDefaultSearchEngines(hostResetBackend(profile, service), scheduleColdReset);
     }
 
@@ -430,108 +413,11 @@ public final class SearchEnginePolicy {
         runWhenLoaded(service, () -> onDone.accept(resetDefaultSearchEngines(profile, service, store)));
     }
 
-    static String buildKeywordsResetWhere(Set<String> columns) {
-        if (columns == null || !columns.contains("starter_pack_id")) return null;
-        if (columns.contains("created_by_policy")) {
-            return "starter_pack_id = 0 AND created_by_policy = 0";
-        }
-        return "starter_pack_id = 0";
-    }
-
-    static int resetWebData(WebDataOps ops) {
-        if (ops == null || !ops.hasTable("keywords") || !ops.hasTable("meta")) return -1;
-        String where = buildKeywordsResetWhere(ops.tableColumns("keywords"));
-        if (where == null) return -1;
-        int[] deleted = new int[1];
-        ops.runInTransaction(() -> {
-            deleted[0] = ops.deleteKeywords(where);
-            ops.setMeta(META_BUILTIN_VERSION, "0");
-            ops.deleteMeta(META_BUILTIN_COUNTRY);
-        });
-        return deleted[0];
-    }
-
-    static File webDataFile(Context context) {
-        return new File(new File(context.getDir("chrome", Context.MODE_PRIVATE), "Default"), "Web Data");
-    }
-
-    private static WebDataOps sqliteWebDataOps(SQLiteDatabase db) {
-        return new WebDataOps() {
-            @Override public boolean hasTable(String name) {
-                try (Cursor c = db.rawQuery(
-                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                        new String[]{name})) {
-                    return c.moveToFirst();
-                }
-            }
-
-            @Override public Set<String> tableColumns(String table) {
-                Set<String> columns = new LinkedHashSet<>();
-                if (!"keywords".equals(table)) return columns;
-                try (Cursor c = db.rawQuery("PRAGMA table_info(keywords)", null)) {
-                    while (c.moveToNext()) {
-                        String name = c.getString(1);
-                        if (name != null && !name.isEmpty()) columns.add(name);
-                    }
-                }
-                return columns;
-            }
-
-            @Override public int deleteKeywords(String whereClause) {
-                return db.delete("keywords", whereClause, null);
-            }
-
-            @Override public void setMeta(String key, String value) {
-                ContentValues values = new ContentValues();
-                values.put("key", key);
-                values.put("value", value);
-                db.insertWithOnConflict("meta", null, values, SQLiteDatabase.CONFLICT_REPLACE);
-            }
-
-            @Override public void deleteMeta(String key) {
-                db.delete("meta", "key = ?", new String[]{key});
-            }
-
-            @Override public void runInTransaction(Runnable work) {
-                db.beginTransaction();
-                try {
-                    work.run();
-                    db.setTransactionSuccessful();
-                } finally {
-                    db.endTransaction();
-                }
-            }
-        };
-    }
-
-    /** Must run strictly before native Chrome opens Default/Web Data (Application.attach beforeCall). */
+    /** Application.attach beforeCall, before Chrome opens Default/Web Data. */
     public static boolean applyPendingWebDataReset(Context context, ScriptStore store) {
-        try {
-            if (context == null || store == null || !ChromixPolicy.PACKAGE.equals(context.getPackageName())) {
-                return false;
-            }
-            if (!store.consumePendingSearchEngineReset()) return false;
-            finalizeResetOnLoad.set(true);
-            File dbFile = webDataFile(context);
-            if (!dbFile.isFile()) {
-                HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET status=missing_file");
-                return true;
-            }
-            int deleted;
-            SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile.getPath(), null,
-                    SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
-            try {
-                deleted = resetWebData(sqliteWebDataOps(db));
-            } finally {
-                db.close();
-            }
-            HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET status="
-                    + (deleted >= 0 ? "ok" : "skipped") + " deleted=" + Math.max(0, deleted));
-            return deleted >= 0;
-        } catch (Throwable failure) {
-            HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET_FAILED type=" + failure.getClass().getName());
-            return false;
-        }
+        if (!SearchEngineReset.applyPending(context, store)) return false;
+        finalizeResetOnLoad.set(true);
+        return true;
     }
 
     public static void finalizePendingResetIfNeeded() {
@@ -548,17 +434,10 @@ public final class SearchEnginePolicy {
         if (!finalizeResetOnLoad.compareAndSet(true, false)) return;
         runWhenLoaded(service, () -> {
             if (isDefaultSearchManaged(service)) return;
-            List<Engine> beforeVisible = loadEngines(service);
-            clearDefaultSearchEnginePrefs(profile);
-            Object defaultUrl = defaultTemplateUrl(service);
-            String keepKeyword = defaultUrl == null ? "" : keyword(defaultUrl).trim();
-            List<String> toRemove = new ArrayList<>();
-            Set<String> seen = new LinkedHashSet<>();
-            collectCustomKeywords(beforeVisible, keepKeyword, seen, toRemove);
-            collectCustomKeywords(loadEngines(service), keepKeyword, seen, toRemove);
-            for (String kw : toRemove) {
-                removeCustomEngine(service, kw);
-            }
+            // Custom engines were handled at confirmation time. A custom default selected
+            // after that point belongs to the user, even when a failed rebuild is retried.
+            Object current = defaultTemplateUrl(service);
+            if (current != null && isPrepopulated(current)) clearDefaultSearchEnginePrefs(profile);
         });
     }
 

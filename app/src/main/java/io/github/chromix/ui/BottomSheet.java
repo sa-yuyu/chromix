@@ -29,22 +29,31 @@ final class BottomSheet {
         return bg;
     }
 
+    // Window insets are physical. FrameLayout.CENTER_HORIZONTAL adds the full difference
+    // between the two margins, shifting a sheet too far away from a one-sided cutout.
+    record Bounds(int left, int width) {
+        static Bounds fit(int viewport, int leftInset, int rightInset, int maxWidth) {
+            int available = Math.max(0, viewport - leftInset - rightInset);
+            int width = Math.min(available, maxWidth);
+            return new Bounds(leftInset + (available - width) / 2, width);
+        }
+    }
+
     static boolean show(Activity activity, Dialog dialog, View card) {
         Context ctx = card.getContext();
         dialog.setCanceledOnTouchOutside(true);
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                Gravity.BOTTOM | Gravity.LEFT);
+        Rect safe = new Rect();
         int maxSheetWidth = NativeUi.dp(ctx, UiMetrics.SHEET_MAX_WIDTH);
         FrameLayout root = new FrameLayout(ctx) {
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-                    int available = Math.max(0, MeasureSpec.getSize(widthMeasureSpec)
-                            - getPaddingLeft() - getPaddingRight()
-                            - cardLp.leftMargin - cardLp.rightMargin);
-                    int targetWidth = available > maxSheetWidth
-                            ? maxSheetWidth : ViewGroup.LayoutParams.MATCH_PARENT;
-                    if (cardLp.width != targetWidth) cardLp.width = targetWidth;
+                    int viewport = MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight();
+                    Bounds bounds = Bounds.fit(viewport, safe.left, safe.right, maxSheetWidth);
+                    cardLp.width = bounds.width();
+                    cardLp.leftMargin = bounds.left();
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
@@ -60,12 +69,13 @@ final class BottomSheet {
 
         card.setClickable(true);
         root.addView(card, cardLp);
-        Rect safe = new Rect();
         root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left = safe.left;
+            int right = safe.right;
             EdgeToEdgeDialog.readInsets(insets, safe);
-            if (cardLp.leftMargin != safe.left || cardLp.topMargin != safe.top || cardLp.rightMargin != safe.right) {
-                cardLp.setMargins(safe.left, safe.top, safe.right, 0);
-                card.setLayoutParams(cardLp);
+            if (left != safe.left || right != safe.right || cardLp.topMargin != safe.top) {
+                cardLp.topMargin = safe.top;
+                view.requestLayout();
             }
             // The surface extends behind navigation, while buttons and scroll content stay clear.
             card.setPadding(0, 0, 0, safe.bottom);

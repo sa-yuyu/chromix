@@ -1,8 +1,6 @@
 package io.github.chromix;
 
 import io.github.chromix.script.ChromeFlag;
-import io.github.chromix.host.NtpShortcutsPolicy;
-import io.github.chromix.host.PlusHomepage;
 
 import android.Manifest;
 import android.app.Activity;
@@ -143,7 +141,6 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                         try {
                             JSONObject result = result(key, enabled);
                             if (write && enabled != (Boolean) value) throw new IllegalStateException("configuration changed");
-                            if (write && "chrome.manualNtpShortcutsOnly".equals(key)) NtpShortcutsPolicy.sync(store);
                             if (write && "adblock.enabled".equals(key)) {
                                 service.reload(false);
                                 if (service.debugStatus().getBoolean("enabled") != enabled)
@@ -321,10 +318,7 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                 yield store.chrome(ChromeFlag.STARTUP_NEW_TAB);
             }
             case "chrome.plusHomepage" -> {
-                if (value != null) {
-                    store.setChrome(ChromeFlag.PLUS_HOMEPAGE, value);
-                    PlusHomepage.sync(store);
-                }
+                if (value != null) store.setChrome(ChromeFlag.PLUS_HOMEPAGE, value);
                 yield store.chrome(ChromeFlag.PLUS_HOMEPAGE);
             }
             case "chrome.qrScan" -> {

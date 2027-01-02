@@ -281,15 +281,19 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
     }
 
     public synchronized boolean pendingSearchEngineReset() {
-        return settings.pendingSearchEngineReset();
+        return settings.searchEngineResetRequest() != null;
     }
 
-    public synchronized void setPendingSearchEngineReset(boolean pending) {
-        settings.setPendingSearchEngineReset(pending);
+    public synchronized String searchEngineResetRequest() {
+        return settings.searchEngineResetRequest();
     }
 
-    public synchronized boolean consumePendingSearchEngineReset() {
-        return settings.consumePendingSearchEngineReset();
+    public synchronized void scheduleSearchEngineReset() {
+        settings.scheduleSearchEngineReset();
+    }
+
+    public synchronized boolean completeSearchEngineReset(String request) {
+        return settings.completeSearchEngineReset(request);
     }
 
     public BottomToolbarConfig bottomToolbarConfig() {

@@ -36,7 +36,9 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+    // The cache covers every discovery key, including alternatives unused on some hosts.
+    public static final String[] KEYS = combineKeys(new String[] {
+            "resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
             "address_regular_ntp", "address_toolbar_provider", "address_model_private", "address_model_url",
             "address_is_ntp", "address_optional", "address_button_spec", "address_identity_disc",
             "address_center", "address_url_view", "address_location_provider", "address_classification",
@@ -87,43 +89,7 @@ public final class ChromeDexIndex {
             "omnibox_manager", "omnibox_source", "omnibox_default_allowed", "omnibox_last_text",
             "omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size",
             "omnibox_header",
-            "site_search_flag_field", "site_search_flag_enabled", "site_search_flag_key", "site_search_flag_cache",
-            "turl_factory_get", "turl_service_native_ptr", "turl_service_run_loaded",
-            "turl_service_is_loaded", "turl_service_default",
-            "turl_service_observer_remove", "turl_service_observer_add",
-            "turl_keyword", "turl_short_name", "turl_prepopulated", "turl_builtin_icon",
-            "turl_native_ptr", "site_search_dialog_init", "site_search_dialog_build",
-            "site_search_settings_create", "site_search_settings_site_section", "site_search_section_mediator",
-            "site_search_add_runnable",
-            "preference_icon", "preference_click_listener", "preference_bind", "view_holder_item_view",
-            "site_search_cat_ptr_field", "site_search_cat_close", "site_search_jni_ptr_get",
-            "omnibox_coord_enter", "omnibox_coord_mediator",
-            "omnibox_med_input", "omnibox_med_controller", "omnibox_med_context",
-            "omnibox_med_provider", "omnibox_med_text_provider", "omnibox_med_begin",
-            "omnibox_med_strip_keyword", "omnibox_text_get",
-            "omnibox_provider_profile", "omnibox_provider_contents",
-            "omnibox_input_get_site", "omnibox_input_set_site",
-            "omnibox_site_supplier", "omnibox_text_supplier", "omnibox_supplier_value",
-            "omnibox_input_user_text", "omnibox_input_page_class",
-            "omnibox_input_current_url", "omnibox_input_session_mode",
-            "omnibox_input_zero_suggest", "omnibox_session_mode_fn",
-            "omnibox_site_ctor", "omnibox_site_keyword", "omnibox_site_full_name",
-            "omnibox_site_starter_id",
-            "omnibox_controller_start", "omnibox_controller_native_ptr",
-            "omnibox_controller_sync_jni", "omnibox_match_keyword",
-            "omnibox_dse_service_get", "omnibox_dse_icon",
-            "profile_is_otr",
-            "status_fusebox_enabled",
-            "status_med_update", "status_med_search_icon", "status_med_set_click",
-            "status_med_visibility", "status_med_model", "status_med_context",
-            "status_med_url_focus", "status_med_default_icon", "status_med_site_icon",
-            "status_med_fusebox_click", "status_view_icon_image",
-            "status_med_session", "status_session_input",
-            "status_icon_drawable_ctor", "status_icon_bitmap_ctor",
-            "status_icon_bitmap_field", "status_icon_drawable_field",
-            "status_icon_tint_field",
-            "status_prop_click_key", "status_prop_icon_key",
-            "status_model_get", "status_binder_bind",
+    }, ChromeDexSearchEngines.KEYS, new String[] {
             "bottom_bar_enabled", "bottom_bar_eligible", "bottom_bar_user_enabled",
             "bottom_bar_tablet", "bottom_bar_automotive", "bottom_bar_show_toggle", "bottom_bar_inflate",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
@@ -142,7 +108,20 @@ public final class ChromeDexIndex {
             "menu_key_checked", "menu_key_icon_show_badge", "menu_key_icon_no_tint",
             "menu_key_additional_icons",
             "activity_root_ui", "root_ui_menu_coord", "menu_coord_delegate",
-            "app_menu_delegate_dismiss", "app_menu_delegate_model_list", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added"};
+            "app_menu_delegate_dismiss", "app_menu_delegate_model_list", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added"
+    });
+
+    private static String[] combineKeys(String[]... groups) {
+        int size = 0;
+        for (String[] group : groups) size += group.length;
+        String[] keys = new String[size];
+        int offset = 0;
+        for (String[] group : groups) {
+            System.arraycopy(group, 0, keys, offset, group.length);
+            offset += group.length;
+        }
+        return keys;
+    }
 
     public record JniTarget(Member method, int switchNum) {
         public String encode() { return method.encode() + "|" + switchNum; }

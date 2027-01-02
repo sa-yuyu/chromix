@@ -451,6 +451,14 @@ public class ChromeDexIndexTest {
         assertEquals("c", result.members().get("settings_back_activity").name());
     }
 
+    @Test public void memberAndJniKeysShareOneUnambiguousCacheNamespace() {
+        var keys = new java.util.HashSet<String>();
+        for (String key : ChromeDexIndex.KEYS) assertTrue("Duplicate member " + key, keys.add(key));
+        for (String key : ChromeDexSearchEngines.JNI_KEYS) assertTrue("Duplicate JNI key " + key, keys.add(key));
+        assertFalse(keys.contains(""));
+        assertFalse(keys.contains(null));
+    }
+
     @Test public void independentPageInfoIsResolvedOnlyInTheScanThatContainsIt() {
         String owner = ChromeDexIndex.PAGE_INFO;
         var update = new ImmutableMethod(owner, "updatePermissionDisplay", List.of(), "V",

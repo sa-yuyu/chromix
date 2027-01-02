@@ -6,6 +6,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class BottomAddressBarHooksTest {
+    @Test public void bottomMenuAndTabsRequireTheSameVisibleAddressRow() {
+        assertFalse(BottomAddressBarHooks.inBottomRow(90, 60, 120, 1200));
+        assertFalse(BottomAddressBarHooks.inBottomRow(1100, 60, 120, 1200));
+        assertTrue(BottomAddressBarHooks.inBottomRow(1100, 1080, 1140, 1200));
+        assertTrue(BottomAddressBarHooks.inBottomRow(1080, 1080, 1140, 1200));
+        assertFalse(BottomAddressBarHooks.inBottomRow(1140, 1080, 1140, 1200));
+        assertFalse(BottomAddressBarHooks.inBottomRow(600, 550, 650, 1200));
+    }
+
     @Test public void toolbarAnimationFollowsBothEdgesAndLeavesCenteredLaunchesAlone() {
         for (int start = -1; start <= 6; start++) {
             assertEquals(start >= 0 && start <= 3, BottomAddressBarHooks.toolbarStart(start));
@@ -54,13 +63,13 @@ public final class BottomAddressBarHooksTest {
     }
 
     @Test public void defersOnlyThePrematureKeyboardHeightJump() {
-        assertTrue(BottomInputAnimation.prematureOffset(0, 1100, 1040, 150));
-        // A settled keyboard, regular animation steps, hiding, and small insets must draw.
-        assertFalse(BottomInputAnimation.prematureOffset(1100, 1100, 1040, 150));
-        assertFalse(BottomInputAnimation.prematureOffset(0, 1100, 170, 150));
-        assertFalse(BottomInputAnimation.prematureOffset(1100, 0, -1040, 150));
-        assertFalse(BottomInputAnimation.prematureOffset(0, 60, 60, 150));
-        assertFalse(BottomInputAnimation.prematureOffset(0, 0, 1040, 150));
+        assertFalse(new BottomInputAnimation.Opening(0, 1200).shouldDraw(1100, 160, 150));
+        // Test the production frame gate, including the boundary where a rise is exactly half the IME.
+        assertTrue(new BottomInputAnimation.Opening(1100, 1200).shouldDraw(1100, 160, 150));
+        assertTrue(new BottomInputAnimation.Opening(0, 1200).shouldDraw(1100, 650, 150));
+        assertTrue(new BottomInputAnimation.Opening(1100, 160).shouldDraw(0, 1200, 150));
+        assertTrue(new BottomInputAnimation.Opening(0, 1200).shouldDraw(60, 1140, 150));
+        assertTrue(new BottomInputAnimation.Opening(0, 1200).shouldDraw(0, 160, 150));
     }
 
     @Test public void shortListsKeepHorizontalAlignmentAndAnchorAtBottom() {

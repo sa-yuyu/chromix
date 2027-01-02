@@ -50,6 +50,7 @@ final class ChromeDexSearchEngines {
             "omnibox_med_strip_keyword", "omnibox_text_get",
             "omnibox_provider_profile", "omnibox_provider_contents",
             "omnibox_input_get_site", "omnibox_input_set_site",
+            "omnibox_site_supplier", "omnibox_text_supplier", "omnibox_supplier_value",
             "omnibox_input_user_text", "omnibox_input_page_class",
             "omnibox_input_current_url", "omnibox_input_session_mode",
             "omnibox_input_zero_suggest", "omnibox_session_mode_fn",

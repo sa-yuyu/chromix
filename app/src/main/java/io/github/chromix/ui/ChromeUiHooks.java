@@ -12,6 +12,7 @@ import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.NtpShortcutsPolicy;
+import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.R;
@@ -139,8 +140,7 @@ public final class ChromeUiHooks {
 
     public static void install(ClassLoader loader, NativeScriptUi ui) {
         safely(() -> ChromeOmniboxHooks.sync(ui));
-        safely(() -> ChromeSearchEngineHooks.install(ui));
-        safely(() -> SiteSearchDialogHooks.install(ui));
+        syncSearchUi(ui);
         safely(() -> ChromeBottomBarHooks.install(ui));
         installMenu(ui);
         ChromePageInfoHooks.installPlacement(ui);
@@ -163,6 +163,9 @@ public final class ChromeUiHooks {
             if (!ChromeHostResolver.ready()) return;
             switch (flag) {
                 case CUSTOM_SEARCH_ENGINES -> syncSearchEngines(ui);
+                case OMNIBOX_ENGINE_BAR -> ChromeSearchEngineHooks.sync(ui);
+                case PLUS_HOMEPAGE -> PlusHomepage.sync(ui.store);
+                case MANUAL_NTP_SHORTCUTS_ONLY -> NtpShortcutsPolicy.sync(ui.store);
                 case HIDE_SEARCH_HISTORY -> ChromeOmniboxHooks.sync(ui);
                 case APP_MENU_ENTRY, DOWNLOADER_ENABLED -> installMenu(ui);
                 case PAGE_INFO_ENTRY, HIDE_SITE_ABOUT, HIDE_SITE_HISTORY -> syncPageInfo(ui);
@@ -178,6 +181,8 @@ public final class ChromeUiHooks {
     }
 
     static void syncOptions(NativeScriptUi ui) {
+        PlusHomepage.sync(ui.store);
+        NtpShortcutsPolicy.sync(ui.store);
         if (ui.syncDownloads != null) ui.syncDownloads.run();
         ChromeOmniboxHooks.sync(ui);
         syncSearchEngines(ui);
@@ -187,7 +192,12 @@ public final class ChromeUiHooks {
 
     private static void syncSearchEngines(NativeScriptUi ui) {
         SearchEnginePolicy.sync(ui.store);
-        ChromeSearchEngineHooks.refreshActiveStatusIcons();
+        syncSearchUi(ui);
+    }
+
+    private static void syncSearchUi(NativeScriptUi ui) {
+        safely(() -> ChromeSearchEngineHooks.sync(ui));
+        safely(() -> SiteSearchDialogHooks.sync(ui));
     }
 
     private static void syncBars(NativeScriptUi ui) {

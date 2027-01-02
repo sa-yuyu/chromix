@@ -73,39 +73,20 @@ final class ModuleSettings {
     boolean quicDisabled() { return flag(ChromeFlag.DISABLE_QUIC); }
     void setQuicDisabled(boolean disabled) { setFlag(ChromeFlag.DISABLE_QUIC, disabled); }
 
-    boolean pendingSearchEngineReset() {
-        synchronized (database) {
-            return "true".equals(readSetting(PENDING_SEARCH_ENGINE_RESET));
-        }
+    String searchEngineResetRequest() {
+        String value = readSetting(PENDING_SEARCH_ENGINE_RESET);
+        // Older builds used a single "true" marker.
+        return "true".equals(value) || (value != null && value.startsWith("rebuild:")) ? value : null;
     }
 
-    void setPendingSearchEngineReset(boolean pending) {
-        SQLiteDatabase db = database.getWritableDatabase();
-        if (pending) {
-            writeModuleSettingInTx(db, PENDING_SEARCH_ENGINE_RESET, "true");
-        } else {
-            db.delete("module_settings", "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET});
-        }
+    void scheduleSearchEngineReset() {
+        writeModuleSettingInTx(database.getWritableDatabase(), PENDING_SEARCH_ENGINE_RESET,
+                "rebuild:" + java.util.UUID.randomUUID());
     }
 
-    boolean consumePendingSearchEngineReset() {
-        synchronized (database) {
-            if (!"true".equals(readSetting(PENDING_SEARCH_ENGINE_RESET))) return false;
-            SQLiteDatabase db = database.getWritableDatabase();
-            db.beginTransaction();
-            try {
-                boolean wasPending = false;
-                try (Cursor c = db.query("module_settings", new String[]{"payload"},
-                        "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET}, null, null, null)) {
-                    wasPending = c.moveToFirst() && "true".equals(c.getString(0));
-                }
-                int deleted = db.delete("module_settings", "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET});
-                db.setTransactionSuccessful();
-                return wasPending && deleted > 0;
-            } finally {
-                db.endTransaction();
-            }
-        }
+    boolean completeSearchEngineReset(String request) {
+        return request != null && database.getWritableDatabase().delete("module_settings",
+                "section = ? AND payload = ?", new String[]{PENDING_SEARCH_ENGINE_RESET, request}) == 1;
     }
 
     static void writeModuleSettingInTx(SQLiteDatabase db, String section, String payload) {

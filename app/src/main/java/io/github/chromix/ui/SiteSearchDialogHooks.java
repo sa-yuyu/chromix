@@ -32,6 +32,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
@@ -43,13 +44,12 @@ final class SiteSearchDialogHooks {
     private static final String LIST_KEY = "custom_search_engine_item_list";
     private static final String SITE_LIST_KEY = "custom_site_search_item_list";
 
-    private static volatile boolean installed;
     private static final Set<Object> alignedRows = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<Object> siteSearchListPrefs = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<ViewGroup> watchedSiteLists = Collections.newSetFromMap(new WeakHashMap<>());
     private static final WeakHashMap<View, SavedIconMetrics> savedMetrics = new WeakHashMap<>();
     private static final WeakHashMap<Object, WeakReference<Object>> siteSearchAddFragments = new WeakHashMap<>();
-    private static final Set<Class<?>> hookedAddRunnableClasses = new HashSet<>();
+    private static final Set<Method> hookedAddMethods = new HashSet<>();
 
     private record SavedIconMetrics(
             int itemMinHeight,
@@ -64,7 +64,6 @@ final class SiteSearchDialogHooks {
 
     private SiteSearchDialogHooks() {}
 
-    static boolean isInstalled() { return installed; }
 
     static ValidationError validateInput(String name, String keyword, String url, Set<String> existingKeywords) {
         String cleanName = name == null ? "" : name.trim();
@@ -104,12 +103,23 @@ final class SiteSearchDialogHooks {
         return false;
     }
 
-    static void install(NativeScriptUi ui) {
-        if (installed) return;
+    static void sync(NativeScriptUi ui) {
         if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES) || !SearchEnginePolicy.isActive()) {
-            HookStatus.disabled(ADD_ID);
+            HookInstaller.disable(ADD_ID);
+            hookedAddMethods.clear();
+            siteSearchAddFragments.clear();
+            alignedRows.clear();
+            siteSearchListPrefs.clear();
+            for (ViewGroup list : watchedSiteLists) list.setOnHierarchyChangeListener(null);
+            watchedSiteLists.clear();
+            for (View item : new java.util.ArrayList<>(savedMetrics.keySet())) {
+                if (item != null) updateIconMetrics(item, false);
+            }
+            savedMetrics.clear();
             return;
         }
+        if (HookStatus.isInstalled(ADD_ID)) return;
+        hookedAddMethods.clear();
         try {
             Method settingsCreate = ChromeHostResolver.require("site_search_settings_create");
             Field siteSectionField = ChromeHostResolver.requireField("site_search_settings_site_section");
@@ -129,7 +139,7 @@ final class SiteSearchDialogHooks {
                     "org.chromium.components.browser_ui.settings.ChromeBasePreference", loader);
 
             // Inject "+ Add search engine" at the bottom of Chrome's native "Search engines" category.
-            HookInstaller.method(settingsCreate, new HookInstaller.Callback(ADD_ID) {
+            HookInstaller.Callback create = new HookInstaller.Callback(ADD_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES) || !SearchEnginePolicy.isActive()) return;
@@ -143,10 +153,9 @@ final class SiteSearchDialogHooks {
                         Object addRunnable = mediator == null ? null : addRunnableField.get(mediator);
                         if (addRunnable != null) {
                             siteSearchAddFragments.put(addRunnable, new WeakReference<>(fragment));
-                            Class<?> runClass = addRunnable.getClass();
-                            if (hookedAddRunnableClasses.add(runClass)) {
-                                Method runMethod = runClass.getMethod("run");
-                                HookInstaller.additional(runMethod, new HookInstaller.Callback(ADD_ID) {
+                            Method runMethod = addRunnable.getClass().getMethod("run");
+                            if (!hookedAddMethods.contains(runMethod)) {
+                                HookInstaller.optionalAdditional(runMethod, new HookInstaller.Callback(ADD_ID) {
                                     @Override protected void beforeCall(HookInstaller.Call runCall) {
                                         if (Looper.myLooper() != Looper.getMainLooper()) return;
                                         if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
@@ -160,6 +169,7 @@ final class SiteSearchDialogHooks {
                                         }
                                     }
                                 });
+                                hookedAddMethods.add(runMethod);
                             }
                         }
 
@@ -198,6 +208,7 @@ final class SiteSearchDialogHooks {
                                             default -> null;
                                         };
                                     }
+                                    if (!SearchEnginePolicy.isActive()) return false;
                                     Activity activity = resolveActivity(fragment, context);
                                     if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
                                         showAddSearchEngineDialog(ui, activity, true);
@@ -211,10 +222,10 @@ final class SiteSearchDialogHooks {
                         HookStatus.error(ADD_ID, failure);
                     }
                 }
-            });
+            };
 
             // Align "+ Add search engine" icon center (32dp slot) and title start (48dp frame) with engine rows above.
-            HookInstaller.additional(prefBind, new HookInstaller.Callback(ADD_ID) {
+            HookInstaller.Callback bind = new HookInstaller.Callback(ADD_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     boolean ours = alignedRows.contains(call.thisObject);
@@ -234,76 +245,79 @@ final class SiteSearchDialogHooks {
                             group.setOnHierarchyChangeListener(null);
                         }
                         if (!ours && !savedMetrics.containsKey(itemView)) return;
-                        String pkg = itemView.getContext().getPackageName();
-                        int frameId = itemView.getResources().getIdentifier("icon_frame", "id", pkg);
-                        View iconFrame = frameId != 0 ? itemView.findViewById(frameId) : null;
-                        if (iconFrame == null) iconFrame = itemView.findViewById(android.R.id.icon_frame);
-                        View rawIcon = itemView.findViewById(android.R.id.icon);
-                        if (rawIcon == null) {
-                            int iconId = itemView.getResources().getIdentifier("icon", "id", pkg);
-                            if (iconId != 0) rawIcon = itemView.findViewById(iconId);
-                        }
-                        if (iconFrame == null || !(rawIcon instanceof ImageView iconView)) return;
-                        ViewGroup.LayoutParams lp = iconView.getLayoutParams();
-                        if (ours) {
-                            if (!savedMetrics.containsKey(itemView)) {
-                                savedMetrics.put(itemView, new SavedIconMetrics(
-                                        itemView.getMinimumHeight(),
-                                        iconFrame.getMinimumWidth(), iconFrame.getMinimumHeight(),
-                                        iconFrame.getPaddingStart(), iconFrame.getPaddingTop(),
-                                        iconFrame.getPaddingEnd(), iconFrame.getPaddingBottom(),
-                                        lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.width,
-                                        lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.height,
-                                        iconView.getPaddingLeft(), iconView.getPaddingTop(),
-                                        iconView.getPaddingRight(), iconView.getPaddingBottom(),
-                                        iconView.getMaxWidth(), iconView.getMaxHeight(),
-                                        iconView.getScaleType()));
-                            }
-                            Context ctx = itemView.getContext();
-                            int slotW = dp(ctx, 32);
-                            int slotH = dp(ctx, 24);
-                            itemView.setMinimumHeight(dp(ctx, 56));
-                            iconFrame.setMinimumWidth(dp(ctx, 48));
-                            iconFrame.setMinimumHeight(0);
-                            iconFrame.setPaddingRelative(0, 0, dp(ctx, 16), 0);
-                            iconView.setPadding(0, 0, 0, 0);
-                            iconView.setScaleType(ImageView.ScaleType.CENTER);
-                            iconView.setMaxWidth(slotW);
-                            iconView.setMaxHeight(slotH);
-                            if (lp != null && (lp.width != slotW || lp.height != slotH)) {
-                                lp.width = slotW;
-                                lp.height = slotH;
-                                iconView.setLayoutParams(lp);
-                            }
-                        } else {
-                            SavedIconMetrics orig = savedMetrics.remove(itemView);
-                            if (orig != null) {
-                                itemView.setMinimumHeight(orig.itemMinHeight());
-                                iconFrame.setMinimumWidth(orig.frameMinWidth());
-                                iconFrame.setMinimumHeight(orig.frameMinHeight());
-                                iconFrame.setPaddingRelative(orig.framePadStart(), orig.framePadTop(),
-                                        orig.framePadEnd(), orig.framePadBottom());
-                                iconView.setPadding(orig.iconPadL(), orig.iconPadT(),
-                                        orig.iconPadR(), orig.iconPadB());
-                                iconView.setScaleType(orig.scaleType());
-                                iconView.setMaxWidth(orig.iconMaxW());
-                                iconView.setMaxHeight(orig.iconMaxH());
-                                if (lp != null) {
-                                    lp.width = orig.iconW();
-                                    lp.height = orig.iconH();
-                                    iconView.setLayoutParams(lp);
-                                }
-                            }
-                        }
+                        updateIconMetrics(itemView, ours);
                     } catch (Throwable failure) {
                         HookStatus.error(ADD_ID, failure);
                     }
                 }
-            });
-
-            installed = true;
+            };
+            HookInstaller.optionalGroup(Map.of(settingsCreate, create, prefBind, bind));
         } catch (Throwable failure) {
             HookStatus.failed(ADD_ID, failure);
+        }
+    }
+
+    private static void updateIconMetrics(View itemView, boolean ours) {
+        String pkg = itemView.getContext().getPackageName();
+        int frameId = itemView.getResources().getIdentifier("icon_frame", "id", pkg);
+        View iconFrame = frameId != 0 ? itemView.findViewById(frameId) : null;
+        if (iconFrame == null) iconFrame = itemView.findViewById(android.R.id.icon_frame);
+        View rawIcon = itemView.findViewById(android.R.id.icon);
+        if (rawIcon == null) {
+            int iconId = itemView.getResources().getIdentifier("icon", "id", pkg);
+            if (iconId != 0) rawIcon = itemView.findViewById(iconId);
+        }
+        if (iconFrame == null || !(rawIcon instanceof ImageView iconView)) return;
+        ViewGroup.LayoutParams lp = iconView.getLayoutParams();
+        if (ours) {
+            if (!savedMetrics.containsKey(itemView)) {
+                savedMetrics.put(itemView, new SavedIconMetrics(
+                        itemView.getMinimumHeight(),
+                        iconFrame.getMinimumWidth(), iconFrame.getMinimumHeight(),
+                        iconFrame.getPaddingStart(), iconFrame.getPaddingTop(),
+                        iconFrame.getPaddingEnd(), iconFrame.getPaddingBottom(),
+                        lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.width,
+                        lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.height,
+                        iconView.getPaddingLeft(), iconView.getPaddingTop(),
+                        iconView.getPaddingRight(), iconView.getPaddingBottom(),
+                        iconView.getMaxWidth(), iconView.getMaxHeight(),
+                        iconView.getScaleType()));
+            }
+            Context ctx = itemView.getContext();
+            int slotW = dp(ctx, 32);
+            int slotH = dp(ctx, 24);
+            itemView.setMinimumHeight(dp(ctx, 56));
+            iconFrame.setMinimumWidth(dp(ctx, 48));
+            iconFrame.setMinimumHeight(0);
+            iconFrame.setPaddingRelative(0, 0, dp(ctx, 16), 0);
+            iconView.setPadding(0, 0, 0, 0);
+            iconView.setScaleType(ImageView.ScaleType.CENTER);
+            iconView.setMaxWidth(slotW);
+            iconView.setMaxHeight(slotH);
+            if (lp != null && (lp.width != slotW || lp.height != slotH)) {
+                lp.width = slotW;
+                lp.height = slotH;
+                iconView.setLayoutParams(lp);
+            }
+        } else {
+            SavedIconMetrics orig = savedMetrics.remove(itemView);
+            if (orig != null) {
+                itemView.setMinimumHeight(orig.itemMinHeight());
+                iconFrame.setMinimumWidth(orig.frameMinWidth());
+                iconFrame.setMinimumHeight(orig.frameMinHeight());
+                iconFrame.setPaddingRelative(orig.framePadStart(), orig.framePadTop(),
+                        orig.framePadEnd(), orig.framePadBottom());
+                iconView.setPadding(orig.iconPadL(), orig.iconPadT(),
+                        orig.iconPadR(), orig.iconPadB());
+                iconView.setScaleType(orig.scaleType());
+                iconView.setMaxWidth(orig.iconMaxW());
+                iconView.setMaxHeight(orig.iconMaxH());
+                if (lp != null) {
+                    lp.width = orig.iconW();
+                    lp.height = orig.iconH();
+                    iconView.setLayoutParams(lp);
+                }
+            }
         }
     }
 

@@ -151,9 +151,10 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
         boolean checked = false;
         boolean partial = impaired(bridge);
         for (var hook : hooks) {
+            // Navigation tracking installs independently of the DOM and page callbacks.
             boolean core = switch (hook.id) {
                 case "attach", "loader", "settings_main", "settings_view",
-                        "document_dom", "document_page", "document_navigation" -> true;
+                        "document_dom", "document_page" -> true;
                 default -> false;
             };
             if (core && hook.health == Health.ERROR) return Status.NONE;

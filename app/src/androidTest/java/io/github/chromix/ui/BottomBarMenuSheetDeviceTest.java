@@ -125,7 +125,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             int height = NativeUi.dp(ctx, 56);
             int exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY);
             int exactHeight = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY);
-            var actions = BottomBarMenuSheet.tabActions(ctx, bar);
+            var actions = new TabSheetActions(ctx, bar);
             for (int i = 0; i < 3; i++) actions.addView(new View(ctx));
             for (boolean measured : new boolean[]{false, true}) {
                 if (measured) {
@@ -182,7 +182,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
             address.layout(0, 1200, 700, 1300);
             assertFalse(BottomAddressBarHooks.atBottom(button, address));
 
-            var actions = BottomBarMenuSheet.tabActions(ctx, null);
+            var actions = new TabSheetActions(ctx, null);
             for (int i = 0; i < 3; i++) actions.addView(new View(ctx));
             int height = NativeUi.dp(ctx, 56);
             int width = NativeUi.dp(ctx, 360);

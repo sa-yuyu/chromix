@@ -8,8 +8,6 @@ import android.widget.LinearLayout;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.R;
 import io.github.chromix.host.ChromeNetworkPolicy;
-import io.github.chromix.host.NtpShortcutsPolicy;
-import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.script.ScriptStore;
 
@@ -37,16 +35,10 @@ final class ChromeSettingsPage {
         prefs.choiceVisible(keepStartupTabs, store.chrome(ChromeFlag.STARTUP_NEW_TAB));
         Object plusHomepage = prefs.toggle(startup, strings.getString(R.string.plus_homepage),
                 strings.getString(R.string.plus_homepage_summary),
-                () -> store.chrome(ChromeFlag.PLUS_HOMEPAGE), value -> {
-                    store.setChrome(ChromeFlag.PLUS_HOMEPAGE, value);
-                    PlusHomepage.sync(store);
-                });
+                () -> store.chrome(ChromeFlag.PLUS_HOMEPAGE), value -> store.setChrome(ChromeFlag.PLUS_HOMEPAGE, value));
         Object manualShortcuts = prefs.toggle(startup, strings.getString(R.string.manual_ntp_shortcuts_only),
                 "",
-                () -> store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY), value -> {
-                    store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value);
-                    NtpShortcutsPolicy.sync(store);
-                });
+                () -> store.chrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY), value -> store.setChrome(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY, value));
         Object grid = prefs.toggle(startup, strings.getString(R.string.ntp_grid),
                 strings.getString(R.string.restart_chrome_to_apply), () -> store.chrome(ChromeFlag.NTP_GRID),
                 value -> store.setChrome(ChromeFlag.NTP_GRID, value));
@@ -184,11 +176,7 @@ final class ChromeSettingsPage {
                 () -> store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR),
                 value -> {
                     store.setChrome(ChromeFlag.OMNIBOX_ENGINE_BAR, value);
-                    if (value && SearchEnginePolicy.isActive() && !ChromeSearchEngineHooks.isInstalled()) {
-                        ChromeSearchEngineHooks.install(ui);
-                    }
-                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
-                    page.refresh.run();
+                    ui.post(page.refresh);
                 });
         Object engineDirect = prefs.toggle(features, strings.getString(R.string.omnibox_engine_direct_search),
                 "",
@@ -239,14 +227,9 @@ final class ChromeSettingsPage {
                     ui.toast(activity, strings.getString(R.string.search_engine_managed_hint));
                 } else if (result.unavailable() || result.defaultName().isEmpty()) {
                     ui.toast(activity, strings.getString(R.string.reset_default_search_engine_failed));
-                } else if (result.removed() > 0) {
-                    ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done_cleared,
-                            result.defaultName(), result.removed()));
-                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
-                    if (refresh != null) refresh.run();
                 } else {
-                    ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done,
-                            result.defaultName()));
+                    int message = resetMessage(result);
+                    ui.toast(activity, strings.getString(message, result.defaultName(), result.removed()));
                     ChromeSearchEngineHooks.refreshActiveStatusIcons();
                     if (refresh != null) refresh.run();
                 }
@@ -258,4 +241,10 @@ final class ChromeSettingsPage {
         NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
     }
 
+    static int resetMessage(SearchEnginePolicy.ResetResult result) {
+        if (result.failed() > 0) return R.string.reset_default_search_engine_partial;
+        if (!result.rebuildScheduled()) return R.string.reset_default_search_engine_not_scheduled;
+        return result.removed() > 0 ? R.string.reset_default_search_engine_done_cleared
+                : R.string.reset_default_search_engine_done;
+    }
 }

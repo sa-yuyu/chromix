@@ -4,10 +4,8 @@ package io.github.chromix.host;
 import io.github.chromix.host.SearchEnginePolicy.Engine;
 import java.io.File;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.immutable.ImmutableClassDef;
@@ -80,8 +78,12 @@ public final class ChromeDexSearchEnginesTest {
 
         var result = ChromeDexIndex.scan(List.of(base, split));
         StringBuilder missing = new StringBuilder();
+        // Chrome 159 has both getters. Only inlined builds need the supplier fields.
+        var suppliers = Set.of("omnibox_site_supplier", "omnibox_text_supplier", "omnibox_supplier_value");
         for (String key : ChromeDexSearchEngines.KEYS) {
-            if (!result.members().containsKey(key)) {
+            if (suppliers.contains(key)) {
+                assertFalse(key, result.members().containsKey(key));
+            } else if (!result.members().containsKey(key)) {
                 missing.append("\n  key ").append(key).append(": ").append(result.failures().get(key));
             }
         }
@@ -263,69 +265,6 @@ public final class ChromeDexSearchEnginesTest {
         assertEquals(String.class, recorder.fragmentClass);
         assertNull(recorder.args);
         assertTrue(recorder.addToBackStack);
-    }
-
-    @Test public void buildsKeywordsResetWhereSafely() {
-        assertEquals("starter_pack_id = 0 AND created_by_policy = 0",
-                SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "starter_pack_id", "created_by_policy")));
-        assertEquals("starter_pack_id = 0",
-                SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "starter_pack_id")));
-        assertNull(SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "keyword")));
-        assertNull(SearchEnginePolicy.buildKeywordsResetWhere(null));
-    }
-
-    @Test public void resetsWebDataInTransactionAndSkipsInvalidSchema() {
-        List<String> deletedWhere = new ArrayList<>();
-        Map<String, String> meta = new LinkedHashMap<>();
-        meta.put(SearchEnginePolicy.META_BUILTIN_VERSION, "159");
-        meta.put(SearchEnginePolicy.META_BUILTIN_COUNTRY, "CN");
-        int[] txCount = new int[1];
-
-        var validOps = new SearchEnginePolicy.WebDataOps() {
-            @Override public boolean hasTable(String name) { return "keywords".equals(name) || "meta".equals(name); }
-            @Override public Set<String> tableColumns(String table) {
-                return Set.of("id", "keyword", "starter_pack_id", "created_by_policy");
-            }
-            @Override public int deleteKeywords(String whereClause) {
-                deletedWhere.add(whereClause);
-                return 7;
-            }
-            @Override public void setMeta(String key, String value) { meta.put(key, value); }
-            @Override public void deleteMeta(String key) { meta.remove(key); }
-            @Override public void runInTransaction(Runnable work) {
-                txCount[0]++;
-                work.run();
-            }
-        };
-
-        assertEquals(7, SearchEnginePolicy.resetWebData(validOps));
-        assertEquals(1, txCount[0]);
-        assertEquals(List.of("starter_pack_id = 0 AND created_by_policy = 0"), deletedWhere);
-        assertEquals("0", meta.get(SearchEnginePolicy.META_BUILTIN_VERSION));
-        assertFalse(meta.containsKey(SearchEnginePolicy.META_BUILTIN_COUNTRY));
-
-        int[] invalidTxCount = new int[1];
-        var missingMeta = new SearchEnginePolicy.WebDataOps() {
-            @Override public boolean hasTable(String name) { return "keywords".equals(name); }
-            @Override public Set<String> tableColumns(String table) { return Set.of("starter_pack_id"); }
-            @Override public int deleteKeywords(String whereClause) { fail("must not delete"); return 0; }
-            @Override public void setMeta(String key, String value) { fail("must not update meta"); }
-            @Override public void deleteMeta(String key) { fail("must not delete meta"); }
-            @Override public void runInTransaction(Runnable work) { invalidTxCount[0]++; work.run(); }
-        };
-        assertEquals(-1, SearchEnginePolicy.resetWebData(missingMeta));
-        assertEquals(0, invalidTxCount[0]);
-
-        var missingColumn = new SearchEnginePolicy.WebDataOps() {
-            @Override public boolean hasTable(String name) { return true; }
-            @Override public Set<String> tableColumns(String table) { return Set.of("id", "keyword"); }
-            @Override public int deleteKeywords(String whereClause) { fail("must not delete"); return 0; }
-            @Override public void setMeta(String key, String value) { fail("must not update meta"); }
-            @Override public void deleteMeta(String key) { fail("must not delete meta"); }
-            @Override public void runInTransaction(Runnable work) { invalidTxCount[0]++; work.run(); }
-        };
-        assertEquals(-1, SearchEnginePolicy.resetWebData(missingColumn));
-        assertEquals(0, invalidTxCount[0]);
     }
 
     @Test public void resetDefaultSearchEnginesHandlesManagedPrefRestoreAndFallback() {

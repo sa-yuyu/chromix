@@ -33,6 +33,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,7 +45,6 @@ final class ChromeSearchEngineHooks {
     private static final String BAR_ID = "omnibox_engine_bar";
     private static final String ENTER_ID = "omnibox_engine_enter";
 
-    private static volatile boolean installed;
     private static boolean updatingStatus;
     private static final ThreadLocal<Boolean> suppressFusebox = new ThreadLocal<>();
     private static final WeakHashMap<Object, SessionHolder> sessionsByMediator = new WeakHashMap<>();
@@ -89,7 +89,9 @@ final class ChromeSearchEngineHooks {
 
     private ChromeSearchEngineHooks() {}
 
-    static boolean isInstalled() { return installed; }
+    private static boolean installed() {
+        return HookStatus.isInstalled(BAR_ID) && HookStatus.isInstalled(ENTER_ID);
+    }
 
     static void onActivityPaused(Activity activity) {
         if (activity == null) return;
@@ -148,17 +150,26 @@ final class ChromeSearchEngineHooks {
         }
     }
 
-    static void install(NativeScriptUi ui) {
-        if (installed) return;
-        if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
-                || !ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)) {
-            HookStatus.disabled(BAR_ID);
-            HookStatus.disabled(ENTER_ID);
+    static void sync(NativeScriptUi ui) {
+        if (!switcherEnabled(ui)) {
+            // Restore Chrome's own click binding while the status callbacks can still see it.
+            try {
+                refreshActiveStatusIcons();
+                for (Activity activity : new ArrayList<>(searchBoxes.keySet())) stopObservingSearchBox(activity);
+                for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) holder.destroy();
+            } finally {
+                sessionsByMediator.clear();
+                mediatorCoordinator.clear();
+                statusByActivity.clear();
+                a11yOverridden.clear();
+                statusMedUpdateRef = null;
+                HookInstaller.disable(ENTER_ID);
+                HookInstaller.disable(BAR_ID);
+            }
             return;
         }
-        if (!SearchEnginePolicy.switcherReady()) {
-            HookStatus.disabled(BAR_ID);
-            HookStatus.disabled(ENTER_ID);
+        if (installed()) {
+            refreshActiveStatusIcons();
             return;
         }
         try {
@@ -221,7 +232,7 @@ final class ChromeSearchEngineHooks {
             Method modelSet = ChromeHostResolver.require("menu_set");
             Method binderBind = ChromeHostResolver.require("status_binder_bind");
 
-            statusMedUpdateRef = statusMedUpdate;
+            var methods = new LinkedHashMap<Method, HookInstaller.Callback>();
             Handler main = new Handler(Looper.getMainLooper());
             StatusBridge bridge = new StatusBridge(
                     ui, statusMedUpdate, statusMedSetClick, statusMedVisibility,
@@ -233,7 +244,7 @@ final class ChromeSearchEngineHooks {
                     clickKey, iconKey, modelGet, modelSet);
 
             // Hook A: Suppress Chrome 159 Fusebox '+' gate only inside focused StatusMediator.l(I), keeping NTP '+'.
-            HookInstaller.sharedAdditional(fuseboxEnabled, new HookInstaller.Callback(BAR_ID) {
+            methods.put(fuseboxEnabled, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (Boolean.TRUE.equals(suppressFusebox.get()) && switcherEnabled(ui)) {
                         call.setResult(false);
@@ -243,7 +254,7 @@ final class ChromeSearchEngineHooks {
 
             StatusUpdates updates = new StatusUpdates();
             // Confine each batch to a single synchronous tablet status update on the UI thread.
-            HookInstaller.sharedAdditional(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
+            methods.put(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
                     if (Looper.myLooper() != Looper.getMainLooper() || updatingStatus) return;
                     updates.begin(call);
@@ -273,7 +284,7 @@ final class ChromeSearchEngineHooks {
                     bridge.onStatusUpdated(call.thisObject);
                 }
             });
-            HookInstaller.additional(statusMedSearchIcon, new HookInstaller.Callback(BAR_ID) {
+            methods.put(statusMedSearchIcon, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || updatingStatus
                             || Looper.myLooper() != Looper.getMainLooper() || updates.includes(call.thisObject)) return;
@@ -282,7 +293,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Hook C: Ensure StatusView accessibility & clickable=true, focusable=false for SwitcherClickListener.
-            HookInstaller.additional(binderBind, new HookInstaller.Callback(BAR_ID) {
+            methods.put(binderBind, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (bridge.iconUpdate != null && Looper.myLooper() == Looper.getMainLooper()
                             && bridge.iconUpdate.defer(call, iconKey)) call.setResult(null);
@@ -320,7 +331,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Hook D: Track Omnibox focus sessions and trigger immediate StatusView icon refresh.
-            HookInstaller.additional(medBegin, new HookInstaller.Callback(BAR_ID) {
+            methods.put(medBegin, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     Object med = call.thisObject;
@@ -353,7 +364,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Clear any temporary default-search engine once Chrome enters native site-search mode.
-            HookInstaller.additional(inputSetSite, new HookInstaller.Callback(BAR_ID) {
+            methods.put(inputSetSite, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     SessionHolder holder = findHolderByInput(call.thisObject);
@@ -364,7 +375,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Hook E: Fast-Enter race fallback for native site-search keyword or temporary engine.
-            HookInstaller.method(coordEnter, new HookInstaller.Callback(ENTER_ID) {
+            HookInstaller.Callback enter = new HookInstaller.Callback(ENTER_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (Looper.myLooper() != Looper.getMainLooper()) return;
                     if (!switcherEnabled(ui)) return;
@@ -416,10 +427,10 @@ final class ChromeSearchEngineHooks {
                         HookStatus.error(ENTER_ID, failure);
                     }
                 }
-            });
+            };
 
             // Hook F: Route non-empty non-URL queries through temporary engine asynchronously.
-            HookInstaller.additional(controllerStart, new HookInstaller.Callback(BAR_ID) {
+            methods.put(controllerStart, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (Looper.myLooper() != Looper.getMainLooper() || !switcherEnabled(ui)) return;
                     if (call.args.length < 4 || call.args[1] == null) return;
@@ -448,7 +459,7 @@ final class ChromeSearchEngineHooks {
 
             // Hook G: Strip temporary engine keyword prefix from refine arrow / fillIntoEdit results.
             if (medStripKeyword != null) {
-                HookInstaller.additional(medStripKeyword, new HookInstaller.Callback(BAR_ID) {
+                methods.put(medStripKeyword, new HookInstaller.Callback(BAR_ID) {
                     @Override protected void afterCall(HookInstaller.Call call) {
                         if (call.hasThrowable() || !switcherEnabled(ui)) return;
                         SessionHolder holder = sessionsByMediator.get(call.thisObject);
@@ -463,12 +474,17 @@ final class ChromeSearchEngineHooks {
                 });
             }
 
-            installed = true;
-            onActivityResumed(ChromeUiHooks.lastResumedActivity(), ui);
+            if (methods.size() != (medStripKeyword == null ? 7 : 8))
+                throw new IllegalStateException("Overlapping omnibox methods");
+            HookInstaller.optionalGroup(methods, fuseboxEnabled, statusMedUpdate);
+            HookInstaller.optionalMethod(coordEnter, enter);
+            statusMedUpdateRef = statusMedUpdate;
         } catch (Throwable failure) {
-            HookStatus.failed(BAR_ID, failure);
-            HookStatus.failed(ENTER_ID, failure);
+            if (HookInstaller.disable(ENTER_ID)) HookStatus.failed(ENTER_ID, failure);
+            if (HookInstaller.disable(BAR_ID)) HookStatus.failed(BAR_ID, failure);
+            return;
         }
+        onActivityResumed(ChromeUiHooks.lastResumedActivity(), ui);
     }
 
     static boolean switcherEnabled(NativeScriptUi ui) {
@@ -675,7 +691,7 @@ final class ChromeSearchEngineHooks {
     private static final WeakHashMap<Activity, SearchBoxObserver> searchBoxes = new WeakHashMap<>();
 
     static void onActivityResumed(Activity activity, NativeScriptUi ui) {
-        if (activity == null || !switcherEnabled(ui)
+        if (activity == null || !installed() || !switcherEnabled(ui)
                 || !"org.chromium.chrome.browser.ChromeTabbedActivity".equals(activity.getClass().getName())
                 || searchBoxes.containsKey(activity)) return;
         int id = ChromeBottomBarHooks.hostId(activity, "search_box_text");
@@ -1120,16 +1136,14 @@ final class ChromeSearchEngineHooks {
             refreshProfileAndEngines();
             updateSearchHint();
             refreshStatusIcon();
-            main.post(() -> {
+            Runnable refresh = () -> {
+                if (!sessionActive || input != newInput) return;
                 syncProfileIfNeeded();
                 updateSearchHint();
                 refreshStatusIcon();
-            });
-            main.postDelayed(() -> {
-                syncProfileIfNeeded();
-                updateSearchHint();
-                refreshStatusIcon();
-            }, 60);
+            };
+            main.post(refresh);
+            main.postDelayed(refresh, 60);
         }
 
         void onActivityPaused() {
