@@ -51,23 +51,22 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
 
     public static final Set<String> DEFAULT_MENU_KEY_SET = Set.copyOf(DEFAULT_MENU_ORDER);
 
-    /** The editor partitions the complete catalog, including switches for unavailable actions. */
-    public record EditorSections(List<String> header, List<String> quick, List<String> tools,
-            List<String> hidden, List<String> movable) {}
+    private static final List<String> CARDS = List.of(SYNTHETIC_USERSCRIPTS, SYNTHETIC_ADBLOCK);
+
+    /** Header and card switches stay in place even when their actions are hidden. */
+    public record EditorSections(List<String> header, List<String> cards, List<String> tools, List<String> hidden) {}
 
     public EditorSections editorSections() {
         List<String> header = new ArrayList<>();
         header.add("info_menu_id");
         header.addAll(HEADER_ACTIONS);
-        List<String> movable = new ArrayList<>();
+        List<String> tools = new ArrayList<>();
         List<String> hidden = new ArrayList<>();
         for (String key : menuOrder()) {
             if (fixedPosition(key)) continue;
-            (menuHidden().contains(key) ? hidden : movable).add(key);
+            (menuHidden().contains(key) ? hidden : tools).add(key);
         }
-        var sections = sections(movable, key -> key);
-        return new EditorSections(List.copyOf(header), sections.quick(), sections.tools(),
-                List.copyOf(hidden), List.copyOf(movable));
+        return new EditorSections(List.copyOf(header), CARDS, List.copyOf(tools), List.copyOf(hidden));
     }
 
     /** A saved order without the extra Settings tile keeps its original layout. */
@@ -76,13 +75,13 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
         return order.contains(SYNTHETIC_SETTINGS) && !menuHidden.contains(SYNTHETIC_SETTINGS);
     }
 
-    public static boolean fixedPosition(String key) {
-        return HEADER_ACTIONS.contains(key) || "info_menu_id".equals(key) || "preferences_id".equals(key);
+    private static boolean fixedPosition(String key) {
+        return CARDS.contains(key) || HEADER_ACTIONS.contains(key) || "info_menu_id".equals(key) || "preferences_id".equals(key);
     }
 
-    public record Sections<T>(Map<String, T> fixed, List<T> quick, List<T> tools) {}
+    public record Sections<T>(Map<String, T> fixed, List<T> cards, List<T> tools) {}
 
-    private static final int TOOLS_PER_PAGE = 8;
+    public static final int TOOLS_PER_PAGE = 8;
 
     public static <T> List<List<T>> toolPages(List<T> tools) {
         List<List<T>> pages = new ArrayList<>();
@@ -101,9 +100,12 @@ public record BottomToolbarConfig(List<String> menuOrder, Set<String> menuHidden
             if (fixedPosition(key)) fixed.put(key, item);
             else body.add(item);
         }
-        int quickEnd = Math.min(4, body.size());
-        return new Sections<>(Map.copyOf(fixed), List.copyOf(body.subList(0, quickEnd)),
-                List.copyOf(body.subList(quickEnd, body.size())));
+        List<T> cards = new ArrayList<>(CARDS.size());
+        for (String key : CARDS) {
+            T card = fixed.remove(key);
+            if (card != null) cards.add(card);
+        }
+        return new Sections<>(Map.copyOf(fixed), List.copyOf(cards), List.copyOf(body));
     }
 
     private static final Map<String, String> ALIASES = Map.of(

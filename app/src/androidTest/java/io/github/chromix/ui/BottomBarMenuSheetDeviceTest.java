@@ -729,7 +729,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
         });
     }
 
-    public void testBuiltInMenuKeepsTwoFullPagesOnNewTabsWithoutCatalog() throws Throwable {
+    public void testBuiltInMenuKeepsEighteenToolsOnNewTabsWithoutCatalog() throws Throwable {
         runTestOnUiThread(() -> {
             for (Locale locale : List.of(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
                 Context ctx = context(locale, locale == Locale.ENGLISH, 1.3f);
@@ -738,22 +738,24 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                         id -> BottomBarMenuSheet.buildPlaceholder(ctx, id, java.util.Map.of()));
                 var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
                 assertSame(host, parts.fixed().get("preferences_id"));
-                assertEquals(4, parts.quick().size());
+                assertEquals(2, parts.cards().size());
                 var pages = BottomToolbarConfig.toolPages(parts.tools());
-                assertEquals(2, pages.size());
+                assertEquals(3, pages.size());
                 assertEquals(8, pages.get(0).size());
                 assertEquals(8, pages.get(1).size());
-                for (int i = 0; i < 16; i++) {
-                    assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER.get(i + 4), parts.tools().get(i).stableKey());
+                assertEquals(2, pages.get(2).size());
+                for (int i = 0; i < 18; i++) {
+                    assertEquals(BottomToolbarConfig.DEFAULT_MENU_ORDER.get(i < 4 ? i : i + 2),
+                            parts.tools().get(i).stableKey());
                 }
-                assertFalse(pages.get(1).get(4).enabled());
-                assertTrue(pages.get(1).get(6).enabled());
-                assertTrue(pages.get(1).get(7).enabled());
+                assertFalse(pages.get(1).get(6).enabled());
+                assertTrue(pages.get(2).get(0).enabled());
+                assertTrue(pages.get(2).get(1).enabled());
             }
         });
     }
 
-    public void testNewTabKeepsAllEightConfiguredToolSlots() throws Throwable {
+    public void testNewTabKeepsAllTenConfiguredToolSlots() throws Throwable {
         runTestOnUiThread(() -> {
             for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH}) {
                 Context ctx = context(locale, locale == Locale.ENGLISH, 1.3f);
@@ -771,11 +773,13 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                         key -> BottomBarMenuSheet.buildPlaceholder(ctx, key, catalog);
                 var entries = BottomBarMenuSheet.menuEntries(ctx, live, config, fallback);
                 var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
-                assertEquals(4, parts.quick().size());
-                assertEquals(8, parts.tools().size());
-                assertEquals(1, BottomToolbarConfig.toolPages(parts.tools()).size());
-                for (int i = 0; i < 8; i++) assertEquals(order.get(i + 4), parts.tools().get(i).stableKey());
-                assertFalse(parts.tools().get(7).enabled());
+                assertEquals(2, parts.cards().size());
+                assertEquals(10, parts.tools().size());
+                assertEquals(2, BottomToolbarConfig.toolPages(parts.tools()).size());
+                for (int i = 0; i < 10; i++) {
+                    assertEquals(order.get(i < 4 ? i : i + 2), parts.tools().get(i).stableKey());
+                }
+                assertFalse(parts.tools().get(9).enabled());
                 var ntp = new io.github.chromix.host.BrowserTabs.Page("New tab", "newtab", null, true);
                 var menu = new BottomMenuContent(ctx, entries, ntp, new MenuActions());
                 layout(menu.scroll);
@@ -794,11 +798,11 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 live.add(webAction);
                 var web = BottomBarMenuSheet.menuEntries(ctx, live, config, fallback);
                 assertSame(webAction, BottomToolbarConfig.sections(web,
-                        BottomBarMenuModel.MenuEntry::stableKey).tools().get(7));
+                        BottomBarMenuModel.MenuEntry::stableKey).tools().get(9));
                 live.remove(webAction);
                 var filtered = new BottomToolbarConfig(order,
                         java.util.Set.of("universal_install", BottomToolbarConfig.SYNTHETIC_EDIT, BottomToolbarConfig.READ_ALOUD));
-                assertEquals(7, BottomToolbarConfig.sections(BottomBarMenuSheet.menuEntries(ctx, live, filtered,
+                assertEquals(9, BottomToolbarConfig.sections(BottomBarMenuSheet.menuEntries(ctx, live, filtered,
                         fallback), BottomBarMenuModel.MenuEntry::stableKey).tools().size());
             }
         });
@@ -820,9 +824,9 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                     var entries = BottomBarMenuSheet.menuEntries(ctx, List.of(host), cfg, null);
                     var parts = BottomToolbarConfig.sections(entries, BottomBarMenuModel.MenuEntry::stableKey);
                     assertSame(host, parts.fixed().get(key));
-                    assertEquals(cfg.showSettingsTile() ? 2 : 1, parts.quick().size());
+                    assertEquals(cfg.showSettingsTile() ? 2 : 1, parts.tools().size());
                     if (cfg.showSettingsTile()) {
-                        var extra = parts.quick().get(0);
+                        var extra = parts.tools().get(0);
                         assertEquals(tile, extra.stableKey());
                         assertEquals(host.itemId(), extra.itemId());
                         assertSame(model, extra.model());

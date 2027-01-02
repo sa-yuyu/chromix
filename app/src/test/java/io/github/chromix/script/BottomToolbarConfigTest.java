@@ -31,6 +31,23 @@ public final class BottomToolbarConfigTest {
         }
     }
 
+    @Test public void cardsNeverConsumeToolSlotsOrAppearAmongHiddenTools() {
+        var order = List.of("one", BottomToolbarConfig.SYNTHETIC_ADBLOCK, "two",
+                BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, "three");
+        for (var hidden : List.of(Set.<String>of(), Set.of(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS),
+                Set.of(BottomToolbarConfig.SYNTHETIC_ADBLOCK), Set.of(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS,
+                        BottomToolbarConfig.SYNTHETIC_ADBLOCK))) {
+            var editor = new BottomToolbarConfig(order, hidden).editorSections();
+            assertEquals(List.of("one", "two", "three"), editor.tools());
+            assertTrue(editor.hidden().isEmpty());
+            assertEquals(List.of("chromix_userscripts", "chromix_adblock"), editor.cards());
+            var live = BottomToolbarConfig.sections(BottomToolbarConfig.mergeMenuItems(
+                    order, key -> key, order, hidden), key -> key);
+            assertEquals(editor.tools(), live.tools());
+            assertEquals(editor.cards().stream().filter(key -> !hidden.contains(key)).toList(), live.cards());
+        }
+    }
+
     @Test public void editorUsesMenuBoundariesWithoutCountingHiddenOrFixedActions() throws Exception {
         var order = new java.util.ArrayList<>(BottomToolbarConfig.DEFAULT_MENU_ORDER);
         order.add("help_id");
@@ -38,28 +55,27 @@ public final class BottomToolbarConfigTest {
         var config = new BottomToolbarConfig(order, hidden);
         var parts = config.editorSections();
         assertEquals(List.of("info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id"), parts.header());
-        assertFalse(parts.movable().contains("preferences_id"));
+        assertFalse(parts.tools().contains("preferences_id"));
         assertFalse(parts.hidden().contains("preferences_id"));
         assertEquals(List.of("downloads_menu_id", "help_id"), parts.hidden());
-        assertEquals(4, parts.quick().size());
         var pages = BottomToolbarConfig.toolPages(parts.tools());
-        assertEquals(List.of(8, 7), pages.stream().map(List::size).toList());
-        assertEquals("new_incognito_tab_menu_id", pages.get(0).get(7));
-        assertEquals(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, parts.quick().get(3));
-        java.util.Collections.swap(order, order.indexOf(parts.quick().get(3)), order.indexOf(parts.tools().get(0)));
+        assertEquals(List.of(8, 8, 1), pages.stream().map(List::size).toList());
+        assertEquals("quick_delete_menu_id", pages.get(0).get(7));
+        assertEquals("recent_tabs_menu_id", pages.get(1).get(0));
+        java.util.Collections.swap(order, order.indexOf(parts.tools().get(7)), order.indexOf(parts.tools().get(8)));
         var restored = BottomToolbarConfig.fromStorage(new BottomToolbarConfig(order, hidden).toJson().toString());
         var moved = restored.editorSections();
-        assertEquals(BottomToolbarConfig.SYNTHETIC_ADBLOCK, moved.quick().get(3));
-        assertEquals(BottomToolbarConfig.SYNTHETIC_USERSCRIPTS, moved.tools().get(0));
+        assertEquals("recent_tabs_menu_id", moved.tools().get(7));
+        assertEquals("quick_delete_menu_id", moved.tools().get(8));
         assertEquals(parts.hidden(), moved.hidden());
-        assertEquals(moved.quick(), BottomToolbarConfig.sections(BottomToolbarConfig.mergeMenuItems(
-                order, key -> key, restored.menuOrder(), restored.menuHidden()), key -> key).quick());
+        assertEquals(moved.tools(), BottomToolbarConfig.sections(BottomToolbarConfig.mergeMenuItems(
+                order, key -> key, restored.menuOrder(), restored.menuHidden()), key -> key).tools());
         var empty = new BottomToolbarConfig(order, Set.copyOf(order)).editorSections();
-        assertTrue(empty.movable().isEmpty());
-        assertEquals(order.size() - 5, empty.hidden().size());
+        assertTrue(empty.tools().isEmpty());
+        assertEquals(order.size() - 7, empty.hidden().size());
     }
 
-    @Test public void builtInLayoutKeepsTwoToolPagesOnResetAndRestore() throws Exception {
+    @Test public void builtInLayoutKeepsCardsSeparateOnResetAndRestore() throws Exception {
         var defaults = BottomToolbarConfig.defaults();
         var restored = BottomToolbarConfig.fromStorage(defaults.toJson().toString());
         for (var config : List.of(defaults, BottomToolbarConfig.fromStorage(""), restored)) {
@@ -67,16 +83,15 @@ public final class BottomToolbarConfigTest {
                     List.of("future_menu_id", "offline_page_id", "readaloud_menu_id"), key -> key,
                     config.menuOrder(), config.menuHidden(), key -> key);
             var sections = BottomToolbarConfig.sections(merged, key -> key);
-            assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id",
-                    "downloads_menu_id", "find_in_page_id"), sections.quick());
+            assertEquals(List.of("chromix_userscripts", "chromix_adblock"), sections.cards());
             var pages = BottomToolbarConfig.toolPages(sections.tools());
-            assertEquals(List.of("chromix_userscripts", "chromix_adblock", "request_desktop_site_id",
-                    "translate_id", "reader_mode_menu_id", "universal_install", "quick_delete_menu_id",
-                    "recent_tabs_menu_id"), pages.get(0));
-            assertEquals(List.of("new_incognito_tab_menu_id", "new_tab_menu_id", "offline_page_id",
-                    "add_to_group_menu_id", "ntp_customization_id", "readaloud_menu_id",
-                    "chromix_settings", "chromix_edit_menu"), pages.get(1));
-            assertEquals(List.of("future_menu_id"), pages.get(2));
+            assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
+                    "find_in_page_id", "request_desktop_site_id", "translate_id", "reader_mode_menu_id",
+                    "universal_install"), pages.get(0));
+            assertEquals(List.of("quick_delete_menu_id", "recent_tabs_menu_id", "new_incognito_tab_menu_id",
+                    "new_tab_menu_id", "offline_page_id", "add_to_group_menu_id", "ntp_customization_id",
+                    "readaloud_menu_id"), pages.get(1));
+            assertEquals(List.of("chromix_settings", "chromix_edit_menu", "future_menu_id"), pages.get(2));
             assertEquals(5, sections.fixed().size());
         }
     }
@@ -87,13 +102,12 @@ public final class BottomToolbarConfigTest {
         var parts = BottomToolbarConfig.sections(merged, key -> key);
         assertEquals(Set.of("info_menu_id", "bookmark_this_page_id", "share_menu_id", "reload_menu_id",
                 "preferences_id"), parts.fixed().keySet());
-        assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
-                "find_in_page_id"), parts.quick());
+        assertEquals(List.of("chromix_userscripts", "chromix_adblock"), parts.cards());
         var pages = BottomToolbarConfig.toolPages(parts.tools());
-        assertEquals(List.of("chromix_userscripts", "chromix_adblock", "request_desktop_site_id",
-                "translate_id", "quick_delete_menu_id", "recent_tabs_menu_id", "new_incognito_tab_menu_id",
-                "new_tab_menu_id"), pages.get(0));
-        assertEquals(List.of("offline_page_id"), pages.get(1));
+        assertEquals(List.of("all_bookmarks_menu_id", "open_history_menu_id", "downloads_menu_id",
+                "find_in_page_id", "request_desktop_site_id", "translate_id", "quick_delete_menu_id",
+                "recent_tabs_menu_id"), pages.get(0));
+        assertEquals(List.of("new_incognito_tab_menu_id", "new_tab_menu_id", "offline_page_id"), pages.get(1));
         assertFalse(merged.contains("back_menu_id"));
         assertFalse(merged.contains("forward_menu_id"));
         assertFalse(merged.contains("homepage_menu_id"));
@@ -121,7 +135,7 @@ public final class BottomToolbarConfigTest {
                     visible ? Set.of("preferences_id") : Set.of(tile));
             var restored = BottomToolbarConfig.fromStorage(config.toJson().toString());
             assertEquals(visible, restored.showSettingsTile());
-            assertEquals(visible ? List.of(tile) : List.of(), restored.editorSections().movable());
+            assertEquals(visible ? List.of(tile) : List.of(), restored.editorSections().tools());
             assertEquals(visible ? List.of() : List.of(tile), restored.editorSections().hidden());
         }
     }
@@ -132,7 +146,7 @@ public final class BottomToolbarConfigTest {
             var config = new BottomToolbarConfig(List.of(edit, "new_tab_menu_id"), hide ? Set.of(edit) : Set.of());
             var restored = BottomToolbarConfig.fromStorage(config.toJson().toString());
             assertEquals(config, restored);
-            assertEquals(hide ? List.of("new_tab_menu_id") : config.menuOrder(), restored.editorSections().quick());
+            assertEquals(hide ? List.of("new_tab_menu_id") : config.menuOrder(), restored.editorSections().tools());
         }
     }
 
@@ -181,7 +195,7 @@ public final class BottomToolbarConfigTest {
         assertEquals(3, merged.size());
         assertEquals(Set.of("bookmark_this_page_id"), sections.fixed().keySet());
         assertEquals(List.of("request_desktop_site_id", "auto_dark_web_contents_id"),
-                sections.quick().stream().map(BottomToolbarConfig::canonicalKey).toList());
+                sections.tools().stream().map(BottomToolbarConfig::canonicalKey).toList());
         assertEquals("bookmark_this_page_id", BottomToolbarConfig.canonicalKey("bookmark_this_page_menu_id"));
         assertEquals("request_desktop_site_id", BottomToolbarConfig.canonicalKey("request_desktop_site_check_id"));
         assertEquals("auto_dark_web_contents_id", BottomToolbarConfig.canonicalKey("auto_dark_web_contents_check_id"));
@@ -229,10 +243,10 @@ public final class BottomToolbarConfigTest {
                 List.of("downloads_menu_id", "preferences_id"), Set.of("bookmark_this_page_id", "info_menu_id"));
         var parts = BottomToolbarConfig.sections(merged, s -> s);
         assertEquals(Map.of("preferences_id", "settings_menu_id"), parts.fixed());
-        assertEquals(List.of("downloads_menu_id", "open_history_menu_id"), parts.quick());
-        assertTrue(parts.tools().isEmpty());
-        assertTrue(BottomToolbarConfig.toolPages(parts.tools()).isEmpty());
-        assertTrue(BottomToolbarConfig.sections(List.<String>of(), key -> key).quick().isEmpty());
+        assertEquals(List.of("downloads_menu_id", "open_history_menu_id"), parts.tools());
+        assertTrue(parts.cards().isEmpty());
+        assertEquals(List.of(parts.tools()), BottomToolbarConfig.toolPages(parts.tools()));
+        assertTrue(BottomToolbarConfig.sections(List.<String>of(), key -> key).tools().isEmpty());
     }
 
     @Test public void bottomBarFeaturesAreOptInAndBackedUpSeparately() throws Exception {

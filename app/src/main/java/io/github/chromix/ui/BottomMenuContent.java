@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.ui;
 
-import static io.github.chromix.script.BottomToolbarConfig.SYNTHETIC_ADBLOCK;
 import static io.github.chromix.script.BottomToolbarConfig.SYNTHETIC_EDIT;
 import static io.github.chromix.script.BottomToolbarConfig.SYNTHETIC_USERSCRIPTS;
 import static io.github.chromix.ui.ModuleStrings.string;
@@ -32,7 +31,6 @@ import io.github.chromix.R;
 import io.github.chromix.host.BrowserTabs;
 import io.github.chromix.script.BottomToolbarConfig;
 import io.github.chromix.ui.BottomBarMenuModel.MenuEntry;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -317,28 +315,8 @@ final class BottomMenuContent {
     private void home(int index) {
         identity();
 
-        List<MenuEntry> combined = new ArrayList<>(sections.quick().size() + sections.tools().size());
-        combined.addAll(sections.quick());
-        combined.addAll(sections.tools());
-
-        List<MenuEntry> heroes = new ArrayList<>(2);
-        List<MenuEntry> remaining = new ArrayList<>(combined.size());
-        for (MenuEntry entry : combined) {
-            String key = BottomToolbarConfig.canonicalKey(entry.stableKey());
-            if (SYNTHETIC_ADBLOCK.equals(key) || SYNTHETIC_USERSCRIPTS.equals(key)) {
-                heroes.add(entry);
-            } else {
-                remaining.add(entry);
-            }
-        }
-
-        if (!heroes.isEmpty()) {
-            heroBento(heroes);
-        }
-
-        if (!remaining.isEmpty()) {
-            appendMatrix(remaining, index);
-        }
+        if (!sections.cards().isEmpty()) heroBento(sections.cards());
+        if (!sections.tools().isEmpty()) appendMatrix(sections.tools(), index);
 
         footer();
     }

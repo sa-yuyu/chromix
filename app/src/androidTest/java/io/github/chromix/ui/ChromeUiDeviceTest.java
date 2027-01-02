@@ -18,6 +18,7 @@ import android.widget.TextView;
 import io.github.chromix.R;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.host.BrowserTabs;
+import io.github.chromix.script.BottomToolbarConfig;
 import io.github.chromix.script.ScriptStore;
 import java.util.Locale;
 import java.util.function.Predicate;
@@ -170,6 +171,114 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                 }
             } finally { ui.close(); }
         }
+    }
+
+    public void testMenuEditorSeparatesVisibleToolsWithoutBreakingMoveActions() throws Throwable {
+        runTestOnUiThread(() -> {
+            ModuleStrings.initialize(getInstrumentation().getTargetContext().getApplicationInfo());
+            try {
+                checkMenuEditor(narrowTheme(Locale.ENGLISH, false));
+                checkMenuEditor(narrowTheme(Locale.SIMPLIFIED_CHINESE, true));
+            } finally { ModuleStrings.initialize(null); }
+        });
+    }
+
+    private void checkMenuEditor(Context context) {
+        try (var store = new ScriptStore(context, null)) {
+            var ui = new NativeScriptUi(context.getClassLoader(), store, null, null, null);
+            try {
+                var args = ChromeSettingsPages.args(BottomBarSettingsPage.MENU_ORDER_ROUTE);
+                var page = ui.pages.new Page(null, new Host(context), args);
+                View root = ui.page(page);
+                int width = NativeUi.dp(context, 320);
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(NativeUi.dp(context, 640), View.MeasureSpec.EXACTLY));
+                root.layout(0, 0, width, root.getMeasuredHeight());
+                TextView heading = find(root, TextView.class, v -> v.isAccessibilityHeading()
+                        && context.getString(R.string.menu_group_tools).contentEquals(v.getText()));
+                assertNotNull(heading);
+                ViewGroup list = (ViewGroup) heading.getParent();
+                checkToolDividers(list, 18);
+                for (int label : new int[]{R.string.bottom_bar_action_share, R.string.userscripts, R.string.adblock}) {
+                    String title = context.getString(label);
+                    assertNull(find(root, Button.class, v -> context.getString(R.string.bottom_menu_move_up, title)
+                            .equals(v.getContentDescription())));
+                    var toggle = menuToggle(root, title);
+                    assertTrue(toggle.isChecked());
+                    toggle.performClick();
+                    var off = menuToggle(root, title);
+                    assertFalse(off.isChecked());
+                    assertTrue(list.indexOfChild((View) off.getParent()) < list.indexOfChild(find(root, TextView.class,
+                            v -> context.getString(R.string.menu_group_tools).contentEquals(v.getText()))));
+                }
+                checkToolDividers(list, 18);
+                String install = context.getString(R.string.menu_install);
+                String down = context.getString(R.string.bottom_menu_move_down, install);
+                Button move = find(root, Button.class, v -> down.equals(v.getContentDescription()));
+                assertNotNull(move);
+                assertTrue(move.performClick());
+                var saved = store.bottomToolbarConfig().editorSections();
+                assertEquals("quick_delete_menu_id", saved.tools().get(7));
+                assertEquals("universal_install", saved.tools().get(8));
+                menuToggle(root, install).performClick();
+                assertFalse(menuToggle(root, install).isChecked());
+                checkToolDividers(list, 17);
+                String edit = context.getString(R.string.bottom_menu_edit_order);
+                menuToggle(root, edit).performClick();
+                assertFalse(menuToggle(root, edit).isChecked());
+                checkToolDividers(list, 16);
+                assertFalse(menuToggle(root, install).isChecked());
+                menuToggle(root, install).performClick();
+                menuToggle(root, edit).performClick();
+                assertTrue(menuToggle(root, edit).isChecked());
+                assertEquals(saved, store.bottomToolbarConfig().editorSections());
+                View reopened = ui.page(ui.pages.new Page(null, new Host(context), args));
+                assertFalse(menuToggle(reopened, context.getString(R.string.userscripts)).isChecked());
+                assertTrue(menuToggle(reopened, install).isChecked());
+                String up = context.getString(R.string.bottom_menu_move_up, install);
+                assertTrue(find(reopened, Button.class, v -> up.equals(v.getContentDescription())).performClick());
+                assertEquals("universal_install", store.bottomToolbarConfig().editorSections().tools().get(7));
+
+                var config = store.bottomToolbarConfig();
+                for (int count : new int[]{9, 8, 0}) {
+                    var hidden = new java.util.HashSet<>(config.menuHidden());
+                    var tools = config.editorSections().tools();
+                    hidden.addAll(tools.subList(count, tools.size()));
+                    store.saveBottomToolbarConfig(new BottomToolbarConfig(config.menuOrder(), hidden));
+                    page.refresh.run();
+                    checkToolDividers(list, count);
+                }
+            } catch (org.json.JSONException error) {
+                throw new AssertionError(error);
+            } finally { ui.close(); }
+        }
+    }
+
+    private static CompoundButton menuToggle(View root, String title) {
+        String label = ModuleStrings.forHost(root.getContext()).getString(R.string.bottom_menu_show_item, title);
+        var toggle = find(root, CompoundButton.class, v -> label.equals(v.getContentDescription()));
+        assertNotNull(title, toggle);
+        return toggle;
+    }
+
+    private static void checkToolDividers(ViewGroup list, int expectedTools) {
+        int tools = 0;
+        var breaks = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View child = list.getChildAt(i);
+            if (child instanceof ViewGroup row && row.getChildCount() == 5) {
+                assertEquals(tools > 0, row.getChildAt(2).isEnabled());
+                assertEquals(tools + 1 < expectedTools, row.getChildAt(3).isEnabled());
+                tools++;
+            } else if (child.getClass() == View.class) {
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, child.getImportantForAccessibility());
+                breaks.add(tools);
+            }
+        }
+        assertEquals(expectedTools, tools);
+        var expectedBreaks = new java.util.ArrayList<Integer>();
+        for (int i = 8; i < expectedTools; i += 8) expectedBreaks.add(i);
+        assertEquals(expectedBreaks, breaks);
     }
 
     public void testScriptToggleRefreshesFilterCountAndRecycledRows() throws Throwable {

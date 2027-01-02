@@ -864,8 +864,8 @@
     <string name="bottom_toolbar_top_group">顶部工具栏</string>
     <string name="bottom_toolbar_hide_top_back">隐藏后退按钮</string>
     <string name="bottom_toolbar_hide_top_menu">隐藏菜单按钮</string>
-    <string name="menu_group_site">网站信息</string>
-    <string name="menu_group_quick">快捷操作</string>
+    <string name="menu_group_header">顶部操作</string>
+    <string name="menu_group_cards">功能卡片</string>
     <string name="menu_group_tools">常用工具</string>
     <string name="menu_group_hidden">已隐藏</string>
     <string name="bottom_menu_order">菜单排序与隐藏</string>

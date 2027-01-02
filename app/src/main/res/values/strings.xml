@@ -865,8 +865,8 @@
     <string name="bottom_toolbar_top_group">Top toolbar</string>
     <string name="bottom_toolbar_hide_top_back">Hide back button</string>
     <string name="bottom_toolbar_hide_top_menu">Hide menu button</string>
-    <string name="menu_group_site">Site information</string>
-    <string name="menu_group_quick">Quick actions</string>
+    <string name="menu_group_header">Top actions</string>
+    <string name="menu_group_cards">Feature cards</string>
     <string name="menu_group_tools">Common tools</string>
     <string name="menu_group_hidden">Hidden</string>
     <string name="bottom_menu_order">Reorder and hide menu items</string>

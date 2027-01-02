@@ -335,25 +335,25 @@ final class BottomBarSettingsPage {
         private void render(String focusKey, int direction) {
             listContainer.removeAllViews();
             var parts = new BottomToolbarConfig(order, hidden).editorSections();
-            addGroup(R.string.menu_group_site, parts.header(), List.of(), focusKey, direction);
-            addGroup(R.string.menu_group_quick, parts.quick(), parts.movable(), focusKey, direction);
-            var pages = BottomToolbarConfig.toolPages(parts.tools());
-            for (int i = 0; i < pages.size(); i++) {
-                String title = pages.size() == 1 ? string(context, R.string.menu_group_tools)
-                        : ModuleStrings.forHost(context).getString(R.string.menu_tools_page, i + 1, pages.size());
-                addGroup(title, pages.get(i), parts.movable(), focusKey, direction);
-            }
-            addGroup(R.string.menu_group_hidden, parts.hidden(), List.of(), focusKey, direction);
+            addGroup(R.string.menu_group_header, parts.header(), false, focusKey, direction);
+            addGroup(R.string.menu_group_cards, parts.cards(), false, focusKey, direction);
+            addGroup(R.string.menu_group_tools, parts.tools(), true, focusKey, direction);
+            addGroup(R.string.menu_group_hidden, parts.hidden(), false, focusKey, direction);
         }
 
-        private void addGroup(int label, List<String> keys, List<String> movable, String focusKey, int direction) {
-            addGroup(string(context, label), keys, movable, focusKey, direction);
+        private void addPageDivider() {
+            View line = new View(context);
+            line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            line.setBackgroundColor(NativeUi.outlineVariant(context));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
+            lp.setMargins(dp(16), dp(6), dp(16), dp(6));
+            listContainer.addView(line, lp);
         }
 
-        private void addGroup(String label, List<String> keys, List<String> movable, String focusKey, int direction) {
+        private void addGroup(int label, List<String> keys, boolean sortable, String focusKey, int direction) {
             if (keys.isEmpty()) return;
             TextView heading = new TextView(context);
-            heading.setText(label);
+            heading.setText(string(context, label));
             heading.setTextSize(14);
             heading.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
             heading.setTextColor(NativeUi.accent(context));
@@ -361,6 +361,8 @@ final class BottomBarSettingsPage {
             heading.setPaddingRelative(dp(14), listContainer.getChildCount() == 0 ? dp(4) : dp(20), dp(14), dp(8));
             listContainer.addView(heading, new LinearLayout.LayoutParams(-1, -2));
             for (int i = 0; i < keys.size(); i++) {
+                boolean pageBreak = sortable && i > 0 && i % BottomToolbarConfig.TOOLS_PER_PAGE == 0;
+                if (pageBreak) addPageDivider();
                 String key = keys.get(i);
                 String title = labelForKey(key);
                 LinearLayout row = new LinearLayout(context);
@@ -370,7 +372,7 @@ final class BottomBarSettingsPage {
                 row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), i, keys.size()));
                 row.setClipToOutline(true);
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) rowLp.topMargin = dp(2);
+                if (i > 0 && !pageBreak) rowLp.topMargin = dp(2);
                 listContainer.addView(row, rowLp);
 
                 ImageView icon = new ImageView(context);
@@ -386,10 +388,9 @@ final class BottomBarSettingsPage {
                 row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 View focus = null;
-                int index = movable.indexOf(key);
-                if (index >= 0) {
-                    Button up = moveButton(row, title, movable, index, -1);
-                    Button down = moveButton(row, title, movable, index, 1);
+                if (sortable) {
+                    Button up = moveButton(row, title, keys, i, -1);
+                    Button down = moveButton(row, title, keys, i, 1);
                     if (direction != 0) {
                         focus = direction < 0 ? up : down;
                         if (!focus.isEnabled()) focus = direction < 0 ? down : up;
