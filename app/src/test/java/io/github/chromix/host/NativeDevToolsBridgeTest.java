@@ -102,6 +102,8 @@ public final class NativeDevToolsBridgeTest {
         assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
                 NativeDevToolsBridge.classifyNativeResult("locate_failed:inheritance_signature"));
         assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
+                NativeDevToolsBridge.classifyNativeResult("locate_failed:inheritance_dynamic:session_id"));
+        assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
                 NativeDevToolsBridge.classifyNativeResult("shadow_vtable_failed:mmap:13"));
         assertEquals(NativeDevToolsBridge.DegradeReason.FAILURE,
                 NativeDevToolsBridge.classifyNativeResult("libchrome_not_loaded"));

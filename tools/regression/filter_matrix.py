@@ -59,8 +59,9 @@ def validate(rows, hits, scripts, filtering, degraded=False, frame_workers=False
 
 
 def run(ctx, scripts, filtering, degraded=False, frame_workers=False):
-    from test_cold_start import adb, CHROME
+    from test_cold_start import adb
     import debug_settings as ds
+    CHROME = ctx.chrome_package
     nonce = uuid.uuid4().hex
     prefix = '/'+nonce+'/'
     path = prefix+'scriptlet-frame'
@@ -163,8 +164,8 @@ def run(ctx, scripts, filtering, degraded=False, frame_workers=False):
 unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
     pid,_,_,query = prepare_browser(ctx,[('marker',fixture)],scripts,filtering,isolated=True)
     mode = 'degraded' if degraded else 'normal'
-    receipt = ds.broadcast('filter_fixture',key=f'{nonce}_{port}_{mode}')
-    status = ds.wait_applied(receipt,25)
+    receipt = ds.broadcast('filter_fixture',key=f'{nonce}_{port}_{mode}',package=CHROME)
+    status = ds.wait_applied(receipt,25,package=CHROME)
     if status['enabled'] is not filtering:
         raise Failure('filter state differs from requested mode')
 
@@ -202,7 +203,7 @@ unsafeWindow.cxMark=(unsafeWindow.cxMark||0)+1;'''
         if match:
             ctx.event('filter_trace', device_us=int(float(match[1]) * 1000000), trace=match[2])
     legacy = runpy.run_path(str(ROOT/'tools/test'))
-    with legacy['watch_frames'](ctx.adb) as watcher:
+    with legacy['watch_frames'](ctx.adb, port=getattr(query, 'port', None)) as watcher:
         output = watcher.communicate(input=f'{port} {path}\n',timeout=8)[0]
         if output.strip() != 'nested':
             raise Failure('two live OOPIF targets not confirmed')

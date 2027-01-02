@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import fcntl
+import re
 import runpy
 import signal
 import subprocess as sp
@@ -15,6 +16,9 @@ import time
 import uuid
 
 from .plan import ROOT, SUITES, changed, discover, git, select
+
+STABLE = 'com.android.chrome'
+BETA = 'com.chrome.beta'
 
 
 class Blocked(Exception):
@@ -51,6 +55,7 @@ def deadline(seconds):
 class Context:
     def __init__(self, folder, options):
         self.folder, self.options = folder, options
+        self.chrome_package = getattr(options, 'chrome_package', STABLE)
         self.case = None
         self.cleanups = []
         self.stack = ExitStack()
@@ -92,7 +97,7 @@ class Context:
         self.command(sys.executable, '-B', 'tools/test', *args)
 
     def preflight(self):
-        from test_cold_start import adb, CHROME
+        from test_cold_start import adb
         import device_adb
         try:
             self.adb = device_adb.discover_adb()
@@ -113,8 +118,18 @@ class Context:
                     raise Blocked('installed module differs from local Debug APK')
             if 'showing=true' in adb('shell', 'dumpsys window policy | grep showing='):
                 raise Blocked('screen locked')
-            self.event('device', model=device_adb.TEST_MODEL,
-                       chrome=package(CHROME), module=sha, abi=adb('shell', 'getprop ro.product.cpu.abi'))
+            self.chrome_version = None
+            if 'dual_chrome' in self.case.tags:
+                info = adb('shell', 'dumpsys', 'package', self.chrome_package)
+                # An updated system app may also list its inactive factory APK.
+                active = info.partition('Hidden system packages:')[0]
+                versions = set(re.findall(r'(?m)^\s*versionName=(\d+(?:\.\d+){3})\s*$', active))
+                if len(versions) != 1:
+                    raise Blocked('missing or ambiguous installed Chrome version')
+                self.chrome_version = versions.pop()
+            self.event('device', model=device_adb.TEST_MODEL, chrome_package=self.chrome_package,
+                       chrome_version=self.chrome_version, chrome=package(self.chrome_package),
+                       module=sha, abi=adb('shell', 'getprop ro.product.cpu.abi'))
         except (RuntimeError, OSError, sp.SubprocessError, KeyError, IndexError) as exc:
             raise Blocked('device preflight failed') from exc
 
@@ -133,9 +148,10 @@ def run_plan(selected, options, folder, invoke=None):
 def _run_plan(selected, options, folder, invoke):
     folder.mkdir(parents=True, exist_ok=False)
     plan = [dict(**asdict(c), reason=r) for c, r in selected]
-    save(folder / 'plan.json', dict(run=folder.name, commit=git('rev-parse', 'HEAD').strip(),
-                                   dirty=bool(git('status', '--porcelain')), cases=plan))
     ctx = Context(folder, options)
+    save(folder / 'plan.json', dict(run=folder.name, commit=git('rev-parse', 'HEAD').strip(),
+                                   dirty=bool(git('status', '--porcelain')), cases=plan,
+                                   chrome_package=ctx.chrome_package))
     rows = {c.id: dict(status='uncovered', detail='not started') for c, _ in selected}
     if not selected or len(rows) != len(selected):
         raise ValueError('empty or duplicate plan')
@@ -196,7 +212,8 @@ def _run_plan(selected, options, folder, invoke):
     for key, row in rows.items():
         report.append(f"- {key}: {row['status']} {row['detail']}")
         if row['status'] != 'pass':
-            report.append(f'  - `python3 tools/test case {key}`')
+            target = f' --chrome-package {ctx.chrome_package}' if ctx.chrome_package != STABLE else ''
+            report.append(f'  - `python3 tools/test case {key}{target}`')
     (folder / 'report.md').write_text('\n'.join(report)+'\n')
     print(report[0], folder.relative_to(ROOT) if folder.is_relative_to(ROOT) else folder)
     return 0 if passed == len(rows) else 1
@@ -212,6 +229,8 @@ def main(argv):
     parser.add_argument('--changed', action='store_true')
     parser.add_argument('--base', default='HEAD')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--chrome-package', choices=(STABLE, BETA), default=STABLE,
+                        help='Android browser package (Beta requires dual_chrome cases)')
     parser.add_argument('--tag')
     parser.add_argument('--apk', type=Path)
     parser.add_argument('--evidence', type=Path)
@@ -240,7 +259,11 @@ def main(argv):
         selected = select(catalog, args.mode, args.target, changed(args.base) if args.changed else None, args.tag)
     except (SyntaxError, ValueError, OSError, sp.SubprocessError) as error:
         parser.error(str(error))
+    if args.chrome_package == BETA and any('dual_chrome' not in c.tags for c, _ in selected):
+        parser.error('Chrome Beta requires every selected case to have the dual_chrome tag')
     if args.mode == 'plan' or args.dry_run:
+        if args.chrome_package != STABLE:
+            print('Chrome package', args.chrome_package)
         for c, reason in selected:
             print(c.id, c.name, c.timeout, ','.join(c.requires) or 'offline', ','.join(reason))
         return 0

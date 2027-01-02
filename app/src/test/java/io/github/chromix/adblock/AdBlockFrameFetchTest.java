@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.adblock;
 
+import io.github.chromix.host.NativeDevToolsBridge.DegradeReason;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -144,6 +145,15 @@ public final class AdBlockFrameFetchTest {
             ready.countDown();
             worker.shutdownNow();
             owner.loop.shutdownNow();
+        }
+    }
+
+    @Test public void degradedInheritanceCoversFrameScriptsAndRequestsWithoutWorkers() throws Exception {
+        assertEquals(List.of("Other"), types(AdBlockSession.needsFrameFallback(DegradeReason.NONE), false));
+        for (DegradeReason reason : List.of(DegradeReason.FAILURE, DegradeReason.UNVERIFIED_BUILD,
+                DegradeReason.UNSUPPORTED_ABI, DegradeReason.MISSING_ARM64_LIBRARY)) {
+            assertTrue(reason.name(), types(AdBlockSession.needsFrameFallback(reason), false)
+                    .containsAll(List.of("Script", "XHR")));
         }
     }
 

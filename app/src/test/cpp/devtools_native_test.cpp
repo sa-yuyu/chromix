@@ -406,6 +406,68 @@ static void testPageClone(const Image& image, const Located& loc, uintptr_t allo
     }
 }
 
+static void testStackedSessionArgument(const Image& image, uintptr_t base, std::string_view id,
+                                       const Located& loc) {
+    using namespace chromix::verified;
+    LocatorCache cache{};
+    cache.resetFor(id, 161);
+    storeInheritanceCache(base, loc, image, cache);
+    cache.seal();
+    assert(cache.matches(id, 161));
+    auto previous = cache;
+    previous.version = 3;
+    previous.checksum = previous.computeChecksum();
+    assert(!previous.matches(id, 161));
+    Located verified{};
+    assert(verifyCachedInheritance(image, base, cache, verified));
+    Function fn{};
+    assert(image.function(loc.attach_to_agent, fn, true));
+    uintptr_t arg = 0, entry = 0;
+    for (uint32_t off = 0; off + 32 <= fn.size; off += 4) {
+        const auto pc = fn.start + off;
+        if (image.word(pc) == 0x9100c268u) arg = pc;
+        if (image.word(pc) == 0xb9405308u) entry = pc;
+    }
+    assert(arg >= fn.start + 12 && entry >= fn.start + 12 && entry + 0xb8 <= fn.start + fn.size);
+    const auto call = arg + 28;
+    const auto callee = Image::decodeBranchTarget(call, image.word(call));
+    assert(callee && image.hasSessionArgument(fn, loc.session_id_offset));
+    auto reject = [&](uintptr_t pc, uint32_t flip, bool parameter) {
+        auto* word = reinterpret_cast<uint32_t*>(pc);
+        *word ^= flip;
+        if (parameter) assert(!image.hasSessionArgument(fn, loc.session_id_offset));
+        Located rejected{};
+        assert(!verifyCachedInheritance(image, base, cache, rejected));
+        assert(!validInheritanceLayout(image, loc));
+        *word ^= flip;
+    };
+    for (auto pc : {arg, arg + 4, arg + 20, arg + 24, call, callee + 0x34, callee + 0x38})
+        reject(pc, 1u, true);
+    for (auto pc : {entry - 12, entry, entry + 0x20, entry + 0xb4})
+        reject(pc, 1u << 5, false);
+    reject(loc.rfh_attach_session + 0x24, 7u, false);  // host aliases the result
+    reject(loc.rfh_attach_session + 0x34, 1u, false);
+    // Duplicate a complete call site while keeping its original BL destination.
+    auto* copy = reinterpret_cast<uint32_t*>(arg + 32);
+    assert(arg + 76 <= fn.start + fn.size);
+    uint32_t saved[11];
+    std::memcpy(saved, copy, sizeof(saved));
+    for (unsigned i = 0; i < 11; ++i) copy[i] = image.word(arg - 12 + i * 4);
+    copy[10] -= 11;
+    assert(!image.hasSessionArgument(fn, loc.session_id_offset));
+    std::memcpy(copy, saved, sizeof(saved));
+    assert(verifyCachedInheritance(image, base, cache, verified));
+    // A bad stack slot must also fail the full scan and leave no partial result.
+    auto* store = reinterpret_cast<uint32_t*>(arg + 24);
+    *store ^= 1u << 10;
+    Located rejected{};
+    const char* error = resolveInheritance(image, base, id, true, rejected, 161, &cache);
+    *store ^= 1u << 10;
+    assert(error && std::string_view(error) == "locate_failed:inheritance_dynamic:session_id");
+    assert(!rejected.handle_command && !rejected.rfh_vtable);
+    assert(resolvePage(image, base, id, true, rejected, true).error);
+}
+
 static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_view id) {
     using chromix::verified::resolve;
     auto check = [&] { return resolve(image, base, id, true, true); };
@@ -857,8 +919,13 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
             assert(!failure && dynamic.rfh_vtable_slots == 53 && dynamic.attach_session_offset == 0x9c);
         if (id == "60e2ef5b29e482a2fcce5992acd336ee8c924ac3")
             assert(!failure && dynamic.rfh_vtable_slots == 54 && dynamic.attach_session_offset == 0xa0);
-        if (id == "470236095ecd1985cce69518f99046026d482998")
-            assert(failure && !dynamic.rfh_vtable && !dynamic.handle_command);
+        const bool stacked = id == "470236095ecd1985cce69518f99046026d482998"
+                || id == "6b6e708b4eed669936e0c43c6f27ed3f2240ae21";
+        if (stacked) {
+            assert(!failure && dynamic.rfh_vtable_slots == 54 && dynamic.attach_session_offset == 0xa0);
+            assert(dynamic.root_session_offset == 0x28 && dynamic.session_id_offset == 0x30);
+            testStackedSessionArgument(img, base, id, dynamic);
+        }
         // Static clone detection cannot authorize a new Blink key or a failed inheritance layout.
         constexpr auto tagged = chromix::verified::PageAllocator::Tagged;
         constexpr uint64_t tag = 0xca21d55342cef3d6ULL;
@@ -866,12 +933,10 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
             testPageClone(img, dynamic, base + 0x6564320, base + 0x736bb30, tagged, tag);
         if (id == "60e2ef5b29e482a2fcce5992acd336ee8c924ac3")
             testPageClone(img, dynamic, base + 0x65cea04, base + 0x7419ecc, tagged, tag);
-        if (id == "470236095ecd1985cce69518f99046026d482998") {
-            Located partial{};
-            assert(img.locate(partial) == LocateStatus::SessionOffsetsMissing);
-            testPageClone(img, partial, base + 0x5bd0068, base + 0x7446b54, tagged, tag);
-            assert(chromix::verified::resolvePage(img, base, id, true, partial, true).error);
-        }
+        if (id == "470236095ecd1985cce69518f99046026d482998")
+            testPageClone(img, dynamic, base + 0x5bd0068, base + 0x7446b54, tagged, tag);
+        if (id == "6b6e708b4eed669936e0c43c6f27ed3f2240ae21")
+            testPageClone(img, dynamic, base + 0x5c150a4, base + 0x74a9ea0, tagged, tag);
         const auto page = chromix::verified::resolvePage(img, base, id, true, dynamic, true);
         assert(page.enabled_key.empty());
         if (failure) assert(page.error);

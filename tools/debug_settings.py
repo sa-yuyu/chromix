@@ -8,10 +8,10 @@ import subprocess
 import time
 
 
-def broadcast(op, value=None, timeout=15, key=None):
+def broadcast(op, value=None, timeout=15, key=None, *, package="com.android.chrome"):
     key = key or ("adblock.status" if op == "status" else "adblock.enabled")
     command = [WRAPPER, "shell", "am", "broadcast",
-               "-p", "com.android.chrome", "-a", "io.github.chromix.DEBUG_SETTINGS",
+               "-p", package, "-a", "io.github.chromix.DEBUG_SETTINGS",
                "--es", "op", op, "--es", "key", key]
     if value is not None:
         command.extend(["--ez", "value", value])
@@ -25,13 +25,13 @@ def broadcast(op, value=None, timeout=15, key=None):
     return reply
 
 
-def wait_applied(receipt, timeout):
+def wait_applied(receipt, timeout, *, package="com.android.chrome"):
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError("Timed out waiting for adblock settings to apply")
-        status = broadcast("status", timeout=min(15, remaining))
+        status = broadcast("status", timeout=min(15, remaining), package=package)
         if receipt["instance"] != status["instance"]:
             raise RuntimeError("Chrome module restarted while waiting")
         if receipt["generation"] != status["targetGeneration"] or receipt["enabled"] != status["enabled"]:

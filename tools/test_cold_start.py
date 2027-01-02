@@ -34,8 +34,8 @@ def adb(*args, source=None):
                                    input=source, text=True, timeout=45).strip()
 
 
-def stop():
-    adb("shell", "am", "force-stop", CHROME)
+def stop(package=CHROME):
+    adb("shell", "am", "force-stop", package)
 
 
 def handler(path, events, document_gets, resources=None):
@@ -172,14 +172,15 @@ def ensure_test_apk():
     return out.splitlines()[0].removeprefix("package:").strip()
 
 
-def install_fixture():
+def install_fixture(package=CHROME):
     apk = ensure_test_apk()
-    uid = adb("shell", "su", "-c", shlex.quote("stat -c %u " + DB))
+    database = f"/data/user/0/{package}/databases/chrome_userscripts.db"
+    uid = adb("shell", "su", "-c", shlex.quote("stat -c %u " + shlex.quote(database)))
     if not uid.isdecimal():
         raise RuntimeError("Could not determine Chrome database owner")
 
     def helper(op, key, source=None):
-        command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", DB, op, key])
+        command = shlex.join(["app_process", "/system/bin", "io.github.chromix.script.ColdStartFixture", database, op, key])
         return adb("shell", "-T", "su", uid, "-c", shlex.quote(f"CLASSPATH={shlex.quote(apk)} " + command), source=source)
 
     return helper

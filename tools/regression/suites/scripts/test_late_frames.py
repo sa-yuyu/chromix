@@ -15,13 +15,14 @@ from regression.runner import Failure
 
 
 @case(id='scripts.documents.late_frames', name='Late content in existing and new frames without early scripts',
-      tags=['phase2','documents','frames','late_frames'], requires=['device','chrome','debug'], timeout=100,
+      tags=['phase2','documents','frames','late_frames','dual_chrome'], requires=['device','chrome','debug'], timeout=100,
       paths=['tools/watch_oopif.mjs','app/src/main/java/io/github/chromix/script/ScriptRegistrations.java',
              'app/src/main/java/io/github/chromix/script/ScriptChildTargets.java',
              'app/src/main/java/io/github/chromix/script/ScriptFrames.java',
              'app/src/main/java/io/github/chromix/script/ScriptEarlyRuntime.java'])
 def test_late_frames(ctx):
-    from test_cold_start import adb, CHROME
+    from test_cold_start import adb
+    CHROME = ctx.chrome_package
     prefix = '/' + uuid.uuid4().hex + '/'
     path = prefix + 'scriptlet-frame'
     kinds = ('same', 'cross', 'nested', 'late')
@@ -135,7 +136,7 @@ def test_late_frames(ctx):
         '--ez','com.android.browser.create_new_tab','true','-p',CHROME)
     complete = ready.wait(14)
     watch = runpy.run_path(str(ROOT/'tools/test'))['watch_frames']
-    with watch(ctx.adb) as watcher:
+    with watch(ctx.adb, port=query.port) as watcher:
         nested = watcher.communicate(input=f'{port} {path}\n',timeout=7)[0].strip() == 'nested'
     ctx.event('late_frames', nested=nested, loads=seen, gm=requests, reports=reports)
     if not complete or not nested or seen != Counter(kinds) or adb('shell','pidof','-s',CHROME) != pid:

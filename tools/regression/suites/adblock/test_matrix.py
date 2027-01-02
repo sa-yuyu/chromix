@@ -3,7 +3,7 @@ from regression.plan import case
 
 
 @case(id='adblock.frames.filter', name='Isolated filtering matrix: filter',
-      tags=['external','external_filter','phase3','filter_filter'], requires=['device','chrome','debug'], timeout=125,
+      tags=['external','external_filter','phase3','filter_filter','dual_chrome'], requires=['device','chrome','debug'], timeout=125,
       paths=['tools/fixtures/filter-matrix.js','tools/regression/filter_matrix.py','tools/watch_oopif.mjs',
              'app/src/debug/java/io/github/chromix/adblock/DebugFilterRules.java',
              'app/src/main/java/io/github/chromix/adblock/AdBlock*.java'])
@@ -12,7 +12,7 @@ def test_filter(ctx):
 
 
 @case(id='adblock.frames.both', name='Isolated filtering matrix: both',
-      tags=['phase3','filter_both'], requires=['device','chrome','debug'], timeout=125,
+      tags=['phase3','filter_both','dual_chrome'], requires=['device','chrome','debug'], timeout=125,
       paths=['tools/fixtures/filter-matrix.js','tools/regression/filter_matrix.py','tools/watch_oopif.mjs',
              'app/src/debug/java/io/github/chromix/adblock/DebugFilterRules.java',
              'app/src/main/java/io/github/chromix/adblock/AdBlock*.java'])
@@ -39,7 +39,7 @@ def test_neither(ctx):
 
 
 @case(id='adblock.frames.degraded', name='Isolated filtering matrix: degraded',
-      tags=['phase3','filter_degraded'], requires=['device','chrome','debug'], timeout=125,
+      tags=['phase3','filter_degraded','dual_chrome'], requires=['device','chrome','debug'], timeout=125,
       paths=['tools/fixtures/filter-matrix.js','tools/regression/filter_matrix.py','tools/watch_oopif.mjs',
              'app/src/debug/java/io/github/chromix/adblock/DebugFilterRules.java',
              'app/src/main/java/io/github/chromix/adblock/AdBlock*.java'])

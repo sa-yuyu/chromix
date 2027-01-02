@@ -69,7 +69,8 @@ def validate(kind, loads, rows):
 
 
 def run(ctx, kind, run_at=None, *, broken_dependency=False, realm='content'):
-    from test_cold_start import adb, CHROME, stop
+    from test_cold_start import adb, stop
+    CHROME = ctx.chrome_package
     prefix = '/'+uuid.uuid4().hex+'/'
     loads, rows, lifecycle = Counter(), [], []
     trace = []
@@ -193,10 +194,11 @@ void 0;'''))
     if kind == 'restart':
         wait(1)
         retire()
-        stop()
+        stop(CHROME)
         if adb('shell','pidof -s '+CHROME+' || true'):
             raise Failure('Chrome did not stop')
         launch('b')
+        query.connect(adb('shell','pidof','-s',CHROME))
     elif kind == 'fallback':
         wait(1)
         if len(targets()) != 1 or CHROME+'/' not in adb('shell','dumpsys activity activities | grep -i resumedactivity | head -4'):

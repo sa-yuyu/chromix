@@ -31,14 +31,14 @@ def test_values_end(ctx):
 
 
 @case(id='scripts.compat.values_independent', name='GM writes survive another script failing to load a dependency',
-      tags=['phase2', 'compatibility', 'values_navigation'], requires=['device', 'chrome', 'debug'], timeout=90,
+      tags=['phase2', 'compatibility', 'values_navigation', 'dual_chrome'], requires=['device', 'chrome', 'debug'], timeout=90,
       paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/value_navigation.user.js'])
 def test_values_independent(ctx):
     run(ctx, 'value_navigation', 'document-start', broken_dependency=True)
 
 
 @case(id='scripts.compat.restart', name='Script and value persistence after browser process restart',
-      tags=['external', 'external_scripts', 'phase2', 'compatibility', 'compat_restart'], requires=['device', 'chrome', 'debug'], timeout=105,
+      tags=['external', 'external_scripts', 'phase2', 'compatibility', 'compat_restart', 'dual_chrome'], requires=['device', 'chrome', 'debug'], timeout=105,
       paths=['tools/regression/compatibility.py', 'tools/fixtures/userscripts/restart.user.js'])
 def test_restart(ctx):
     run(ctx, 'restart')

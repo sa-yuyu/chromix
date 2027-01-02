@@ -40,7 +40,22 @@ To check a specific change, run `python3 tools/test case <id>` with an ID from t
 | `gm.files.large` | Run separately with 1 GiB of free space. Check one HTTP download and one local Blob of 256 MiB plus one byte each. Verify increasing Blob progress, the 250 ms rate limit for intermediate updates, final byte count, saved file digests and cleanup. |
 | `gm.native.actions` | Route a command beyond the first 50 entries to the correct frame. This case uses a Debug probe. Check panel pagination separately. |
 
-Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for stable Chrome. A dry run does not contact the device.
+Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for the selected Chrome package. A dry run does not contact the device.
+
+### Comparing stable Chrome and Chrome Beta
+
+Stable Chrome (`com.android.chrome`) remains the default. Use the same local Debug build and matching Android test APK for both runs. The `dual_chrome` tag selects nine local cases covering filtering with and without scripts, disabled Page restore (`adblock.frames.degraded`), frame teardown with filtering enabled and disabled, independent value writes, restart persistence, late frames and frame churn. The degraded case still checks ad blocking and parameter removal in every frame. A Beta plan containing any other case is rejected before device discovery.
+
+```sh
+python3 -B tools/test check --tag dual_chrome --chrome-package com.chrome.beta --dry-run
+python3 -B tools/test check --tag dual_chrome --chrome-package com.android.chrome
+python3 -B tools/test check --tag dual_chrome --chrome-package com.chrome.beta
+python3 -B tools/test case adblock.frames.filter --chrome-package com.chrome.beta
+```
+
+Run one browser at a time. The runner only stops the selected package. It verifies that the browser PID owns the listening DevTools socket, checks the installed version against CDP, and shares that forward with frame observers. The restart case binds again after relaunch. If ownership cannot be verified, the run is blocked. Keep separate report directories and check the package in `plan.json`, the version and socket type in `events.jsonl`, and both `summary.json` and `cleanup.json` before comparing results.
+
+For `adblock.lifecycle.frames` and `adblock.lifecycle.disabled`, a final document assertion failure still triggers the release check after browser and tab verification. In `events.jsonl`, `lifecycle_error` records the failing stage (`documents` or `release`) in order. A later `released` event confirms the connection state only. The case retains the original failure.
 
 ## CI results
 

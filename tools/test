@@ -365,32 +365,32 @@ def gradle_build_apk(tasks: list[str], *, use_daemon: bool, dry_run: bool, verbo
                       "PASS" if rc == 0 else f"exit={rc}", out)
 
 
-def ensure_chrome_debug_receiver(adb: str, timeout: float = 20.0) -> dict:
+def ensure_chrome_debug_receiver(adb: str, timeout: float = 20.0, *, package=CHROME_PKG) -> dict:
     sys.path.insert(0, str(TOOLS_DIR))
     import debug_settings
     os.environ["ADB"] = adb
     try:
-        return debug_settings.broadcast("list", timeout=5)
+        return debug_settings.broadcast("list", timeout=5, package=package)
     except BaseException:
         pass
     # If Chrome was already running with an older module APK or unready state, restart it cleanly.
-    if subprocess.run([adb, "shell", "pidof", "-s", CHROME_PKG], capture_output=True).returncode == 0:
-        adb_cmd(adb, "shell", "am", "force-stop", CHROME_PKG)
+    if subprocess.run([adb, "shell", "pidof", "-s", package], capture_output=True).returncode == 0:
+        adb_cmd(adb, "shell", "am", "force-stop", package)
     adb_cmd(adb, "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER", "-p", CHROME_PKG)
+            "-c", "android.intent.category.LAUNCHER", "-p", package)
     deadline = time.monotonic() + timeout
     last_err = None
     while time.monotonic() < deadline:
         try:
-            return debug_settings.broadcast("list", timeout=5)
+            return debug_settings.broadcast("list", timeout=5, package=package)
         except BaseException as err:
             last_err = err
             time.sleep(0.4)
     raise RuntimeError(f"DebugSettingsReceiver unavailable in Chrome (ensure Debug module is installed/enabled): {last_err}")
 
 
-def broadcast_raw(adb: str, op: str, key: str, *, timeout: int = 15) -> dict:
-    cmd = [adb, "shell", "am", "broadcast", "-p", CHROME_PKG, "-a", "io.github.chromix.DEBUG_SETTINGS",
+def broadcast_raw(adb: str, op: str, key: str, *, timeout: int = 15, package=CHROME_PKG) -> dict:
+    cmd = [adb, "shell", "am", "broadcast", "-p", package, "-a", "io.github.chromix.DEBUG_SETTINGS",
            "--es", "op", op, "--es", "key", key]
     output = subprocess.check_output([adb, 'shell', shlex.join(cmd[2:])], text=True, timeout=timeout)
     match = re.search(r'^Broadcast completed: result=(-?\d+)(?:, data="(.*)")?$', output, re.M)
@@ -488,10 +488,10 @@ def run_settings_roundtrip(adb: str, *, dry_run: bool) -> StepResult:
     return StepResult("func:settings", False, dt, err_detail, err_detail)
 
 
-def wait_hooks_ready(adb: str, timeout: float = 12.0) -> dict:
+def wait_hooks_ready(adb: str, timeout: float = 12.0, *, package=CHROME_PKG) -> dict:
     deadline = time.monotonic() + timeout
     while True:
-        status = broadcast_raw(adb, "status", "hooks.status")
+        status = broadcast_raw(adb, "status", "hooks.status", package=package)
         bridge = status.get("nativeBridge", {})
         policy = status.get("networkPolicy", {})
         if (bridge.get("state") != "PREPARING"
@@ -688,18 +688,18 @@ def parse_bridge_counters(status_text: str) -> dict[str, int]:
 
 
 @contextmanager
-def isolated_chrome(adb: str, *, tab_stress: bool = False):
+def isolated_chrome(adb: str, *, tab_stress: bool = False, package=CHROME_PKG):
     """Do not rewrite Chrome's persistent profile or take over another debug app."""
     def shell(*args):
         return adb_cmd(adb, "shell", *args)
 
     debug = shell("settings", "get", "global", "debug_app")
     wait = shell("settings", "get", "global", "wait_for_debugger")
-    if debug not in ("null", CHROME_PKG) or wait not in ("null", "0"):
+    if debug not in ("null", package) or wait not in ("null", "0"):
         raise RuntimeError("Refusing to override existing debugger settings")
     shell("su", "-c", shlex.quote(f"test ! -e {CHROME_FLAGS} && test ! -e /data/local/chrome-command-line"))
     with ExitStack() as cleanup:
-        shell("am", "force-stop", CHROME_PKG)
+        shell("am", "force-stop", package)
         if debug == "null":
             cleanup.callback(shell, "settings", "delete", "global", "debug_app")
             if wait == "null":
@@ -707,7 +707,7 @@ def isolated_chrome(adb: str, *, tab_stress: bool = False):
             else:
                 cleanup.callback(shell, "settings", "put", "global", "wait_for_debugger", wait)
             cleanup.callback(shell, "am", "clear-debug-app")
-            shell("am", "set-debug-app", "--persistent", CHROME_PKG)
+            shell("am", "set-debug-app", "--persistent", package)
         # Reuse same-site renderers earlier during long tab runs. Keep the
         # normal OOPIF regression on Chrome's default process policy.
         flags = "chrome --site-per-process"
@@ -715,14 +715,16 @@ def isolated_chrome(adb: str, *, tab_stress: bool = False):
             flags += " --renderer-process-limit=48"
         shell("su", "-c", shlex.quote(f"set -C; echo {flags} > {CHROME_FLAGS}"))
         cleanup.callback(shell, "su", "-c", shlex.quote(f"rm -f {CHROME_FLAGS}"))
-        cleanup.callback(shell, "am", "force-stop", CHROME_PKG)
+        cleanup.callback(shell, "am", "force-stop", package)
         yield
 
 
 @contextmanager
-def watch_frames(adb: str, observer: str = "watch_oopif.mjs"):
-    port = adb_cmd(adb, "forward", "tcp:0", "localabstract:chrome_devtools_remote")
-    try:
+def watch_frames(adb: str, observer: str = "watch_oopif.mjs", *, port=None):
+    with ExitStack() as cleanup:
+        if port is None:
+            port = adb_cmd(adb, "forward", "tcp:0", "localabstract:chrome_devtools_remote")
+            cleanup.callback(adb_cmd, adb, "forward", "--remove", "tcp:" + port)
         with subprocess.Popen(["node", str(TOOLS_DIR / observer), port],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
             try:
@@ -730,8 +732,6 @@ def watch_frames(adb: str, observer: str = "watch_oopif.mjs"):
             finally:
                 if proc.poll() is None:
                     proc.terminate()
-    finally:
-        adb_cmd(adb, "forward", "--remove", "tcp:" + port)
 
 
 def make_cold_fixture_helper(adb: str):

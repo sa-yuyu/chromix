@@ -409,27 +409,7 @@ public final class ScriptEarlyRuntime {
     }
 
     public static long reconnectBackoffMs(boolean starting, boolean warmingUp, int failureStreak) {
-        if (starting) return 80L;
-        if (warmingUp) return 250L;
-        if (failureStreak <= 1) return 300L;
-        if (failureStreak == 2) return 1500L;
-        return 5000L;
-    }
-
-    // The socket may appear before Chrome publishes a restored tab. Keep the
-    // tab's two discovery retries independent of any wait for the service.
-    static final class FirstTargetRetry {
-        private static final long[] SERVICE_WAITS_MS = {40, 80, 160, 160};
-        private int serviceRetries, targetRetries;
-
-        long nextWaitMs(boolean serviceUnavailable, long runtimeAgeMs, long now, long navigationDeadline) {
-            long remaining = 4000L - runtimeAgeMs;
-            if (navigationDeadline > 0) remaining = Math.min(remaining, navigationDeadline - now);
-            if (remaining <= 0) return 0;
-            if (!serviceUnavailable) return targetRetries++ < 2 ? Math.min(40L, remaining) : 0;
-            if (serviceRetries >= SERVICE_WAITS_MS.length) return 0;
-            return Math.min(SERVICE_WAITS_MS[serviceRetries++], remaining);
-        }
+        return ScriptRetryPolicy.reconnectBackoffMs(starting, warmingUp, failureStreak);
     }
 
     static final long VALUES_REFRESH_DEBOUNCE_MS = 1500L;
@@ -437,16 +417,6 @@ public final class ScriptEarlyRuntime {
 
     static boolean shouldDeferValuesRefresh(boolean configChanged, boolean valuesChanged, long dirtyAgeMs) {
         return !configChanged && valuesChanged && dirtyAgeMs >= 0 && dirtyAgeMs < VALUES_REFRESH_DEBOUNCE_MS;
-    }
-
-    static boolean canRetryPreparation(boolean retryable, long retryAt, long nowMs) {
-        return retryable && nowMs >= retryAt;
-    }
-
-    static boolean shouldRefreshForWriters(boolean hasHealthyWriter, boolean retryable,
-            long retryAt, long retryAfter, long nowMs) {
-        if (nowMs < retryAfter) return false;
-        return hasHealthyWriter || canRetryPreparation(retryable, retryAt, nowMs);
     }
 
     // Visibility can precede navigation. Only resume an already managed connection.
@@ -588,10 +558,7 @@ public final class ScriptEarlyRuntime {
         volatile boolean nativeRootDirty = true, lastNativeEarlyFrames, lastNativePageScripts;
         volatile String failure;
         volatile long revision = -1, appliedConfigRevision = -1, appliedValuesRevision = -1, valuesDirtySince, retryAfter;
-        // A dependency failure belongs to the affected scripts. Keep its retry schedule
-        // independent of transport failures and publication of healthy scripts' values.
-        private record PreparationFailure(Set<String> ids, String message, int attempts, long retryAt, boolean retryable) {}
-        private volatile PreparationFailure preparationFailure;
+        private volatile ScriptPreparationState preparationState = ScriptPreparationState.NONE;
         volatile int disconnectStreak;
         volatile long startupDeadline;
         final long createdAt = android.os.SystemClock.uptimeMillis();
@@ -632,8 +599,8 @@ public final class ScriptEarlyRuntime {
 
         private String diagnosticFailure() {
             if (failure != null) return failure;
-            PreparationFailure prep = preparationFailure;
-            if (prep != null) return prep.message;
+            ScriptPreparationState prep = preparationState;
+            if (prep != ScriptPreparationState.NONE) return prep.message();
             for (Target target : targets.values()) if (target.failure != null) return target.failure;
             ScriptFrames.Document document = frames.mainDocument();
             return document == null ? null : document.fallbackFailure;
@@ -784,7 +751,7 @@ public final class ScriptEarlyRuntime {
 
         private Future<Integer> openFirstTarget(int generation) {
             return transport.submit(() -> {
-                FirstTargetRetry retry = new FirstTargetRetry();
+                var retry = new ScriptRetryPolicy.FirstTargetRetry();
                 int current = generation;
                 for (int attempt = 0; ; attempt++) {
                     boolean serviceUnavailable;
@@ -832,13 +799,17 @@ public final class ScriptEarlyRuntime {
             if (writers.remove(writer)) writer.values.cancelPublication(main::removeCallbacksAndMessages);
         }
 
+        private static boolean canPublishValues(ScriptPreparationState state, ScriptEngine.Instance writer) {
+            return state == ScriptPreparationState.NONE || !state.ids().contains(writer.earlyHandle.entry.id);
+        }
+
         private void publishValues() {
             if (closed || disposed || busy || writers.isEmpty()) return;
-            PreparationFailure failed = preparationFailure;
+            ScriptPreparationState state = preparationState;
             long nowMs = System.currentTimeMillis();
             boolean hasHealthyWriter = false;
             writers.removeIf(writer -> {
-                if (failed != null && failed.ids.contains(writer.earlyHandle.entry.id)) return false;
+                if (!canPublishValues(state, writer)) return false;
                 writer.values.publish(appliedValuesRevision, reply -> {
                     main.removeCallbacksAndMessages(reply);
                     engine.enqueueReply(writer, reply);
@@ -846,15 +817,12 @@ public final class ScriptEarlyRuntime {
                 return !writer.values.awaitingPublication();
             });
             for (ScriptEngine.Instance writer : writers) {
-                if (failed == null || !failed.ids.contains(writer.earlyHandle.entry.id)) {
+                if (canPublishValues(state, writer)) {
                     hasHealthyWriter = true;
                     break;
                 }
             }
-            if (shouldRefreshForWriters(hasHealthyWriter, failed != null && failed.retryable,
-                    failed == null ? Long.MAX_VALUE : failed.retryAt, retryAfter, nowMs)) {
-                refresh();
-            }
+            if (state.shouldRefreshForWriters(hasHealthyWriter, retryAfter, nowMs)) refresh();
         }
 
         void refresh() {
@@ -871,7 +839,9 @@ public final class ScriptEarlyRuntime {
                 if (!store.allowed("global")) startup.clear();
                 if (client == null) {
                     revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                    valuesDirtySince = 0; disconnectStreak = 0; failure = null; preparationFailure = null; retryAfter = 0; return;
+                    valuesDirtySince = 0; disconnectStreak = 0; failure = null;
+                    preparationState = ScriptPreparationState.NONE; retryAfter = 0;
+                    return;
                 }
                 busy = true;
                 preparation.execute(() -> {
@@ -879,7 +849,8 @@ public final class ScriptEarlyRuntime {
                         try {
                             disconnectIdle();
                             revision = next; appliedConfigRevision = configRevision; appliedValuesRevision = valuesRevision;
-                            valuesDirtySince = 0; disconnectStreak = 0; failure = null; preparationFailure = null; retryAfter = 0;
+                            valuesDirtySince = 0; disconnectStreak = 0; failure = null;
+                            preparationState = ScriptPreparationState.NONE; retryAfter = 0;
                         }
                         finally { busy = false; }
                     }
@@ -896,9 +867,8 @@ public final class ScriptEarlyRuntime {
             if (!connected && trace != null) trace.needsReconnect();
             long nowMs = System.currentTimeMillis();
             boolean configChanged = !connected || appliedConfigRevision != configRevision;
-            PreparationFailure previous = configChanged ? null : preparationFailure;
-            boolean retryScripts = canRetryPreparation(previous != null && previous.retryable,
-                    previous == null ? Long.MAX_VALUE : previous.retryAt, nowMs);
+            ScriptPreparationState previous = configChanged ? ScriptPreparationState.NONE : preparationState;
+            boolean retryScripts = previous.retryDue(nowMs);
             if (connected && revision == next && !retryScripts && targets.values().stream().noneMatch(Target::needsRepair)) {
                 valuesDirtySince = 0;
                 return;
@@ -918,7 +888,7 @@ public final class ScriptEarlyRuntime {
                 return;
             }
             boolean valuesChanged = !connected || appliedValuesRevision != valuesRevision;
-            boolean deferFailed = previous != null && (!retryScripts || valuesChanged && !writers.isEmpty());
+            boolean deferFailed = previous.shouldDefer(nowMs, valuesChanged, !writers.isEmpty());
             if (connected && !configChanged && !retryScripts && valuesChanged && writers.isEmpty()) {
                 if (valuesDirtySince == 0) valuesDirtySince = nowMs;
                 if (shouldDeferValuesRefresh(false, true, nowMs - valuesDirtySince)) return;
@@ -962,10 +932,7 @@ public final class ScriptEarlyRuntime {
                     }
                     List<Prepared> toInstall = new ArrayList<>();
                     Set<String> failedIds = new HashSet<>();
-                    if (deferFailed) {
-                        failedIds.addAll(previous.ids);
-                        selected.keySet().removeAll(previous.ids);
-                    }
+                    if (deferFailed) previous.deferScripts(selected.keySet(), failedIds);
                     ScriptPreparation.PrepareResult preparationError = scripts.prepareScripts(configRevision, existingById, selected, toInstall, failedIds);
                     String lastFailure = null;
                     Throwable lastRegisterError = null;
@@ -1124,31 +1091,16 @@ public final class ScriptEarlyRuntime {
                         }
                         if (lastFailure == null) {
                             if (preparationError != null) {
-                                long now = System.currentTimeMillis();
-                                int attempts = preparationError.attempts() > 0
-                                        ? preparationError.attempts()
-                                        : (previous == null ? 1 : previous.attempts + 1);
-                                if (!preparationError.retryable()) {
-                                    if (preparationError.reportFailure()
-                                            && (previous == null || !previous.ids.equals(failedIds) || previous.retryable)) {
-                                        traceFailure("prepare", attempts, -1L, preparationError.failure());
-                                    }
-                                    preparationFailure = new PreparationFailure(Set.copyOf(failedIds),
-                                            preparationError.message(), attempts, Long.MAX_VALUE, false);
-                                } else {
-                                    long retryAt = preparationError.retryAtMs() > 0
-                                            ? preparationError.retryAtMs()
-                                            : now + reconnectBackoffMs(false, false, attempts);
-                                    long delay = Math.max(0L, retryAt - now);
-                                    if (preparationError.reportFailure()) {
-                                        traceFailure("prepare", attempts, delay, preparationError.failure());
-                                    }
-                                    preparationFailure = new PreparationFailure(Set.copyOf(failedIds),
-                                            preparationError.message(), attempts, retryAt, true);
-                                    if (delay > 0 && delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
+                                var update = previous.failed(failedIds, preparationError, System.currentTimeMillis());
+                                if (update.report()) {
+                                    traceFailure("prepare", update.state().attempts(), update.delayMs(), preparationError.failure());
+                                }
+                                preparationState = update.state();
+                                if (update.scheduleRefresh()) {
+                                    main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, update.delayMs());
                                 }
                             } else if (!deferFailed) {
-                                preparationFailure = null;
+                                preparationState = ScriptPreparationState.NONE;
                             }
                             revision = next;
                             appliedConfigRevision = configRevision;
@@ -1160,7 +1112,7 @@ public final class ScriptEarlyRuntime {
                             revision = -1;
                             failure = lastFailure;
                             disconnectStreak++;
-                            long delay = reconnectBackoffMs(false, false, disconnectStreak);
+                            long delay = ScriptRetryPolicy.backoffMs(disconnectStreak);
                             traceFailure("register", disconnectStreak, delay, lastRegisterError);
                             retryAfter = System.currentTimeMillis() + delay;
                             if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
@@ -1179,9 +1131,8 @@ public final class ScriptEarlyRuntime {
                         announcements.clear();
                         disconnectStreak++;
                         long nowUptime = android.os.SystemClock.uptimeMillis();
-                        boolean starting = nowUptime <= startupDeadline;
-                        boolean warmingUp = (nowUptime - startedAt) < 15_000L || (nowUptime - createdAt) < 8_000L;
-                        long delay = reconnectBackoffMs(starting, warmingUp, disconnectStreak);
+                        long delay = ScriptRetryPolicy.reconnectDelayMs(
+                                nowUptime, startupDeadline, startedAt, createdAt, disconnectStreak);
                         traceFailure(stage, disconnectStreak, delay, error);
                         retryAfter = System.currentTimeMillis() + delay;
                         if (delay < 1000L) main.postDelayed(() -> { if (!closed && !disposed) refresh(); }, delay);
@@ -1232,7 +1183,7 @@ public final class ScriptEarlyRuntime {
             } finally {
                 NativeDevToolsBridge.removeRoot(inheritSecret);
                 if (old != null) old.close();
-                preparationFailure = null;
+                preparationState = ScriptPreparationState.NONE;
                 announcements.clear(); targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear(); lateDispatched.clear();
                 synchronized (handles) { handles.clear(); }
                 recovery.clear();
@@ -1691,7 +1642,7 @@ public final class ScriptEarlyRuntime {
                 trace.finish(true);
             }
             disposed = true; connectionGeneration++;
-            preparationFailure = null;
+            preparationState = ScriptPreparationState.NONE;
             for (var writer : new ArrayList<>(writers)) cancelValues(writer);
             recovery.clear();
             NativeDevToolsBridge.removeRoot(inheritSecret);

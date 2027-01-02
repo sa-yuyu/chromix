@@ -213,16 +213,4 @@ public final class ScriptEarlyCleanupTest {
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(true, true, 0L));
         assertFalse(ScriptEarlyRuntime.shouldDeferValuesRefresh(false, false, 0L));
     }
-
-    @Test public void preparationFailurePreventsRetryStormsForWritersAndDeterministicErrors() {
-        assertFalse(ScriptEarlyRuntime.canRetryPreparation(false, 0L, 10_000L));
-        assertFalse(ScriptEarlyRuntime.canRetryPreparation(true, 10_000L, 9_999L));
-        assertTrue(ScriptEarlyRuntime.canRetryPreparation(true, 10_000L, 10_000L));
-
-        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(false, false, 0L, 0L, 10_000L));
-        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(false, true, 10_500L, 0L, 10_000L));
-        assertTrue(ScriptEarlyRuntime.shouldRefreshForWriters(false, true, 10_000L, 0L, 10_000L));
-        assertTrue(ScriptEarlyRuntime.shouldRefreshForWriters(true, false, Long.MAX_VALUE, 0L, 10_000L));
-        assertFalse(ScriptEarlyRuntime.shouldRefreshForWriters(true, true, 10_000L, 10_300L, 10_000L));
-    }
 }

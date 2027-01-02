@@ -15,9 +15,9 @@ namespace chromix::verified {
 
 struct LocatorCache {
     static constexpr uint32_t kMagic = 0x43584E43u;  // "CXNC"
-    static constexpr uint32_t kVersion = 3u;
+    static constexpr uint32_t kVersion = 4u;
 
-    // New bits keep the v3 inheritance record usable while rejecting legacy hints.
+    // v4 requires independent argument and script entry checks on lookup and reuse.
     static constexpr uint32_t kHasRestore = 1u << 8;
     static constexpr uint32_t kHasFramePort = 1u << 9;
     static constexpr uint32_t kHasPage = 1u << 10;

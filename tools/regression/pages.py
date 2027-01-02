@@ -212,38 +212,47 @@ def site(evidence, prefix, total, fault=None, opener='mixed'):
 
 def prepare_browser(ctx, fixtures, scripts=True, filtering=True, isolated=False, stress=False):
     """Install scoped fixtures and register cleanup before starting the browser."""
-    from test_cold_start import adb, stop, install_fixture, CHROME
+    from test_cold_start import adb, stop, install_fixture
+    from functools import partial
     import debug_settings as ds
+    package = ctx.chrome_package
+    broadcast = partial(ds.broadcast, package=package)
     legacy = runpy.run_path(str(ROOT/'tools/test'))
-    stop()
-    helper = install_fixture()
+    stop(package)
+    helper = install_fixture(package)
     for name, source in fixtures:
         key = 'chromix-cold-' + uuid.uuid4().hex
         ctx.defer(name, helper, 'remove', key)
         helper('install', key, '// ==UserScript==\n// @name ' + key + '\n' + source)
-    ctx.defer('chrome',stop)
+    ctx.defer('chrome',stop,package)
     if isolated:
-        isolation = legacy['isolated_chrome'](ctx.adb, tab_stress=stress)
+        isolation = legacy['isolated_chrome'](ctx.adb, tab_stress=stress, package=package)
         isolation.__enter__()
         ctx.defer('chrome flags',isolation.__exit__,None,None,None)
-    legacy['ensure_chrome_debug_receiver'](ctx.adb)
+    legacy['ensure_chrome_debug_receiver'](ctx.adb, package=package)
     for name, enabled in [('userscripts.enabled',scripts), ('adblock.enabled',filtering)]:
-        previous = ds.broadcast('get',key=name)['enabled']
+        previous = broadcast('get',key=name)['enabled']
         if previous != enabled:
-            ctx.defer(name,lambda k,v:ds.broadcast('set',key=k,value=str(v).lower()),name,previous)
-            ds.broadcast('set',key=name,value=str(enabled).lower())
-            if ds.broadcast('get',key=name)['enabled'] != enabled:
+            ctx.defer(name,lambda k,v:broadcast('set',key=k,value=str(v).lower()),name,previous)
+            broadcast('set',key=name,value=str(enabled).lower())
+            if broadcast('get',key=name)['enabled'] != enabled:
                 raise Blocked('setting rejected')
-    stop()
-    legacy['ensure_chrome_debug_receiver'](ctx.adb)
-    legacy['wait_hooks_ready'](ctx.adb)
-    pid = adb('shell','pidof','-s',CHROME)
+    stop(package)
+    legacy['ensure_chrome_debug_receiver'](ctx.adb, package=package)
+    legacy['wait_hooks_ready'](ctx.adb, package=package)
+    pid = adb('shell','pidof','-s',package)
     if not pid.isdigit():
         raise Blocked('Chrome unavailable')
     size = re.findall(r'(\d+)x(\d+)',adb('shell','wm','size'))[-1]
     width, height = map(int,size)
     if width >= height:
         raise Blocked('portrait required')
+    if ctx.chrome_version:
+        from regression.chrome import DevTools
+        query = DevTools(adb, package, ctx.chrome_version, ctx.event)
+        ctx.defer('forward',query.close)
+        query.connect(pid)
+        return pid, width, height, query
     fw = adb('forward','tcp:0','localabstract:chrome_devtools_remote')
     ctx.defer('forward',adb,'forward','--remove','tcp:'+fw)
 

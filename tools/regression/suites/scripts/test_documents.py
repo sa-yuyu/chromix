@@ -24,7 +24,7 @@ def test_history(ctx):
 
 
 @case(id='scripts.documents.churn', name='Userscript document lifecycle: churn',
-      tags=['phase2','documents','followup'], requires=['device', 'chrome', 'debug'], timeout=145,
+      tags=['phase2','documents','followup','dual_chrome'], requires=['device', 'chrome', 'debug'], timeout=145,
       paths=['tools/fixtures/userscripts/*','tools/regression/execution.py'])
 def test_churn(ctx):
     run(ctx, 'churn')

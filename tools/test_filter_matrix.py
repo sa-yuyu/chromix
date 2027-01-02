@@ -41,6 +41,17 @@ class FilterMatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(Failure, 'nested:leak'):
             validate(self.rows, self.hits, False, True)
 
+    def test_degraded_only_relaxes_early_scriptlets_in_remote_frames(self):
+        for role in ('cross', 'nested'):
+            self.rows[role][0]['early'] = False
+        validate(self.rows, self.hits, False, True, degraded=True)
+        with self.assertRaisesRegex(Failure, 'cross:early scriptlet.*nested:early scriptlet'):
+            validate(self.rows, self.hits, False, True)
+        self.rows['same'][0]['early'] = False
+        self.hits['cross','blocked'] = self.hits['nested','track'] = 1
+        with self.assertRaisesRegex(Failure, 'same:early scriptlet.*cross:leak.*nested:rewrite'):
+            validate(self.rows, self.hits, False, True, degraded=True)
+
     def test_control_failure_is_not_filtering(self):
         self.rows['top'][0]['control'] = ['error',0]
         with self.assertRaisesRegex(Failure, 'top:control'):

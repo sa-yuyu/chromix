@@ -439,6 +439,11 @@ public final class AdBlockSession implements AutoCloseable {
         return ready && fetchEnabledAt > 0 && fetchEnabledAt <= navigationElapsedMs;
     }
 
+    static boolean needsFrameFallback(NativeDevToolsBridge.DegradeReason reason) {
+        // Any confirmed degradation loses native Fetch at attach time, including dynamic lookup failure.
+        return reason != NativeDevToolsBridge.DegradeReason.NONE;
+    }
+
     void connect() { connect(null); }
 
     long connectedAt() { return fetchEnabledAt; }
@@ -488,7 +493,7 @@ public final class AdBlockSession implements AutoCloseable {
             if (closed) { client.close(); return; }
             stage = "domains";
             operation = "Page.enable / Network.enable / Runtime.enable";
-            boolean fallback = NativeDevToolsBridge.degradeReason() == NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD;
+            boolean fallback = needsFrameFallback(NativeDevToolsBridge.degradeReason());
             var target = client.commandAsync("Target.getTargetInfo", new JSONObject(), 1500, false);
             boolean popup = initialUrl != null || promoted != null;
             CompletableFuture<JSONObject> networkEnabled = client.commandAsync("Network.enable",
@@ -913,15 +918,7 @@ public final class AdBlockSession implements AutoCloseable {
         disconnectListener = null;
         releasePrevious();
         if (!previewSession.isEmpty()) {
-            // The tab observer owns the socket and releases Fetch on detach.
-            dispatch(() -> {
-                try {
-                    if (rootTarget != null) rootTarget.detached();
-                    filtering.forgetRequests(null);
-                    filtering.close();
-                } finally { loop.shutdown(); }
-            });
-            if (failure != null) cdp.close();
+            AdBlockSessionCleanup.closePreview(this, filtering);
             return;
         }
         try { NativeDevToolsBridge.removeRoot(inheritSecret); }
@@ -929,31 +926,7 @@ public final class AdBlockSession implements AutoCloseable {
         FrameTarget root = rootTarget;
         try { if (root != null) root.styles.revokePicker(); }
         catch (RuntimeException error) { failure = "页面清理未全部确认，请刷新网页"; }
-        CdpClient client = cdp;
-        dispatch(() -> {
-            CompletableFuture<?> frames = cleanup(() -> frameTargets == null ? null : frameTargets.close());
-            CompletableFuture<?> requests = cleanup(() -> { filtering.forgetRequests(null); return null; });
-            CompletableFuture<?> filters = cleanup(() -> { filtering.close(); return null; });
-            CompletableFuture<?> page = cleanup(() -> root == null ? null : root.closeTarget(client));
-            CompletableFuture.allOf(frames, requests, filters, page).whenComplete((value, error) -> {
-                if (error != null && failure == null) failure = "页面清理未全部确认，请刷新网页";
-                try { if (browser != null) browser.release(this); }
-                finally {
-                    try { if (client != null) client.close(); }
-                    finally { loop.shutdown(); }
-                }
-            });
-        });
-    }
-
-    private static CompletableFuture<?> cleanup(Supplier<CompletableFuture<?>> action) {
-        try {
-            CompletableFuture<?> done = action.get();
-            return done == null ? CompletableFuture.completedFuture(null) : done;
-        } catch (RuntimeException | LinkageError error) {
-            CompletableFuture<Void> failed = new CompletableFuture<>();
-            failed.completeExceptionally(error);
-            return failed;
-        }
+        AdBlockSessionCleanup.closePage(this, filtering, root,
+                () -> frameTargets == null ? null : frameTargets.close());
     }
 }

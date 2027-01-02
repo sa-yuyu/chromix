@@ -570,6 +570,47 @@ public:
         return false;
     }
 
+    // Match the session_id_ argument of AttachDevToolsSession, not just an
+    // address calculation. The preceding Mojo arguments can exhaust x0..x7.
+    bool hasSessionArgument(const Function& fn, uint32_t field) const {
+        if (fn.size > 0x4000 || !contains(fn.start, fn.size, PF_R | PF_X)) return false;
+        unsigned matches = 0;
+        for (uint32_t off = 0; off + 20 <= fn.size; off += 4) {
+            const auto pc = fn.start + off;
+            unsigned reg;
+            uint32_t imm;
+            if (!decodeAddImm12(word(pc), 19, reg, imm) || imm != field) continue;
+            uintptr_t call;
+            if (reg == 7 && word(pc + 4) == 0x1a9f07e8u     // cset w8, ne
+                    && word(pc + 8) == 0xaa1403e0u            // mov x0, x20
+                    && word(pc + 12) == 0x390003e8u) {        // strb w8, [sp]
+                call = pc + 16;
+            } else if (reg == 8 && off >= 12 && off + 32 <= fn.size
+                    && word(pc - 12) == 0x12000007u           // and w7, w0, #1
+                    && word(pc - 8) == 0xaa1403e0u
+                    && word(pc - 4) == 0xf100011fu            // cmp x8, #0
+                    && word(pc + 4) == 0xaa1603e3u            // mov x3, x22
+                    && word(pc + 8) == 0x1a9f07e9u            // cset w9, ne
+                    && word(pc + 12) == 0xaa1503e4u
+                    && word(pc + 16) == 0xaa1703e5u
+                    && word(pc + 20) == 0x390023e9u           // strb w9, [sp, #8]
+                    && word(pc + 24) == 0xf90003e8u) {        // str x8, [sp]
+                call = pc + 28;
+            } else continue;
+            bool link = false;
+            const auto dst = decodeBranchTarget(call, word(call), &link);
+            Function target{};
+            if (!link || !function(dst, target, true) || word(dst) != 0xd503233fu) return false;
+            // Confirm that the callee reads both incoming stack slots via fp.
+            if (reg == 8 && (target.size < 0x3c || word(dst + 4) != 0xd10483ffu
+                    || word(dst + 0x20) != 0x910303fdu         // fp = sp + 0xc0
+                    || word(dst + 0x34) != 0x3941a3bbu         // ldrb w27, [fp, #0x68]
+                    || word(dst + 0x38) != 0xf94033b5u)) return false;
+            if (++matches > 1) return false;
+        }
+        return matches == 1;
+    }
+
     LocateStatus locate(Located& out) const {
         out = Located{};
         if (!valid_) return LocateStatus::InvalidImage;
@@ -920,14 +961,9 @@ public:
                     && ((w >> 10) & 0xfffu) * 8u == out.session_state_cookie_offset) {
                 cookie_confirmed = true;
             }
-            // add x7, xRn, #imm12 where imm12 == root_session_offset + 8 (adjacent field!)
-            if ((w & 0xffc0001fu) == 0x91000007u) {
-                const uint32_t imm = (w >> 10) & 0xfffu;
-                if (imm == out.root_session_offset + 8u) {
-                    out.session_id_offset = imm;
-                }
-            }
         }
+        if (hasSessionArgument(attach_to_agent, out.root_session_offset + 8u))
+            out.session_id_offset = out.root_session_offset + 8u;
         if (!cookie_confirmed || !out.session_id_offset) return LocateStatus::SessionOffsetsMissing;
 
         // Pass 5 (final .text sweep): Locate TargetHandler::Session::Attach (unique caller of AttachChildSession)

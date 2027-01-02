@@ -74,7 +74,8 @@ def validate(page, reply, expected):
 
 
 def run(ctx, page, *, large_downloads=False):
-    from test_cold_start import adb, CHROME
+    from test_cold_start import adb
+    CHROME = ctx.chrome_package
     prefix = '/' + uuid.uuid4().hex + '/'
     replies = queue.Queue()
     gets = Counter()

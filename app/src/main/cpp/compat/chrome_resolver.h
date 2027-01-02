@@ -263,24 +263,43 @@ inline bool matchesSessionCopy(const devtools::Image& image, const devtools::Loc
     devtools::Function fn{};
     if (!image.function(loc.attach_to_agent, fn, true) || fn.size > 0x4000
             || !image.contains(fn.start, fn.size, PF_R | PF_X)) return false;
-    bool session = false, cookie = false;
+    if (!image.hasSessionArgument(fn, loc.session_id_offset)) return false;
+    bool cookie = false;
     unsigned copies = 0;
     for (uint32_t off = 0; off + 4 <= fn.size; off += 4) {
         const auto pc = fn.start + off;
         const auto w = image.word(pc);
-        if ((w & 0xffc0001fu) == 0x91000007u && ((w >> 10) & 4095u) == loc.session_id_offset)
-            session = true;
         // Session cookie followed by its renderer state load through the same register.
         if ((w & 0xffc003e0u) == 0xf9400260u && ((w >> 10) & 4095u) * 8 == loc.session_state_cookie_offset
                 && off + 8 <= fn.size && image.word(pc + 4) == (0xf9400408u | ((w & 31u) << 5)))
             cookie = true;
-        if (w == 0xb94052e8u && off >= 12 && off + 0xb8 <= fn.size   // is_set at +0x50
-                && image.word(pc - 12) == 0xa9400ae1u                 // id at +0
-                && image.word(pc + 4) == 0x7100051fu                  // compare with 1
-                && image.word(pc + 0x20) == 0x910062e0u               // source at +0x18
-                && image.word(pc + 0xb4) == 0x910162f7u) ++copies;    // next entry at +0x58
+        // Require the same callee-saved entry register for id, is_set,
+        // source and the stride increment throughout the clone loop.
+        const unsigned entry = (w >> 5) & 31u;
+        if (entry < 19 || entry > 28 || (w & 0xfffffc1fu) != 0xb9405008u
+                || off < 12 || off + 0xb8 > fn.size) continue;
+        const uint32_t rn = entry << 5;
+        if (image.word(pc - 12) == (0xa9400801u | rn)
+                && image.word(pc + 4) == 0x7100051fu
+                && image.word(pc + 0x20) == (0x91006000u | rn)
+                && image.word(pc + 0xb4) == (0x91016000u | rn | entry)) ++copies;
     }
-    return session && cookie && copies == 1;
+    return cookie && copies == 1;
+}
+
+// AttachSession preserves the host and session across the permission
+// check. The host and the boolean result use complementary saved registers.
+inline bool matchesAttachSession(const devtools::Image& image, const devtools::Function& fn) {
+    if (fn.size < 0x40) return false;
+    const auto pc = fn.start;
+    const auto host = image.word(pc + 0x24);
+    if (host != 0xaa0003f3u && host != 0xaa0003f4u) return false;  // mov x19/x20, x0
+    const unsigned result = host == 0xaa0003f3u ? 20u : 19u;
+    return image.word(pc + 0x2c) == 0xaa0103f5u                    // mov x21, x1
+            && (image.word(pc + 0x30) & 0xfc000000u) == 0x94000000u
+            && image.word(pc + 0x34) == (0x2a0003e0u | result)   // mov wResult, w0
+            && (image.word(pc + 0x38) & 0xfff8001fu) == 0x37000000u
+            && image.word(pc + 0x3c) == (0x12000000u | (result << 5));
 }
 
 inline bool validInheritanceLayout(const devtools::Image& image, const devtools::Located& loc) {
@@ -294,7 +313,7 @@ inline bool validInheritanceLayout(const devtools::Image& image, const devtools:
             || image.word(att.start) != 0xd503233fu
             || image.word(cmd.start + 0x24) != 0xaa0203f4u || image.word(cmd.start + 0x28) != 0xaa0103f5u
             || image.word(obs.start + 0x20) != 0xb9800909u || image.word(obs.start + 0x28) != 0xd63f0100u
-            || image.word(att.start + 0x24) != 0xaa0003f4u || image.word(att.start + 0x2c) != 0xaa0103f5u)
+            || !matchesAttachSession(image, att))
         return false;
     if (loc.rfh_vtable_slots < 38u || loc.rfh_vtable_slots > 128u || (loc.attach_session_offset & 3u)
             || loc.attach_session_offset / 4u >= loc.rfh_vtable_slots
@@ -464,6 +483,13 @@ inline const char* resolveInheritance(const devtools::Image& image, uintptr_t ba
         return nullptr;
     }
     const auto status = image.locate(loc);
+    if (status == devtools::LocateStatus::SessionOffsetsMissing) {
+        // Partial results describe the failed check only. Never publish them as a usable layout.
+        if (!loc.attach_child_session) return "locate_failed:inheritance_dynamic:attach_to_agent";
+        if (!loc.root_session_offset) return "locate_failed:inheritance_dynamic:root_session";
+        if (!loc.session_id_offset) return "locate_failed:inheritance_dynamic:session_id";
+        return "locate_failed:inheritance_dynamic:session_cookie";
+    }
     if (status != devtools::LocateStatus::Found) {
         return "locate_failed:inheritance_dynamic";
     }

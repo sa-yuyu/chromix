@@ -55,7 +55,7 @@ final class ScriptChildTargets {
             }
             // Discovery is retried independently of Page/Runtime initialization.
             if (target.session.isEmpty()) connection.failure = "跨进程 iframe 自动连接不可用：" + CdpErrors.message(error);
-            connection.retryAfter = System.currentTimeMillis() + ScriptEarlyRuntime.reconnectBackoffMs(false, false, ++connection.disconnectStreak);
+            connection.retryAfter = System.currentTimeMillis() + ScriptRetryPolicy.backoffMs(++connection.disconnectStreak);
             connection.revision = -1;
         }));
     }

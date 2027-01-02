@@ -1,5 +1,6 @@
 """Real Fetch connection, two OOPIF generations, short-lived frames and teardown."""
 from collections import Counter
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -13,7 +14,7 @@ import uuid
 from regression.actions import script_probe
 from regression.pages import prepare_browser
 from regression.plan import ROOT
-from regression.runner import Failure, Uncovered
+from regression.runner import Blocked, Failure, Uncovered
 
 
 DOCS = [(0,'top')] + [(n,r) for n in (1,2) for r in ('same','cross','nested')]
@@ -50,6 +51,35 @@ def verify(docs, gets, churn, finish, enabled):
         raise Failure('top document replaced or scriptlet repeated')
 
 
+@contextmanager
+def verify_release(ctx, retire, state, enabled, pauses):
+    """Only defer a fixture assertion after the browser and tab have been verified."""
+    first = None
+    try:
+        yield
+    except Failure as error:
+        first = error
+        ctx.event('lifecycle_error', stage='documents', detail=str(error))
+
+    try:
+        retire()
+        end = time.monotonic() + 7
+        expected = ('released:' if enabled else 'absent:') + str(pauses)
+        while (last := state()) != expected:
+            if time.monotonic() > end:
+                raise Failure('connection not released: ' + last)
+            time.sleep(.1)
+        ctx.event('released', state=last)
+    except Exception as error:
+        detail = str(error) if isinstance(error, Failure) else type(error).__name__
+        ctx.event('lifecycle_error', stage='release', detail=detail)
+        if first is None or isinstance(error, (Blocked, TimeoutError)):
+            raise
+        raise Failure(f'{first} | release: {detail}') from error
+    if first is not None:
+        raise first
+
+
 def verify_bridge(delta, enabled, page_ready):
     if not enabled:
         if delta['pageSeeded'] or delta['pageSkipped']:
@@ -63,8 +93,9 @@ def verify_bridge(delta, enabled, page_ready):
 
 
 def run(ctx, enabled):
-    from test_cold_start import adb, CHROME
+    from test_cold_start import adb
     import debug_settings as ds
+    CHROME = ctx.chrome_package
     nonce = uuid.uuid4().hex
     prefix = '/'+nonce+'/'
     source = (ROOT/'tools/fixtures/filter-lifecycle.js').read_text()
@@ -169,13 +200,13 @@ def run(ctx, enabled):
     ctx.defer('reverse',adb,'reverse','--remove','tcp:'+port)
     address = 'http://127.0.0.1:'+port+prefix+'scriptlet-frame?case=top'
     pid,_,_,query = prepare_browser(ctx,[],scripts=False,filtering=enabled,isolated=True)
-    receipt = ds.broadcast('filter_fixture',key=f'{nonce}_{port}_normal')
-    if ds.wait_applied(receipt,25)['enabled'] is not enabled:
+    receipt = ds.broadcast('filter_fixture',key=f'{nonce}_{port}_normal',package=CHROME)
+    if ds.wait_applied(receipt,25,package=CHROME)['enabled'] is not enabled:
         raise Failure('wrong filter configuration')
     tools = runpy.run_path(str(ROOT/'tools/test'))
 
     def bridge():
-        item = ds.broadcast('status',key='hooks.status')['nativeBridge']
+        item = ds.broadcast('status',key='hooks.status',package=CHROME)['nativeBridge']
         return item['active'], item['health'], tools['parse_bridge_counters'](item['status']), 'pageRestore=ready' in item['status'].split()
 
     def state():
@@ -230,7 +261,7 @@ def run(ctx, enabled):
     for n in (1,2):
         wait(lambda:all((n,r) in docs for r in ('same','cross','nested')),f'round {n}')
         snapshot(f'round_{n}',2)
-        with tools['watch_frames'](ctx.adb) as watcher:
+        with tools['watch_frames'](ctx.adb, port=query.port) as watcher:
             result=watcher.communicate(input=f'{port} {prefix}r{n}/scriptlet-frame\n',timeout=8)[0]
             if watcher.returncode or result.strip()!='nested':
                 raise Failure('two live OOPIF targets not observed')
@@ -248,7 +279,7 @@ def run(ctx, enabled):
         raise Failure('expected one lifecycle tab')
     events = []
     try:
-        with tools['watch_frames'](ctx.adb,'watch_frame_cancellations.mjs') as watcher:
+        with tools['watch_frames'](ctx.adb,'watch_frame_cancellations.mjs',port=query.port) as watcher:
             print(targets[0],port,prefix,file=watcher.stdin,flush=True)
             if watcher.stdout.readline().strip() != 'ready':
                 raise Failure('cancel observer unavailable')
@@ -276,17 +307,10 @@ def run(ctx, enabled):
               rewrites=len(rewrite),removed=sum(removed.values()))
     if len(tabs())!=1 or adb('shell','pidof','-s',CHROME)!=pid:
         raise Failure('browser or tab changed')
-    if len(done)!=1 or removed!=Counter([1,2]) or errors or rewrite!=[done[0]['result']]:
-        raise Failure('frame teardown or server evidence mismatch')
-    verify(docs,gets,churn,dict(done[0],loaded=loads[0]),enabled)
-    retire()
-    end=time.monotonic()+7
-    expected=('released:' if enabled else 'absent:')+str(pauses)
-    while (last:=state())!=expected:
-        if time.monotonic()>end:
-            raise Failure('connection not released: '+last)
-        time.sleep(.1)
-    ctx.event('released',state=last)
+    with verify_release(ctx, retire, state, enabled, pauses):
+        if len(done)!=1 or removed!=Counter([1,2]) or errors or rewrite!=[done[0]['result']]:
+            raise Failure('frame teardown or server evidence mismatch')
+        verify(docs,gets,churn,dict(done[0],loaded=loads[0]),enabled)
     if enabled and (not active or not active_now or health!='OK' or health_now!='OK'):
         raise Uncovered('native inheritance unavailable')
     if enabled and page_ready != page_ready_now:
