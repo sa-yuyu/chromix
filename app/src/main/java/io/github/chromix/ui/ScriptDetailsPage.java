@@ -126,11 +126,14 @@ final class ScriptDetailsPage {
         ui.text(permissions, string(page.activity, R.string.script_permissions), 14);
         LinearLayout permissionRow = new LinearLayout(context);
         permissionRow.setGravity(Gravity.CENTER_VERTICAL);
+        permissionRow.setMinimumHeight(NativeUi.dp(context, 48));
+        NativeUi.selectable(permissionRow, 12);
         TextView permissionLabel = ui.text(permissionRow, string(page.activity, R.string.allow_this_script_to_access_httponly_cookies), 16);
         permissionLabel.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         CompoundButton httpOnly = ui.material.toggle(context);
         httpOnly.setContentDescription(string(page.activity, R.string.allow_this_script_to_access_httponly_cookies));
         httpOnly.setMinHeight(NativeUi.dp(context, 48));
+        NativeUi.makeCheckable(permissionRow, httpOnly);
         permissionRow.addView(httpOnly);
         permissions.addView(permissionRow);
         TextView permissionHint = ui.secondary(permissions, "");

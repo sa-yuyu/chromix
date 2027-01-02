@@ -7,8 +7,8 @@
         <item name="android:statusBarColor">@color/home_background</item>
         <item name="android:navigationBarColor">@color/home_background</item>
     </style>
-    <color name="home_background">#FAF9FE</color>
-    <color name="home_panel">#F0EFF4</color>
-    <color name="home_accent">#3D5AFE</color>
-    <color name="home_on_status">#193D2C</color>
+    <color name="home_background">#FFFFFF</color>
+    <color name="home_panel">#F0F4F9</color>
+    <color name="home_accent">#0B57D0</color>
+    <color name="home_on_status">#0842A0</color>
 </resources>

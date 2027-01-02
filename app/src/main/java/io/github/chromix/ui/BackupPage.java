@@ -361,13 +361,11 @@ final class BackupPage {
         sectionBox.addView(securityBanner, secLp);
 
         scroll.addView(sectionBox, new ScrollView.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, -2, 1);
         scLp.topMargin = dp(ctx, 10);
         box.addView(scroll, scLp);
 
-        LinearLayout actions = new LinearLayout(ctx);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
         actLp.topMargin = dp(ctx, 12);
 
@@ -384,7 +382,6 @@ final class BackupPage {
             onConfirm.accept(copy, selectedMode);
         });
         LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(-2, -2);
-        okLp.setMarginStart(dp(ctx, 8));
         actions.addView(confirmBtn, okLp);
         box.addView(actions, actLp);
 
@@ -446,17 +443,17 @@ final class BackupPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(ctx, 56));
         row.setPaddingRelative(dp(ctx, 16), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12));
-        row.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), index, total));
+        row.setBackground(NativeUi.groupedItemShape(ctx,
+                enabled ? NativeUi.groupSurface(ctx) : NativeUi.disabledContainer(ctx), index, total));
         row.setClipToOutline(true);
-        if (enabled) NativeUi.selectable(row, index == 0 || index == total - 1 ? 20 : 5);
-        else row.setAlpha(0.55f);
+        if (enabled) NativeUi.selectableGrouped(row, index, total);
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.addView(label(ctx, title, 15, false, primary(ctx)),
+        textCol.addView(label(ctx, title, 15, false, enabled ? primary(ctx) : NativeUi.disabledContent(ctx)),
                 new LinearLayout.LayoutParams(-1, -2));
         if (subtitle != null && !subtitle.isEmpty()) {
-            TextView sub = label(ctx, subtitle, 12, false, secondary(ctx));
+            TextView sub = label(ctx, subtitle, 12, false, enabled ? secondary(ctx) : NativeUi.disabledContent(ctx));
             sub.setLineSpacing(0f, 1.25f);
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-1, -2);
             sLp.topMargin = dp(ctx, 2);
@@ -472,9 +469,9 @@ final class BackupPage {
         box.setEnabled(enabled);
         box.setMinHeight(dp(ctx, 48));
         box.setMinWidth(dp(ctx, 48));
-        box.setButtonTintList(android.content.res.ColorStateList.valueOf(NativeUi.accent(ctx)));
-        box.setClickable(false);
-        box.setFocusable(false);
+        box.setButtonTintList(android.content.res.ColorStateList.valueOf(
+                enabled ? NativeUi.accent(ctx) : NativeUi.disabledContent(ctx)));
+        NativeUi.makeCheckable(row, box);
         row.addView(box, new LinearLayout.LayoutParams(-2, -2));
 
         if (enabled) {

@@ -143,6 +143,7 @@ final class NativePreferences {
             this.change = change;
             row = new Row(title, "");
             valueView = label("", 14, NativeUi.color(context, android.R.attr.textColorSecondary));
+            valueView.setTextColor(NativeUi.enabledColors(NativeUi.color(context, android.R.attr.textColorSecondary)));
             valueView.setSingleLine(true);
             valueView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             valueView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -170,7 +171,7 @@ final class NativePreferences {
             selected = index;
             String current = (index >= 0 && index < options.size()) ? options.get(index).title() : "";
             valueView.setText(current);
-            row.setContentDescription(current.isEmpty() ? title : title + "，" + current);
+            row.setContentDescription(current.isEmpty() ? title : title + ", " + current);
         }
 
         private void showPicker() {
@@ -235,8 +236,7 @@ final class NativePreferences {
         scrollLp.topMargin = NativeUi.dp(ctx, 16);
         box.addView(scroll, scrollLp);
 
-        LinearLayout footer = new LinearLayout(ctx);
-        footer.setGravity(Gravity.END);
+        LinearLayout footer = NativeUi.dialogActions(ctx, false);
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
         footLp.topMargin = NativeUi.dp(ctx, 20);
         android.widget.Button cancel = material.tonalButton(ctx);
@@ -249,18 +249,25 @@ final class NativePreferences {
 
     static LinearLayout pickerRow(Context ctx, DropDown.Option option, Icon fallbackIcon, boolean isSelected,
             int i, int total) {
+        return pickerRow(ctx, option, fallbackIcon, isSelected, i, total, true);
+    }
+
+    static LinearLayout pickerRow(Context ctx, DropDown.Option option, Icon fallbackIcon, boolean isSelected,
+            int i, int total, boolean enabled) {
         int iconSize = NativeUi.dp(ctx, 36);
         LinearLayout item = new LinearLayout(ctx);
         item.setOrientation(LinearLayout.HORIZONTAL);
         item.setGravity(Gravity.CENTER_VERTICAL);
         item.setMinimumHeight(NativeUi.dp(ctx, 60));
         item.setPaddingRelative(NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12), NativeUi.dp(ctx, 16), NativeUi.dp(ctx, 12));
-        item.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), i, total));
-        item.setSelected(isSelected);
+        int bgColor = !enabled ? NativeUi.disabledContainer(ctx)
+                : isSelected ? NativeUi.secondaryContainer(ctx) : NativeUi.groupSurface(ctx);
+        item.setBackground(NativeUi.groupedItemShape(ctx, bgColor, i, total));
+        item.setSelected(enabled && isSelected);
         item.setClipToOutline(true);
         item.setContentDescription(option.title()
-                + (option.subtitle().isEmpty() ? "" : "，" + option.subtitle())
-                + (isSelected ? string(ctx, R.string.selected_label_text) : ""));
+                + (option.subtitle().isEmpty() ? "" : ", " + option.subtitle())
+                + (enabled && isSelected ? string(ctx, R.string.selected_label_text) : ""));
 
         if (option.icon() != null) {
             android.widget.ImageView iconView = new android.widget.ImageView(ctx);
@@ -273,11 +280,13 @@ final class NativePreferences {
         } else if (fallbackIcon != null) {
             android.widget.FrameLayout badge = new android.widget.FrameLayout(ctx);
             badge.setBackground(NativeUi.shape(ctx,
-                    isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));
+                    !enabled ? NativeUi.disabledContainer(ctx)
+                            : isSelected ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 10));
             badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             android.widget.ImageView glyph = new android.widget.ImageView(ctx);
             ChromeUiIcon drawable = new ChromeUiIcon(ctx, fallbackIcon);
-            drawable.setTint(isSelected ? NativeUi.onAccent(ctx) : NativeUi.accent(ctx));
+            drawable.setTint(!enabled ? NativeUi.disabledContent(ctx)
+                    : isSelected ? NativeUi.onAccent(ctx) : NativeUi.accent(ctx));
             glyph.setImageDrawable(drawable);
             int glyphPx = NativeUi.dp(ctx, 22);
             badge.addView(glyph, new android.widget.FrameLayout.LayoutParams(glyphPx, glyphPx, Gravity.CENTER));
@@ -291,7 +300,8 @@ final class NativePreferences {
         TextView name = new TextView(ctx);
         name.setText(option.title());
         name.setTextSize(UiMetrics.ROW_TITLE);
-        name.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
+        name.setTextColor(!enabled ? NativeUi.disabledContent(ctx)
+                : isSelected ? NativeUi.onSecondaryContainer(ctx)
                 : NativeUi.color(ctx, android.R.attr.textColorPrimary));
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         name.setMaxLines(2);
@@ -302,7 +312,8 @@ final class NativePreferences {
             TextView detail = new TextView(ctx);
             detail.setText(option.subtitle());
             detail.setTextSize(UiMetrics.CAPTION);
-            detail.setTextColor(isSelected ? NativeUi.onSecondaryContainer(ctx)
+            detail.setTextColor(!enabled ? NativeUi.disabledContent(ctx)
+                    : isSelected ? NativeUi.onSecondaryContainer(ctx)
                     : NativeUi.color(ctx, android.R.attr.textColorSecondary));
             detail.setMaxLines(2);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -311,14 +322,20 @@ final class NativePreferences {
             copy.addView(detail, detailLp);
         }
         item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-        NativeUi.selectable(item, 0);
+        if (enabled) {
+            NativeUi.selectableGrouped(item, i, total);
+        } else {
+            item.setEnabled(false);
+            item.setFocusable(false);
+        }
         android.widget.FrameLayout radio = new android.widget.FrameLayout(ctx);
         radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int radioSize = NativeUi.dp(ctx, 20);
         android.graphics.drawable.GradientDrawable ring = NativeUi.shape(ctx, android.graphics.Color.TRANSPARENT, 10);
-        ring.setStroke(NativeUi.dp(ctx, 2), isSelected ? NativeUi.accent(ctx) : NativeUi.outlineVariant(ctx));
+        ring.setStroke(NativeUi.dp(ctx, 2), !enabled ? NativeUi.disabledContent(ctx)
+                : isSelected ? NativeUi.accent(ctx) : NativeUi.outlineVariant(ctx));
         radio.setBackground(ring);
-        if (isSelected) {
+        if (enabled && isSelected) {
             View dot = new View(ctx);
             dot.setBackground(NativeUi.shape(ctx, NativeUi.accent(ctx), 5));
             int dotSize = NativeUi.dp(ctx, 10);
@@ -422,6 +439,7 @@ final class NativePreferences {
                 row.setLayoutParams(params);
                 row.setBackground(NativeUi.groupedItemShape(
                         getContext(), NativeUi.groupSurface(getContext()), i, visible.size()));
+                if (row.isClickable()) NativeUi.selectableGrouped(row, i, visible.size());
             }
         }
     }

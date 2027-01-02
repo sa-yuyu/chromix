@@ -342,7 +342,7 @@ public final class HookStatusPage {
         detail.setBackground(NativeUi.shape(ctx, NativeUi.surfaceHighest(ctx), 14));
         detail.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
         scroll.addView(detail, new ScrollView.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
         scrollLp.topMargin = dp(14);
         box.addView(scroll, scrollLp);
 

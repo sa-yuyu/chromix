@@ -308,6 +308,10 @@ final class ScriptManagerPage {
                 ScriptUpdateController.InstallState install = row.install();
                 setPadding(0, position == 0 ? 0 : NativeUi.dp(context, UiMetrics.ROW_GAP), 0, 0);
                 item.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), position, getCount()));
+                boolean open = e.id.equals(expandedId);
+                float topR = NativeUi.dp(context, position == 0 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+                float botR = open ? 0f : NativeUi.dp(context, position == getCount() - 1 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+                NativeUi.selectable(head, new float[]{topR, topR, topR, topR, botR, botR, botR, botR});
                 head.setOnClickListener(v -> {
                     expandedId = e.id.equals(expandedId) ? "" : e.id;
                     revealId = expandedId;
@@ -511,9 +515,10 @@ final class ScriptManagerPage {
                     .setPackage(activity.getPackageName()));
         });
 
-        LinearLayout footer = ui.actions(layout);
-        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) footer.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 18);
+        LinearLayout footer = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(-1, -2);
+        footerLp.topMargin = NativeScriptUi.dp(ctx, 18);
+        layout.addView(footer, footerLp);
         Button cancel = ui.material.tonalButton(ctx);
         cancel.setText(strings.getString(R.string.cancel));
         cancel.setOnClickListener(view -> dialog.dismiss());
@@ -534,7 +539,7 @@ final class ScriptManagerPage {
                 NativeScriptUi.dp(ctx, 16), NativeScriptUi.dp(ctx, 12));
         row.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), index, total));
         row.setClipToOutline(true);
-        NativeUi.selectable(row, 0);
+        NativeUi.selectableGrouped(row, index, total);
         row.setFocusable(true);
         row.setContentDescription(label);
 
@@ -599,16 +604,16 @@ final class ScriptManagerPage {
             return false;
         });
 
-        LinearLayout actions = ui.actions(layout);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) actions.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+        actionsLp.topMargin = NativeScriptUi.dp(ctx, 20);
+        layout.addView(actions, actionsLp);
         Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(url); dialog.dismiss(); });
         actions.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
         Button download = ui.material.button(ctx, true); download.setText(string(activity, R.string.download));
         download.setOnClickListener(v -> submit.run());
         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(-2, -2);
-        dlLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
         actions.addView(download, dlLp);
         dialog.getWindow().getDecorView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         NativeUi.focusPageOnAttach(layout);

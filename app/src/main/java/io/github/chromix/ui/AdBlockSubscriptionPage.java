@@ -174,8 +174,7 @@ final class AdBlockSubscriptionPage {
         rendered = version;
         boolean preparing = ui.adblock.preparing();
         pull.refreshing(preparing);
-        updateAll.setEnabled(enabledCount > 0);
-        updateAll.setAlpha(enabledCount > 0 && !preparing ? 1f : 0.45f);
+        updateAll.setEnabled(enabledCount > 0 && !preparing);
         bindSummary(preparing);
         for (Runnable bind : cardStates) bind.run();
     }
@@ -256,7 +255,7 @@ final class AdBlockSubscriptionPage {
         container.addView(rows, new LinearLayout.LayoutParams(-1, -2));
         bindChevron.run();
 
-        Runnable syncLabel = () -> header.setContentDescription(groupTitle + "，" + countText
+        Runnable syncLabel = () -> header.setContentDescription(groupTitle + ", " + countText
                 + (rows.getVisibility() == View.VISIBLE ? string(page.activity, R.string.tap_to_collapse) : string(page.activity, R.string.tap_to_expand)));
         syncLabel.run();
         header.setOnClickListener(v -> {
@@ -366,8 +365,7 @@ final class AdBlockSubscriptionPage {
             meta.setTextColor(defaultColor);
             meta.setText(string(page.activity, R.string.not_downloaded));
         }
-        update.setEnabled(!isUpdating);
-        update.setAlpha(preparing ? 0.35f : 1f);
+        update.setEnabled(!isUpdating && !preparing);
     }
 
     private static String conciseUrl(String raw) {
@@ -397,7 +395,7 @@ final class AdBlockSubscriptionPage {
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
         formScroll.addView(form, new ScrollView.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2, 1);
         scrollLp.topMargin = NativeUi.dp(ctx, 16);
         layout.addView(formScroll, scrollLp);
 
@@ -455,9 +453,11 @@ final class AdBlockSubscriptionPage {
         switchCopy.setOrientation(LinearLayout.VERTICAL);
         TextView swTitle = ui.text(switchCopy, string(page.activity, R.string.trust_subscription), 15);
         swTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        swTitle.setTextColor(NativeUi.enabledColors(NativeUi.color(ctx, android.R.attr.textColorPrimary)));
         swTitle.setPadding(0, 0, 0, 0);
         TextView swSub = ui.secondary(switchCopy, string(page.activity, R.string.this_list_and_future_updates_can_run_privileged));
         swSub.setTextSize(12);
+        swSub.setTextColor(NativeUi.enabledColors(NativeUi.color(ctx, android.R.attr.textColorSecondary)));
         swSub.setPadding(0, NativeUi.dp(ctx, 2), 0, 0);
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1);
         copyLp.setMarginEnd(NativeUi.dp(ctx, 12));
@@ -465,9 +465,12 @@ final class AdBlockSubscriptionPage {
 
         CompoundButton trusted = ui.material.toggle(ctx);
         trusted.setContentDescription(string(page.activity, R.string.trust_subscription));
+        NativeUi.makeCheckable(switchRow, trusted);
         Runnable updateTrustAvailability = () -> {
             boolean https = url.getText().toString().trim().regionMatches(true, 0, "https://", 0, 8);
             trusted.setEnabled(https);
+            swTitle.setEnabled(https);
+            swSub.setEnabled(https);
             switchRow.setEnabled(https);
         };
         switchRow.addView(trusted, new LinearLayout.LayoutParams(-2, -2));
@@ -528,9 +531,10 @@ final class AdBlockSubscriptionPage {
         });
 
         // 4. Unified M3 Action Bar
-        LinearLayout buttons = ui.actions(layout);
-        buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = NativeUi.dp(ctx, 20);
+        LinearLayout buttons = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams buttonsLp = new LinearLayout.LayoutParams(-1, -2);
+        buttonsLp.topMargin = NativeUi.dp(ctx, 20);
+        layout.addView(buttons, buttonsLp);
         if (editing) {
             String display = previous.optString("title").isEmpty() ? previous.optString("url") : previous.optString("title");
             Button delete = ui.material.compactDangerButton(ctx);
@@ -549,7 +553,6 @@ final class AdBlockSubscriptionPage {
                 }
             }));
             buttons.addView(delete, new LinearLayout.LayoutParams(-2, -2));
-            buttons.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1));
 
             Button cancel = ui.material.compactNeutralButton(ctx);
             cancel.setText(string(page.activity, R.string.cancel));
@@ -563,9 +566,7 @@ final class AdBlockSubscriptionPage {
             save.setSingleLine(true);
             save.setMaxLines(1);
             save.setOnClickListener(v -> submit.run());
-            LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
-            saveLp.setMarginStart(NativeUi.dp(ctx, 8));
-            buttons.addView(save, saveLp);
+            buttons.addView(save, new LinearLayout.LayoutParams(-2, -2));
         } else {
             Button cancel = ui.material.tonalButton(ctx);
             cancel.setText(string(page.activity, R.string.cancel));
@@ -579,9 +580,7 @@ final class AdBlockSubscriptionPage {
             save.setSingleLine(true);
             save.setMaxLines(1);
             save.setOnClickListener(v -> submit.run());
-            LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
-            saveLp.setMarginStart(NativeUi.dp(ctx, 8));
-            buttons.addView(save, saveLp);
+            buttons.addView(save, new LinearLayout.LayoutParams(-2, -2));
         }
 
         NativeUi.presentDialog(activity, dialog, layout, NativeUi.DIALOG_WIDE);

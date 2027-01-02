@@ -165,6 +165,8 @@ public final class ModuleLogPage extends LinearLayout {
         recWrap.setOrientation(HORIZONTAL);
         recWrap.setGravity(Gravity.CENTER_VERTICAL);
         recWrap.setMinimumHeight(dp(48));
+        recWrap.setPaddingRelative(dp(6), 0, dp(4), 0);
+        NativeUi.selectable(recWrap, 12);
         TextView recLabel = label(14, true);
         recLabel.setText(string(page.activity, boundary.toggleLabel()));
         recWrap.addView(recLabel, new LayoutParams(0, -2, 1));
@@ -174,6 +176,7 @@ public final class ModuleLogPage extends LinearLayout {
         record.setContentDescription(string(page.activity, boundary.toggleLabel()));
         record.setMinHeight(dp(48));
         record.setChecked(log.enabled(boundary.scope()));
+        NativeUi.makeCheckable(recWrap, record);
         LayoutParams recSwitchLp = new LayoutParams(-2, -2);
         recSwitchLp.setMarginStart(dp(10));
         recWrap.addView(record, recSwitchLp);
@@ -695,10 +698,13 @@ public final class ModuleLogPage extends LinearLayout {
 
             float topR = dp(firstInDay ? 20 : 5);
             float botR = dp(lastInDay ? 20 : 5);
+            float[] radii = new float[]{topR, topR, topR, topR, botR, botR, botR, botR};
             GradientDrawable bg = card.getBackground() instanceof GradientDrawable existing ? existing : new GradientDrawable();
             bg.setColor(NativeUi.groupSurface(ctx));
-            bg.setCornerRadii(new float[]{topR, topR, topR, topR, botR, botR, botR, botR});
+            bg.setCornerRadii(radii);
             if (card.getBackground() != bg) card.setBackground(bg);
+            NativeUi.selectable(card, radii);
+            card.setFocusable(false);
             LayoutParams cardLp = (LayoutParams) card.getLayoutParams();
             cardLp.topMargin = firstInDay ? 0 : dp(2);
             card.setLayoutParams(cardLp);

@@ -35,6 +35,10 @@ public final class NativeUi {
                 == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    static boolean isIncognito(Context context) {
+        return palette(context).incognito;
+    }
+
     public static Context settingsContext(Context context) {
         if (context instanceof ThemeContext) return context;
         return new ThemeContext(context, palette(context));

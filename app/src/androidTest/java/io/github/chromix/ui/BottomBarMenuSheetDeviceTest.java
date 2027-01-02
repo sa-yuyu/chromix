@@ -81,6 +81,7 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                     checkAddSlot(ctx, locale, TabSheetPosition.Mode.GROUPS, true);
                     var locked = TabSheet.addSlot(ctx, TabSheetPosition.Mode.PRIVATE, false, v -> {}, false);
                     assertFalse(locked.getChildAt(0).isEnabled());
+                    assertEquals(1f, locked.getChildAt(0).getAlpha(), 0f);
                 }
             }
         });
@@ -485,6 +486,16 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 assertTrue(site.performClick());
                 assertEquals(2, copies[0]);
                 assertEquals(1, actions.dismisses);
+                var ntp = new io.github.chromix.host.BrowserTabs.Page("打开新的标签页", "newtab", null);
+                Context ntpCtx = secret ? NativeUi.incognitoSettingsContext(ctx) : ctx;
+                var ntpMenu = new BottomMenuContent(ntpCtx, List.of(), ntp, actions);
+                String expectedNtp = ntpCtx.getString(secret ? R.string.tabs_new_private : R.string.tabs_new);
+                var ntpLabels = new ArrayList<View>();
+                ntpMenu.scroll.findViewsWithText(ntpLabels, expectedNtp, View.FIND_VIEWS_WITH_TEXT);
+                assertFalse(ntpLabels.isEmpty());
+                var rawLabels = new ArrayList<View>();
+                ntpMenu.scroll.findViewsWithText(rawLabels, "打开新的标签页", View.FIND_VIEWS_WITH_TEXT);
+                assertTrue(rawLabels.isEmpty());
             }
         });
     }
@@ -770,6 +781,9 @@ public final class BottomBarMenuSheetDeviceTest extends InstrumentationTestCase 
                 View last = find(menu.scroll, title);
                 assertNotNull(last);
                 assertFalse(last.isEnabled());
+                assertEquals(1f, last.getAlpha(), 0f);
+                assertEquals(Icon.RECENT_TABS, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
+                assertNotSame(Icon.HISTORY, BottomBarSettingsPage.fallbackMenuIcon("recent_tabs_menu_id"));
                 assertSame(find(menu.scroll, ctx.getString(R.string.menu_recent_tabs)).getParent(), last.getParent());
                 assertNull(fallback.apply("info_menu_id"));
                 assertNull(fallback.apply("unknown_id"));

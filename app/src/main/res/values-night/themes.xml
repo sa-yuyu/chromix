@@ -5,8 +5,8 @@
         <item name="android:statusBarColor">@color/home_background</item>
         <item name="android:navigationBarColor">@color/home_background</item>
     </style>
-    <color name="home_background">#141318</color>
-    <color name="home_panel">#252429</color>
-    <color name="home_accent">#BAC3FF</color>
-    <color name="home_on_status">#C9EBD2</color>
+    <color name="home_background">#131314</color>
+    <color name="home_panel">#1E1F20</color>
+    <color name="home_accent">#A8C7FA</color>
+    <color name="home_on_status">#D3E3FD</color>
 </resources>

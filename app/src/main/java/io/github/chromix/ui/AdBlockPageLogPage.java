@@ -230,7 +230,7 @@ public final class AdBlockPageLogPage extends LinearLayout {
             bound = entry;
             setPaddingRelative(0, position == 0 ? dp(2) : 0, 0, position == total - 1 ? dp(16) : dp(2));
             card.setBackground(NativeUi.groupedItemShape(getContext(), NativeUi.groupSurface(getContext()), position, total));
-            NativeUi.selectable(card, position == 0 || position == total - 1 ? 20 : 5);
+            NativeUi.selectableGrouped(card, position, total);
             card.setFocusable(false);
             boolean open = expanded == entry.id();
             address.setMaxLines(open ? Integer.MAX_VALUE : 2); address.setText(entry.address());

@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -164,13 +165,14 @@ final class AdBlockListPage {
             setPaddingRelative(0, position == 0 ? NativeUi.dp(ctx, 2) : 0,
                     0, position == total - 1 ? NativeUi.dp(ctx, 16) : NativeUi.dp(ctx, 2));
             card.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), position, total));
-            NativeUi.selectable(card, position == 0 || position == total - 1 ? 20 : 5);
+            NativeUi.selectableGrouped(card, position, total);
             boolean removed = deleted.get(index);
             String value = rows.get(index), command = removed ? string(page.activity, R.string.undo) : string(page.activity, R.string.delete);
             label.setText(value);
             int strike = android.graphics.Paint.STRIKE_THRU_TEXT_FLAG;
             label.setPaintFlags(removed ? label.getPaintFlags() | strike : label.getPaintFlags() & ~strike);
-            label.setAlpha(removed ? .55f : 1f);
+            label.setTextColor(removed ? NativeUi.disabledContent(ctx)
+                    : NativeUi.color(ctx, android.R.attr.textColorPrimary));
             card.setClickable(!removed);
             card.setLongClickable(!removed);
             label.setContentDescription(removed ? string(page.activity, R.string.deleted) + value : value);
@@ -288,13 +290,16 @@ final class AdBlockListPage {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         if (index >= 0) input.setText(rows.get(index));
-        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(-1, -2);
+        ScrollView formScroll = NativeUi.boundedScroll(ctx, 0.56f);
+        formScroll.addView(field.root, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(-1, -2, 1);
         inLp.topMargin = NativeUi.dp(ctx, 16);
-        box.addView(field.root, inLp);
+        box.addView(formScroll, inLp);
 
-        LinearLayout buttons = ui.actions(box);
-        buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = NativeUi.dp(ctx, 20);
+        LinearLayout buttons = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams buttonsLp = new LinearLayout.LayoutParams(-1, -2);
+        buttonsLp.topMargin = NativeUi.dp(ctx, 20);
+        box.addView(buttons, buttonsLp);
         Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(page.activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(input); dialog.dismiss(); });
         buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
@@ -323,7 +328,6 @@ final class AdBlockListPage {
             }
         });
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
-        saveLp.setMarginStart(NativeUi.dp(ctx, 8));
         buttons.addView(saveBtn, saveLp);
         NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_WIDE);
     }

@@ -8,17 +8,19 @@ import static io.github.chromix.ui.ModuleStrings.string;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
-import android.text.TextUtils;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -43,9 +45,8 @@ final class BottomMenuContent {
         NativeScriptUi.PanelSession panel(boolean scripts, LinearLayout container, NativeScriptUi.PanelHost host);
     }
 
-    private static final android.animation.ArgbEvaluator COLORS = new android.animation.ArgbEvaluator();
     private static final int GUTTER = 8;
-    private static final int TILE_RADIUS = 17;
+    private static final int GRID_GAP = UiMetrics.ROW_GAP;
     private static final int SECTION_GAP = 16;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Context ctx;
@@ -65,7 +66,7 @@ final class BottomMenuContent {
         scroll = new ScrollView(ctx);
         scroll.setVerticalScrollBarEnabled(false);
         body = column();
-        body.setPadding(dp(16), 0, dp(16), dp(12));
+        body.setPadding(dp(UiMetrics.ROW_HORIZONTAL), 0, dp(UiMetrics.ROW_HORIZONTAL), dp(12));
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         home(0);
     }
@@ -85,21 +86,32 @@ final class BottomMenuContent {
     private String label(int id) { return string(ctx, id); }
     private int textColor() { return NativeUi.color(ctx, android.R.attr.textColorPrimary); }
     private int muted() { return NativeUi.color(ctx, android.R.attr.textColorSecondary); }
-
-    // Use the host's surface and accent tones so private windows retain their own palette.
-    private int tileSurface() {
-        return (int) COLORS.evaluate(
-                .58f, NativeUi.panelSurface(ctx), NativeUi.surface(ctx));
+    private int cardSurface() { return NativeUi.surfaceContainer(ctx); }
+    private int quickSurface() { return NativeUi.surface(ctx); }
+    private boolean rtl() {
+        return ctx.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
-    private int accentSurface() {
-        return (int) COLORS.evaluate(
-                .45f, NativeUi.surface(ctx), NativeUi.secondaryContainer(ctx));
+    private float[] gridRadii(int rowIndex, int totalRows, int colIndex, int rowSize) {
+        boolean top = rowIndex == 0;
+        boolean bottom = rowIndex == totalRows - 1;
+        boolean start = colIndex == 0;
+        boolean end = colIndex == rowSize - 1;
+        boolean isRtl = rtl();
+        float outer = dp(UiMetrics.GROUP_RADIUS);
+        float inner = dp(UiMetrics.INNER_RADIUS);
+        float tl = top && (isRtl ? end : start) ? outer : inner;
+        float tr = top && (isRtl ? start : end) ? outer : inner;
+        float br = bottom && (isRtl ? start : end) ? outer : inner;
+        float bl = bottom && (isRtl ? end : start) ? outer : inner;
+        return new float[]{tl, tl, tr, tr, br, br, bl, bl};
     }
 
-    private int iconColor() {
-        return (int) COLORS.evaluate(
-                .50f, muted(), NativeUi.accent(ctx));
+    private static GradientDrawable shape(int color, float[] radii) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadii(radii);
+        return drawable;
     }
 
     private LinearLayout column() {
@@ -120,9 +132,9 @@ final class BottomMenuContent {
         parent.addView(child, lp);
     }
 
-    private void slot(LinearLayout row, View child) {
+    private void slot(LinearLayout row, View child, int gap) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
-        if (row.getChildCount() > 0) lp.setMarginStart(dp(GUTTER));
+        if (row.getChildCount() > 0) lp.setMarginStart(dp(gap));
         row.addView(child, lp);
     }
 
@@ -136,7 +148,7 @@ final class BottomMenuContent {
         TextView view = new TextView(ctx);
         view.setText(title);
         view.setIncludeFontPadding(false);
-        if (size >= 13) view.setTypeface(MEDIUM);
+        if (size >= 12) view.setTypeface(MEDIUM);
         view.setTextSize(size);
         view.setTextColor(color);
         return view;
@@ -152,30 +164,58 @@ final class BottomMenuContent {
         return iv;
     }
 
-    private void clickable(View v, String description, Runnable action) {
+    private void clickable(View v, String description, int radiusDp, Runnable action) {
+        float r = dp(radiusDp);
+        clickable(v, description, new float[]{r, r, r, r, r, r, r, r}, action);
+    }
+
+    private void clickable(View v, String description, float[] radii, Runnable action) {
         v.setContentDescription(description);
-        v.setMinimumHeight(dp(48));
-        v.setFocusable(true);
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf((NativeUi.accent(ctx) & 0xffffff) | 0x24000000),
-                null, NativeUi.shape(ctx, 0xffffffff, 12)));
+        v.setMinimumHeight(dp(UiMetrics.CONTROL_HEIGHT));
+        NativeUi.selectable(v, radii);
         v.setOnClickListener(ignored -> {
             if (actions.current()) action.run();
             else actions.dismiss();
         });
     }
 
-    private View action(String title, Drawable icon, int color, boolean compact, Runnable click) {
+    private View headerIconAction(MenuEntry item) {
+        boolean enabled = item.enabled();
+        boolean checked = enabled && item.checked();
+        int radius = checked ? 12 : 20;
+        int tint = !enabled ? NativeUi.disabledContent(ctx)
+                : checked ? NativeUi.onSecondaryContainer(ctx) : textColor();
         LinearLayout button = row();
         button.setGravity(Gravity.CENTER);
-        button.addView(image(icon, !compact && color == textColor() ? iconColor() : color, compact ? 22 : 20));
-        if (compact) button.setTooltipText(title);
-        else {
-            TextView caption = text(title, 13, color);
-            caption.setGravity(Gravity.CENTER);
-            caption.setPaddingRelative(dp(6), dp(6), 0, dp(6));
-            button.addView(caption, new LinearLayout.LayoutParams(-2, -2));
-        }
-        clickable(button, title, click);
+        button.addView(image(glyph(item), item.iconNoTint() && enabled ? 0 : tint, 22));
+        int fill = checked ? NativeUi.secondaryContainer(ctx) : Color.TRANSPARENT;
+        int inset = dp(4);
+        button.setBackground(new InsetDrawable(NativeUi.shape(ctx, fill, radius), inset, inset, inset, inset));
+        String description = item.title();
+        if (item.checked()) description += " · " + label(R.string.bottom_menu_checked);
+        if (item.showBadge()) description += " · " + label(R.string.bottom_menu_update_badge);
+        clickable(button, description, radius, () -> actions.select(item));
+        button.setForeground(new InsetDrawable(button.getForeground(), inset, inset, inset, inset));
+        button.setTooltipText(item.title());
+        if (!enabled) button.setEnabled(false);
+        return button;
+    }
+
+    private View footerPillAction(String title, Drawable icon, int color, int radius, int inset, Runnable click) {
+        LinearLayout button = row();
+        button.setGravity(Gravity.CENTER);
+        button.setPaddingRelative(dp(12), 0, dp(12), 0);
+        button.addView(image(icon, color, 20));
+        TextView caption = text(title, UiMetrics.SUPPORTING, color);
+        caption.setGravity(Gravity.CENTER);
+        caption.setSingleLine();
+        caption.setEllipsize(TextUtils.TruncateAt.END);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(10, UiMetrics.SUPPORTING, 1, TypedValue.COMPLEX_UNIT_SP);
+        caption.setPaddingRelative(dp(6), 0, 0, 0);
+        button.addView(caption, new LinearLayout.LayoutParams(-2, -2));
+        button.setBackground(new InsetDrawable(NativeUi.shape(ctx, cardSurface(), radius), 0, inset, 0, inset));
+        clickable(button, title, radius, click);
+        button.setForeground(new InsetDrawable(button.getForeground(), 0, inset, 0, inset));
         return button;
     }
 
@@ -189,7 +229,7 @@ final class BottomMenuContent {
             case "new_tab_menu_id" -> Icon.NEW_TAB;
             case "new_incognito_tab_menu_id" -> Icon.PRIVATE;
             case "add_to_group_menu_id" -> Icon.FOLDER;
-            case "recent_tabs_menu_id" -> Icon.HISTORY;
+            case "recent_tabs_menu_id" -> Icon.RECENT_TABS;
             case "universal_install" -> Icon.HOME;
             case "bookmark_this_page_id", "reload_menu_id" -> null;
             default -> BottomBarSettingsPage.fallbackMenuIcon(key);
@@ -200,69 +240,61 @@ final class BottomMenuContent {
                 BottomToolbarConfig.canonicalKey(entry.stableKey())), 24);
     }
 
-    private void bind(View button, MenuEntry entry) {
-        bind(button, entry, entry.title());
-    }
-
-    private void bind(View button, MenuEntry entry, String description) {
+    private void bind(View button, MenuEntry entry, String description, float[] radii) {
         if (entry.checked()) description += " · " + label(R.string.bottom_menu_checked);
         if (entry.showBadge()) description += " · " + label(R.string.bottom_menu_update_badge);
-        clickable(button, description, BottomToolbarConfig.SYNTHETIC_EDIT.equals(entry.stableKey())
+        clickable(button, description, radii, BottomToolbarConfig.SYNTHETIC_EDIT.equals(entry.stableKey())
                 ? actions::edit : () -> actions.select(entry));
-        if (!entry.enabled()) {
-            button.setEnabled(false);
-            button.setAlpha(.38f);
-        }
+        if (!entry.enabled()) button.setEnabled(false);
     }
 
     private void identity() {
         LinearLayout header = row();
-        GradientDrawable line = NativeUi.shape(ctx, NativeUi.panelSurface(ctx), 22);
-        line.setStroke(Math.max(1, dp(1)), NativeUi.outlineVariant(ctx));
-        header.setBackground(line);
-        header.setPaddingRelative(dp(14), dp(9), dp(6), dp(9));
+        header.setBackground(NativeUi.shape(ctx, cardSurface(), UiMetrics.GROUP_RADIUS));
+        header.setPaddingRelative(dp(12), dp(8), dp(6), dp(8));
         MenuEntry info = sections.fixed().get("info_menu_id");
         LinearLayout site = row();
         Drawable favicon = page != null && page.icon() != null && !page.icon().isRecycled()
                 ? new BitmapDrawable(ctx.getResources(), page.icon()) : null;
         ImageView mark = image(favicon == null ? new ChromeUiIcon(ctx, Icon.GLOBE) : favicon,
-                favicon == null ? iconColor() : 0, 34);
+                favicon == null ? muted() : 0, 36);
+        mark.setBackground(NativeUi.shape(ctx, NativeUi.surface(ctx), 18));
+        mark.setClipToOutline(true);
         if (favicon == null) {
-            mark.setBackground(NativeUi.shape(ctx, accentSurface(), 17));
-            mark.setPadding(dp(6), dp(6), dp(6), dp(6));
+            mark.setPadding(dp(8), dp(8), dp(8), dp(8));
         }
         site.addView(mark);
         LinearLayout titles = column();
         String domain = page == null || page.newTab() ? null : page.domain();
-        String title = page == null ? null : page.title();
+        String title = page != null && page.isNewTab()
+                ? label(NativeUi.isIncognito(ctx) ? R.string.tabs_new_private : R.string.tabs_new)
+                : page == null ? null : page.title();
         if (TextUtils.isEmpty(title)) title = TextUtils.isEmpty(domain) ? "Chrome" : domain;
-        TextView name = text(title, 15, textColor());
+        TextView name = text(title, UiMetrics.ROW_TITLE, textColor());
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         append(titles, name, 0);
         if (!TextUtils.isEmpty(domain) && !domain.equals(title)) {
-            TextView host = text(domain, 12, muted());
+            TextView host = text(domain, UiMetrics.CAPTION, muted());
             host.setSingleLine();
             host.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             append(titles, host, 3);
         }
-        titles.setPaddingRelative(dp(8), 0, dp(3), 0);
+        titles.setPaddingRelative(dp(10), 0, dp(4), 0);
         site.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(site, new LinearLayout.LayoutParams(0, -2, 1));
         Runnable copy = info == null ? actions.copySiteUrl() : null;
         if (info != null && info.enabled() || copy != null) {
             String description = title + (TextUtils.isEmpty(domain) || domain.equals(title) ? "" : " · " + domain);
             String actionLabel = copy != null ? label(R.string.copy_url) : info.title();
-            clickable(site, description + " · " + actionLabel, copy != null ? copy : () -> actions.select(info));
+            clickable(site, description + " · " + actionLabel, 16, copy != null ? copy : () -> actions.select(info));
             site.setTooltipText(actionLabel);
         }
         for (String key : BottomToolbarConfig.HEADER_ACTIONS) {
             MenuEntry item = sections.fixed().get(key);
             if (item == null) continue;
-            View button = action(item.title(), glyph(item), item.checked() ? NativeUi.accent(ctx) : iconColor(),
-                    true, () -> actions.select(item));
-            bind(button, item);
-            header.addView(button, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            header.addView(headerIconAction(item), new LinearLayout.LayoutParams(
+                    dp(UiMetrics.CONTROL_HEIGHT), dp(UiMetrics.CONTROL_HEIGHT)));
         }
         append(body, header, 0);
     }
@@ -277,24 +309,42 @@ final class BottomMenuContent {
             append(body, pager, SECTION_GAP);
         }
         LinearLayout footer = row();
+        int dockRadius = UiMetrics.DOCK_HEIGHT / 2;
+        int dockInset = dp(2);
         Drawable exitIcon = ModuleStrings.forHost(ctx).getDrawable(R.drawable.ic_bottom_menu_exit, null);
-        View exit = action(label(R.string.menu_exit), exitIcon, NativeUi.error(ctx), false, actions::exit);
+        View exit = footerPillAction(label(R.string.menu_exit), exitIcon, NativeUi.error(ctx),
+                dockRadius, dockInset, actions::exit);
         exit.setContentDescription(label(R.string.bottom_menu_exit_browser));
-        exit.setBackground(NativeUi.shape(ctx, tileSurface(), TILE_RADIUS));
-        slot(footer, exit);
+        slot(footer, exit, GUTTER);
         MenuEntry settings = sections.fixed().get("preferences_id");
         if (settings != null) {
-            View button = action(label(R.string.settings), glyph(settings), textColor(), false,
-                    () -> actions.select(settings));
-            bind(button, settings, label(R.string.settings));
-            button.setBackground(NativeUi.shape(ctx, tileSurface(), TILE_RADIUS));
-            slot(footer, button);
+            boolean enabled = settings.enabled();
+            int fg = enabled ? textColor() : NativeUi.disabledContent(ctx);
+            int bg = enabled ? cardSurface() : NativeUi.disabledContainer(ctx);
+            View button = footerPillAction(label(R.string.settings), glyph(settings), fg,
+                    dockRadius, dockInset, () -> actions.select(settings));
+            button.setBackground(new InsetDrawable(NativeUi.shape(ctx, bg, dockRadius), 0, dockInset, 0, dockInset));
+            String description = label(R.string.settings);
+            if (settings.checked()) description += " · " + label(R.string.bottom_menu_checked);
+            if (settings.showBadge()) description += " · " + label(R.string.bottom_menu_update_badge);
+            button.setContentDescription(description);
+            if (!enabled) button.setEnabled(false);
+            slot(footer, button, GUTTER);
             ((LinearLayout.LayoutParams) button.getLayoutParams()).weight = 1.35f;
         }
-        View collapse = action(label(R.string.menu_collapse), new ChromeUiIcon(ctx, Icon.EXPAND),
-                textColor(), false, actions::dismiss);
-        collapse.setBackground(NativeUi.shape(ctx, tileSurface(), TILE_RADIUS));
-        slot(footer, collapse);
+        LinearLayout collapse = row();
+        collapse.setGravity(Gravity.CENTER);
+        collapse.addView(image(new ChromeUiIcon(ctx, Icon.EXPAND), textColor(), 22));
+        collapse.setBackground(new InsetDrawable(NativeUi.shape(ctx, cardSurface(), dockRadius),
+                dockInset, dockInset, dockInset, dockInset));
+        clickable(collapse, label(R.string.menu_collapse), dockRadius, actions::dismiss);
+        collapse.setForeground(new InsetDrawable(collapse.getForeground(),
+                dockInset, dockInset, dockInset, dockInset));
+        collapse.setTooltipText(label(R.string.menu_collapse));
+        LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(
+                dp(UiMetrics.CONTROL_HEIGHT), dp(UiMetrics.CONTROL_HEIGHT));
+        collapseLp.setMarginStart(dp(GUTTER));
+        footer.addView(collapse, collapseLp);
         append(body, footer, pager == null ? SECTION_GAP : 0);
     }
 
@@ -456,49 +506,73 @@ final class BottomMenuContent {
     }
 
     private void rows(LinearLayout group, List<MenuEntry> items, int columns) {
+        int totalRows = (items.size() + columns - 1) / columns;
         for (int i = 0; i < items.size(); i += columns) {
+            int rowIndex = i / columns;
+            List<MenuEntry> slice = items.subList(i, Math.min(i + columns, items.size()));
+            int rowSize = slice.size();
+            boolean lastRow = rowIndex == totalRows - 1;
             LinearLayout line = row();
-            append(group, line, GUTTER);
-            for (MenuEntry item : items.subList(i, Math.min(i + columns, items.size()))) {
-                View button = tile(item, columns, group, line);
-                slot(line, button);
+            append(group, line, GRID_GAP);
+            for (int col = 0; col < rowSize; col++) {
+                float[] radii = gridRadii(rowIndex, totalRows, col, rowSize);
+                View button = tile(slice.get(col), columns, group, line, radii, lastRow);
+                slot(line, button, GRID_GAP);
             }
-            if (expansion != null && expansion.line == line) group.addView(expansion.container);
+            if (expansion != null && expansion.line == line) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.topMargin = dp(GRID_GAP);
+                group.addView(expansion.container, lp);
+            }
             if (columns == 2 && line.getChildCount() == 1) {
                 View spacer = new View(ctx);
                 spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                slot(line, spacer);
+                slot(line, spacer, GRID_GAP);
             }
         }
     }
 
-    private View tile(MenuEntry item, int columns, LinearLayout group, LinearLayout line) {
+    private View tile(MenuEntry item, int columns, LinearLayout group, LinearLayout line,
+            float[] radii, boolean lastRow) {
         boolean quick = columns == 4;
+        boolean enabled = item.enabled();
+        boolean checked = enabled && item.checked();
         String key = item.stableKey();
         boolean fold = SYNTHETIC_USERSCRIPTS.equals(key) || SYNTHETIC_ADBLOCK.equals(key);
         LinearLayout button = quick ? column() : row();
         button.setGravity(quick ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
-        button.setPaddingRelative(dp(quick ? 3 : 13), dp(9), dp(quick ? 3 : 10), dp(9));
-        int normal = item.checked() ? NativeUi.secondaryContainer(ctx) : quick ? accentSurface() : tileSurface();
-        int color = item.checked() ? NativeUi.onSecondaryContainer(ctx) : textColor();
-        button.setBackground(NativeUi.shape(ctx, normal, TILE_RADIUS));
-        ImageView icon = image(glyph(item), item.iconNoTint() ? 0 : iconColor(), quick ? 25 : 23);
+        button.setPaddingRelative(dp(quick ? 4 : 14), dp(quick ? 10 : 8), dp(quick ? 4 : 12), dp(quick ? 10 : 8));
+        int normal = !enabled ? NativeUi.disabledContainer(ctx)
+                : checked ? NativeUi.secondaryContainer(ctx)
+                : quick ? quickSurface() : cardSurface();
+        int color = !enabled ? NativeUi.disabledContent(ctx)
+                : checked ? NativeUi.onSecondaryContainer(ctx) : textColor();
+        button.setBackground(shape(normal, radii));
+        button.setClipToOutline(true);
+        ImageView icon = image(glyph(item), item.iconNoTint() && enabled ? 0 : color, quick ? 24 : 22);
         button.addView(icon);
         LinearLayout labels = column();
-        labels.setPaddingRelative(dp(quick ? 0 : 10), dp(quick ? 6 : 0), dp(quick ? 0 : 3), 0);
+        labels.setPaddingRelative(dp(quick ? 0 : 10), dp(quick ? 6 : 0), dp(quick ? 0 : 4), 0);
         String title = BottomBarSettingsPage.menuLabel(ctx, key, item.title());
-        TextView name = text(title + (item.showBadge() ? " •" : ""), quick ? 13 : 15, color);
-        if (quick) name.setGravity(Gravity.CENTER);
+        TextView name = text(title + (item.showBadge() ? " •" : ""), quick ? UiMetrics.CAPTION : UiMetrics.BODY, color);
+        if (quick) {
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine();
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, TypedValue.COMPLEX_UNIT_SP);
+        } else {
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+        }
         append(labels, name, 0);
         button.addView(labels, quick ? new LinearLayout.LayoutParams(-1, -2)
                 : new LinearLayout.LayoutParams(0, -2, 1));
-        bind(button, item, title);
-        button.setMinimumHeight(dp(quick ? 74 : 62));
-        if (fold && item.enabled()) {
-            ImageView arrow = image(new ChromeUiIcon(ctx, Icon.EXPAND), iconColor(), 26);
-            arrow.setPadding(dp(5), dp(5), dp(5), dp(5));
+        bind(button, item, title, radii);
+        button.setMinimumHeight(dp(quick ? 72 : 58));
+        if (fold && enabled) {
+            ImageView arrow = image(new ChromeUiIcon(ctx, Icon.EXPAND), muted(), 20);
             if (!quick) button.addView(arrow);
-            TextView note = text("", 12, muted());
+            TextView note = text("", UiMetrics.CAPTION, muted());
             note.setVisibility(View.GONE);
             if (!quick) append(labels, note, 1);
             Expansion panel;
@@ -507,11 +581,11 @@ final class BottomMenuContent {
                 panel.group.removeView(panel.container);
                 note.setText(panel.note.getText());
                 note.setVisibility(panel.note.getVisibility());
-                panel.bind(button, arrow, note, group, line, normal, title);
+                panel.bind(button, icon, name, arrow, note, group, line, normal, color, radii, lastRow, title);
                 panel.style(true);
             } else {
                 panel = new Expansion(key);
-                panel.bind(button, arrow, note, group, line, normal, title);
+                panel.bind(button, icon, name, arrow, note, group, line, normal, color, radii, lastRow, title);
                 panel.style(false);
             }
             button.setOnClickListener(v -> {
@@ -520,7 +594,7 @@ final class BottomMenuContent {
                 close();
                 if (!collapse) panel.start();
             });
-        } else if (item.checked()) {
+        } else if (checked) {
             button.addView(image(new ChromeUiIcon(ctx, Icon.CHECK), color, 16));
         }
         return button;
@@ -530,46 +604,60 @@ final class BottomMenuContent {
         final String key;
         String title;
         LinearLayout button, group, line;
-        ImageView arrow;
-        TextView note;
-        int normal;
+        ImageView icon, arrow;
+        TextView name, note;
+        int normal, normalText;
+        float[] radii;
+        boolean lastRow;
         NativeScriptUi.PanelSession session;
         LinearLayout container;
 
         Expansion(String key) { this.key = key; }
 
-        void bind(LinearLayout button, ImageView arrow, TextView note,
-                LinearLayout group, LinearLayout line, int normal, String title) {
+        void bind(LinearLayout button, ImageView icon, TextView name, ImageView arrow, TextView note,
+                LinearLayout group, LinearLayout line, int normal, int normalText, float[] radii,
+                boolean lastRow, String title) {
             this.title = title;
             this.button = button;
+            this.icon = icon;
+            this.name = name;
             this.arrow = arrow;
             this.note = note;
             this.group = group;
             this.line = line;
             this.normal = normal;
+            this.normalText = normalText;
+            this.radii = radii;
+            this.lastRow = lastRow;
         }
 
         void style(boolean open) {
             arrow.setRotation(open ? 180 : 0);
             button.setSelected(open);
-            arrow.setImageTintList(ColorStateList.valueOf(open ? NativeUi.onAccent(ctx) : iconColor()));
-            arrow.setBackground(NativeUi.shape(ctx, open ? NativeUi.accent(ctx) : NativeUi.surfaceHighest(ctx), 13));
-            button.setBackground(NativeUi.shape(ctx, open ? accentSurface() : normal, TILE_RADIUS));
+            int fg = open ? NativeUi.onSecondaryContainer(ctx) : normalText;
+            icon.setImageTintList(ColorStateList.valueOf(fg));
+            name.setTextColor(fg);
+            arrow.setImageTintList(ColorStateList.valueOf(open ? NativeUi.onSecondaryContainer(ctx) : muted()));
+            button.setBackground(shape(open ? NativeUi.secondaryContainer(ctx) : normal, radii));
             button.setContentDescription(title + (note.getVisibility() == View.VISIBLE ? " · " + note.getText() : "")
                     + label(open ? R.string.tap_to_collapse : R.string.tap_to_expand));
+            if (container != null) {
+                float inner = dp(UiMetrics.INNER_RADIUS);
+                float bottom = dp(lastRow ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+                container.setBackground(shape(cardSurface(), new float[]{inner, inner, inner, inner, bottom, bottom, bottom, bottom}));
+            }
         }
 
         void start() {
             expansion = this;
-            style(true);
             // Each mount owns a distinct host. A late callback cannot update a reopened panel.
             LinearLayout mount = column();
             container = mount;
-            // The entire panel shares one surface. Reserve the accent for the selected tile.
-            mount.setPadding(dp(10), dp(4), dp(10), dp(10));
-            mount.setBackground(NativeUi.shape(ctx, tileSurface(), TILE_RADIUS));
+            // The entire panel shares one surface. Reserve secondaryContainer for the selected tile.
+            mount.setPadding(dp(12), dp(6), dp(12), dp(12));
+            style(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(GUTTER);
+            lp.topMargin = dp(GRID_GAP);
             group.addView(mount, group.indexOfChild(line) + 1, lp);
             NativeScriptUi.PanelHost host = new NativeScriptUi.PanelHost() {
                 @Override public boolean embedded() { return true; }

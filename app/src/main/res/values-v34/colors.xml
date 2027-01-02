@@ -1,0 +1,6 @@
+<resources>
+    <color name="home_background">@android:color/system_surface_light</color>
+    <color name="home_panel">@android:color/system_surface_container_light</color>
+    <color name="home_accent">@android:color/system_primary_light</color>
+    <color name="home_on_status">@android:color/system_on_primary_container_light</color>
+</resources>

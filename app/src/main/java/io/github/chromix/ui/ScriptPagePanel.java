@@ -425,16 +425,16 @@ final class ScriptPagePanel {
             }
             ui.hideKeyboard(input); dialog.dismiss(); saved.run();
         };
-        LinearLayout buttons = ui.actions(layout);
-        buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = NativeScriptUi.dp(ctx, 20);
+        LinearLayout buttons = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams buttonsLp = new LinearLayout.LayoutParams(-1, -2);
+        buttonsLp.topMargin = NativeScriptUi.dp(ctx, 20);
+        layout.addView(buttons, buttonsLp);
         Button cancel = ui.material.tonalButton(ctx); cancel.setText(string(activity, R.string.cancel));
         cancel.setOnClickListener(v -> { ui.hideKeyboard(input); dialog.dismiss(); });
         buttons.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
         Button saveBtn = ui.material.button(ctx, true); saveBtn.setText(previous == null ? string(activity, R.string.add) : string(activity, R.string.save));
         saveBtn.setOnClickListener(v -> save.run());
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
-        saveLp.setMarginStart(NativeScriptUi.dp(ctx, 8));
         buttons.addView(saveBtn, saveLp);
         input.setOnEditorActionListener((view, action, event) -> {
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;

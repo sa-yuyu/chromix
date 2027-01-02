@@ -71,7 +71,7 @@ final class BottomBarSettingsPage {
             case "new_tab_menu_id" -> Icon.NEW_TAB;
             case "new_incognito_tab_menu_id" -> Icon.PRIVATE;
             case "add_to_group_menu_id" -> Icon.FOLDER;
-            case "recent_tabs_menu_id" -> Icon.HISTORY;
+            case "recent_tabs_menu_id" -> Icon.RECENT_TABS;
             case "universal_install", "homepage_menu_id" -> Icon.HOME;
             case "back_menu_id" -> Icon.BACK;
             case "forward_menu_id" -> Icon.FORWARD;

@@ -68,7 +68,7 @@ final class TabSheet extends Dialog {
     private final TabList rows;
     private final TextView empty;
     private final Rows adapter = new Rows();
-    private int primary, secondary, accent, selected, pill, panel, chip;
+    private int primary, secondary, accent, selected, selectedText, pill, panel, chip, cardSurface, trackSurface;
     private final android.graphics.drawable.GradientDrawable surface;
     private final View handle;
     private Dialog prompt;
@@ -177,11 +177,12 @@ final class TabSheet extends Dialog {
         handle = BottomSheet.addHandle(card, this);
         header = new LinearLayout(ctx);
         header.setGravity(Gravity.CENTER);
-        header.setPadding(dp(20), 0, dp(20), dp(6));
+        header.setPadding(dp(UiMetrics.ROW_HORIZONTAL), 0, dp(UiMetrics.ROW_HORIZONTAL), dp(8));
         header.setMinimumHeight(dp(54));
         card.addView(header, -1, -2);
         rows = new TabList(ctx);
-        rows.setDivider(null);
+        rows.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        rows.setDividerHeight(dp(UiMetrics.ROW_GAP));
         rows.setSelector(new ColorDrawable(Color.TRANSPARENT));
         rows.setAdapter(adapter);
         rows.setItemsCanFocus(true);
@@ -189,7 +190,7 @@ final class TabSheet extends Dialog {
         content.setMinimumHeight(dp(MIN_LIST_HEIGHT));
         content.addView(rows, -1, -1);
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2, 1);
-        listParams.setMargins(dp(10), 0, dp(10), 0);
+        listParams.setMargins(dp(UiMetrics.ROW_HORIZONTAL), 0, dp(UiMetrics.ROW_HORIZONTAL), dp(6));
         card.addView(content, listParams);
         actions = new TabSheetActions(ctx, bar);
         card.addView(actions, -1, dp(56));
@@ -280,7 +281,10 @@ final class TabSheet extends Dialog {
             secondary = inc.secondaryText;
             accent = inc.primary;
             panel = inc.panel;
+            cardSurface = inc.surfaceContainer;
+            trackSurface = inc.surfaceContainer;
             selected = inc.secondaryContainer;
+            selectedText = inc.onSecondaryContainer;
             pill = inc.surfaceHighest;
             chip = inc.surface;
             surface.setColor(panel);
@@ -290,7 +294,10 @@ final class TabSheet extends Dialog {
             secondary = NativeUi.color(ctx, android.R.attr.textColorSecondary);
             accent = NativeUi.accent(ctx);
             panel = NativeUi.panelSurface(ctx);
+            cardSurface = NativeUi.surfaceContainer(ctx);
+            trackSurface = NativeUi.surfaceContainer(ctx);
             selected = NativeUi.secondaryContainer(ctx);
+            selectedText = NativeUi.onSecondaryContainer(ctx);
             pill = NativeUi.surfaceHighest(ctx);
             chip = NativeUi.dark(ctx) ? NativeUi.surface(ctx) : NativeUi.groupSurface(ctx);
             surface.setColor(panel);
@@ -397,15 +404,15 @@ final class TabSheet extends Dialog {
         // from the three equal 48dp touch targets so neither end touches the track.
         LinearLayout strip = new LinearLayout(ctx) {
             @Override protected void onMeasure(int width, int height) {
-                int size = Math.min(dp(276), MeasureSpec.getSize(width));
+                int size = Math.min(dp(288), MeasureSpec.getSize(width));
                 super.onMeasure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY), height);
             }
         };
-        strip.setBackground(new InsetDrawable(NativeUi.shape(ctx, pill, 22), 0, dp(2), 0, dp(2)));
-        strip.setPadding(dp(3), 0, dp(3), 0);
+        strip.setBackground(new InsetDrawable(NativeUi.shape(ctx, trackSurface, 16), 0, dp(2), 0, dp(2)));
+        strip.setPadding(dp(4), 0, dp(4), 0);
         for (Mode next : Mode.values()) {
             boolean active = next == mode;
-            TextView item = text(14, active ? accent : secondary);
+            TextView item = text(14, active ? selectedText : secondary);
             item.setText(s(switch (next) {
                 case PRIVATE -> R.string.tabs_private;
                 case REGULAR -> R.string.tabs_regular;
@@ -413,20 +420,20 @@ final class TabSheet extends Dialog {
             }));
             item.setGravity(Gravity.CENTER);
             item.setSelected(active);
-            item.setMinHeight(dp(48));
+            item.setMinHeight(dp(UiMetrics.CONTROL_HEIGHT));
             item.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             if (active) {
-                item.setTypeface(Typeface.DEFAULT_BOLD);
-                item.setBackground(new InsetDrawable(NativeUi.shape(ctx, chip, 19), 0, dp(5), 0, dp(5)));
+                item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                item.setBackground(new InsetDrawable(NativeUi.shape(ctx, selected, 12), 0, dp(4), 0, dp(4)));
             }
             item.setPadding(0, 0, 0, 0);
             item.setIncludeFontPadding(false);
-            NativeUi.selectable(item, 19);
-            item.setForeground(new InsetDrawable(item.getForeground(), 0, dp(5), 0, dp(5)));
+            NativeUi.selectable(item, 12);
+            item.setForeground(new InsetDrawable(item.getForeground(), 0, dp(4), 0, dp(4)));
             item.setOnClickListener(v -> switchPage(next));
             strip.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
         }
-        header.addView(strip, -2, dp(48));
+        header.addView(strip, -2, dp(UiMetrics.CONTROL_HEIGHT));
     }
 
     private void renderActions(Group group, boolean locked) {
@@ -452,14 +459,14 @@ final class TabSheet extends Dialog {
 
     static FrameLayout addSlot(Context ctx, Mode mode, boolean grouped, View.OnClickListener click, boolean enabled) {
         int label = mode == Mode.GROUPS && !grouped ? R.string.tabs_new_group : R.string.tabs_new;
-        int fill = NativeUi.accent(ctx);
-        int ink = NativeUi.onAccent(ctx);
+        int fill, ink;
         if (mode == Mode.PRIVATE) {
-            // Lift the button slightly above the dark private sheet in either host theme.
-            boolean dark = NativeUi.dark(ctx);
-            int background = dark ? NativeUi.panelSurface(ctx) : NativeUi.inverseSurface(ctx);
-            ink = dark ? NativeUi.color(ctx, android.R.attr.textColorPrimary) : NativeUi.inverseOnSurface(ctx);
-            fill = compositeOver((ink & 0xffffff) | 0x20000000, background);
+            UiPalette inc = UiPalette.incognito();
+            fill = inc.surfaceHighest;
+            ink = inc.text;
+        } else {
+            fill = NativeUi.accent(ctx);
+            ink = NativeUi.onAccent(ctx);
         }
         return actionSlot(ctx, Icon.ADD, ModuleStrings.string(ctx, label), click, enabled, fill, ink);
     }
@@ -468,16 +475,29 @@ final class TabSheet extends Dialog {
             boolean enabled, int fill, int ink) {
         boolean add = glyph == Icon.ADD;
         int size = NativeUi.dp(ctx, UiMetrics.CONTROL_HEIGHT);
+        if (!enabled) {
+            boolean privatePalette = fill == UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGHEST
+                    || fill == UiPalette.INCOGNITO_SURFACE_CONTAINER_HIGH;
+            if (privatePalette) {
+                UiPalette inc = UiPalette.incognito();
+                fill = inc.disabledContainer;
+                ink = inc.disabledContent;
+            } else {
+                fill = NativeUi.disabledContainer(ctx);
+                ink = NativeUi.disabledContent(ctx);
+            }
+        }
         FrameLayout slot = new FrameLayout(ctx);
         LinearLayout target = new LinearLayout(ctx) {
             @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
         };
         target.setGravity(Gravity.CENTER);
-        int inset = NativeUi.dp(ctx, 3);
+        int inset = NativeUi.dp(ctx, 2);
         int gap = add ? NativeUi.dp(ctx, 6) : inset;
+        int radius = add ? UiMetrics.FAB_RADIUS : UiMetrics.DOCK_HEIGHT / 2;
         target.setBackground(new InsetDrawable(new RippleDrawable(
                 ColorStateList.valueOf((ink & 0xffffff) | 0x26000000),
-                NativeUi.shape(ctx, fill, 21), null), gap, inset, gap, inset));
+                NativeUi.shape(ctx, fill, radius), null), gap, inset, gap, inset));
         int padding = add ? NativeUi.dp(ctx, 14) : 0;
         target.setPadding(padding, 0, padding, 0);
         ImageView icon = new ImageView(ctx);
@@ -504,7 +524,6 @@ final class TabSheet extends Dialog {
         target.setFocusable(true);
         target.setOnClickListener(click);
         target.setEnabled(enabled);
-        target.setAlpha(enabled ? 1f : .45f);
         slot.addView(target, new FrameLayout.LayoutParams(add ? -1 : size, size, Gravity.CENTER));
         return slot;
     }
@@ -517,7 +536,7 @@ final class TabSheet extends Dialog {
     private void tabMenu(View anchor) {
         AnchoredMenu menu = new AnchoredMenu(anchor);
         if (mode == Mode.REGULAR) {
-            menu.add(Icon.HISTORY, s(R.string.bottom_menu_label_recent_tabs), false, () -> runAction(() -> {
+            menu.add(Icon.RECENT_TABS, s(R.string.bottom_menu_label_recent_tabs), false, () -> runAction(() -> {
                 model.recentTabs();
                 dismiss();
             }));
@@ -618,19 +637,20 @@ final class TabSheet extends Dialog {
             if (old.isShowing()) old.dismiss();
         }
         EditText field = editor == null ? null : editor.name;
-        Dialog dialog = new Dialog(ctx);
+        Context dialogCtx = mode == Mode.PRIVATE ? NativeUi.incognitoSettingsContext(activity) : ctx;
+        Dialog dialog = new Dialog(dialogCtx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setTitle(title);
         if (mode == Mode.PRIVATE) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        LinearLayout box = NativeUi.dialogContainer(ctx);
-        box.addView(NativeUi.dialogTitle(ctx, title, false));
+        LinearLayout box = NativeUi.dialogContainer(dialogCtx);
+        box.addView(NativeUi.dialogTitle(dialogCtx, title, false));
         if (editor != null) box.addView(editor, new LinearLayout.LayoutParams(-1, -2, 1));
-        LinearLayout actions = NativeUi.dialogActions(ctx, true);
-        Button cancel = material.button(ctx);
+        LinearLayout actions = NativeUi.dialogActions(dialogCtx, true);
+        Button cancel = material.button(dialogCtx);
         cancel.setText(s(R.string.cancel));
         cancel.setOnClickListener(v -> dialog.dismiss());
         actions.addView(cancel);
-        Button ok = field == null ? material.dangerButton(ctx) : material.button(ctx, true);
+        Button ok = field == null ? material.dangerButton(dialogCtx) : material.button(dialogCtx, true);
         ok.setText(action);
         ok.setOnClickListener(v -> {
             if (editor != null && editor.title().isEmpty()) {
@@ -671,7 +691,7 @@ final class TabSheet extends Dialog {
         @Override public long getItemId(int position) { return position; }
         @Override public View getView(int position, View recycled, ViewGroup parent) {
             Row row = recycled instanceof Row existing ? existing : new Row();
-            row.bind(getItem(position));
+            row.bind(getItem(position), position, getCount());
             return row;
         }
     }
@@ -688,10 +708,12 @@ final class TabSheet extends Dialog {
     }
 
     private final class Row extends LinearLayout {
+        final View indicator = new View(ctx);
         final ImageView favicon = new ImageView(ctx);
         final View dot = new View(ctx);
         final TextView name = text(UiMetrics.ROW_TITLE, primary);
         final TextView detail = text(UiMetrics.CAPTION, secondary);
+        final TextView countBadge = text(UiMetrics.CAPTION, primary);
         final ImageView end = new ImageView(ctx);
         final LinearLayout main = new LinearLayout(ctx);
 
@@ -699,41 +721,68 @@ final class TabSheet extends Dialog {
             super(ctx);
             setGravity(Gravity.CENTER_VERTICAL);
             setMinimumHeight(dp(UiMetrics.ROW_HEIGHT));
+            setClipToOutline(true);
             main.setGravity(Gravity.CENTER_VERTICAL);
-            main.setPaddingRelative(dp(12), dp(7), 0, dp(7));
+            main.setPaddingRelative(dp(16), dp(8), 0, dp(8));
+            indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams indLp = new LinearLayout.LayoutParams(dp(3), dp(24));
+            indLp.setMarginEnd(dp(7));
+            main.addView(indicator, indLp);
             FrameLayout mark = new FrameLayout(ctx);
             mark.addView(favicon, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
             mark.addView(dot, new FrameLayout.LayoutParams(dp(12), dp(12), Gravity.END | Gravity.BOTTOM));
             main.addView(mark, dp(32), dp(32));
             LinearLayout labels = new LinearLayout(ctx);
             labels.setOrientation(VERTICAL);
-            labels.setPaddingRelative(dp(11), 0, 0, 0);
+            labels.setPaddingRelative(dp(11), 0, dp(8), 0);
             labels.addView(name, -1, -2);
             labels.addView(detail, -1, -2);
             main.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-            NativeUi.selectable(main, 16);
+            countBadge.setMinWidth(dp(24));
+            countBadge.setGravity(Gravity.CENTER);
+            countBadge.setPaddingRelative(dp(7), 0, dp(7), 0);
+            countBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            countBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, dp(24));
+            badgeLp.setMarginEnd(dp(4));
+            main.addView(countBadge, badgeLp);
             addView(main, new LinearLayout.LayoutParams(0, -1, 1));
             end.setScaleType(ImageView.ScaleType.CENTER);
             end.setColorFilter(secondary);
             NativeUi.selectable(end, 24);
-            addView(end, dp(48), dp(48));
+            addView(end, dp(UiMetrics.CONTROL_HEIGHT), dp(UiMetrics.CONTROL_HEIGHT));
         }
 
-        void bind(Object item) {
-            boolean active = item instanceof Tab t && t.selected();
-            main.setSelected(active);
-            setBackground(active ? NativeUi.shape(ctx, selected, 16) : null);
-            name.setTextColor(active ? accent : primary);
+        void bind(Object item, int position, int total) {
+            float topR = dp(position == 0 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+            float botR = dp(position == total - 1 ? UiMetrics.GROUP_RADIUS : UiMetrics.INNER_RADIUS);
+            float[] radii = new float[]{topR, topR, topR, topR, botR, botR, botR, botR};
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadii(radii);
+            NativeUi.selectable(main, radii);
             detail.setTextColor(secondary);
             end.setColorFilter(secondary);
-            name.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             dot.setVisibility(GONE);
             if (item instanceof Group g) {
+                int groupColor = color(g);
+                boolean darkCard = mode == Mode.PRIVATE || NativeUi.dark(ctx);
+                int tintBg = compositeOver((groupColor & 0xffffff) | (darkCard ? 0x33000000 : 0x24000000), cardSurface);
+                bg.setColor(tintBg);
+                setBackground(bg);
+                indicator.setVisibility(GONE);
+                main.setSelected(false);
+                main.setPaddingRelative(dp(16), dp(8), 0, dp(8));
                 name.setText(title(g));
+                name.setTextColor(primary);
+                name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 detail.setText(countLabel(g.size()));
                 detail.setVisibility(TextUtils.equals(name.getText(), detail.getText()) ? GONE : VISIBLE);
+                countBadge.setText(String.format(ModuleStrings.locale(ctx), "%d", g.size()));
+                countBadge.setBackground(NativeUi.shape(ctx, groupColor, 12));
+                countBadge.setTextColor(Color.luminance(groupColor) > .179f ? 0xFF1F1F1F : Color.WHITE);
+                countBadge.setVisibility(VISIBLE);
                 favicon.setImageDrawable(new ChromeUiIcon(ctx, Icon.FOLDER, 24));
-                favicon.setColorFilter(color(g));
+                favicon.setColorFilter(groupColor);
                 main.setOnClickListener(v -> runAction(() -> navigate(Mode.GROUPS, g.id())));
                 end.setContentDescription(s(R.string.tabs_options, title(g)));
                 end.setImageDrawable(new ChromeUiIcon(ctx, Icon.MORE));
@@ -741,6 +790,17 @@ final class TabSheet extends Dialog {
                 return;
             }
             Tab tab = (Tab) item;
+            boolean active = tab.selected();
+            int cardColor = active ? selected : cardSurface;
+            bg.setColor(cardColor);
+            setBackground(bg);
+            countBadge.setVisibility(GONE);
+            indicator.setBackground(NativeUi.shape(ctx, accent, 2));
+            indicator.setVisibility(active ? VISIBLE : GONE);
+            main.setSelected(active);
+            main.setPaddingRelative(dp(active ? 6 : 16), dp(8), 0, dp(8));
+            name.setTextColor(active ? selectedText : primary);
+            name.setTypeface(active ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT);
             BrowserTabs.Page page;
             try { page = model.page(tab); }
             catch (Exception | LinkageError ignored) { page = new BrowserTabs.Page(s(R.string.unavailable), "", null); }
@@ -753,7 +813,7 @@ final class TabSheet extends Dialog {
             Group g = model.group(tab.group());
             if (g != null && inside == null) {
                 var badge = NativeUi.shape(ctx, color(g), 6);
-                badge.setStroke(dp(2), active ? compositeOver(selected, panel) : panel);
+                badge.setStroke(dp(2), compositeOver(cardColor, panel));
                 dot.setBackground(badge);
                 dot.setVisibility(VISIBLE);
             }

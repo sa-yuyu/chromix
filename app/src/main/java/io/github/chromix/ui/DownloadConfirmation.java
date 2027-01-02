@@ -383,7 +383,7 @@ final class DownloadConfirmation {
 
     private void addChoice(LinearLayout list, String target, NativePreferences.DropDown.Option option,
             int index, int count, boolean available) {
-        LinearLayout item = NativePreferences.pickerRow(list.getContext(), option, Icon.DOWNLOAD, available && selected.equals(target), index, count);
+        LinearLayout item = NativePreferences.pickerRow(list.getContext(), option, Icon.DOWNLOAD, available && selected.equals(target), index, count, available);
         if (available) {
             item.setOnClickListener(v -> {
                 selected = target;
@@ -391,9 +391,6 @@ final class DownloadConfirmation {
                 deliveryFailed = false;
                 confirmation();
             });
-        } else {
-            item.setEnabled(false);
-            item.setAlpha(.55f);
         }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         if (index > 0) params.topMargin = dp(3);

@@ -265,14 +265,19 @@ public final class MainActivity extends Activity {
 
         int textPrimary = NativeUi.color(this, android.R.attr.textColorPrimary);
         int textSecondary = NativeUi.color(this, android.R.attr.textColorSecondary);
-        int dividerColor = NativeUi.divider(this);
 
+        ScrollView scroll = new ScrollView(this) {
+            @Override protected void onMeasure(int width, int height) {
+                int limit = Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f);
+                if (MeasureSpec.getMode(height) != MeasureSpec.UNSPECIFIED) {
+                    limit = Math.min(limit, MeasureSpec.getSize(height));
+                }
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+            }
+        };
         LinearLayout list = column();
-        list.setBackground(NativeUi.shape(this, getColor(R.color.home_panel), 16));
-        list.setClipToOutline(true);
         for (int i = 0; i < targets.size(); i++) {
             BrowserTarget target = targets.get(i);
-            if (i > 0) AboutPage.addDivider(list, this, dividerColor);
             StringBuilder summary = new StringBuilder();
             if (!target.version().isEmpty()) summary.append(target.version());
             if (target.scoped() != null) {
@@ -283,7 +288,9 @@ public final class MainActivity extends Activity {
             row.setPadding(dp(16), dp(12), dp(16), dp(12));
             row.setMinimumHeight(dp(48));
             row.setGravity(Gravity.CENTER_VERTICAL);
-            NativeUi.selectable(row);
+            row.setBackground(NativeUi.groupedItemShape(this, NativeUi.groupSurface(this), i, targets.size()));
+            row.setClipToOutline(true);
+            NativeUi.selectableGrouped(row, i, targets.size());
             TextView titleView = text(target.label(), 15, false);
             titleView.setTextColor(textPrimary);
             titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -297,13 +304,18 @@ public final class MainActivity extends Activity {
                 dismissBrowserPicker();
                 launchBrowserModuleSettings(target.packageName());
             });
-            list.addView(row, matchWrap());
+            LinearLayout.LayoutParams rowLp = matchWrap();
+            if (i > 0) rowLp.topMargin = dp(2);
+            list.addView(row, rowLp);
         }
-        layout.addView(list, below(14));
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        scrollLp.topMargin = dp(14);
+        layout.addView(scroll, scrollLp);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END);
+        LinearLayout actions = NativeUi.dialogActions(this, false);
         Button cancel = new NativeUi().tonalButton(this);
         cancel.setText(getString(R.string.cancel));
         cancel.setOnClickListener(v -> dismissBrowserPicker());

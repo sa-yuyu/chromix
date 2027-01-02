@@ -56,7 +56,7 @@ final class AdBlockSettingsPage {
             for (int i = 0; i < values.length; i++) {
                 String value = counts[i] < 0 ? "—" : numbers.format(counts[i]);
                 if (!TextUtils.equals(values[i].getText(), value)) values[i].setText(value);
-                String description = labels[i] + "，" + (counts[i] < 0 ? string(page.activity, R.string.not_loaded) : value);
+                String description = labels[i] + ": " + (counts[i] < 0 ? string(page.activity, R.string.not_loaded) : value);
                 if (!TextUtils.equals(values[i].getContentDescription(), description)) {
                     values[i].setContentDescription(description);
                 }
