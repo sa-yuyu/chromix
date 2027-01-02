@@ -67,7 +67,7 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context sender, Intent intent) {
-        if (!ACTION.equals(intent.getAction()) || !isOrderedBroadcast()) return;
+        if (!BuildConfig.DEBUG || !ACTION.equals(intent.getAction()) || !isOrderedBroadcast()) return;
         try {
             String op = intent.getStringExtra("op");
             String key = intent.getStringExtra("key");
