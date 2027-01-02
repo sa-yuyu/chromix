@@ -53,7 +53,8 @@ public final class ChromeDexSearchEnginesTest {
         assumeTrue("Local Chrome 161 APK pair missing", base.isFile() && split.isFile());
         var result = ChromeDexIndex.scan(List.of(base, split));
         var members = result.members();
-        for (String key : List.of("omnibox_input_set_site", "omnibox_site_supplier",
+        for (String key : List.of("site_search_flag_key", "site_search_flag_cache",
+                "omnibox_input_set_site", "omnibox_site_supplier",
                 "omnibox_supplier_value", "omnibox_text_supplier", "omnibox_match_keyword",
                 "omnibox_med_provider", "omnibox_provider_profile", "omnibox_provider_contents",
                 "omnibox_med_strip_keyword", "status_med_session", "status_session_input",
@@ -90,6 +91,10 @@ public final class ChromeDexSearchEnginesTest {
             }
         }
         if (missing.length() > 0) fail("Missing Chrome 159 bindings:" + missing);
+        assertEquals(result.members().get("site_search_flag_field").result(),
+                result.members().get("site_search_flag_key").owner());
+        assertTrue(result.members().get("site_search_flag_cache").isStatic());
+        assertEquals("Ljava/util/HashMap;", result.members().get("site_search_flag_cache").result());
         assertEquals(0xbc, result.jniTargets().get("turl_jni_get_all").switchNum());
         assertEquals(0x24, result.jniTargets().get("turl_jni_set_default").switchNum());
         assertEquals(0x53, result.jniTargets().get("turl_jni_is_managed").switchNum());

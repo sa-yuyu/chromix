@@ -6,7 +6,7 @@ import java.util.*;
 public final class HookStatus {
     public enum Health { OK, PENDING, DEGRADED, ERROR, DONE, OFF, NO_RULES }
     public enum Group { STARTUP, PAGE, SYSTEM, MENU, PAGE_INFO, OMNIBOX, BOTTOM_BAR, SETTINGS, INSTALL, DOWNLOAD }
-    private enum Phase { WAITING, RESTART, INSTALLING, ACTIVE, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
+    private enum Phase { WAITING, RESTART, INSTALLING, ACTIVE, SYNCED, FAILED, REMOVED, ROLLED_BACK, BLOCKED, OFF }
     public interface Check { void run() throws Throwable; }
     public static final class Target {
         public final String id, method;
@@ -34,8 +34,8 @@ public final class HookStatus {
             titleResource = value.titleResource;
             id = value.id; group = value.group; title = value.title; state = state(value);
             health = health(value);
-            checked = value.phase == Phase.ACTIVE && !value.targets.isEmpty()
-                    && value.targets.stream().allMatch(point -> point.checked);
+            checked = value.phase == Phase.SYNCED || (value.phase == Phase.ACTIVE && !value.targets.isEmpty()
+                    && value.targets.stream().allMatch(point -> point.checked));
             target = value.target; error = value.error;
             registered = (int) value.targets.stream().filter(point -> point.check != null).count();
             triggered = (int) value.targets.stream().filter(point -> point.check != null && point.completed).count();
@@ -169,6 +169,11 @@ public final class HookStatus {
     public static synchronized boolean isInstalled(String id) {
         return get(id).phase == Phase.ACTIVE;
     }
+    /** Verified one-time synchronization without an ART hook or callback. */
+    static synchronized void synced(String id, String target) {
+        attempting(id, target);
+        get(id).phase = Phase.SYNCED;
+    }
     static synchronized void installed(String id) {
         Mutable value = get(id);
         // A one-shot startup hook may have already retired during registration.
@@ -274,7 +279,7 @@ public final class HookStatus {
     }
     static synchronized void checkDependencies(String id, java.util.function.Predicate<String> has) {
         Mutable value = get(id);
-        if (value.phase != Phase.ACTIVE) return;
+        if (value.phase != Phase.ACTIVE && value.phase != Phase.SYNCED) return;
         value.required.clear();
         value.optional.clear();
         HookDependencies.check(id, has, value.required, value.optional);
@@ -289,11 +294,12 @@ public final class HookStatus {
             case REMOVED -> hasCallbackError(value) ? "回调异常" : "已结束（初始化完成）";
             case ROLLED_BACK -> "已回滚";
             case BLOCKED -> "不可用（前置失败）";
-            case ACTIVE -> {
+            case ACTIVE, SYNCED -> {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty())) yield "入口检查失败";
                 if (hasCallbackError(value)) yield "回调异常";
                 if (!value.required.isEmpty()) yield "必要依赖不可用";
                 if (!value.optional.isEmpty()) yield "可选依赖不可用";
+                if (value.phase == Phase.SYNCED) yield "已同步";
                 if (value.targets.isEmpty() || value.targets.stream().anyMatch(point -> !point.checked)) yield "待检查";
                 if (callbacksVerified(value)) yield "回调正常";
                 yield value.targets.stream().anyMatch(point -> point.completed)
@@ -307,11 +313,12 @@ public final class HookStatus {
             case REMOVED -> hasCallbackError(value) ? Health.ERROR : Health.DONE;
             case OFF -> Health.OFF;
             case WAITING, RESTART, INSTALLING -> Health.PENDING;
-            case ACTIVE -> {
+            case ACTIVE, SYNCED -> {
                 if (value.targets.stream().anyMatch(point -> !point.checkError.isEmpty()) || hasCallbackError(value))
                     yield Health.ERROR;
                 if (!value.required.isEmpty()) yield Health.ERROR;
                 if (!value.optional.isEmpty()) yield Health.DEGRADED;
+                if (value.phase == Phase.SYNCED) yield Health.OK;
                 if (!callbacksVerified(value) || value.targets.stream().anyMatch(point -> !point.checked))
                     yield Health.PENDING;
                 yield Health.OK;

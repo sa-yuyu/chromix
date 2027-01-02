@@ -17,6 +17,21 @@ public final class HookStatusTest {
         HookStatus.registered(point, check); HookStatus.installed(id);
         return point;
     }
+    @Test public void verifiedCacheSyncKeepsDependenciesWithoutRegisteringHooks() {
+        String id = "omnibox_site_search_flag";
+        HookStatus.synced(id, SiteSearchCache.KEY);
+        HookStatus.checkDependencies(id, key -> !"turl_jni_remove".equals(key));
+        assertEquals(HookStatus.Health.DEGRADED, HookStatus.entry(id).health);
+        assertEquals(java.util.List.of("turl_jni_remove"), HookStatus.entry(id).missingOptional);
+        HookStatus.checkDependencies(id, key -> true);
+        assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+        assertTrue(HookStatus.entry(id).checked);
+        assertFalse(HookStatus.isInstalled(id));
+        assertEquals(0, HookStatus.entry(id).registered);
+        HookStatus.disabled(id);
+        assertEquals(HookStatus.Health.OFF, HookStatus.entry(id).health);
+    }
+
     @Test public void appendingTargetsPreservesChecksAndFailuresUntilReinstalled() {
         for (String id : java.util.List.of("omnibox_engine_bar", "omnibox_site_search_add", "ntp_limit")) {
             int[] checked = {0};

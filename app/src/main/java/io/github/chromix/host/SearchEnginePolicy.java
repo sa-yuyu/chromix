@@ -13,9 +13,7 @@ import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.SearchEngineBackup;
-import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.io.File;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.*;
@@ -39,7 +37,7 @@ public final class SearchEnginePolicy {
     private static volatile boolean enabled;
     private static volatile boolean awaitingScan;
     private static volatile boolean active;
-    private static HookHandle flagHook;
+    private static SiteSearchCache flagCache;
     private static final AtomicBoolean finalizeResetOnLoad = new AtomicBoolean();
 
     public record Engine(String keyword, String shortName, boolean isDefault, boolean prepopulated,
@@ -105,9 +103,23 @@ public final class SearchEnginePolicy {
         return enabled && (active || (awaitingScan && detected));
     }
 
-    public static void install(ScriptStore store, ClassLoader loader) {
-        if (!enabled) {
+    public static void sync(ScriptStore store) {
+        syncFlag(store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES));
+    }
+
+    private static synchronized void syncFlag(boolean requested) {
+        if (!requested) {
             active = false;
+            if (flagCache != null) {
+                flagCache.restore();
+                flagCache = null;
+            }
+            HookStatus.disabled(FLAG_ID);
+            return;
+        }
+        if (!enabled) {
+            // Native command-line features are fixed at startup.
+            HookStatus.restartRequired(FLAG_ID);
             return;
         }
         if (awaitingScan && ChromeHostResolver.siteSearchDetected()) {
@@ -121,20 +133,10 @@ public final class SearchEnginePolicy {
             active = false;
             return;
         }
-        if (flagHook != null) return;
+        if (flagCache != null) return;
         try {
-            Field flagField = ChromeHostResolver.requireField("site_search_flag_field");
-            Method isEnabledMethod = ChromeHostResolver.require("site_search_flag_enabled");
-            Object instance = flagField.get(null);
-            if (instance == null) throw new IllegalStateException("OmniboxSiteSearch flag instance is null");
-            flagHook = HookInstaller.method(isEnabledMethod, new HookInstaller.Callback(FLAG_ID) {
-                @Override protected void beforeCall(HookInstaller.Call call) {
-                    if (call.thisObject == instance && enabled && ChromeCommandLineFeatures.siteSearchExpanded()
-                            && store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)) {
-                        call.setResult(true);
-                    }
-                }
-            });
+            flagCache = SiteSearchCache.enable();
+            HookStatus.synced(FLAG_ID, SiteSearchCache.KEY);
             active = true;
         } catch (Throwable failure) {
             active = false;

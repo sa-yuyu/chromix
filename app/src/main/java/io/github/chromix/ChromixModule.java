@@ -356,7 +356,7 @@ public final class ChromixModule extends XposedModule {
             resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
             resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));
             resolvedStep("SEARCH_ENGINES", () -> {
-                SearchEnginePolicy.install(store, loader);
+                SearchEnginePolicy.sync(store);
                 SearchEnginePolicy.finalizePendingResetIfNeeded();
             });
             resolvedStep("NTP_SHORTCUTS", () -> NtpShortcutsPolicy.sync(store));

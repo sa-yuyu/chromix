@@ -118,6 +118,10 @@ final class ChromeSearchEngineHooks {
         Method update = statusMedUpdateRef;
         if (update == null || Looper.myLooper() != Looper.getMainLooper()) return;
         for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) {
+            if (!switcherEnabled(holder.ui)) {
+                holder.dropdown.dismiss();
+                holder.tempEngine = null;
+            }
             if (holder.sessionActive) holder.updateSearchHint();
         }
         for (WeakReference<Object> ref : new ArrayList<>(statusByActivity.values())) {
@@ -771,11 +775,17 @@ final class ChromeSearchEngineHooks {
                 }
                 boolean urlHasFocus = editing(statusMed);
                 if (!urlHasFocus) NewTabAddressBar.checkTabletSelection(activity);
-                if (!switcherEnabled(ui)) return;
-
+                boolean enabled = switcherEnabled(ui);
+                if (!enabled && a11yOverridden.isEmpty()) return;
                 Object model = statusMedModel.get(statusMed);
                 if (model == null) return;
                 Object currentClick = modelGet.invoke(model, clickKey);
+                if (!enabled) {
+                    // Chrome can retain the previous click property across focus changes.
+                    // Clear only our listener so the binder also resets its accessibility label.
+                    if (currentClick instanceof EngineClick) setEngineClick(statusMed, null);
+                    return;
+                }
                 Object fuseboxClick = statusMedFuseboxClick.get(statusMed);
                 boolean replaceable = currentClick == null || currentClick instanceof EngineClick
                         || (fuseboxClick != null && currentClick == fuseboxClick);

@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 85;
+    public static final int SCHEMA = 86;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -87,7 +87,7 @@ public final class ChromeDexIndex {
             "omnibox_manager", "omnibox_source", "omnibox_default_allowed", "omnibox_last_text",
             "omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size",
             "omnibox_header",
-            "site_search_flag_field", "site_search_flag_enabled",
+            "site_search_flag_field", "site_search_flag_enabled", "site_search_flag_key", "site_search_flag_cache",
             "turl_factory_get", "turl_service_native_ptr", "turl_service_run_loaded",
             "turl_service_is_loaded", "turl_service_default",
             "turl_service_observer_remove", "turl_service_observer_add",

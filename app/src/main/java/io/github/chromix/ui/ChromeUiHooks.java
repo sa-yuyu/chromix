@@ -12,6 +12,7 @@ import io.github.chromix.host.HookInstaller;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.HostReflection;
 import io.github.chromix.host.NtpShortcutsPolicy;
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.R;
 import io.github.chromix.script.ChromeFlag;
@@ -161,6 +162,7 @@ public final class ChromeUiHooks {
             if (flag == ChromeFlag.CONFIRM_DOWNLOAD || flag == ChromeFlag.DOWNLOADER_ENABLED) downloads.run();
             if (!ChromeHostResolver.ready()) return;
             switch (flag) {
+                case CUSTOM_SEARCH_ENGINES -> syncSearchEngines(ui);
                 case HIDE_SEARCH_HISTORY -> ChromeOmniboxHooks.sync(ui);
                 case APP_MENU_ENTRY, DOWNLOADER_ENABLED -> installMenu(ui);
                 case PAGE_INFO_ENTRY, HIDE_SITE_ABOUT, HIDE_SITE_HISTORY -> syncPageInfo(ui);
@@ -178,8 +180,14 @@ public final class ChromeUiHooks {
     static void syncOptions(NativeScriptUi ui) {
         if (ui.syncDownloads != null) ui.syncDownloads.run();
         ChromeOmniboxHooks.sync(ui);
+        syncSearchEngines(ui);
         syncPageInfo(ui);
         syncBars(ui);
+    }
+
+    private static void syncSearchEngines(NativeScriptUi ui) {
+        SearchEnginePolicy.sync(ui.store);
+        ChromeSearchEngineHooks.refreshActiveStatusIcons();
     }
 
     private static void syncBars(NativeScriptUi ui) {

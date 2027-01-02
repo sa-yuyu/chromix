@@ -73,8 +73,8 @@ final class ChromeSettingsPage {
                 () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
                 value -> {
                     store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
-                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
-                    page.refresh.run();
+                    // Refresh after the shared option listener has synchronized the flag.
+                    ui.post(page.refresh);
                 });
         Object downloads = prefs.category(strings.getString(R.string.downloads));
         ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, downloads);
@@ -163,8 +163,8 @@ final class ChromeSettingsPage {
                 () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
                 value -> {
                     store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
-                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
-                    page.refresh.run();
+                    // Refresh after the shared option listener has synchronized the flag.
+                    ui.post(page.refresh);
                 });
         Object features = prefs.category(strings.getString(R.string.features));
         Object manageEngines = prefs.row(features, strings.getString(R.string.manage_search_engines), "",

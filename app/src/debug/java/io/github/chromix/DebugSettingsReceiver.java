@@ -17,6 +17,8 @@ import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.adblock.AdBlockHookStatus;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.adblock.DebugFilterRules;
+import io.github.chromix.host.ChromeHostResolver;
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
@@ -86,6 +88,23 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             }
             if ("status".equals(op) && "adblock.status".equals(key)) {
                 setResult(Activity.RESULT_OK, service.debugStatus().put("instance", instance).toString(), null);
+                return;
+            }
+            if ("status".equals(op) && "site_search.status".equals(key)) {
+                Object flag = ChromeHostResolver.requireField("site_search_flag_field").get(null);
+                String name = (String) ChromeHostResolver.require("site_search_flag_key").invoke(flag);
+                var values = (java.util.Map<?, ?>) ChromeHostResolver.requireField("site_search_flag_cache").get(null);
+                JSONObject result = new JSONObject();
+                synchronized (values) {
+                    result.put("cached", String.valueOf(values.get(name)));
+                }
+                result.put("enabled", ChromeHostResolver.require("site_search_flag_enabled").invoke(flag));
+                result.put("active", SearchEnginePolicy.isActive());
+                result.put("safe", String.valueOf(context.getSharedPreferences(
+                        "org.chromium.chrome.browser.flags.SafeModeValues", 0).getAll().get(name)));
+                result.put("normal", String.valueOf(context.getSharedPreferences(
+                        context.getPackageName() + "_preferences", 0).getAll().get(name)));
+                setResult(Activity.RESULT_OK, result.toString(), null);
                 return;
             }
             if ("status".equals(op) && "hooks.status".equals(key)) {

@@ -34,7 +34,7 @@ final class ChromeDexSearchEngines {
     static final String RUNNABLE = "Ljava/lang/Runnable;";
 
     static final String[] KEYS = {
-            "site_search_flag_field", "site_search_flag_enabled",
+            "site_search_flag_field", "site_search_flag_enabled", "site_search_flag_key", "site_search_flag_cache",
             "turl_factory_get", "turl_service_native_ptr", "turl_service_run_loaded",
             "turl_service_is_loaded", "turl_service_default",
             "turl_service_observer_remove", "turl_service_observer_add",
@@ -182,6 +182,48 @@ final class ChromeDexSearchEngines {
             String flagType = index.require("site_search_flag_field").result();
             return unique(index.methods(flagType), m -> instance(m) && signature(m, "Z"));
         });
+        index.resolve("site_search_flag_key", () -> {
+            Method enabled = index.implementation(index.require("site_search_flag_enabled"));
+            Method key = index.referenced(enabled, ref -> enabled.getDefiningClass().equals(ref.getDefiningClass())
+                    && signature(ref, STRING));
+            if (!instance(key)) throw new IllegalStateException("Expected a per-flag key");
+            return key;
+        });
+        index.resolveField("site_search_flag_cache", () -> {
+            Method enabled = index.implementation(index.require("site_search_flag_enabled"));
+            Method lookup = index.referenced(enabled, ref -> signature(ref, "Z", STRING, "Ljava/util/function/Supplier;"));
+            FieldReference cache = booleanCache(lookup);
+            return uniqueField(index.fields(lookup.getDefiningClass()), f -> staticField(f) && f.equals(cache));
+        });
+    }
+
+    // ValuesReturned.getReturnedOrNewBoolValue synchronizes on the same map it reads and writes.
+    private static FieldReference booleanCache(Method lookup) {
+        String map = "Ljava/util/HashMap;";
+        String object = "Ljava/lang/Object;";
+        FieldReference field = uniqueField(fieldReferences(lookup, "sget-object"),
+                f -> map.equals(f.getType()) && lookup.getDefiningClass().equals(f.getDefiningClass()));
+        var code = instructions(lookup);
+        if (instance(lookup) || code.size() < 2 || code.get(0).getOpcode() != Opcode.SGET_OBJECT
+                || !(code.get(0) instanceof ReferenceInstruction load) || !field.equals(load.getReference()) || code.get(1).getOpcode() != Opcode.MONITOR_ENTER
+                || !(load instanceof OneRegisterInstruction source)
+                || source.getRegisterA() != ((OneRegisterInstruction) code.get(1)).getRegisterA())
+            throw new IllegalStateException("Unrecognized flag cache lock");
+        int register = source.getRegisterA();
+        boolean read = false, written = false, unboxed = false;
+        for (Instruction insn : code) {
+            if (insn.getOpcode() == Opcode.MONITOR_EXIT) break;
+            if (!(insn instanceof ReferenceInstruction ref) || !(ref.getReference() instanceof MethodReference call)
+                    || !(insn instanceof FiveRegisterInstruction args)) continue;
+            if (map.equals(call.getDefiningClass()) && args.getRegisterC() == register) {
+                read |= "get".equals(call.getName()) && signature(call, object, object);
+                written |= "put".equals(call.getName()) && signature(call, object, object, object);
+            }
+            unboxed |= "Ljava/lang/Boolean;".equals(call.getDefiningClass())
+                    && "booleanValue".equals(call.getName()) && signature(call, "Z");
+        }
+        if (!read || !written || !unboxed) throw new IllegalStateException("Unrecognized boolean cache");
+        return field;
     }
 
     private void discoverTemplateUrlService() {

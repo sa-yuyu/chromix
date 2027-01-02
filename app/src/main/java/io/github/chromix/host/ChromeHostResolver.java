@@ -112,9 +112,14 @@ public final class ChromeHostResolver {
         return state != null && state.dex().members().containsKey("ntp_under_limit")
                 && NtpCapacity.current(new File(context.getApplicationInfo().sourceDir), state.capacityBuild());
     }
+    private static boolean hasSiteSearchFlag(Map<String, ?> members) {
+        return members.containsKey("site_search_flag_field") && members.containsKey("site_search_flag_enabled")
+                && members.containsKey("site_search_flag_key") && members.containsKey("site_search_flag_cache");
+    }
+
     static boolean siteSearchReady(Context context) throws Exception {
         CachedState state = HookCache.open(context).current();
-        return state != null && state.dex().members().containsKey("site_search_flag_enabled")
+        return state != null && hasSiteSearchFlag(state.dex().members())
                 && NtpCapacity.current(new File(context.getApplicationInfo().sourceDir), state.siteSearchBuild());
     }
 
@@ -218,7 +223,7 @@ public final class ChromeHostResolver {
                         timing.mark("bind");
                     }
                     boolean needCapacity = supportsNativeHooks() && methods.containsKey("ntp_under_limit");
-                    boolean needSiteSearch = supportsNativeHooks() && methods.containsKey("site_search_flag_enabled");
+                    boolean needSiteSearch = supportsNativeHooks() && hasSiteSearchFlag(methods);
                     NtpCapacity.ScanResult elf = (needCapacity || needSiteSearch) ? NtpCapacity.scanAll(base) : NtpCapacity.ScanResult.EMPTY;
                     timing.mark("nativeScan");
                     String capacity = needCapacity ? elf.capacityBuild() : "";
@@ -231,7 +236,7 @@ public final class ChromeHostResolver {
                 String build = state.capacityBuild();
                 String ssBuild = state.siteSearchBuild();
                 capacityDetected = build != null && !build.isEmpty() && methods.containsKey("ntp_under_limit");
-                siteSearchDetected = ssBuild != null && !ssBuild.isEmpty() && methods.containsKey("site_search_flag_enabled");
+                siteSearchDetected = ssBuild != null && !ssBuild.isEmpty() && hasSiteSearchFlag(methods);
                 HookInstaller.log("HOST_RESOLVE source=" + (cached ? "cache" : "dex") + " available=" + methods.size()
                         + " jni=" + resolvedJni.size() + " unavailable=" + errors.keySet()
                         + " themeAttrs=" + resolvedTheme.size() + " apk=" + fingerprint.substring(0, 12));
