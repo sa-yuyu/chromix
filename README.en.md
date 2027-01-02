@@ -23,16 +23,13 @@
 
 ## Features
 
-- **Userscripts**: Powered by the [Violentmonkey 2.50.0](userscripts/vendor/violentmonkey/src/injected/web) runtime with `.user.js` install preview, local import, syntax-highlighted editor, per-site toggles/exclusions, common GM APIs, page/isolated worlds, and same/cross-origin iframe support.
-- **Rust Ad Blocking**: Built-in `adblock-rust` engine for network filtering, query-parameter stripping, CSP injection, cosmetic hiding with an element picker, and [Brave scriptlets](adblock-rust/resources/brave/README.md). Auto-selects regional built-in lists on first setup (EasyList, AdGuard Mobile Ads, trusted-by-default uBlock filters, plus AdGuard Chinese in CN; custom and manual lists supported).
-- **Homepage & New Tab Enhancements**: Native Chrome settings integration for opening your homepage on startup (optionally keeping previous tabs) or via the **+** button, showing only manually added shortcuts, and multi-row shortcuts (supports >8 shortcuts on compatible builds).
-- **Site controls** lets you hide **About this site** and **Past visits** independently under **Module settings → Chrome settings → Toolbars and shortcuts → Site controls**. Both options are off by default and take effect the next time you open the panel. Browsing history is unaffected. The icon on the left of the address bar stays visible by default. Restart Chrome after changing that setting.
-- **Bottom toolbar and bottom address bar**: restore Chrome’s Settings → Appearance → Toolbar option on phones. Each bar has separate switches for the tab panel and custom menu. Both menus share item order and visibility. Exit, Settings and Collapse stay in the footer. A separate Settings tile is hidden by default and can be enabled in the menu editor. Expand Userscripts or Ad blocking in place for the current page. Long lists scroll with the menu. Each page holds up to eight tools. Swipe across the tools to switch pages. Edit menu appears last by default and can be moved or hidden. The bottom toolbar adds Back, Forward and Home buttons. The bottom address bar stays visible on new tabs. Enable **Keep input at the bottom** to keep it above the keyboard while typing.
-- **QR scanner**: Optionally replace Google Lens in the address bar and new tab search box of regular tabs. Scan offline using the camera or a photo, with flashlight support and a preview before opening links.
-- **Custom Search Engines**: Unlocks Chrome’s native search engine and site search manager (with an integrated **+ Add search engine** entry and default-engine reset), plus an address bar icon dropdown for temporary default-search switching while preserving native site-search icons.
+- **Userscripts**: Powered by the [Violentmonkey 2.50.0](userscripts/vendor/violentmonkey/src/injected/web) runtime, with full support for common GM APIs, page/isolated worlds, and same/cross-origin iframes.
+- **Rust Ad Blocking**: Built-in `adblock-rust` engine for network filtering, query-parameter stripping, CSP injection, cosmetic hiding with an element picker, and [Brave scriptlets](adblock-rust/resources/brave/README.md).
+- **Homepage & New Tab Enhancements**: Native Chrome settings integration for opening your homepage on startup.
+- **Bottom Toolbar & Bottom Address Bar**: Restores Chrome’s Settings → Appearance → Toolbar option on phones. Each bar can independently enable the tab panel and custom menu.
+- **QR Scanner**: Optionally replace the Google Lens button in the address bar and new tab page of regular tabs with an offline QR code scanner.
+- **Custom Search Engines**: Unlocks Chrome’s native search engine and site search manager, plus an address bar icon dropdown for temporarily switching the default search engine.
 - **External Downloaders & Network Controls**: Forward web downloads to external managers such as ADM, 1DM, or Aria2, and toggle native **Disable WebRTC** (blocks non-proxied UDP) and **Disable QUIC** (falls back to TCP).
-- **Privacy & Incognito Isolation**: Runs entirely locally with zero telemetry. Incognito mode is off by default and can be enabled per feature (ad blocking, userscripts, external downloader) without persisting incognito block counts or module logs.
-- **Backup & Restore**: Export userscripts, custom ad rules, custom search engines, and Chrome settings into a ZIP archive with previewable section-level merge or replace restore.
 
 ## Quick start
 
@@ -40,7 +37,7 @@
 
 1. Download and install an APK from [Releases](https://github.com/sa-yuyu/chromix/releases) (stable for daily use, pre-release for upcoming features).
 2. Enable **chromix** in **LSPosed Manager** with scope limited to **Chrome** (`com.android.chrome`).
-3. Force-stop and reopen Chrome, then manage all features under **⋮ → Settings → chromix**. Under **Toolbars and shortcuts**, you can independently show or hide Userscripts and Ad blocking in the built-in Chrome menu and in site controls. The custom menu has its own visibility settings.
+3. Force-stop and reopen Chrome, then manage all features under **⋮ → Settings → chromix**.
 
 > [!IMPORTANT]
 > **Ad blocking starts turned off.** Enable the ad filtering switch in **Settings → chromix → Module settings** before use.
@@ -50,7 +47,7 @@
 
 ## Chrome compatibility
 
-chromix dynamically locates and verifies Java and native entry points at runtime (with per-build caches and automatic fallback to regular CDP). Compatibility is maintained for Android Chrome Stable.
+chromix dynamically locates and verifies Java and native entry points at runtime (with per-build caches and automatic fallback to regular CDP).
 
 The following builds (`arm64-v8a`) have passed device verification:
 
