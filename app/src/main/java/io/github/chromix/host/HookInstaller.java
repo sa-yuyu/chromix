@@ -5,7 +5,11 @@ import io.github.chromix.core.ChromixPolicy;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.Set;
 
 import io.github.libxposed.api.XposedInterface;
@@ -52,6 +56,11 @@ public final class HookInstaller {
         private Throwable throwable;
         private boolean returnEarly;
         public Call(Object owner, Object[] args) { thisObject = owner; this.args = args; }
+        // Framework overloads may include a referrer or ComponentCaller.
+        public <T> T argument(Class<T> type) {
+            for (Object arg : args) if (type.isInstance(arg)) return type.cast(arg);
+            return null;
+        }
         public Object getResult() { return result; }
         public boolean hasThrowable() { return throwable != null; }
         public Throwable getThrowable() { return throwable; }
@@ -84,13 +93,17 @@ public final class HookInstaller {
             return intercept(chain, null);
         }
         private Object intercept(XposedInterface.Chain chain, HookStatus.Target target) throws Throwable {
-            if (!hasBefore && !hasAfter) {
+            return intercept(chain, target, null, 0, null);
+        }
+        private Object intercept(XposedInterface.Chain chain, HookStatus.Target target,
+                Listener[] listeners, int next, Object[] args) throws Throwable {
+            if (listeners == null && !hasBefore && !hasAfter) {
                 Object result = chain.proceed();
                 if (target != null) HookStatus.completed(target, null);
                 return result;
             }
             Invocation invocation = new Invocation(id, target);
-            Call call = new Call(chain.getThisObject(), chain.getArgs().toArray());
+            Call call = new Call(chain.getThisObject(), args == null ? chain.getArgs().toArray() : args);
             if (hasBefore) {
                 Object[] originalArgs = call.args.length > 0 ? call.args.clone() : null;
                 try { invoke(call, true, invocation); }
@@ -101,7 +114,14 @@ public final class HookInstaller {
                 }
             }
             if (!call.returnEarly) {
-                try { call.outcome(hasBefore ? chain.proceed(call.args) : chain.proceed(), null); }
+                try {
+                    if (listeners != null && next < listeners.length) {
+                        Listener listener = listeners[next];
+                        call.outcome(listener.callback.intercept(chain, listener.point, listeners, next + 1, call.args), null);
+                    } else {
+                        call.outcome(hasBefore || args != null ? chain.proceed(call.args) : chain.proceed(), null);
+                    }
+                }
                 catch (Throwable hostFailure) { call.outcome(null, hostFailure); }
             }
             if (hasAfter) {
@@ -132,7 +152,11 @@ public final class HookInstaller {
     }
     private interface Installation<T> { T install(); }
     private static <T> T install(Callback callback, String target, Installation<T> action) {
-        HookStatus.attempting(callback.id, target);
+        return install(callback, target, false, action);
+    }
+    private static <T> T install(Callback callback, String target, boolean append, Installation<T> action) {
+        if (append) HookStatus.appending(callback.id, target);
+        else HookStatus.attempting(callback.id, target);
         try { T result = action.install(); HookStatus.installed(callback.id); return result; }
         catch (RuntimeException | Error failure) { HookStatus.failed(callback.id, failure); throw failure; }
     }
@@ -152,19 +176,43 @@ public final class HookInstaller {
             return register(executable, callback);
         });
     }
-    public static Set<HookHandle> group(java.util.Map<? extends Executable, Callback> methods) {
+    /** Extend a logical hook without retiring its previously registered callbacks. */
+    public static HookHandle additional(Executable member, Callback callback) {
+        return install(callback, member.toString(), true, () -> register(member, callback));
+    }
+    public static Set<HookHandle> group(Map<? extends Executable, Callback> methods) {
+        return group(methods, HookInstaller::register, HookHandle::unhook);
+    }
+
+    /** Only explicitly shared methods join a chain. Rollback removes this group's listeners only. */
+    public static void sharedGroup(Map<? extends Executable, Callback> methods, Executable... shared) {
+        Set<Executable> keys = Set.of(shared);
+        group(methods, (method, callback) -> keys.contains(method)
+                ? subscribe(method, callback) : (Runnable) register(method, callback)::unhook, Runnable::run);
+    }
+
+    public static Runnable sharedMethod(Executable member, Callback callback) {
+        return install(callback, member.toString(), () -> subscribe(member, callback));
+    }
+
+    public static void sharedAdditional(Executable member, Callback callback) {
+        install(callback, member.toString(), true, () -> subscribe(member, callback));
+    }
+
+    private static <T> Set<T> group(Map<? extends Executable, Callback> methods,
+            BiFunction<Executable, Callback, T> register, Consumer<T> remove) {
         Callback first = methods.values().iterator().next();
         return install(first, methods.keySet().toString(), () -> {
-            Set<HookHandle> handles = new LinkedHashSet<>();
+            Set<T> handles = new LinkedHashSet<>();
             try {
                 methods.forEach((method, callback) -> {
                     if (!first.id.equals(callback.id)) throw new IllegalArgumentException("Mixed hook group");
-                    handles.add(register(method, callback));
+                    handles.add(register.apply(method, callback));
                 });
                 return handles;
             } catch (RuntimeException | Error failure) {
-                for (HookHandle handle : handles) {
-                    try { handle.unhook(); } catch (Throwable rollback) { failure.addSuppressed(rollback); }
+                for (T handle : handles) {
+                    try { remove.accept(handle); } catch (Throwable rollback) { failure.addSuppressed(rollback); }
                 }
                 throw failure;
             }
@@ -187,6 +235,60 @@ public final class HookInstaller {
             }
         });
     }
+    private record Listener(Callback callback, HookStatus.Target point) {}
+    private static final Map<Executable, Shared> sharedHooks = new HashMap<>();
+
+    private static final class Shared {
+        final String id;
+        HookHandle handle;
+        volatile Listener[] listeners;
+
+        Shared(Listener first) {
+            id = first.callback.id;
+            listeners = new Listener[]{first};
+        }
+
+        Object dispatch(XposedInterface.Chain chain) throws Throwable {
+            Listener[] snapshot = listeners;
+            if (snapshot.length == 0) return chain.proceed();
+            Listener first = snapshot[0];
+            return first.callback.intercept(chain, first.point, snapshot, 1, null);
+        }
+    }
+
+    private static Runnable subscribe(Executable method, Callback callback) {
+        HookStatus.Target point = HookStatus.target(callback.id, method.toString());
+        point.alternative = callback.alternativeEntry();
+        Listener listener = new Listener(callback, point);
+        Shared entry;
+        synchronized (sharedHooks) {
+            Shared existing = sharedHooks.get(method);
+            if (existing == null) {
+                entry = new Shared(listener);
+                entry.handle = framework.hook(method).setId(entry.id)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(entry::dispatch);
+                sharedHooks.put(method, entry);
+            } else {
+                entry = existing;
+                Listener[] next = java.util.Arrays.copyOf(entry.listeners, entry.listeners.length + 1);
+                next[next.length - 1] = listener;
+                entry.listeners = next;
+            }
+        }
+        verify(method, point, entry.handle, entry.id);
+        return () -> {
+            synchronized (sharedHooks) {
+                var remaining = new java.util.ArrayList<>(java.util.Arrays.asList(entry.listeners));
+                if (!remaining.remove(listener)) return;
+                entry.listeners = remaining.toArray(new Listener[0]);
+                if (remaining.isEmpty()) {
+                    entry.handle.unhook();
+                    sharedHooks.remove(method);
+                }
+            }
+        };
+    }
+
     private static HookHandle register(Executable executable, Callback callback) {
         XposedInterface api = framework;
         if (api == null) throw new IllegalStateException("Module has not been loaded");
@@ -194,15 +296,18 @@ public final class HookInstaller {
         point.alternative = callback.alternativeEntry();
         HookHandle handle = api.hook(executable).setId(callback.id)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> callback.intercept(chain, point));
+        verify(executable, point, handle, callback.id);
+        return handle;
+    }
+    private static void verify(Executable executable, HookStatus.Target point, HookHandle handle, String id) {
         HookStatus.registered(point, () -> {
             // API 102 exposes metadata, not isActive(). Matching it does not prove ART dispatch.
             Executable resolved = executable instanceof Method method
                     ? executable.getDeclaringClass().getDeclaredMethod(method.getName(), method.getParameterTypes())
                     : executable.getDeclaringClass().getDeclaredConstructor(executable.getParameterTypes());
             if (!executable.equals(resolved) || !executable.equals(handle.getExecutable())
-                    || !callback.id.equals(handle.getId())) throw new IllegalStateException("Hook target mismatch");
+                    || !id.equals(handle.getId())) throw new IllegalStateException("Hook target mismatch");
         });
-        return handle;
     }
     private static Callback callback(Object[] parameters) {
         if (parameters.length == 0 || !(parameters[parameters.length - 1] instanceof Callback callback))

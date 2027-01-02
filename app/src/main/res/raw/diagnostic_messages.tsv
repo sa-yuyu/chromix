@@ -337,6 +337,14 @@ exclude 未优先处理片段	Exclusion did not take precedence for the fragment
 {0:m}：30 秒无进展（{1}）	{0}: no progress for 30 seconds ({1})
 {0:m}；JS异常={1}	{0}. JS exception: {1}
 入口检查失败	Entry check failed
+已注册 {0:n} 个目标 · 已触发 {1:n} 个	Registered targets: {0} · Triggered targets: {1}
+缺少必要依赖　{0}	Missing required dependencies: {0}
+缺少可选依赖　{0}	Missing optional dependencies: {0}
+必要依赖不可用	Required dependencies unavailable
+可选依赖不可用	Optional dependencies unavailable
+注册失败	Registration failed
+回调异常：{0}	Callback error: {0}
+部分功能已降级	Some features are degraded
 回调异常	Callback error
 待检查	Awaiting check
 回调正常	Callbacks healthy

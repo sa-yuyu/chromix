@@ -8,7 +8,7 @@ import io.github.libxposed.api.XposedInterface;
 import static org.junit.Assert.*;
 
 public final class HookInstallerTest {
-    private static class Chain implements XposedInterface.Chain {
+    static class Chain implements XposedInterface.Chain {
         int calls;
         Object result = "host";
         Throwable failure;

@@ -64,7 +64,7 @@ public final class ChromeMessagePort implements AutoCloseable {
     public ChromeMessagePort(Listener listener) { this.listener = listener; }
 
     public static boolean available(boolean mainFrame) {
-        return ChromeHostResolver.ready() && ChromeHostResolver.stableChrome()
+        return ChromeHostResolver.ready() && ChromeHostResolver.supportsNativeHooks()
                 && supports(mainFrame, ChromeHostResolver::has, ChromeMessagePort::childSupported);
     }
 

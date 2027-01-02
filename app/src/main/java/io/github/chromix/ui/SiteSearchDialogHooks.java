@@ -146,7 +146,7 @@ final class SiteSearchDialogHooks {
                             Class<?> runClass = addRunnable.getClass();
                             if (hookedAddRunnableClasses.add(runClass)) {
                                 Method runMethod = runClass.getMethod("run");
-                                HookInstaller.method(runMethod, new HookInstaller.Callback(ADD_ID) {
+                                HookInstaller.additional(runMethod, new HookInstaller.Callback(ADD_ID) {
                                     @Override protected void beforeCall(HookInstaller.Call runCall) {
                                         if (Looper.myLooper() != Looper.getMainLooper()) return;
                                         if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
@@ -214,7 +214,7 @@ final class SiteSearchDialogHooks {
             });
 
             // Align "+ Add search engine" icon center (32dp slot) and title start (48dp frame) with engine rows above.
-            HookInstaller.method(prefBind, new HookInstaller.Callback(ADD_ID) {
+            HookInstaller.additional(prefBind, new HookInstaller.Callback(ADD_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     boolean ours = alignedRows.contains(call.thisObject);

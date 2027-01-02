@@ -51,6 +51,30 @@ public final class ChromeDexCandidatesTest {
         return new ImmutableField("LA;", name, type, flags, null, Set.of(), Set.of());
     }
 
+    @Test public void mediatorWithoutCookieBridgeRequiresAllThreeInstanceFields() {
+        for (int flags : List.of(0, STATIC)) {
+            var fields = List.of(field("svc", ChromeDexSearchEngines.SEARCH_ENGINE_SERVICE, 0),
+                    field("model", ChromeDexIndex.PROPERTY, 0), field("context", ChromeDexIndex.CONTEXT, 0),
+                    field("click", ChromeDexSearchEngines.ON_CLICK, flags));
+            var index = new ChromeDexIndex();
+            index.classes.put("LA;", new ImmutableClassDef("LA;", 1, "Ljava/lang/Object;", List.of(),
+                    null, Set.of(), fields, List.of()));
+            index.indexMethods();
+            assertEquals(flags == 0 ? List.of("LA;") : List.of(), index.search().statusMediators);
+        }
+    }
+
+    @Test public void menuHelperAndHandlerMustForwardMatchingFlags() {
+        String view = "Landroid/view/View;";
+        var one = new ImmutableMethodReference("LA;", "a", List.of(view, "Z"), "Z");
+        var two = new ImmutableMethodReference("LB;", "b", List.of(view, "Z", "Z"), "Z");
+        var three = new ImmutableMethodReference("LC;", "c", List.of(view, "Z", "Z", "Z"), "Z");
+        assertTrue(ChromeDexBottomBar.menuSignatures(one, two));
+        assertTrue(ChromeDexBottomBar.menuSignatures(two, three));
+        assertFalse(ChromeDexBottomBar.menuSignatures(one, three));
+        assertFalse(ChromeDexBottomBar.menuSignatures(two, two));
+    }
+
     @Test public void classCandidatesIgnoreStaticFieldsAndDoNotCountTheSameOwnerTwice() {
         for (int flags : List.of(0, STATIC)) {
             var fields = List.of(field("svc", ChromeDexSearchEngines.SEARCH_ENGINE_SERVICE, 0),

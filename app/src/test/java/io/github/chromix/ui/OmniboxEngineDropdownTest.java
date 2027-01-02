@@ -15,6 +15,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OmniboxEngineDropdownTest {
+    @Test public void synchronousIconUpdatesDoNotSuppressLaterOrOtherWindowChanges() throws Exception {
+        var updates = new ChromeSearchEngineHooks.StatusUpdates();
+        var first = new HookInstaller.Call(new Object(), new Object[0]);
+        var second = new HookInstaller.Call(new Object(), new Object[0]);
+        assertFalse(updates.includes(first.thisObject));
+        updates.begin(first);
+        assertTrue(updates.includes(first.thisObject));
+        assertFalse(updates.includes(second.thisObject));
+        updates.begin(second);
+        assertTrue(updates.includes(second.thisObject));
+        second.cleanup.run();
+        assertTrue(updates.includes(first.thisObject));
+        first.cleanup.run();
+        assertFalse(updates.includes(first.thisObject));
+    }
+
     public static final class RecordingBinder {
         final java.util.ArrayList<Object> frames = new java.util.ArrayList<>();
         public void bind(Object model, Object view, Object key) {

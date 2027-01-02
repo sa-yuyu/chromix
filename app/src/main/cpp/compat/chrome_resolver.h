@@ -400,11 +400,11 @@ inline void storeInheritanceCache(uintptr_t base, const devtools::Located& loc, 
 }
 
 inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string_view id,
-                       bool stable, bool hookAvailable, int major = 0,
+                       bool supported_host, bool hookAvailable, int major = 0,
                        const LocatorCache* cached = nullptr, LocatorCache* updated = nullptr,
                        bool* downloadCacheHit = nullptr) {
     if (downloadCacheHit) *downloadCacheHit = false;
-    if (!stable) return {"non_stable", "non_stable"};
+    if (!supported_host) return {"unsupported_host", "unsupported_host"};
     if (!hookAvailable) return {"hook_unavailable", "hook_unavailable"};
     if (const char* error = checkAbi(image, base)) return {error, error};
     Targets targets;
@@ -449,11 +449,11 @@ inline Targets resolve(const devtools::Image& image, uintptr_t base, std::string
 
 // Observer ABI and session layout are verified independently of the inline hooks.
 inline const char* resolveInheritance(const devtools::Image& image, uintptr_t base,
-                                      std::string_view id, bool stable, devtools::Located& out,
+                                      std::string_view id, bool supported_host, devtools::Located& out,
                                       int major = 0, const LocatorCache* cached = nullptr,
                                       LocatorCache* updated = nullptr, bool* cacheHit = nullptr) {
     if (cacheHit) *cacheHit = false;
-    if (!stable) return "inheritance_unverified";
+    if (!supported_host) return "inheritance_unverified";
     if (const char* error = checkAbi(image, base)) return error;
     if (!validBuildId(id)) return "invalid_build_id";
     devtools::Located loc{};
@@ -496,10 +496,10 @@ inline bool validPageLayout(const PageRestore& p, const devtools::Located& loc) 
 // Page offsets are derived from the current AttachToAgent, even on a P1 cache hit.
 // A match does not establish which Blink field means Page.enabled.
 inline PageCapability resolvePage(const devtools::Image& image, uintptr_t base, std::string_view id,
-                                  bool stable, const devtools::Located& loc, bool enabled, int major = 0,
+                                  bool supported_host, const devtools::Located& loc, bool enabled, int major = 0,
                                   const LocatorCache* cached = nullptr, LocatorCache* updated = nullptr) {
     if (!enabled) return {"disabled"};
-    if (!stable) return {"non_stable"};
+    if (!supported_host) return {"unsupported_host"};
     if (!validBuildId(id)) return {"invalid_build_id"};
     if (const char* error = checkAbi(image, base)) return {error};
     if (!loc.rfh_vtable || !loc.rfh_attach_session || !loc.session_id_offset || !loc.attach_to_agent)

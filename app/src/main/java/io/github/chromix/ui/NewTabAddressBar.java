@@ -18,6 +18,7 @@ import io.github.chromix.script.ChromeFlag;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -153,22 +154,12 @@ final class NewTabAddressBar {
     static void install(NativeScriptUi ui, Method topPreference) {
         try {
             Policy policy = new Policy(ui, topPreference);
-            HookInstaller.group(Map.of(
+            var hooks = new LinkedHashMap<>(Map.of(
                     ChromeHostResolver.require("address_regular_ntp"), new HookInstaller.Callback(ID) {
                         @Override protected void afterCall(HookInstaller.Call call) throws Exception {
                             // NORMAL/BRAND_COLOR also lets SigninButtonCoordinator hide its own view.
                             if (!call.hasThrowable() && Boolean.TRUE.equals(call.getResult()) && policy.enabled()) {
                                 call.setResult(false);
-                            }
-                        }
-                    },
-                    ChromeHostResolver.require("address_optional"), new HookInstaller.Callback(ID) {
-                        @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                            // Older sign-in UI uses an optional action, which can move inside the URL bar.
-                            Object spec = call.args[0] == null ? null : policy.buttonSpec.get(call.args[0]);
-                            if (spec != null && policy.identityDisc.getBoolean(spec)
-                                    && policy.applies(policy.toolbarProvider.get(call.thisObject))) {
-                                call.args[0] = null;
                             }
                         }
                     },
@@ -195,6 +186,20 @@ final class NewTabAddressBar {
                             }
                         }
                     }));
+            // Newer ToolbarPhone implementations no longer use ButtonData for the avatar.
+            if (ChromeHostResolver.has("address_identity_disc") && ChromeHostResolver.has("address_button_spec")) {
+                Field button = ChromeHostResolver.requireField("address_button_spec");
+                Field avatar = ChromeHostResolver.requireField("address_identity_disc");
+                hooks.put(ChromeHostResolver.require("address_optional"), new HookInstaller.Callback(ID) {
+                    @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
+                        Object spec = call.args[0] == null ? null : button.get(call.args[0]);
+                        if (spec != null && avatar.getBoolean(spec)
+                                && policy.applies(policy.toolbarProvider.get(call.thisObject))) call.args[0] = null;
+                    }
+                });
+            }
+            HookInstaller.sharedGroup(hooks, ChromeHostResolver.require("status_med_update"),
+                    ChromeHostResolver.require("status_fusebox_enabled"));
             installedPolicy = policy;
         } catch (Throwable failure) {
             HookStatus.failed(ID, failure);
@@ -209,15 +214,19 @@ final class NewTabAddressBar {
         try {
             Method inset = ChromeHostResolver.require("address_top_inset");
             Field toolbar = ChromeHostResolver.requireField("address_controller_toolbar");
+            boolean direct = inset.getParameterCount() == 1;
             var suppressed = new WeakHashMap<View, Integer>();
             HookInstaller.group(Map.of(
                     inset, new HookInstaller.Callback(INSET) {
                         @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                            if (!(toolbar.get(call.thisObject) instanceof View view)) return;
-                            if (Boolean.TRUE.equals(call.args[2]) && atBottom(view)
+                            Object receiver = direct ? call.thisObject : toolbar.get(call.thisObject);
+                            if (!(receiver instanceof View view)) return;
+                            boolean consume = direct ? (int) call.args[0] > 0 : Boolean.TRUE.equals(call.args[2]);
+                            if (consume && atBottom(view)
                                     && policy.enabled() && policy.regularNewTab(view)) {
                                 suppressed.put(view, (int) call.args[0]);
-                                call.args[2] = false;
+                                if (direct) call.args[0] = 0;
+                                else call.args[2] = false;
                             } else {
                                 suppressed.remove(view);
                             }
@@ -225,7 +234,8 @@ final class NewTabAddressBar {
                     },
                     ChromeHostResolver.require("address_reposition"), new HookInstaller.Callback(INSET) {
                         @Override protected void afterCall(HookInstaller.Call call) throws Exception {
-                            if (call.hasThrowable() || !(toolbar.get(call.thisObject) instanceof View view)) return;
+                            if (call.hasThrowable() || !(toolbar.get(call.thisObject) instanceof View view)
+                                    || (direct && !inset.getDeclaringClass().isInstance(view))) return;
                             // A preference change moves the existing toolbar without changing
                             // tabs. Chrome otherwise keeps its previous NTP bounds and avatar.
                             if (Boolean.TRUE.equals(call.args[0]) && policy.ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_CUSTOM)
@@ -236,14 +246,16 @@ final class NewTabAddressBar {
                             if (atBottom(view)) {
                                 // Chrome may have applied the inset before it moved the toolbar.
                                 if (padding > 0 && policy.enabled() && policy.regularNewTab(view)) {
-                                    inset.invoke(call.thisObject, 0, LAYOUT_BROWSING, false);
+                                    if (direct) inset.invoke(view, 0);
+                                    else inset.invoke(call.thisObject, 0, LAYOUT_BROWSING, false);
                                     suppressed.put(view, padding);
                                 }
                             } else if (atTop(view)) {
                                 // Moving back up need not fire a new system inset event.
                                 Integer previous = suppressed.remove(view);
                                 if (previous != null && previous > 0 && padding == 0 && policy.regularNewTab(view)) {
-                                    inset.invoke(call.thisObject, previous, LAYOUT_BROWSING, true);
+                                    if (direct) inset.invoke(view, previous);
+                                    else inset.invoke(call.thisObject, previous, LAYOUT_BROWSING, true);
                                 }
                             }
                         }
@@ -338,13 +350,13 @@ final class NewTabAddressBar {
         final Method classification = ChromeHostResolver.require("address_classification");
         final Method regularContext = ChromeHostResolver.require("address_regular_context");
         final Field toolbarProvider = ChromeHostResolver.requireField("address_toolbar_provider");
-        final Field buttonSpec = ChromeHostResolver.requireField("address_button_spec");
-        final Field identityDisc = ChromeHostResolver.requireField("address_identity_disc");
         final ThreadLocal<Boolean> hideIdlePlus = new ThreadLocal<>();
         final Method showEngine = ChromeHostResolver.require("address_show_engine");
         final Method refreshEngine = ChromeHostResolver.require("status_med_update");
         final Field statusProvider = ChromeHostResolver.requireField("address_status_provider");
-        final Field focused = ChromeHostResolver.requireField("status_med_url_focus");
+        final boolean explicitContext = showEngine.getParameterCount() == 2;
+        final Method pendingNavigation = explicitContext ? ChromeHostResolver.require("address_pending_navigation") : null;
+        final Field input = ChromeHostResolver.requireField(explicitContext ? "status_med_session" : "status_med_url_focus");
         final Field locationProvider = ChromeHostResolver.requireField("address_location_provider");
         final Field urlView = ChromeHostResolver.requireField("address_url_view");
 
@@ -366,18 +378,24 @@ final class NewTabAddressBar {
             return toolbarProvider.getDeclaringClass().isInstance(toolbar) && regularModel(toolbarProvider.get(toolbar));
         }
 
+        private boolean editing(Object status) throws IllegalAccessException {
+            return explicitContext ? input.get(status) != null : input.getBoolean(status);
+        }
+
         boolean idle(Object status) throws ReflectiveOperationException {
-            if (status == null || focused.getBoolean(status)) return false;
+            if (status == null || editing(status)) return false;
             Object provider = statusProvider.get(status);
             return applies(provider)
                     && Boolean.TRUE.equals(regularContext.invoke(null, classification.invoke(provider, false)))
-                    && Boolean.TRUE.equals(showEngine.invoke(status));
+                    && Boolean.TRUE.equals(explicitContext
+                            ? showEngine.invoke(status, false, pendingNavigation.invoke(status))
+                            : showEngine.invoke(status));
         }
 
         void beginStatusUpdate(HookInstaller.Call call) throws ReflectiveOperationException {
             Boolean previous = hideIdlePlus.get();
             Object provider = statusProvider.get(call.thisObject);
-            boolean hide = !focused.getBoolean(call.thisObject) && applies(provider);
+            boolean hide = !editing(call.thisObject) && applies(provider);
             if (hide == Boolean.TRUE.equals(previous)) return;
             // A nested update for another omnibox must use its own focus and tab.
             call.cleanup = () -> {

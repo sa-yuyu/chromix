@@ -1,5 +1,6 @@
 package io.github.chromix.host;
 
+import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import android.app.Activity;
 import android.content.Context;
@@ -90,7 +91,7 @@ public final class PlusHomepage {
             if (Looper.myLooper() != Looper.getMainLooper()) return;
             Activity activity = call.args.length == 1 && call.args[0] instanceof View view ? owner(view) : null;
             if (activity == null || activity.isFinishing() || activity.isDestroyed()
-                    || !"com.android.chrome".equals(activity.getPackageName())) return;
+                    || !ChromixPolicy.isBrowser(activity.getPackageName())) return;
             var selector = ChromeHostResolver.requireField("startup_selector");
             if (!selector.getDeclaringClass().isInstance(activity)) return;
             Object model = selector.get(activity);

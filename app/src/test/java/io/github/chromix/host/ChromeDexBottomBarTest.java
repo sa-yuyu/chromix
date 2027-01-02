@@ -26,10 +26,10 @@ public final class ChromeDexBottomBarTest {
             "tabs_color_order", "tabs_color_item", "tabs_merge", "tabs_ungrouper", "tabs_ungroup", "tabs_remover",
             "tabs_close", "tabs_single", "tabs_multiple", "tabs_build", "tabs_close_group", "tabs_hide_groups",
             "bottom_bar_eligible", "bottom_bar_user_enabled", "bottom_bar_tablet", "bottom_bar_automotive",
-            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate", "bottom_bar_layout",
+            "bottom_bar_show_toggle", "app_menu_delegate_model_list", "bottom_bar_enabled", "bottom_bar_inflate",
             "bottom_bar_slot_container", "bottom_bar_set_slot_visible",
             "bottom_bar_apply_theme", "bottom_bar_ripple_factory",
-            "bottom_bar_btn_tint", "bottom_bar_btn_inflate", "bottom_bar_btn_child",
+            "bottom_bar_btn_tint", "bottom_bar_btn_child",
             "bottom_bar_host_attach", "bottom_bar_host_notify",
             "bottom_bar_host_coordinator", "bottom_bar_coord_view",
             "bottom_bar_iph_show",
@@ -39,12 +39,21 @@ public final class ChromeDexBottomBarTest {
             "activity_tab_set",
             "tab_can_go_back", "tab_go_back", "tab_can_go_forward", "tab_go_forward",
             "menu_list_add_observer", "menu_list_remove_observer",
-            "app_menu_delegate_ctor", "app_menu_item_extras",
+            "app_menu_item_extras",
             "menu_key_title_condensed", "menu_key_enabled", "menu_key_checkable",
             "menu_key_checked", "menu_key_icon_show_badge", "menu_key_icon_no_tint",
             "menu_key_additional_icons",
             "activity_root_ui", "root_ui_menu_coord", "menu_coord_delegate",
             "app_menu_delegate_dismiss", "app_menu_delegate_readaloud_pos", "app_menu_delegate_readaloud_added");
+
+    @Test public void obsoleteBindingsAreNotPartOfTheHostCache() {
+        var keys = java.util.Arrays.asList(ChromeDexIndex.KEYS);
+        for (String key : java.util.List.of("bottom_bar_layout", "bottom_bar_btn_inflate",
+                "app_menu_delegate_ctor", "download_home", "settings_save", "site_search_dialog_add_save",
+                "status_icon_res_field", "omnibox_match_url")) assertFalse(key, keys.contains(key));
+        assertTrue(keys.contains("app_menu_item_extras"));
+        assertTrue(keys.contains("bottom_bar_apply_theme"));
+    }
 
     @Test public void archivedChrome159ResolvesAllBottomBarEntriesWithoutFailure() throws Exception {
         File dir = new File("../chrome-apks/com.android.chrome/159.0.8154.112/815411204-arm64-v8a");
@@ -200,7 +209,6 @@ public final class ChromeDexBottomBarTest {
         assertEquals("l", modelList.name());
         assertEquals(members.get("menu_build").result(), modelList.result());
         assertEquals("onFinishInflate", result.members().get("bottom_bar_inflate").name());
-        assertEquals("<init>", result.members().get("app_menu_delegate_ctor").name());
         assertEquals("Landroid/os/Bundle;", result.members().get("app_menu_item_extras").result());
         assertEquals(ChromeDexIndex.TAB, result.members().get("tab_can_go_back").owner());
         assertEquals("k", result.members().get("tab_can_go_back").name());

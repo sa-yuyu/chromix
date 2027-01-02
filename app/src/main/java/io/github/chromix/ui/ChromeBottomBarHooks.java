@@ -30,7 +30,6 @@ import io.github.chromix.host.HostReflection;
 import io.github.chromix.script.BottomToolbarConfig;
 import io.github.chromix.script.ChromeFlag;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,7 +45,6 @@ final class ChromeBottomBarHooks {
     private static final String ID_LAYOUT = "bottom_bar_layout";
     private static final String ID_NAV = "bottom_bar_nav_sync";
     private static final String ID_TOP_HIDE = "bottom_bar_top_hide";
-    private static final String ID_MENU = "bottom_bar_menu_sheet";
 
     private static final int[] NATIVE_SLOT_IDS = {0, 1, 2, 4, 5};
     private static final int SLOT_HOME = 0;
@@ -70,7 +68,6 @@ final class ChromeBottomBarHooks {
     private static volatile boolean layoutReady;
     private static volatile boolean navReady;
     private static volatile boolean topHideReady;
-    private static volatile boolean menuReady;
 
     private ChromeBottomBarHooks() {}
 
@@ -83,14 +80,17 @@ final class ChromeBottomBarHooks {
         }
     }
 
+    private static boolean canReadMenuDelegate() {
+        return ChromeHostResolver.has("activity_root_ui") && ChromeHostResolver.has("root_ui_menu_coord")
+                && ChromeHostResolver.has("menu_coord_delegate");
+    }
+
     static Object menuDelegate(Activity activity) {
         if (activity == null) return null;
         WeakReference<Object> ref = delegatesByActivity.get(activity);
         Object cached = ref == null ? null : ref.get();
         if (cached != null) return cached;
-        if (ChromeHostResolver.has("activity_root_ui")
-                && ChromeHostResolver.has("root_ui_menu_coord")
-                && ChromeHostResolver.has("menu_coord_delegate")) {
+        if (canReadMenuDelegate()) {
             try {
                 Object rootUi = ChromeHostResolver.get("activity_root_ui", activity);
                 if (rootUi != null) {
@@ -125,7 +125,9 @@ final class ChromeBottomBarHooks {
         delegatesByActivity.remove(activity);
         bars.entrySet().removeIf(entry -> {
             Activity owner = unwrapActivity(entry.getKey().getContext());
-            return owner == null || owner == activity;
+            if (owner != null && owner != activity) return false;
+            entry.getKey().removeOnLayoutChangeListener(entry.getValue().onLayout);
+            return true;
         });
         containerOwner.entrySet().removeIf(entry -> {
             Activity owner = unwrapActivity(entry.getKey().getContext());
@@ -163,16 +165,10 @@ final class ChromeBottomBarHooks {
             if (!topHideReady) HookStatus.disabled(ID_TOP_HIDE);
         }
         boolean firstAddressInstall = BottomAddressBarHooks.install(ui, address);
-        if (!menuReady) {
-            if ((toolbar && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU))
-                    || (address && ui.store.chrome(ChromeFlag.BOTTOM_ADDRESS_MENU))) {
-                installMenuDelegateGroup();
-            } else HookStatus.disabled(ID_MENU);
-        }
         installed = layoutReady || BottomAddressBarHooks.needsRefresh();
         if (installed && (toolbar || address)) {
             Log.i(ChromixPolicy.LOG_TAG, "US_BOTTOM_BAR_HOOKS layout=" + layoutReady
-                    + " nav=" + navReady + " topHide=" + topHideReady + " menu=" + menuReady);
+                    + " nav=" + navReady + " topHide=" + topHideReady);
             Activity resumed = ChromeUiHooks.lastResumedActivity();
             if (resumed != null) {
                 if (firstAddressInstall && ui.alive(resumed)
@@ -216,7 +212,7 @@ final class ChromeBottomBarHooks {
             boolean customOn = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
             boolean hideBack = customOn && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_HIDE_TOP_BACK);
             for (View tb : new ArrayList<>(toolbars.keySet())) {
-                safely(() -> ChromeHostResolver.call("toolbar_phone_update_menu", tb));
+                safely(() -> refreshTopMenu(tb));
             }
             for (View lb : new ArrayList<>(locationBars.keySet())) {
                 if (hideBack && isNativeBottomBarEnabled(lb.getContext())) {
@@ -255,11 +251,7 @@ final class ChromeBottomBarHooks {
         }
         if (tbClass != null && tbClass.isInstance(view)) {
             toolbars.put(view, Boolean.TRUE);
-            safely(() -> {
-                Object ctrl = ChromeHostResolver.get("toolbar_phone_menu_ctrl", view);
-                if (ctrl != null) topMenuControllers.put(ctrl, new WeakReference<>(view));
-                ChromeHostResolver.call("toolbar_phone_update_menu", view);
-            });
+            safely(() -> refreshTopMenu(view));
         }
         if (lbClass != null && lbClass.isInstance(view)) {
             locationBars.putIfAbsent(view, null);
@@ -279,17 +271,11 @@ final class ChromeBottomBarHooks {
     private static void installLayoutGroup(NativeScriptUi ui) {
         try {
             Method inflate = ChromeHostResolver.require("bottom_bar_inflate");
-            Method layout = ChromeHostResolver.require("bottom_bar_layout");
             Method setSlotVisible = ChromeHostResolver.require("bottom_bar_set_slot_visible");
-            Method applyTheme = ChromeHostResolver.require("bottom_bar_apply_theme");
             Method btnTint = ChromeHostResolver.require("bottom_bar_btn_tint");
-            Method hostAttach = ChromeHostResolver.require("bottom_bar_host_attach");
             Method iphShow = ChromeHostResolver.require("bottom_bar_iph_show");
             ChromeHostResolver.require("bottom_bar_slot_container");
-            ChromeHostResolver.require("bottom_bar_host_notify");
             ChromeHostResolver.requireField("bottom_bar_btn_child");
-            ChromeHostResolver.requireField("bottom_bar_host_coordinator");
-            ChromeHostResolver.requireField("bottom_bar_coord_view");
 
             Map<Method, HookInstaller.Callback> group = new LinkedHashMap<>();
             group.put(inflate, new AltCallback(ID_LAYOUT) {
@@ -299,15 +285,6 @@ final class ChromeBottomBarHooks {
                         BarState state = ensureBar(bar);
                         applySlots(state, ui);
                         syncNavForState(state, ui);
-                    });
-                }
-            });
-            group.put(layout, new AltCallback(ID_LAYOUT) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || !(hook.thisObject instanceof LinearLayout bar)) return;
-                    safely(() -> {
-                        BarState state = bars.get(bar);
-                        if (state != null) syncPaddingAndRippleInsets(state);
                     });
                 }
             });
@@ -325,17 +302,6 @@ final class ChromeBottomBarHooks {
                     }
                 }
             });
-            group.put(applyTheme, new AltCallback(ID_LAYOUT) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || !(hook.thisObject instanceof LinearLayout bar)) return;
-                    safely(() -> {
-                        BarState state = bars.get(bar);
-                        if (state == null) return;
-                        state.lastTintType = (Integer) hook.args[0];
-                        syncThemeToCustomButtons(state);
-                    });
-                }
-            });
             group.put(btnTint, new AltCallback(ID_LAYOUT) {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || !(hook.thisObject instanceof View container)) return;
@@ -346,6 +312,8 @@ final class ChromeBottomBarHooks {
                         ColorStateList tint = (ColorStateList) hook.args[0];
                         int type = (Integer) hook.args[1];
                         boolean typeChanged = state.lastTintType != type;
+                        // Chrome passes the same tint to all five containers.
+                        if (!typeChanged && state.lastTintList == tint) return;
                         state.lastTintList = tint;
                         state.lastTintType = type;
                         if (typeChanged) syncThemeToCustomButtons(state);
@@ -353,19 +321,23 @@ final class ChromeBottomBarHooks {
                     });
                 }
             });
-            group.put(hostAttach, new AltCallback(ID_LAYOUT) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || hook.thisObject == null) return;
-                    safely(() -> {
-                        Object coord = ChromeHostResolver.get("bottom_bar_host_coordinator", hook.thisObject);
-                        if (coord == null) return;
-                        Object view = ChromeHostResolver.get("bottom_bar_coord_view", coord);
-                        if (!(view instanceof LinearLayout bar)) return;
-                        BarState state = ensureBar(bar);
-                        state.hostRef = new WeakReference<>(hook.thisObject);
-                    });
-                }
-            });
+            if (ChromeHostResolver.has("bottom_bar_host_notify")) {
+                ChromeHostResolver.requireField("bottom_bar_host_coordinator");
+                ChromeHostResolver.requireField("bottom_bar_coord_view");
+                group.put(ChromeHostResolver.require("bottom_bar_host_attach"), new AltCallback(ID_LAYOUT) {
+                    @Override protected void afterCall(HookInstaller.Call hook) {
+                        if (hook.hasThrowable() || hook.thisObject == null) return;
+                        safely(() -> {
+                            Object coord = ChromeHostResolver.get("bottom_bar_host_coordinator", hook.thisObject);
+                            if (coord == null) return;
+                            Object view = ChromeHostResolver.get("bottom_bar_coord_view", coord);
+                            if (!(view instanceof LinearLayout bar)) return;
+                            BarState state = ensureBar(bar);
+                            state.hostRef = new WeakReference<>(hook.thisObject);
+                        });
+                    }
+                });
+            }
             group.put(iphShow, new AltCallback(ID_LAYOUT) {
                 @Override protected void beforeCall(HookInstaller.Call hook) {
                     if (navReady && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM)) {
@@ -395,12 +367,14 @@ final class ChromeBottomBarHooks {
                     if (!hook.hasThrowable()) scheduleNavSync(ui);
                 }
             });
+            List<Method> shared = new ArrayList<>();
             Class<?> proxyClass = ChromeHostResolver.require("observer_proxy").getDeclaringClass();
             for (String name : new String[]{
                     "didFinishNavigationInPrimaryMainFrame",
                     "navigationEntriesChanged"}) {
                 for (Method method : proxyClass.getDeclaredMethods()) {
                     if (!name.equals(method.getName())) continue;
+                    if ("didFinishNavigationInPrimaryMainFrame".equals(name)) shared.add(method);
                     group.put(method, new AltCallback(ID_NAV) {
                         @Override protected void afterCall(HookInstaller.Call hook) {
                             if (!hook.hasThrowable()) scheduleNavSync(ui);
@@ -408,7 +382,7 @@ final class ChromeBottomBarHooks {
                     });
                 }
             }
-            HookInstaller.group(group);
+            HookInstaller.sharedGroup(group, shared.toArray(new Method[0]));
             navReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_NAV, failure);
@@ -416,10 +390,16 @@ final class ChromeBottomBarHooks {
         }
     }
 
+    private static void refreshTopMenu(View toolbar) {
+        Object controller = ChromeHostResolver.get("toolbar_phone_menu_ctrl", toolbar);
+        if (controller != null) topMenuControllers.put(controller, new WeakReference<>(toolbar));
+        ChromeHostResolver.call("toolbar_phone_update_menu", toolbar);
+    }
+
     private static void installTopHideGroup(NativeScriptUi ui) {
         try {
             Method showBack = ChromeHostResolver.require("toolbar_phone_show_back");
-            Method updateMenu = ChromeHostResolver.require("toolbar_phone_update_menu");
+            ChromeHostResolver.require("toolbar_phone_update_menu");
             Method menuSetVisible = ChromeHostResolver.require("menu_btn_set_visible");
             Method locBackVisible = ChromeHostResolver.require("location_bar_set_back_visible");
             ChromeHostResolver.requireField("toolbar_phone_menu_ctrl");
@@ -441,20 +421,6 @@ final class ChromeBottomBarHooks {
                     if (shouldHideTopBack(lb.getContext(), ui)) hook.args[0] = Boolean.FALSE;
                 }
             });
-            group.put(updateMenu, new AltCallback(ID_TOP_HIDE) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || !(hook.thisObject instanceof View tb)) return;
-                    toolbars.put(tb, Boolean.TRUE);
-                    safely(() -> {
-                        Object ctrl = ChromeHostResolver.get("toolbar_phone_menu_ctrl", tb);
-                        if (ctrl == null) return;
-                        topMenuControllers.put(ctrl, new WeakReference<>(tb));
-                        if (shouldHideTopMenu(tb.getContext(), ui)) {
-                            ChromeHostResolver.call("menu_btn_set_visible", ctrl, false);
-                        }
-                    });
-                }
-            });
             group.put(menuSetVisible, new AltCallback(ID_TOP_HIDE) {
                 @Override protected void beforeCall(HookInstaller.Call hook) {
                     WeakReference<View> ref = topMenuControllers.get(hook.thisObject);
@@ -468,30 +434,6 @@ final class ChromeBottomBarHooks {
             topHideReady = true;
         } catch (Throwable failure) {
             HookStatus.failed(ID_TOP_HIDE, failure);
-            log(failure);
-        }
-    }
-
-    private static void installMenuDelegateGroup() {
-        try {
-            Constructor<?> ctor = ChromeHostResolver.requireConstructor("app_menu_delegate_ctor");
-            Method extras = ChromeHostResolver.require("app_menu_item_extras");
-            HookInstaller.group(Map.of(ctor, new AltCallback(ID_MENU) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    if (hook.hasThrowable() || hook.args.length == 0 || !(hook.args[0] instanceof Context ctx)) return;
-                    Activity activity = unwrapActivity(ctx);
-                    if (activity != null) {
-                        delegatesByActivity.put(activity, new WeakReference<>(hook.thisObject));
-                    }
-                }
-            }, extras, new AltCallback(ID_MENU) {
-                @Override protected void afterCall(HookInstaller.Call hook) {
-                    // Passive callback to verify menu delegate health even if ctor ran before resolver ready.
-                }
-            }));
-            menuReady = true;
-        } catch (Throwable failure) {
-            HookStatus.failed(ID_MENU, failure);
             log(failure);
         }
     }
@@ -537,6 +479,7 @@ final class ChromeBottomBarHooks {
                 containerOwner.put(view, new WeakReference<>(state));
             }
         }
+        bar.addOnLayoutChangeListener(state.onLayout);
         bars.put(bar, state);
         return state;
     }
@@ -550,7 +493,7 @@ final class ChromeBottomBarHooks {
             return;
         }
         boolean replaceTabs = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_TABS);
-        boolean customMenu = menuReady && ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU);
+        boolean customMenu = ui.store.chrome(ChromeFlag.BOTTOM_TOOLBAR_MENU) && canReadMenuDelegate();
         if (state.customized && state.replaceTabs == replaceTabs && state.customMenu == customMenu) return;
         if (state.customized) restoreNativeOrder(state);
         state.replaceTabs = replaceTabs;
@@ -713,6 +656,8 @@ final class ChromeBottomBarHooks {
         String label = ModuleStrings.string(ctx, action.label);
         button.setContentDescription(label);
         button.setTooltipText(label);
+        // A bar discovered after inflation can precede the first active tab.
+        if (action == ToolbarButton.BACK || action == ToolbarButton.FORWARD) button.setEnabled(false);
         button.setMinimumWidth(NativeUi.dp(ctx, 48));
         button.setMinimumHeight(NativeUi.dp(ctx, 48));
         button.setOnClickListener(v -> {
@@ -807,7 +752,7 @@ final class ChromeBottomBarHooks {
     }
 
     private static void scheduleNavSync(NativeScriptUi ui) {
-        if (navSyncScheduled) return;
+        if (navSyncScheduled || (Looper.myLooper() == Looper.getMainLooper() && bars.isEmpty())) return;
         navSyncScheduled = true;
         MAIN.post(() -> {
             navSyncScheduled = false;
@@ -954,6 +899,10 @@ final class ChromeBottomBarHooks {
 
     private static final class BarState {
         final LinearLayout bar;
+        final View.OnLayoutChangeListener onLayout = (view, left, top, right, bottom, oldLeft, oldTop,
+                oldRight, oldBottom) -> {
+            if (this.customized) safely(() -> syncPaddingAndRippleInsets(this));
+        };
         final List<View> originalOrder = new ArrayList<>();
         final Map<View, ViewGroup.LayoutParams> originalParams = new HashMap<>();
         final Map<View, Integer> originalVisibility = new HashMap<>();

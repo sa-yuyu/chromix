@@ -36,27 +36,27 @@ final class ChromeDexSearchEngines {
     static final String[] KEYS = {
             "site_search_flag_field", "site_search_flag_enabled",
             "turl_factory_get", "turl_service_native_ptr", "turl_service_run_loaded",
-            "turl_service_is_loaded", "turl_service_default", "turl_service_full_name",
+            "turl_service_is_loaded", "turl_service_default",
             "turl_service_observer_remove", "turl_service_observer_add",
             "turl_keyword", "turl_short_name", "turl_prepopulated", "turl_builtin_icon",
-            "turl_native_ptr", "site_search_dialog_init", "site_search_dialog_build", "site_search_dialog_service",
+            "turl_native_ptr", "site_search_dialog_init", "site_search_dialog_build",
             "site_search_settings_create", "site_search_settings_site_section", "site_search_section_mediator",
-            "site_search_add_runnable", "site_search_dialog_title_key", "site_search_dialog_add_save",
+            "site_search_add_runnable",
             "preference_icon", "preference_click_listener", "preference_bind", "view_holder_item_view",
             "site_search_cat_ptr_field", "site_search_cat_close", "site_search_jni_ptr_get",
             "omnibox_coord_enter", "omnibox_coord_mediator",
             "omnibox_med_input", "omnibox_med_controller", "omnibox_med_context",
             "omnibox_med_provider", "omnibox_med_text_provider", "omnibox_med_begin",
-            "omnibox_med_set_site", "omnibox_med_strip_keyword", "omnibox_text_get",
+            "omnibox_med_strip_keyword", "omnibox_text_get",
             "omnibox_provider_profile", "omnibox_provider_contents",
             "omnibox_input_get_site", "omnibox_input_set_site",
             "omnibox_input_user_text", "omnibox_input_page_class",
             "omnibox_input_current_url", "omnibox_input_session_mode",
             "omnibox_input_zero_suggest", "omnibox_session_mode_fn",
             "omnibox_site_ctor", "omnibox_site_keyword", "omnibox_site_full_name",
-            "omnibox_site_entered_space", "omnibox_site_starter_id", "omnibox_site_preview",
+            "omnibox_site_starter_id",
             "omnibox_controller_start", "omnibox_controller_native_ptr",
-            "omnibox_controller_sync_jni", "omnibox_match_keyword", "omnibox_match_url",
+            "omnibox_controller_sync_jni", "omnibox_match_keyword",
             "omnibox_dse_service_get", "omnibox_dse_icon",
             "profile_is_otr",
             "status_fusebox_enabled",
@@ -67,7 +67,7 @@ final class ChromeDexSearchEngines {
             "status_med_session", "status_session_input",
             "status_icon_drawable_ctor", "status_icon_bitmap_ctor",
             "status_icon_bitmap_field", "status_icon_drawable_field",
-            "status_icon_res_field", "status_icon_tint_field",
+            "status_icon_tint_field",
             "status_prop_click_key", "status_prop_icon_key",
             "status_model_get", "status_binder_bind"
     };
@@ -99,12 +99,16 @@ final class ChromeDexSearchEngines {
         void recordField(ClassDef owner, String type) {
             if (TURL.equals(type)) urlOwners.add(owner);
             if (SEARCH_ENGINE_SERVICE.equals(type) && !statusMediators.contains(owner.getType())) {
+                // CookieControlsBridge moved out of StatusMediator. Newer builds
+                // retain the model, host context and status click listener.
+                boolean controls = false, model = false, context = false, listener = false;
                 for (var field : owner.getInstanceFields()) {
-                    if (COOKIE_CONTROLS.equals(field.getType())) {
-                        statusMediators.add(owner.getType());
-                        break;
-                    }
+                    controls |= COOKIE_CONTROLS.equals(field.getType());
+                    model |= PROPERTY.equals(field.getType());
+                    context |= CONTEXT.equals(field.getType());
+                    listener |= ON_CLICK.equals(field.getType());
                 }
+                if (controls || (model && context && listener)) statusMediators.add(owner.getType());
             }
         }
 
@@ -378,10 +382,6 @@ final class ChromeDexSearchEngines {
             return unique(index.search().dialogInitializers, m -> !findJniCalls(m, nativePtr, "LJ/N;", "OJJ",
                     new String[]{"Ljava/lang/Object;", "I", "J", "J"}, 0, 1).isEmpty());
         });
-        index.resolveField("site_search_dialog_service", () -> {
-            String mediator = index.require("site_search_dialog_init").owner();
-            return uniqueField(index.fields(mediator), f -> !staticField(f) && TURL_SERVICE.equals(f.getType()));
-        });
         index.resolve("site_search_dialog_build", () -> {
             String mediator = index.require("site_search_dialog_init").owner();
             return unique(index.search().dialogBuilders, m -> signature(m, PROPERTY, "Landroid/view/View;", mediator, "I", "I"));
@@ -414,36 +414,6 @@ final class ChromeDexSearchEngines {
                 }
             }
             return uniqueJni(found);
-        });
-        index.resolve("site_search_dialog_add_save", () -> {
-            String saveAction = index.require("site_search_dialog_init").parameters().get(1);
-            Member nativePtr = index.require("turl_service_native_ptr");
-            return unique(index.search().saveActions, m -> index.implementsType(m.getDefiningClass(), saveAction)
-                    && !addCalls(m, nativePtr).isEmpty());
-        });
-        index.resolveField("site_search_dialog_title_key", () -> {
-            Method build = index.implementation(index.require("site_search_dialog_build"));
-            var code = instructions(build);
-            List<FieldReference> found = new ArrayList<>();
-            for (int i = 0; i < code.size(); i++) {
-                if (!(code.get(i) instanceof ReferenceInstruction ref)
-                        || !(ref.getReference() instanceof MethodReference call)
-                        || !CONTEXT.equals(call.getDefiningClass())
-                        || !"getString".equals(call.getName())
-                        || !signature(call, STRING, "I")) continue;
-                int end = Math.min(code.size(), i + 6);
-                for (int j = i + 1; j < end; j++) {
-                    Instruction next = code.get(j);
-                    if (next.getOpcode() == Opcode.SGET_OBJECT
-                            && next instanceof ReferenceInstruction fref
-                            && fref.getReference() instanceof FieldReference field) {
-                        found.add(field);
-                        break;
-                    }
-                }
-                break;
-            }
-            return uniqueField(found, f -> true);
         });
         index.resolve("site_search_settings_create", () -> index.anchor("custom_search_engine_item_list"));
         index.resolveField("site_search_settings_site_section", () -> {
@@ -557,41 +527,20 @@ final class ChromeDexSearchEngines {
             return unique(index.methods(med), m -> instance(m) && signature(m, "V", inputType)
                     && fieldReferences(m, "iput-object").stream().anyMatch(f -> fieldMatches(f, inputField)));
         });
-        index.resolve("omnibox_input_get_site", () -> {
-            String inputType = index.require("omnibox_med_input").result();
-            return unique(index.methods(inputType), m -> instance(m) && m.getParameterTypes().isEmpty()
-                    && isSiteSearchData(m.getReturnType()));
-        });
+        // R8 may inline both getters. The setter retains the SiteSearchData parameter.
         index.resolve("omnibox_input_set_site", () -> {
-            String inputType = index.require("omnibox_med_input").result();
-            String siteType = index.require("omnibox_input_get_site").result();
-            return unique(index.methods(inputType), m -> instance(m) && signature(m, "V", siteType));
+            String input = index.require("omnibox_med_input").result();
+            return unique(index.methods(input), m -> instance(m) && "V".equals(m.getReturnType())
+                    && m.getParameterTypes().size() == 1 && isSiteSearchData(m.getParameterTypes().get(0).toString()));
         });
-        index.resolve("omnibox_med_set_site", () -> {
-            String med = index.require("omnibox_show").owner();
-            String siteType = index.require("omnibox_input_get_site").result();
-            return unique(index.methods(med), m -> instance(m) && signature(m, "V", siteType));
-        });
-        index.resolve("omnibox_med_strip_keyword", () -> {
-            String med = index.require("omnibox_show").owner();
-            Member getSite = index.require("omnibox_input_get_site");
-            return unique(index.methods(med), m -> instance(m)
-                    && signature(m, STRING, STRING)
-                    && references(m).stream().anyMatch(r -> getSite.owner().equals(r.getDefiningClass())
-                            && getSite.name().equals(r.getName())
-                            && signature(r, getSite.result()))
-                    && references(m).stream().anyMatch(r -> STRING.equals(r.getDefiningClass())
-                            && "startsWith".equals(r.getName())
-                            && signature(r, "Z", STRING)));
+        index.resolve("omnibox_input_get_site", () -> {
+            Member setter = index.require("omnibox_input_set_site");
+            return unique(index.methods(setter.owner()), m -> instance(m) && signature(m, siteType()));
         });
         index.resolve("omnibox_site_ctor", () -> {
-            String siteType = index.require("omnibox_input_get_site").result();
+            String siteType = siteType();
             return unique(index.methods(siteType), m -> instance(m) && "<init>".equals(m.getName())
                     && m.getParameterTypes().size() == 5);
-        });
-        index.resolve("turl_service_full_name", () -> {
-            Method preview = findSiteSearchPreviewMethod();
-            return index.referenced(preview, ref -> TURL_SERVICE.equals(ref.getDefiningClass()) && signature(ref, STRING, STRING));
         });
         index.resolveField("omnibox_med_provider", () -> {
             Method preview = findSiteSearchPreviewMethod();
@@ -613,22 +562,12 @@ final class ChromeDexSearchEngines {
             return uniqueField(fieldReferences(preview, "iget-object"),
                     f -> MATCH.equals(f.getDefiningClass()) && STRING.equals(f.getType()));
         });
-        index.resolveField("omnibox_match_url", () -> {
-            Method enter = index.implementation(index.require("omnibox_coord_enter"));
-            return uniqueField(fieldReferences(enter, "iget-object"),
-                    f -> MATCH.equals(f.getDefiningClass()) && GURL.equals(f.getType()));
-        });
         index.resolve("omnibox_controller_start", () -> {
             String inputType = index.require("omnibox_med_input").result();
             return unique(index.methods(AUTOCOMPLETE_CONTROLLER),
                     m -> instance(m) && signature(m, "V", CONTENTS, inputType, "I", "Z"));
         });
         discoverSiteSearchFieldMap();
-        try {
-            index.siteSearchCtorOrder = resolveSiteSearchCtorOrder();
-        } catch (RuntimeException unavailable) {
-            index.siteSearchCtorOrder = "";
-        }
         index.resolveField("omnibox_controller_native_ptr", () ->
                 uniqueField(index.fields(AUTOCOMPLETE_CONTROLLER), f -> !staticField(f) && "J".equals(f.getType())));
         index.resolve("omnibox_controller_sync_jni", () -> {
@@ -636,43 +575,32 @@ final class ChromeDexSearchEngines {
             return index.referenced(start, ref -> "LJ/N;".equals(ref.getDefiningClass())
                     && "VIIIJOOOOZZZZ".equals(ref.getName()));
         });
+        index.resolve("omnibox_med_strip_keyword", () -> {
+            String med = index.require("omnibox_show").owner();
+            Member keyword = index.require("omnibox_site_keyword");
+            return unique(index.methods(med), m -> instance(m)
+                    && signature(m, STRING, STRING)
+                    && fieldReferences(m, "iget-object").stream().anyMatch(f -> fieldMatches(f, keyword))
+                    && references(m).stream().anyMatch(r -> STRING.equals(r.getDefiningClass())
+                            && "startsWith".equals(r.getName())
+                            && signature(r, "Z", STRING)));
+        });
         index.resolve("omnibox_input_user_text", () -> {
             Method start = index.implementation(index.require("omnibox_controller_start"));
-            String inputType = index.require("omnibox_med_input").result();
-            String getSite = index.require("omnibox_input_get_site").name();
-            String siteType = index.require("omnibox_input_get_site").result();
-            // In AutocompleteController.c, the text field is an ObservableSupplier<String> (e.g., j0),
-            // and AutocompleteInput exposes a unique ()->String called by Q() next to getSiteSearchData().
-            Member keywordField = index.require("omnibox_site_keyword");
-            // Find the String supplier field read in AutocompleteController.start right before siteType.keyword!
-            var code = instructions(start);
-            for (int i = 0; i < code.size(); i++) {
-                if (code.get(i) instanceof ReferenceInstruction ref
-                        && ref.getReference() instanceof MethodReference call
-                        && inputType.equals(call.getDefiningClass())
-                        && getSite.equals(call.getName())
-                        && signature(call, siteType)) {
-                    // Find the unique ()->String on inputType that returns the same supplier field's value.
-                    break;
-                }
-            }
-            Set<String> supplierFields = new HashSet<>();
-            for (FieldReference f : fieldReferences(start, "iget-object")) {
-                if (inputType.equals(f.getDefiningClass())) supplierFields.add(f.getName());
-            }
-            // Match the unique ()->String method on inputType reading one of those supplier fields,
-            // excluding g() which prefers k0 (displayText). j() reads only the supplier field!
-            List<Method> getters = new ArrayList<>();
-            for (Method m : index.methods(inputType)) {
-                if (!instance(m) || !signature(m, STRING) || m.getImplementation() == null) continue;
+            String input = index.require("omnibox_med_input").result();
+            var suppliers = fieldReferences(start, "iget-object");
+            return unique(index.methods(input), m -> {
+                if (!instance(m) || !signature(m, STRING)) return false;
                 var reads = fieldReferences(m, "iget-object");
-                if (reads.size() == 2 && supplierFields.contains(reads.get(0).getName())
-                        && !reads.get(0).getType().equals(STRING) && reads.get(1).getType().equals("Ljava/lang/Object;")) {
-                    getters.add(m);
-                }
-            }
-            return unique(getters, m -> true);
+                return reads.size() == 2 && suppliers.contains(reads.get(0))
+                        && reads.get(0).getType().equals(reads.get(1).getDefiningClass())
+                        && "Ljava/lang/Object;".equals(reads.get(1).getType());
+            });
         });
+        if (!index.resolved.containsKey("omnibox_input_get_site")
+                || !index.resolved.containsKey("omnibox_input_user_text")) {
+            discoverInputSuppliers();
+        }
         index.resolve("omnibox_input_page_class", () -> {
             Method start = index.implementation(index.require("omnibox_controller_start"));
             String inputType = index.require("omnibox_med_input").result();
@@ -730,33 +658,58 @@ final class ChromeDexSearchEngines {
         });
     }
 
+    private String siteType() {
+        return index.require("omnibox_input_set_site").parameters().get(0);
+    }
+
+    // Match the setter against the suppliers consumed by start() and getTextForAutocomplete().
+    // Reject any additional same-type supplier shared by both readers.
+    private void discoverInputSuppliers() {
+        index.resolveField("omnibox_site_supplier", () -> {
+            Method setter = index.implementation(index.require("omnibox_input_set_site"));
+            Method start = index.implementation(index.require("omnibox_controller_start"));
+            var reads = fieldReferences(start, "iget-object");
+            return uniqueField(fieldReferences(setter, "iget-object"),
+                    f -> setter.getDefiningClass().equals(f.getDefiningClass()) && reads.contains(f));
+        });
+        index.resolveField("omnibox_supplier_value", () -> {
+            String supplier = index.require("omnibox_site_supplier").result();
+            Method start = index.implementation(index.require("omnibox_controller_start"));
+            return uniqueField(fieldReferences(start, "iget-object"), f ->
+                    supplier.equals(f.getDefiningClass()) && "Ljava/lang/Object;".equals(f.getType()));
+        });
+        index.resolveField("omnibox_text_supplier", () -> {
+            Member site = index.require("omnibox_site_supplier");
+            Member keyword = index.require("omnibox_site_keyword");
+            Method start = index.implementation(index.require("omnibox_controller_start"));
+            Method text = index.referenced(start, r -> site.owner().equals(r.getDefiningClass()) && signature(r, STRING));
+            var reads = fieldReferences(text, "iget-object");
+            if (reads.stream().noneMatch(f -> fieldMatches(f, site))
+                    || reads.stream().noneMatch(f -> fieldMatches(f, keyword))) {
+                throw new IllegalStateException("Unexpected autocomplete text source");
+            }
+            return uniqueField(fieldReferences(start, "iget-object"), f -> reads.contains(f)
+                    && site.owner().equals(f.getDefiningClass()) && site.result().equals(f.getType())
+                    && !fieldMatches(f, site));
+        });
+    }
+
     private void discoverSiteSearchFieldMap() {
         index.resolveField("omnibox_site_keyword", () -> {
             Method start = index.implementation(index.require("omnibox_controller_start"));
-            String siteType = index.require("omnibox_input_get_site").result();
+            String siteType = siteType();
             return uniqueField(fieldReferences(start, "iget-object"),
                     f -> siteType.equals(f.getDefiningClass()) && STRING.equals(f.getType()));
         });
         index.resolveField("omnibox_site_full_name", () -> {
-            String siteType = index.require("omnibox_input_get_site").result();
+            String siteType = siteType();
             Member keyword = index.require("omnibox_site_keyword");
             return uniqueField(index.fields(siteType), f -> !staticField(f) && STRING.equals(f.getType())
                     && !f.getName().equals(keyword.name()));
         });
         index.resolveField("omnibox_site_starter_id", () -> {
-            String siteType = index.require("omnibox_input_get_site").result();
+            String siteType = siteType();
             return uniqueField(index.fields(siteType), f -> !staticField(f) && "I".equals(f.getType()));
-        });
-        index.resolveField("omnibox_site_entered_space", () -> {
-            String siteType = index.require("omnibox_input_get_site").result();
-            Method hash = index.named(siteType, "hashCode", "I");
-            return uniqueField(fieldReferences(hash, "iget-boolean"), f -> siteType.equals(f.getDefiningClass()));
-        });
-        index.resolveField("omnibox_site_preview", () -> {
-            String siteType = index.require("omnibox_input_get_site").result();
-            Member entered = index.require("omnibox_site_entered_space");
-            return uniqueField(index.fields(siteType), f -> !staticField(f) && "Z".equals(f.getType())
-                    && !f.getName().equals(entered.name()));
         });
     }
 
@@ -775,33 +728,27 @@ final class ChromeDexSearchEngines {
         });
         index.resolve("status_med_set_click", () -> {
             String med = findStatusMediatorType();
-            return unique(index.methods(med), m -> instance(m) && signature(m, "V", ON_CLICK));
+            return unique(index.methods(med), m -> instance(m)
+                    && (signature(m, "V", ON_CLICK) || signature(m, "V", ON_CLICK, "Z")));
         });
         index.resolve("status_med_search_icon", () -> {
             String med = findStatusMediatorType();
             Member update = index.require("status_med_update");
             Member setClick = index.require("status_med_set_click");
-            Set<String> calledByUpdate = new HashSet<>();
-            for (MethodReference ref : references(index.implementation(update))) {
-                if (med.equals(ref.getDefiningClass()) && signature(ref, "V")) calledByUpdate.add(ref.getName());
-            }
-            return unique(index.methods(med), m -> instance(m) && signature(m, "V")
-                    && calledByUpdate.contains(m.getName())
-                    && references(m).stream().anyMatch(ref -> med.equals(ref.getDefiningClass())
-                            && setClick.name().equals(ref.getName()) && signature(ref, "V", ON_CLICK)));
+            Method click = index.implementation(setClick);
+            var calls = references(index.implementation(update));
+            return unique(index.methods(med), m -> instance(m) && calls.contains(m)
+                    && (setClick.parameters().size() == 1 ? signature(m, "V") : signature(m, "V", "Z"))
+                    && references(m).contains(click));
         });
         index.resolve("status_med_visibility", () -> {
             String med = findStatusMediatorType();
-            Set<String> fromUpdate = new HashSet<>();
-            for (MethodReference ref : references(index.implementation(index.require("status_med_update")))) {
-                if (med.equals(ref.getDefiningClass()) && signature(ref, "V")) fromUpdate.add(ref.getName());
-            }
-            Set<String> fromSearch = new HashSet<>();
-            for (MethodReference ref : references(index.implementation(index.require("status_med_search_icon")))) {
-                if (med.equals(ref.getDefiningClass()) && signature(ref, "V")) fromSearch.add(ref.getName());
-            }
-            fromUpdate.retainAll(fromSearch);
-            return unique(index.methods(med), m -> instance(m) && signature(m, "V") && fromUpdate.contains(m.getName()));
+            var update = references(index.implementation(index.require("status_med_update")));
+            Method search = index.implementation(index.require("status_med_search_icon"));
+            var icon = references(search);
+            return unique(index.methods(med), m -> instance(m) && m.getReturnType().equals("V")
+                    && m.getParameterTypes().equals(search.getParameterTypes())
+                    && update.contains(m) && icon.contains(m));
         });
         index.resolveField("status_med_model", () -> {
             String med = findStatusMediatorType();
@@ -867,10 +814,6 @@ final class ChromeDexSearchEngines {
         index.resolveField("status_icon_drawable_field", () -> {
             String iconType = index.require("status_med_default_icon").result();
             return uniqueField(index.fields(iconType), f -> !staticField(f) && DRAWABLE.equals(f.getType()));
-        });
-        index.resolveField("status_icon_res_field", () -> {
-            String iconType = index.require("status_med_default_icon").result();
-            return uniqueField(index.fields(iconType), f -> !staticField(f) && "Ljava/lang/Integer;".equals(f.getType()));
         });
         index.resolveField("status_icon_tint_field", () -> {
             String iconType = index.require("status_med_default_icon").result();
@@ -1069,31 +1012,5 @@ final class ChromeDexSearchEngines {
             }
         }
         return false;
-    }
-
-    private String resolveSiteSearchCtorOrder() {
-        Method ctor = index.implementation(index.require("omnibox_site_ctor"));
-        String[] roleKeys = {
-                "omnibox_site_keyword", "omnibox_site_full_name",
-                "omnibox_site_starter_id", "omnibox_site_entered_space",
-                "omnibox_site_preview"
-        };
-        int[] order = new int[5];
-        Arrays.fill(order, -1);
-        for (int p = 0; p < 5; p++) {
-            FieldReference target = parameterStore(ctor, p);
-            boolean matched = false;
-            for (int r = 0; r < roleKeys.length; r++) {
-                if (fieldMatches(target, index.require(roleKeys[r]))) {
-                    if (order[r] != -1) throw new IllegalStateException("Duplicate SiteSearchData ctor role");
-                    order[r] = p;
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) throw new IllegalStateException("Unmapped SiteSearchData ctor param " + p);
-        }
-        for (int pos : order) if (pos < 0) throw new IllegalStateException("Incomplete SiteSearchData ctor map");
-        return order[0] + "," + order[1] + "," + order[2] + "," + order[3] + "," + order[4];
     }
 }

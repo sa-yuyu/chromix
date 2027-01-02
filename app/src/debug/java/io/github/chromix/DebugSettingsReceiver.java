@@ -213,6 +213,10 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
                 countHealth(counts, h);
                 hooksArr.put(new JSONObject()
                         .put("id", entry.id)
+                        .put("registered", entry.registered)
+                        .put("triggered", entry.triggered)
+                        .put("missingRequired", new JSONArray(entry.missingRequired))
+                        .put("missingOptional", new JSONArray(entry.missingOptional))
                         .put("group", entry.group != null ? entry.group.name() : "")
                         .put("health", h.name())
                         .put("state", singleLine(entry.state, 160))

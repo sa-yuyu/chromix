@@ -75,7 +75,7 @@ public final class ChromePageInfoHooks {
             Method placement = ChromeHostResolver.require("page_info_in_menu");
             Method update = ChromeHostResolver.require("status_med_update");
             Field secureIcon = ChromeHostResolver.requireField("page_info_secure_icon");
-            HookInstaller.group(Map.of(
+            HookInstaller.sharedGroup(Map.of(
                     placement, new HookInstaller.Callback(id) {
                         @Override protected void beforeCall(HookInstaller.Call call) {
                             call.setResult(false);
@@ -86,7 +86,7 @@ public final class ChromePageInfoHooks {
                             // The mediator may have cached the original flag before DEX discovery.
                             if (!secureIcon.getBoolean(call.thisObject)) secureIcon.setBoolean(call.thisObject, true);
                         }
-                    }));
+                    }), update);
             Activity owner = ChromeUiHooks.lastResumedActivity();
             if (owner != null && ui.alive(owner) && ChromeHostResolver.has("address_status_coordinator")
                     && ChromeHostResolver.has("address_status_mediator")) {

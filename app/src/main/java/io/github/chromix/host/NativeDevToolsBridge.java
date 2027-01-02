@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.host;
 
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.CdpServiceCoordinator;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
@@ -347,7 +346,8 @@ public final class NativeDevToolsBridge {
             try {
                 boolean watchService = serviceNeeded.getAsBoolean();
                 serviceState = watchService ? "preparing" : "disabled";
-                String result = nativePrepare(ChromixPolicy.PACKAGE.equals(hostPackage), chromeMajor, cachePath, watchService);
+                String result = nativePrepare(ChromeHostResolver.supportsNativeHooks(hostPackage),
+                        chromeMajor, cachePath, watchService);
                 state = result;
                 restoreState = nativeInlineStatus(false);
                 downloadState = nativeInlineStatus(true);
@@ -590,7 +590,7 @@ public final class NativeDevToolsBridge {
     private static native boolean nativeRestoreHeld(boolean release);
     private static native String nativeInlineStatus(boolean download);
     private static native String nativeActivateDownload();
-    private static native String nativePrepare(boolean stable, int chromeMajor, String cachePath, boolean watchService);
+    private static native String nativePrepare(boolean supportedHost, int chromeMajor, String cachePath, boolean watchService);
     private static native String nativeWatchService();
     private static native String nativeActivateOnUiThread();
     private static native void nativeDetectPageField();

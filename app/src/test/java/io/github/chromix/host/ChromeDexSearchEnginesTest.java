@@ -44,6 +44,34 @@ public final class ChromeDexSearchEnginesTest {
         return new File("..", DIR + "/" + name);
     }
 
+    @Test public void resolvesInlinedSiteSearchAndSessionBasedStatusOnChrome161() throws Exception {
+        String path = "build/test-fixtures/com.chrome.beta/161.0.8219.7";
+        File dir = new File(path);
+        if (!dir.isDirectory()) dir = new File("app", path);
+        File base = new File(dir, "base.apk");
+        File split = new File(dir, "split_chrome.apk");
+        assumeTrue("Local Chrome 161 APK pair missing", base.isFile() && split.isFile());
+        var result = ChromeDexIndex.scan(List.of(base, split));
+        var members = result.members();
+        for (String key : List.of("omnibox_input_set_site", "omnibox_site_supplier",
+                "omnibox_supplier_value", "omnibox_text_supplier", "omnibox_match_keyword",
+                "omnibox_med_provider", "omnibox_provider_profile", "omnibox_provider_contents",
+                "omnibox_med_strip_keyword", "status_med_session", "status_session_input",
+                "status_med_set_click", "status_med_visibility", "status_icon_drawable_ctor")) {
+            assertTrue(key + " " + result.failures().get(key), members.containsKey(key));
+        }
+        assertFalse(members.containsKey("omnibox_input_get_site"));
+        assertFalse(members.containsKey("omnibox_input_user_text"));
+        assertEquals(members.get("omnibox_site_supplier").result(), members.get("omnibox_supplier_value").owner());
+        assertEquals(members.get("omnibox_text_supplier").result(), members.get("omnibox_supplier_value").owner());
+        assertEquals(members.get("omnibox_site_ctor").owner(),
+                members.get("omnibox_input_set_site").parameters().get(0));
+        assertNotEquals(members.get("omnibox_site_supplier"), members.get("omnibox_text_supplier"));
+        assertEquals(List.of(ChromeDexSearchEngines.ON_CLICK, "Z"),
+                members.get("status_med_set_click").parameters());
+        assertEquals(List.of("Z"), members.get("status_med_visibility").parameters());
+    }
+
     @Test public void resolvesAllSearchEngineKeysAndElfBuildOnChrome159() throws Exception {
         File base = resolve("base.apk");
         File split = resolve("split_chrome.apk");
@@ -62,7 +90,6 @@ public final class ChromeDexSearchEnginesTest {
             }
         }
         if (missing.length() > 0) fail("Missing Chrome 159 bindings:" + missing);
-        assertEquals("0,1,2,3,4", result.siteSearchCtorOrder());
         assertEquals(0xbc, result.jniTargets().get("turl_jni_get_all").switchNum());
         assertEquals(0x24, result.jniTargets().get("turl_jni_set_default").switchNum());
         assertEquals(0x53, result.jniTargets().get("turl_jni_is_managed").switchNum());
@@ -71,7 +98,6 @@ public final class ChromeDexSearchEnginesTest {
         assertEquals(1, result.jniTargets().get("turl_jni_display_url").switchNum());
         assertEquals(2, result.jniTargets().get("turl_jni_add").switchNum());
         assertEquals(0x2d, result.jniTargets().get("turl_jni_remove").switchNum());
-        assertFalse(result.members().get("site_search_dialog_add_save").owner().isEmpty());
         assertEquals(List.of("Landroid/graphics/drawable/Drawable;"),
                 result.members().get("preference_icon").parameters());
         assertEquals(ChromeDexSearchEngines.CHROME_BASE_PREF,
@@ -201,13 +227,10 @@ public final class ChromeDexSearchEnginesTest {
 
         var ok = ChromeDexIndex.scanClasses(List.of(turl, service, saveIface, addImpl, med1, coord, removeCtrl));
         assertEquals("Lren/Med;", ok.members().get("site_search_dialog_init").owner());
-        assertEquals("svc", ok.members().get("site_search_dialog_service").name());
         assertEquals("open", ok.members().get("site_search_dialog_build").name());
         assertEquals(7, ok.jniTargets().get("turl_jni_display_url").switchNum());
         assertEquals(5, ok.jniTargets().get("turl_jni_add").switchNum());
         assertEquals(6, ok.jniTargets().get("turl_jni_remove").switchNum());
-        assertEquals("Lren/Add;", ok.members().get("site_search_dialog_add_save").owner());
-        assertEquals("go", ok.members().get("site_search_dialog_add_save").name());
 
         var ambiguous = ChromeDexIndex.scanClasses(List.of(turl, service, saveIface, addImpl, med1, dialogMediator("Lren/Med2;"), coord));
         assertFalse(ambiguous.members().containsKey("site_search_dialog_init"));

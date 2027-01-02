@@ -56,7 +56,7 @@ int phdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     return 1;
 }
 
-std::string prepare(bool stable, int chrome_major, const std::string& cache_path, bool watch_service) {
+std::string prepare(bool supported_host, int chrome_major, const std::string& cache_path, bool watch_service) {
     std::lock_guard<std::mutex> lock(prepare_mutex);
     if (inline_resolved && inheritance_resolved) {
         return inheritance::prepared() ? "prepared" : inheritance_result;
@@ -74,14 +74,14 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
     }
     search.build_id = extractBuildId(search.base, search.phdr, search.phnum);
 
-    verified::LocatorCacheSession cache(cache_path, search.build_id, chrome_major, stable);
+    verified::LocatorCacheSession cache(cache_path, search.build_id, chrome_major, supported_host);
     bool dl_hit = false;
     bool inh_hit = false;
 
     if (!inline_resolved) {
         inline_resolved = true;
         if (watch_service) {
-            const auto callback = !stable ? verified::ServiceCallback{0, "non_stable"}
+            const auto callback = !supported_host ? verified::ServiceCallback{0, "unsupported_host"}
                     : !native_hook ? verified::ServiceCallback{0, "hook_unavailable"}
                     : verified::serviceCallback(image, search.base, search.build_id, chrome_major, cache.current());
             service::entry = callback.entry;
@@ -90,7 +90,7 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
         }
         cache.service(search.base, service::entry.load(), watch_service);
         const auto targets = verified::resolve(
-                image, search.base, search.build_id, stable, native_hook != nullptr,
+                image, search.base, search.build_id, supported_host, native_hook != nullptr,
                 chrome_major, cache.current(), cache.update(), &dl_hit);
         ports::prepare(targets.frame_port);
         if (std::string_view(restore_status.load()) != "installed_dynamic") {
@@ -113,7 +113,7 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
     }
     if (!inheritance_resolved) {
         inheritance_result = inheritance::prepare(
-                image, search.base, search.build_id, stable, chrome_major, cache.current(), cache.update(), &inh_hit);
+                image, search.base, search.build_id, supported_host, chrome_major, cache.current(), cache.update(), &inh_hit);
         inheritance_resolved = true;
     }
     if (!cache.commit()) {
@@ -125,7 +125,7 @@ std::string prepare(bool stable, int chrome_major, const std::string& cache_path
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(
-        JNIEnv* env, jclass, jboolean stable, jint chrome_major, jstring jcache_path, jboolean watch_service) {
+        JNIEnv* env, jclass, jboolean supported_host, jint chrome_major, jstring jcache_path, jboolean watch_service) {
     std::string cache_path;
     if (jcache_path) {
         const char* chars = env->GetStringUTFChars(jcache_path, nullptr);
@@ -136,7 +136,7 @@ Java_io_github_chromix_host_NativeDevToolsBridge_nativePrepare(
             env->ExceptionClear();
         }
     }
-    return env->NewStringUTF(prepare(stable, chrome_major, cache_path, watch_service).c_str());
+    return env->NewStringUTF(prepare(supported_host, chrome_major, cache_path, watch_service).c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

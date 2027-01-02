@@ -26,7 +26,7 @@ bool held(bool release);
 namespace inheritance {
 bool prepared();
 std::string unavailable(const std::string& build_id, const std::string& reason);
-std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable,
+std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool supported_host,
                     int chrome_major = 0, const verified::LocatorCache* cached = nullptr,
                     verified::LocatorCache* updated = nullptr, bool* cache_hit = nullptr);
 std::string activateOnUiThread();

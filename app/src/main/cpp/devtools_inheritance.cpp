@@ -252,20 +252,20 @@ std::string unavailable(const std::string& build_id, const std::string& reason) 
     return reason;
 }
 
-std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool stable,
+std::string prepare(devtools::Image& image, uintptr_t base, const std::string& build_id, bool supported_host,
                     int chrome_major, const verified::LocatorCache* cached,
                     verified::LocatorCache* updated, bool* cache_hit) {
     Located loc{};
     bool inh_hit = false;
     if (const char* error = verified::resolveInheritance(
-            image, base, build_id, stable, loc, chrome_major, cached, updated, &inh_hit)) {
+            image, base, build_id, supported_host, loc, chrome_major, cached, updated, &inh_hit)) {
         return unavailable(build_id, error);
     }
     __android_log_print(ANDROID_LOG_INFO, kTag, "inheritance locator=%s slots=%u",
                         inh_hit ? "cache" : "dynamic", loc.rfh_vtable_slots);
 
     const auto page = verified::resolvePage(
-            image, base, build_id, stable, loc, CHROMIX_PAGE_RESTORE, chrome_major, cached, updated);
+            image, base, build_id, supported_host, loc, CHROMIX_PAGE_RESTORE, chrome_major, cached, updated);
     __android_log_print(ANDROID_LOG_INFO, kTag, "page locator=%s allocator=%u",
                         page.error ? page.error : (page.cached ? "cache" : "dynamic"),
                         static_cast<unsigned>(page.allocator));

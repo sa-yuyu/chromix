@@ -56,8 +56,6 @@ final class ChromeDexSettings {
                 "Landroid/view/View;", "Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;")));
         index.resolve("settings_created", () -> unique(index.methods(EMPTY), method -> instance(method)
                 && signature(method, "V", "Landroid/view/View;", "Landroid/os/Bundle;")));
-        index.resolve("settings_save", () -> unique(index.methods(EMPTY), method -> instance(method)
-                && signature(method, "V", "Landroid/os/Bundle;") && strings(method).contains("ImageSrc")));
         index.resolve("settings_main", () -> unique(index.methods("Lorg/chromium/chrome/browser/settings/MainSettings;"),
                 method -> instance(method) && signature(method, "V", "Ljava/lang/String;", "Landroid/os/Bundle;")));
         index.resolve("settings_navigation", () -> unique(index.methods("Lorg/chromium/chrome/browser/settings/SettingsNavigationFactory;"),

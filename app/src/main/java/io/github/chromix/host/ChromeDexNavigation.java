@@ -136,8 +136,19 @@ final class ChromeDexNavigation {
                     .collect(java.util.stream.Collectors.toList());
             if (urls.size() != 1) throw new IllegalStateException("Ambiguous NTP resolver");
             MethodReference url = urls.get(0);
-            return unique(index.methods(url.getDefiningClass()), m -> m.equals(url) && instance(m)
-                    && m.getImplementation() != null && strings(m).contains("chrome://newtab/"));
+            Method resolver = index.implementation(Member.of(url, false));
+            if (!instance(resolver) || resolver.getImplementation() == null)
+                throw new IllegalStateException("Invalid NTP resolver");
+            // The canonical URL switch may remain in the mapped value's accessor.
+            if (!strings(resolver).contains("chrome://newtab/")) {
+                Method value = index.referenced(resolver, r -> signature(r, STRING));
+                if (!instance(value) || !strings(value).contains("chrome://newtab/")
+                        || references(resolver).stream().noneMatch(r -> r.getName().equals("get")
+                                && signature(r, "Ljava/lang/Object;", "Ljava/lang/Object;"))) {
+                    throw new IllegalStateException("Unknown NTP mapping");
+                }
+            }
+            return resolver;
         });
         for (boolean dialog : new boolean[]{true, false}) {
             index.resolve(dialog ? "plus_group_dialog" : "plus_group_strip", () -> unique(index.anchored("MobileNewTabOpened."),

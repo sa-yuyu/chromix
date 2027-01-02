@@ -4,7 +4,9 @@ package io.github.chromix.host;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ReloadWorkers;
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
+import android.os.Process;
 import android.os.Looper;
 import android.os.SystemClock;
 import io.github.chromix.host.HookCache.CachedState;
@@ -64,7 +66,6 @@ public final class ChromeHostResolver {
     private static volatile boolean siteSearchDetected;
     private static volatile Map<String, AccessibleObject> bindings = Map.of();
     private static volatile Map<String, JniBinding> jniBindings = Map.of();
-    private static volatile int[] siteSearchCtorOrder = new int[0];
     private static volatile Map<String, String> failures = Map.of();
     private static volatile Map<String, Integer> themeAttrs = Map.of();
     private static volatile String hostPackage = "";
@@ -77,16 +78,28 @@ public final class ChromeHostResolver {
     public static long firstDrawDeadline() { return firstDrawDeadline; }
     static boolean capacityDetected() { return capacityDetected; }
     static boolean siteSearchDetected() { return siteSearchDetected; }
-    static boolean stableChrome() { return ChromixPolicy.PACKAGE.equals(hostPackage); }
+    static boolean supportsNativeHooks(String host, boolean arm64) {
+        return arm64 && ChromixPolicy.isBrowser(host);
+    }
+    static boolean supportsNativeHooks(String host) {
+        return supportsNativeHooks(host, Process.is64Bit() && "arm64-v8a".equals(Build.SUPPORTED_ABIS[0]));
+    }
+    static boolean supportsNativeHooks() { return supportsNativeHooks(hostPackage); }
     public static boolean has(String key) { return bindings.containsKey(key) || jniBindings.containsKey(key); }
+    static final class MissingBinding extends IllegalStateException {
+        final String key;
+        MissingBinding(String key, String message) {
+            super(message);
+            this.key = key;
+        }
+    }
     public static JniBinding requireJni(String key) {
         JniBinding found = jniBindings.get(key);
         if (found != null) return found;
         String reason = ready ? failures.getOrDefault(key, "Unavailable") : "Preparing";
         if (reported.add(key + ":" + reason)) HookInstaller.log("HOST_JNI_UNAVAILABLE key=" + key + " reason=" + reason);
-        throw new IllegalStateException("Chrome JNI 入口不可用：" + key + " (" + reason + ")");
+        throw new MissingBinding(key, "Chrome JNI 入口不可用：" + key + " (" + reason + ")");
     }
-    public static int[] siteSearchCtorOrder() { return siteSearchCtorOrder; }
     public static int themeAttr(Context host, String name) {
         if (host == null || name == null || hostPackage.isEmpty() || !hostPackage.equals(host.getPackageName())) {
             return 0;
@@ -167,7 +180,6 @@ public final class ChromeHostResolver {
             timing.mark("dispatch");
             Map<String, AccessibleObject> methods = new LinkedHashMap<>();
             Map<String, JniBinding> resolvedJni = new LinkedHashMap<>();
-            int[] resolvedCtorOrder = new int[0];
             Map<String, String> errors = new LinkedHashMap<>();
             Map<String, Integer> resolvedTheme = Map.of();
             try {
@@ -186,7 +198,7 @@ public final class ChromeHostResolver {
                 if (refresh) {
                     // Hashing the full APK can itself outlast the first frame. Share one
                     // deadline across windows, including recreation during discovery.
-                    if (!cached && stableChrome()) {
+                    if (!cached && ChromixPolicy.PACKAGE.equals(hostPackage)) {
                         markColdStartup(context);
                     }
                     fingerprint = HookCache.fingerprint(cache.apks);
@@ -205,8 +217,8 @@ public final class ChromeHostResolver {
                         bindAll(state.dex(), loader, methods, resolvedJni, errors, false);
                         timing.mark("bind");
                     }
-                    boolean needCapacity = stableChrome() && methods.containsKey("ntp_under_limit");
-                    boolean needSiteSearch = stableChrome() && methods.containsKey("site_search_flag_enabled");
+                    boolean needCapacity = supportsNativeHooks() && methods.containsKey("ntp_under_limit");
+                    boolean needSiteSearch = supportsNativeHooks() && methods.containsKey("site_search_flag_enabled");
                     NtpCapacity.ScanResult elf = (needCapacity || needSiteSearch) ? NtpCapacity.scanAll(base) : NtpCapacity.ScanResult.EMPTY;
                     timing.mark("nativeScan");
                     String capacity = needCapacity ? elf.capacityBuild() : "";
@@ -215,7 +227,6 @@ public final class ChromeHostResolver {
                     cache.publish(fingerprint, state);
                     timing.mark("publish");
                 }
-                resolvedCtorOrder = parseCtorOrder(state.dex().siteSearchCtorOrder());
                 resolvedTheme = state.themeAttrs();
                 String build = state.capacityBuild();
                 String ssBuild = state.siteSearchBuild();
@@ -230,7 +241,6 @@ public final class ChromeHostResolver {
                 HookInstaller.log("HOST_RESOLVE_FAILED type=" + error.getClass().getName());
             } finally {
                 bindings = Map.copyOf(methods); jniBindings = Map.copyOf(resolvedJni);
-                siteSearchCtorOrder = resolvedCtorOrder;
                 failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
                 timing.mark("finalizeBindings");
                 main.post(() -> {
@@ -262,7 +272,7 @@ public final class ChromeHostResolver {
         if (member != null) return member;
         String reason = ready ? failures.getOrDefault(key, "Unavailable") : "Preparing";
         if (reported.add(key + ":" + reason)) HookInstaller.log("HOST_BINDING_UNAVAILABLE key=" + key + " reason=" + reason);
-        throw new IllegalStateException("Chrome 入口不可用：" + key + " (" + reason + ")");
+        throw new MissingBinding(key, "Chrome 入口不可用：" + key + " (" + reason + ")");
     }
     public static Object call(String key, Object receiver, Object... args) {
         try { return require(key).invoke(receiver, args); }
@@ -295,22 +305,6 @@ public final class ChromeHostResolver {
         return valid;
     }
 
-    private static int[] parseCtorOrder(String encoded) {
-        if (encoded == null || encoded.isEmpty()) return new int[0];
-        String[] parts = encoded.split(",");
-        if (parts.length != 5) return new int[0];
-        int[] order = new int[5];
-        try {
-            for (int i = 0; i < 5; i++) {
-                int value = Integer.parseInt(parts[i]);
-                if (value < 0 || value >= 5) return new int[0];
-                order[i] = value;
-            }
-            return order;
-        } catch (NumberFormatException ignored) {
-            return new int[0];
-        }
-    }
     static AccessibleObject bind(ChromeDexIndex.Member member, ClassLoader loader) throws ReflectiveOperationException {
         Class<?> owner = type(member.owner(), loader);
         if (member.isField()) {

@@ -418,7 +418,7 @@ static void testVerifiedHooks(const Image& image, uintptr_t base, std::string_vi
         assert(!result.restore && !result.download && !result.release);
         assert(!result.frame_port.dispatch && !result.frame_port.caller);
     };
-    rejectedAll(resolve(image, base, id, false, true), "non_stable");
+    rejectedAll(resolve(image, base, id, false, true), "unsupported_host");
     rejectedAll(resolve(image, base, id, true, false), "hook_unavailable");
 
     for (const auto invalid : {"", "unknown"}) {
@@ -843,9 +843,9 @@ static void testRealLibrary(const char* path, LibraryMode mode = LibraryMode::Un
     else assert(unknown.download_error && std::string_view(unknown.download_error) == "download_signature_mismatch");
     std::printf("dynamic download=%d frame=%d\n", !!unknown.download, !!unknown.frame_port.dispatch);
     if (mode == LibraryMode::DynamicRestoreOnly) {
-        const auto nonStable = chromix::verified::resolve(img, base, id, false, true);
-        assert(!nonStable.restore && nonStable.restore_error
-               && std::string_view(nonStable.restore_error) == "non_stable");
+        const auto unsupportedHost = chromix::verified::resolve(img, base, id, false, true);
+        assert(!unsupportedHost.restore && unsupportedHost.restore_error
+               && std::string_view(unsupportedHost.restore_error) == "unsupported_host");
         const auto noHook = chromix::verified::resolve(img, base, id, true, false);
         assert(!noHook.restore && noHook.restore_error
                && std::string_view(noHook.restore_error) == "hook_unavailable");

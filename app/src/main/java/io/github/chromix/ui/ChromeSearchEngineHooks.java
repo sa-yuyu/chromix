@@ -6,6 +6,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -72,6 +73,20 @@ final class ChromeSearchEngineHooks {
         }
     }
 
+    // A synchronous search icon change is part of the outer update. A later
+    // icon callback (or an update in another window) still needs its own bind.
+    static final class StatusUpdates {
+        private Object active;
+
+        void begin(HookInstaller.Call call) {
+            Object previous = active;
+            active = call.thisObject;
+            call.cleanup = () -> active = previous;
+        }
+
+        boolean includes(Object mediator) { return active == mediator; }
+    }
+
     private ChromeSearchEngineHooks() {}
 
     static boolean isInstalled() { return installed; }
@@ -114,6 +129,21 @@ final class ChromeSearchEngineHooks {
         }
     }
 
+    @FunctionalInterface
+    interface InputReader {
+        Object get(Object input) throws ReflectiveOperationException;
+
+        static InputReader bind(String methodKey, String supplierKey) {
+            if (ChromeHostResolver.has(methodKey)) {
+                Method getter = ChromeHostResolver.require(methodKey);
+                return input -> getter.invoke(input);
+            }
+            Field supplier = ChromeHostResolver.requireField(supplierKey);
+            Field value = ChromeHostResolver.requireField("omnibox_supplier_value");
+            return input -> value.get(supplier.get(input));
+        }
+    }
+
     static void install(NativeScriptUi ui) {
         if (installed) return;
         if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
@@ -149,9 +179,9 @@ final class ChromeSearchEngineHooks {
             Field controllerNativePtr = ChromeHostResolver.requireField("omnibox_controller_native_ptr");
             Method textGet = ChromeHostResolver.require("omnibox_text_get");
             Method medBegin = ChromeHostResolver.require("omnibox_med_begin");
-            Method inputGetSite = ChromeHostResolver.require("omnibox_input_get_site");
+            InputReader inputGetSite = InputReader.bind("omnibox_input_get_site", "omnibox_site_supplier");
             Method inputSetSite = ChromeHostResolver.require("omnibox_input_set_site");
-            Method inputUserText = ChromeHostResolver.require("omnibox_input_user_text");
+            InputReader inputUserText = InputReader.bind("omnibox_input_user_text", "omnibox_text_supplier");
             Method inputPageClass = ChromeHostResolver.require("omnibox_input_page_class");
             Method inputSessionMode = ChromeHostResolver.require("omnibox_input_session_mode");
             Method sessionModeFn = ChromeHostResolver.require("omnibox_session_mode_fn");
@@ -167,7 +197,8 @@ final class ChromeSearchEngineHooks {
             Method statusMedVisibility = ChromeHostResolver.require("status_med_visibility");
             Field statusMedModel = ChromeHostResolver.requireField("status_med_model");
             Field statusMedContext = ChromeHostResolver.requireField("status_med_context");
-            Field statusMedUrlFocus = ChromeHostResolver.requireField("status_med_url_focus");
+            Field statusMedUrlFocus = statusMedSetClick.getParameterCount() == 2
+                    ? null : ChromeHostResolver.requireField("status_med_url_focus");
             Field statusMedDefaultIcon = ChromeHostResolver.requireField("status_med_default_icon");
             Field statusMedSiteIcon = ChromeHostResolver.requireField("status_med_site_icon");
             Field statusMedFuseboxClick = ChromeHostResolver.requireField("status_med_fusebox_click");
@@ -175,7 +206,8 @@ final class ChromeSearchEngineHooks {
             Field statusMedSession = ChromeHostResolver.requireField("status_med_session");
             Field statusSessionInput = ChromeHostResolver.requireField("status_session_input");
             Constructor<?> iconDrawableCtor = ChromeHostResolver.requireConstructor("status_icon_drawable_ctor");
-            Constructor<?> iconBitmapCtor = ChromeHostResolver.requireConstructor("status_icon_bitmap_ctor");
+            Constructor<?> iconBitmapCtor = ChromeHostResolver.has("status_icon_bitmap_ctor")
+                    ? ChromeHostResolver.requireConstructor("status_icon_bitmap_ctor") : null;
             Field iconBitmapField = ChromeHostResolver.requireField("status_icon_bitmap_field");
             Field iconDrawableField = ChromeHostResolver.requireField("status_icon_drawable_field");
             Field iconTintField = ChromeHostResolver.requireField("status_icon_tint_field");
@@ -196,27 +228,8 @@ final class ChromeSearchEngineHooks {
                     iconDrawableCtor, iconBitmapCtor, iconBitmapField, iconDrawableField, iconTintField,
                     clickKey, iconKey, modelGet, modelSet);
 
-            // Track coordinator -> mediator eagerly so direct-search works on first tap.
-            for (var ctor : coordEnter.getDeclaringClass().getDeclaredConstructors()) {
-                ctor.setAccessible(true);
-                HookInstaller.method(ctor, new HookInstaller.Callback(BAR_ID) {
-                    @Override protected void afterCall(HookInstaller.Call call) {
-                        if (call.hasThrowable()) return;
-                        try {
-                            Object coord = call.thisObject;
-                            Object med = coordMediator.get(coord);
-                            if (med != null) {
-                                mediatorCoordinator.put(med, coord);
-                                SessionHolder holder = sessionsByMediator.get(med);
-                                if (holder != null) holder.bindCoordinator(coord, med);
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                });
-            }
-
             // Hook A: Suppress Chrome 159 Fusebox '+' gate only inside focused StatusMediator.l(I), keeping NTP '+'.
-            HookInstaller.method(fuseboxEnabled, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.sharedAdditional(fuseboxEnabled, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (Boolean.TRUE.equals(suppressFusebox.get()) && switcherEnabled(ui)) {
                         call.setResult(false);
@@ -224,12 +237,14 @@ final class ChromeSearchEngineHooks {
                 }
             });
 
+            StatusUpdates updates = new StatusUpdates();
             // Confine each batch to a single synchronous tablet status update on the UI thread.
-            HookInstaller.method(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.sharedAdditional(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) throws Exception {
-                    if (Looper.myLooper() != Looper.getMainLooper()
-                            || updatingStatus || !switcherEnabled(ui)) return;
-                    boolean focused = statusMedUrlFocus.getBoolean(call.thisObject);
+                    if (Looper.myLooper() != Looper.getMainLooper() || updatingStatus) return;
+                    updates.begin(call);
+                    if (!switcherEnabled(ui)) return;
+                    boolean focused = bridge.editing(call.thisObject);
                     boolean tablet = NewTabAddressBar.tabletEngine(safeContext(statusMedContext, call.thisObject),
                             call.thisObject);
                     IconUpdate previous = bridge.iconUpdate;
@@ -238,7 +253,9 @@ final class ChromeSearchEngineHooks {
                     IconUpdate update = tablet ? new IconUpdate(statusMedModel.get(call.thisObject)) : null;
                     bridge.iconUpdate = update;
                     suppressFusebox.set(focused);
+                    HookInstaller.Call.Cleanup restore = call.cleanup;
                     call.cleanup = () -> {
+                        restore.run();
                         if (prev == null) suppressFusebox.remove();
                         else suppressFusebox.set(prev);
                         bridge.iconUpdate = previous;
@@ -252,16 +269,16 @@ final class ChromeSearchEngineHooks {
                     bridge.onStatusUpdated(call.thisObject);
                 }
             });
-            HookInstaller.method(statusMedSearchIcon, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.additional(statusMedSearchIcon, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || updatingStatus
-                            || Looper.myLooper() != Looper.getMainLooper()) return;
+                            || Looper.myLooper() != Looper.getMainLooper() || updates.includes(call.thisObject)) return;
                     bridge.onStatusUpdated(call.thisObject);
                 }
             });
 
             // Hook C: Ensure StatusView accessibility & clickable=true, focusable=false for SwitcherClickListener.
-            HookInstaller.method(binderBind, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.additional(binderBind, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (bridge.iconUpdate != null && Looper.myLooper() == Looper.getMainLooper()
                             && bridge.iconUpdate.defer(call, iconKey)) call.setResult(null);
@@ -299,7 +316,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Hook D: Track Omnibox focus sessions and trigger immediate StatusView icon refresh.
-            HookInstaller.method(medBegin, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.additional(medBegin, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     Object med = call.thisObject;
@@ -332,7 +349,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Clear any temporary default-search engine once Chrome enters native site-search mode.
-            HookInstaller.method(inputSetSite, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.additional(inputSetSite, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     SessionHolder holder = findHolderByInput(call.thisObject);
@@ -359,7 +376,7 @@ final class ChromeSearchEngineHooks {
                         if (mediator == null) return;
                         Object input = medInput.get(mediator);
                         if (input == null) return;
-                        Object siteData = inputGetSite.invoke(input);
+                        Object siteData = inputGetSite.get(input);
                         String kw;
                         boolean fromTemp;
                         if (siteData != null) {
@@ -398,7 +415,7 @@ final class ChromeSearchEngineHooks {
             });
 
             // Hook F: Route non-empty non-URL queries through temporary engine asynchronously.
-            HookInstaller.method(controllerStart, new HookInstaller.Callback(BAR_ID) {
+            HookInstaller.additional(controllerStart, new HookInstaller.Callback(BAR_ID) {
                 @Override protected void beforeCall(HookInstaller.Call call) {
                     if (Looper.myLooper() != Looper.getMainLooper() || !switcherEnabled(ui)) return;
                     if (call.args.length < 4 || call.args[1] == null) return;
@@ -408,7 +425,7 @@ final class ChromeSearchEngineHooks {
                         if (holder == null) return;
                         String kw = holder.tempKeyword();
                         if (kw.isEmpty()) return;
-                        if (inputGetSite.invoke(input) != null) return;
+                        if (inputGetSite.get(input) != null) return;
                         String userText = safeInputUserText(inputUserText, input);
                         if (!shouldInterceptTempQuery(userText, kw)) return;
                         long nativePtr = controllerNativePtr.getLong(call.thisObject);
@@ -427,7 +444,7 @@ final class ChromeSearchEngineHooks {
 
             // Hook G: Strip temporary engine keyword prefix from refine arrow / fillIntoEdit results.
             if (medStripKeyword != null) {
-                HookInstaller.method(medStripKeyword, new HookInstaller.Callback(BAR_ID) {
+                HookInstaller.additional(medStripKeyword, new HookInstaller.Callback(BAR_ID) {
                     @Override protected void afterCall(HookInstaller.Call call) {
                         if (call.hasThrowable() || !switcherEnabled(ui)) return;
                         SessionHolder holder = sessionsByMediator.get(call.thisObject);
@@ -500,10 +517,10 @@ final class ChromeSearchEngineHooks {
         return null;
     }
 
-    private static String safeInputUserText(Method inputUserText, Object input) {
+    private static String safeInputUserText(InputReader inputUserText, Object input) {
         if (input == null) return "";
         try {
-            Object val = inputUserText.invoke(input);
+            Object val = inputUserText.get(input);
             return val instanceof String s ? s : "";
         } catch (Throwable ignored) {
             return "";
@@ -703,7 +720,7 @@ final class ChromeSearchEngineHooks {
         private final Field statusMedModel, statusMedContext, statusMedUrlFocus;
         private final Field statusMedDefaultIcon, statusMedSiteIcon, statusMedFuseboxClick;
         private final Field statusMedSession, statusSessionInput;
-        private final Method inputGetSite;
+        private final InputReader inputGetSite;
         private final Field siteKeyword, siteFullName, siteStarterId;
         private final Constructor<?> iconDrawableCtor, iconBitmapCtor;
         private final Field iconBitmapField, iconDrawableField, iconTintField;
@@ -714,7 +731,7 @@ final class ChromeSearchEngineHooks {
                 Method statusMedVisibility, Field statusMedModel, Field statusMedContext,
                 Field statusMedUrlFocus, Field statusMedDefaultIcon, Field statusMedSiteIcon,
                 Field statusMedFuseboxClick, Field statusMedSession, Field statusSessionInput,
-                Method inputGetSite, Field siteKeyword, Field siteFullName, Field siteStarterId,
+                InputReader inputGetSite, Field siteKeyword, Field siteFullName, Field siteStarterId,
                 Constructor<?> iconDrawableCtor, Constructor<?> iconBitmapCtor,
                 Field iconBitmapField, Field iconDrawableField, Field iconTintField,
                 Object clickKey, Object iconKey, Method modelGet, Method modelSet) {
@@ -752,7 +769,7 @@ final class ChromeSearchEngineHooks {
                 if (activity != null) {
                     statusByActivity.put(activity, new WeakReference<>(statusMed));
                 }
-                boolean urlHasFocus = statusMedUrlFocus.getBoolean(statusMed);
+                boolean urlHasFocus = editing(statusMed);
                 if (!urlHasFocus) NewTabAddressBar.checkTabletSelection(activity);
                 if (!switcherEnabled(ui)) return;
 
@@ -790,8 +807,9 @@ final class ChromeSearchEngineHooks {
                 updatingStatus = true;
                 try {
                     if (resolved != null) modelSet.invoke(model, iconKey, resolved);
-                    statusMedSetClick.invoke(statusMed, holder.clickListener);
-                    statusMedVisibility.invoke(statusMed);
+                    setEngineClick(statusMed, holder.clickListener);
+                    if (statusMedVisibility.getParameterCount() == 0) statusMedVisibility.invoke(statusMed);
+                    else statusMedVisibility.invoke(statusMed, false);
                 } finally {
                     updatingStatus = false;
                 }
@@ -800,11 +818,22 @@ final class ChromeSearchEngineHooks {
             }
         }
 
+        private boolean editing(Object status) throws IllegalAccessException {
+            return statusMedUrlFocus == null ? statusMedSession.get(status) != null
+                    : statusMedUrlFocus.getBoolean(status);
+        }
+
+        private void setEngineClick(Object status, View.OnClickListener listener) throws ReflectiveOperationException {
+            // Only the regular omnibox and NTP replace the search engine icon, never Hub or tab search.
+            if (statusMedSetClick.getParameterCount() == 1) statusMedSetClick.invoke(status, listener);
+            else statusMedSetClick.invoke(status, listener, false);
+        }
+
         private void bindIdleEngine(Object status, Object currentClick) throws Exception {
             if (currentClick instanceof IdleEngineClick) return;
             updatingStatus = true;
             try {
-                statusMedSetClick.invoke(status, new IdleEngineClick());
+                setEngineClick(status, new IdleEngineClick());
             } finally {
                 updatingStatus = false;
             }
@@ -819,7 +848,7 @@ final class ChromeSearchEngineHooks {
         private SiteSearchInfo readSiteInfo(Object input) {
             if (input == null) return null;
             try {
-                return siteInfo(inputGetSite.invoke(input));
+                return siteInfo(inputGetSite.get(input));
             } catch (Throwable ignored) {
                 return null;
             }
@@ -861,11 +890,11 @@ final class ChromeSearchEngineHooks {
             }
             Bitmap builtIn = SearchEnginePolicy.builtInIcon(engine.templateUrl());
             if (builtIn != null && !builtIn.isRecycled()) {
-                return iconBitmapCtor.newInstance(builtIn);
+                return bitmapIcon(ctx, builtIn);
             }
             Bitmap cached = holder.dropdown.cachedIcon(engine.keyword());
             if (cached != null) {
-                return iconBitmapCtor.newInstance(cached);
+                return bitmapIcon(ctx, cached);
             }
             holder.ensureIconFetched(engine, statusMed);
             return buildMonogramIcon(holder, ctx, engine.displayName());
@@ -875,9 +904,14 @@ final class ChromeSearchEngineHooks {
                 String cacheKeyword, String label) throws Exception {
             Bitmap cached = holder.dropdown.cachedIcon(cacheKeyword);
             if (cached != null) {
-                return iconBitmapCtor.newInstance(cached);
+                return bitmapIcon(ctx, cached);
             }
             return buildMonogramIcon(holder, ctx, label);
+        }
+
+        private Object bitmapIcon(Context context, Bitmap bitmap) throws ReflectiveOperationException {
+            if (iconBitmapCtor != null) return iconBitmapCtor.newInstance(bitmap);
+            return iconDrawableCtor.newInstance(new BitmapDrawable(context.getResources(), bitmap));
         }
 
         private Object buildMonogramIcon(SessionHolder holder, Context ctx, String label)
@@ -971,7 +1005,8 @@ final class ChromeSearchEngineHooks {
         private final Field medController, medProvider, medTextProvider;
         private final Field medResult, medLastText, resultMatches, matchKeyword;
         private final Field providerProfile, providerContents;
-        private final Method textGet, inputGetSite, inputSetSite, inputUserText;
+        private final Method textGet, inputSetSite;
+        private final InputReader inputGetSite, inputUserText;
         private final Method inputPageClass, inputSessionMode;
         private final Field inputCurrentUrl, inputZeroSuggest, controllerNativePtr;
         private final Method sessionModeFn, controllerStart, syncJni, statusMedUpdate;
@@ -998,8 +1033,8 @@ final class ChromeSearchEngineHooks {
         SessionHolder(NativeScriptUi ui, Activity activity,
                 Method coordEnter, Field medController, Field medProvider, Field medTextProvider,
                 Field medResult, Field medLastText, Field resultMatches, Field matchKeyword,
-                Field providerProfile, Field providerContents, Method textGet, Method inputGetSite,
-                Method inputSetSite, Method inputUserText, Method inputPageClass,
+                Field providerProfile, Field providerContents, Method textGet, InputReader inputGetSite,
+                Method inputSetSite, InputReader inputUserText, Method inputPageClass,
                 Method inputSessionMode, Field inputCurrentUrl, Field inputZeroSuggest,
                 Method sessionModeFn, Field controllerNativePtr, Method controllerStart,
                 Method syncJni, Handler main, Method statusMedUpdate, StatusBridge bridge) {
@@ -1134,7 +1169,7 @@ final class ChromeSearchEngineHooks {
         String activeKeyword() {
             if (input != null) {
                 try {
-                    String siteKw = readSiteKeyword(inputGetSite.invoke(input));
+                    String siteKw = readSiteKeyword(inputGetSite.get(input));
                     if (!siteKw.isEmpty()) return siteKw;
                 } catch (Throwable ignored) {}
             }
@@ -1220,7 +1255,7 @@ final class ChromeSearchEngineHooks {
                 selection = null;
                 try {
                     if (sessionActive && canSwitch() && !SearchEnginePolicy.isOffTheRecord(profile)
-                            && inputGetSite.invoke(input) == null) {
+                            && inputGetSite.get(input) == null) {
                         Engine selected = pending.resolve(ui, activityRef.get(), engines);
                         if (selected != null) tempEngine = selected;
                     }
@@ -1279,7 +1314,7 @@ final class ChromeSearchEngineHooks {
                 String userText = currentUserText();
                 boolean direct = ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH);
                 boolean targetDefault = engine.isDefault() || wasActive;
-                if (inputGetSite.invoke(input) != null) {
+                if (inputGetSite.get(input) != null) {
                     inputSetSite.invoke(input, (Object) null);
                 }
 
@@ -1333,7 +1368,7 @@ final class ChromeSearchEngineHooks {
             attachHintWatcher(bar);
             if (bar.length() != 0) return;
             try {
-                Object data = inputGetSite.invoke(input);
+                Object data = inputGetSite.get(input);
                 SiteSearchInfo site = data == null ? null : bridge.siteInfo(data);
                 if (data != null && site == null) searchHint.restore(bar);
                 else searchHint.apply(bar, site);
@@ -1382,7 +1417,7 @@ final class ChromeSearchEngineHooks {
             confirmDefault(ui, activityRef.get(), service, engine, () -> {
                 tempEngine = null;
                 try {
-                    if (input != null && inputGetSite.invoke(input) != null) {
+                    if (input != null && inputGetSite.get(input) != null) {
                         inputSetSite.invoke(input, (Object) null);
                     }
                 } catch (Throwable ignored) {}
@@ -1422,7 +1457,7 @@ final class ChromeSearchEngineHooks {
                     }
                 }
                 if (input != null) {
-                    Object t = inputUserText.invoke(input);
+                    Object t = inputUserText.get(input);
                     if (t instanceof String s) return s;
                 }
             } catch (Throwable ignored) {}

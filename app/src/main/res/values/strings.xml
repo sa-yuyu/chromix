@@ -714,8 +714,8 @@
     <string name="hook_startup_tab_restore">Restore previous tabs</string>
     <string name="download_decision_failed">Chrome could not confirm the download decision. Check Downloads before retrying.</string>
     <string name="native_inline_status">Tab restore: %1$s\nDownload confirmation: %2$s\nService readiness callback: %3$s</string>
-    <string name="hook_menu_build">Build userscript menu</string>
-    <string name="hook_menu_click">Userscript menu selection</string>
+    <string name="hook_menu_build">Build menu</string>
+    <string name="hook_menu_click">Menu selection</string>
     <string name="hook_page_info">Site controls panel</string>
     <string name="hook_omnibox_basic">Basic suggestion model</string>
     <string name="hook_omnibox_publish">Dropdown list update</string>
@@ -724,7 +724,6 @@
     <string name="hook_settings_title_view">Custom page title</string>
     <string name="hook_settings_view">Create custom page</string>
     <string name="hook_settings_view_created">Custom page ready</string>
-    <string name="hook_settings_save">Save page state</string>
     <string name="hook_settings_resume">Resume page</string>
     <string name="hook_settings_pause">Pause page</string>
     <string name="hook_settings_destroy">Destroy page view</string>
@@ -735,7 +734,6 @@
     <string name="hook_settings_result_host">Host file picker result</string>
     <string name="hook_install_link">Script installation link</string>
     <string name="hook_download_delegate">Hand off page download</string>
-    <string name="hook_download_home">Open downloader</string>
     <string name="ad_hook_engine">Filter engine</string>
     <string name="ad_hook_connection">Filtering connection</string>
     <string name="ad_hook_requests">Request callbacks and confirmations</string>
@@ -855,7 +853,6 @@
     <string name="hook_bottom_address_tabs">Bottom address bar tab button</string>
     <string name="hook_bottom_address_animation">Bottom address bar new tab animation</string>
     <string name="hook_bottom_address_swipe">Swipe up on the bottom address bar</string>
-    <string name="hook_bottom_bar_menu_sheet">Custom menu delegate</string>
     <string name="bottom_toolbar">Bottom toolbar</string>
     <string name="bottom_toolbar_custom">Enhance bottom toolbar</string>
     <string name="bottom_toolbar_custom_summary">Shows Back, Forward, Home, Tabs and Menu.</string>

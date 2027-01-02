@@ -713,8 +713,8 @@
     <string name="hook_startup_tab_restore">历史标签页恢复</string>
     <string name="download_decision_failed">Chrome 未能确认下载操作，请先检查下载记录再重试。</string>
     <string name="native_inline_status">标签页恢复：%1$s\n下载确认：%2$s\n服务就绪回调：%3$s</string>
-    <string name="hook_menu_build">用户脚本菜单构建</string>
-    <string name="hook_menu_click">用户脚本菜单点击</string>
+    <string name="hook_menu_build">菜单构建</string>
+    <string name="hook_menu_click">菜单点击</string>
     <string name="hook_page_info">网站控件面板</string>
     <string name="hook_omnibox_basic">普通候选模型</string>
     <string name="hook_omnibox_publish">下拉列表更新</string>
@@ -723,7 +723,6 @@
     <string name="hook_settings_title_view">自定义页面标题</string>
     <string name="hook_settings_view">自定义页面创建</string>
     <string name="hook_settings_view_created">自定义页面就绪</string>
-    <string name="hook_settings_save">页面状态保存</string>
     <string name="hook_settings_resume">页面恢复</string>
     <string name="hook_settings_pause">页面暂停</string>
     <string name="hook_settings_destroy">页面视图销毁</string>
@@ -734,7 +733,6 @@
     <string name="hook_settings_result_host">宿主文件选择结果</string>
     <string name="hook_install_link">网页安装链接拦截</string>
     <string name="hook_download_delegate">网页下载转交</string>
-    <string name="hook_download_home">下载器打开入口</string>
     <string name="ad_hook_engine">广告规则引擎</string>
     <string name="ad_hook_connection">广告请求入口</string>
     <string name="ad_hook_requests">请求回调与动作确认</string>
@@ -854,7 +852,6 @@
     <string name="hook_bottom_address_tabs">底部地址栏标签按钮</string>
     <string name="hook_bottom_address_animation">底部地址栏新标签页动画</string>
     <string name="hook_bottom_address_swipe">底部地址栏上滑</string>
-    <string name="hook_bottom_bar_menu_sheet">自定义菜单委托</string>
     <string name="bottom_toolbar">底部工具栏</string>
     <string name="bottom_toolbar_custom">增强底部工具栏</string>
     <string name="bottom_toolbar_custom_summary">显示后退、前进、主页、标签页和菜单按钮</string>

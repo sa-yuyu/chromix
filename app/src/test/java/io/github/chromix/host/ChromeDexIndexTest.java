@@ -253,55 +253,6 @@ public class ChromeDexIndexTest {
         assertTrue(decoded.isStatic());
     }
 
-    private static ChromeDexIndex.Result downloadMenu(boolean anchor, boolean ambiguous, boolean staticTarget) {
-        String tabbed = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
-        String owner = "Lorg/chromium/chrome/browser/download/DownloadUtils;";
-        List<String> menuParameters = List.of("I", "Z", "Landroid/os/Bundle;", "LrenamedSource;");
-        List<String> homeParameters = List.of("Landroid/app/Activity;", ChromeDexIndex.TAB,
-                "Lorg/chromium/chrome/browser/profiles/OtrProfileId;", "I");
-        var parent = new ImmutableMethod("LrenamedActivity;", "renamedMenu", menuParameters.stream()
-                .map(type -> new ImmutableMethodParameter(type, Set.of(), null)).toList(), "Z", 1, Set.of(), Set.of(),
-                new ImmutableMethodImplementation(6, List.of(
-                        new ImmutableInstruction21c(Opcode.CONST_STRING, 0, new ImmutableStringReference("MobileMenuSettings")),
-                        new ImmutableInstruction11n(Opcode.CONST_4, 0, 1),
-                        new ImmutableInstruction11x(Opcode.RETURN, 0)), List.of(), List.of()));
-        var body = new java.util.ArrayList<Instruction>();
-        body.add(new ImmutableInstruction21c(Opcode.CONST_STRING, 0,
-                new ImmutableStringReference(anchor ? "MobileMenuDownloadManager" : "UnrelatedAction")));
-        body.add(new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 4, 1, 2, 3, 4, 0,
-                new ImmutableMethodReference(owner, "renamedDownloadHome", homeParameters, "Z")));
-        if (ambiguous) body.add(new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 4, 1, 2, 3, 4, 0,
-                new ImmutableMethodReference(owner, "anotherDownloadHome", homeParameters, "Z")));
-        body.add(new ImmutableInstruction11n(Opcode.CONST_4, 0, 1));
-        body.add(new ImmutableInstruction11x(Opcode.RETURN, 0));
-        var menu = new ImmutableMethod(tabbed, parent.getName(), parent.getParameters(), "Z", 1, Set.of(), Set.of(),
-                new ImmutableMethodImplementation(10, body, List.of(), List.of()));
-        var home = new ImmutableMethod(owner, "renamedDownloadHome", homeParameters.stream()
-                .map(type -> new ImmutableMethodParameter(type, Set.of(), null)).toList(), "Z",
-                staticTarget ? 9 : 1, Set.of(), Set.of(), null);
-        var second = new ImmutableMethod(owner, "anotherDownloadHome", home.getParameters(), "Z", 9, Set.of(), Set.of(), null);
-        return ChromeDexIndex.scanClasses(List.of(definition("LrenamedActivity;", "Landroid/app/Activity;", parent),
-                definition(tabbed, "LrenamedActivity;", menu), definition(owner, "Ljava/lang/Object;", home, second)));
-    }
-    @Test public void downloadHomeFollowsMenuReferenceDespiteRenamedMethod() {
-        var result = downloadMenu(true, false, true);
-        assertEquals("renamedDownloadHome", result.members().get("download_home").name());
-        assertTrue(result.members().get("download_home").isStatic());
-    }
-    @Test public void downloadHomeRequiresMenuEvidence() {
-        var result = downloadMenu(false, false, true);
-        assertFalse(result.members().containsKey("download_home"));
-        assertTrue(result.failures().get("download_home").contains("evidence"));
-    }
-    @Test public void ambiguousDownloadHomeDoesNotGuess() {
-        var result = downloadMenu(true, true, true);
-        assertFalse(result.members().containsKey("download_home"));
-        assertTrue(result.failures().get("download_home").contains("found 2"));
-    }
-    @Test public void downloadHomeRejectsChangedInstanceContract() {
-        assertFalse(downloadMenu(true, false, false).members().containsKey("download_home"));
-    }
-
     @Test public void pageInfoBindingsResolveObfuscatedViewDialogAndDismiss() {
         String pic = ChromeDexIndex.PAGE_INFO;
         String viewType = "LrenamedView;";
@@ -507,7 +458,6 @@ public class ChromeDexIndexTest {
         var result = ChromeDexIndex.scanClasses(List.of(definition(owner, "Ljava/lang/Object;", update)));
         assertTrue(result.members().containsKey("page_info_update"));
         assertTrue(result.failures().containsKey("menu_click"));
-        assertTrue(result.failures().get("download_home").contains("menu_click"));
         for (String key : ChromeDexIndex.KEYS) {
             assertTrue(key, result.members().containsKey(key) ^ result.failures().containsKey(key));
         }

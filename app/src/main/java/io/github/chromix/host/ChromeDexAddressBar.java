@@ -41,10 +41,13 @@ final class ChromeDexAddressBar {
             Method update = addressMethod("status_med_update");
             var visibility = fieldReferences(addressMethod("status_med_visibility"), "iget-boolean");
             var written = fieldReferences(update, "iput-boolean");
-            Member focus = index.require("status_med_url_focus");
+            // Input-session builds no longer store a focus boolean.
+            Member focus = index.require("status_med_search_icon").parameters().isEmpty()
+                    ? index.require("status_med_url_focus") : null;
             return uniqueField(fieldReferences(update, "iget-boolean"), field ->
                     field.getDefiningClass().equals(update.getDefiningClass())
-                            && visibility.contains(field) && !fieldMatches(field, focus) && !written.contains(field));
+                            && visibility.contains(field) && (focus == null || !fieldMatches(field, focus))
+                            && !written.contains(field));
         });
         discoverAddressPosition();
         discoverAddressRefresh();
@@ -64,6 +67,13 @@ final class ChromeDexAddressBar {
         // and the phone override that updates both height and padding.
         index.resolve("address_top_inset", () -> {
             Method update = addressMethod("address_reposition");
+            // R8 can inline the controller's inset calculation at both call sites.
+            // In that case the phone override is the shared padding/height setter.
+            String layout = index.definition(TOOLBAR_PHONE).getSuperclass();
+            if (references(update).stream().noneMatch(ref -> ref.getDefiningClass().equals(update.getDefiningClass())
+                    && signature(ref, "Z", "I", "I", "Z"))) {
+                return phoneInsetSetter(update, layout);
+            }
             Method inset = index.referenced(update, ref -> ref.getDefiningClass().equals(update.getDefiningClass())
                     && signature(ref, "Z", "I", "I", "Z"));
             if (!instance(inset) || !strings(inset).contains("The top padding to add on the toolbar is ")) {
@@ -74,16 +84,11 @@ final class ChromeDexAddressBar {
         index.resolveField("address_controller_toolbar", () -> {
             Method inset = addressMethod("address_top_inset");
             String layout = index.definition(TOOLBAR_PHONE).getSuperclass();
-            Method apply = index.referenced(inset, ref -> ref.getDefiningClass().equals(layout)
-                    && signature(ref, "V", "I"));
-            Method phone = index.named(TOOLBAR_PHONE, apply.getName(), "V", "I");
-            var calls = references(phone);
-            if (!instance(phone) || calls.stream().noneMatch(r -> r.getName().equals("setLayoutParams"))
-                    || calls.stream().noneMatch(r -> r.getName().equals("setPaddingRelative"))) {
-                throw new IllegalStateException("Unknown phone inset layout");
-            }
-            return uniqueField(fieldReferences(inset, "iget-object"), f ->
-                    f.getDefiningClass().equals(inset.getDefiningClass()) && f.getType().equals(layout));
+            Method source = inset.getDefiningClass().equals(TOOLBAR_PHONE)
+                    ? addressMethod("address_reposition") : inset;
+            if (source == inset) phoneInsetSetter(source, layout);
+            return uniqueField(fieldReferences(source, "iget-object"), f ->
+                    f.getDefiningClass().equals(source.getDefiningClass()) && f.getType().equals(layout));
         });
         index.resolveField("address_controller", () -> {
             Method update = addressMethod("address_reposition");
@@ -121,6 +126,18 @@ final class ChromeDexAddressBar {
         index.resolveField("address_status_mediator", () ->
                 uniqueField(index.fields(index.require("address_status_coordinator").result()), f ->
                         !staticField(f) && f.getType().equals(index.require("status_med_update").owner())));
+    }
+
+    private Method phoneInsetSetter(Method source, String layout) {
+        Method apply = index.referenced(source, ref -> ref.getDefiningClass().equals(layout)
+                && signature(ref, "V", "I"));
+        Method phone = index.named(TOOLBAR_PHONE, apply.getName(), "V", "I");
+        var calls = references(phone);
+        if (!instance(phone) || calls.stream().noneMatch(r -> r.getName().equals("setLayoutParams"))
+                || calls.stream().noneMatch(r -> r.getName().equals("setPaddingRelative"))) {
+            throw new IllegalStateException("Unknown phone inset layout");
+        }
+        return phone;
     }
 
     private void discoverSuggestions() {
@@ -285,8 +302,12 @@ final class ChromeDexAddressBar {
             Method update = addressMethod("status_med_update");
             Method plus = addressMethod("status_fusebox_enabled");
             Method search = addressMethod("status_med_search_icon");
-            Method shouldDisplay = index.referenced(search, r -> update.getDefiningClass().equals(r.getDefiningClass())
-                    && signature(r, "Z"));
+            // With an explicit Hub flag the renderer no longer repeats the guard.
+            boolean explicit = signature(search, "V", "Z");
+            Method shouldDisplay = index.referenced(explicit ? update : search,
+                    r -> update.getDefiningClass().equals(r.getDefiningClass())
+                            && (explicit ? signature(r, "Z", "Z", "Z") : signature(r, "Z")));
+            if (!instance(shouldDisplay)) throw new IllegalStateException("Static engine guard");
             // Only suppress the NTP plus if this host can fall through to the
             // same search icon check used by the native icon renderer.
             var calls = references(update);
@@ -295,8 +316,24 @@ final class ChromeDexAddressBar {
             }
             return shouldDisplay;
         });
+        index.resolve("address_pending_navigation", () -> {
+            Method update = addressMethod("status_med_update");
+            var pending = new ArrayList<Method>();
+            for (var ref : new HashSet<>(references(update))) {
+                if (!update.getDefiningClass().equals(ref.getDefiningClass()) || !signature(ref, "Z")) continue;
+                Method candidate = index.implementation(Member.of(ref, false));
+                if (instance(candidate) && references(candidate).stream().anyMatch(r ->
+                        r.getDefiningClass().equals("Lorg/chromium/content_public/browser/NavigationController;")
+                                && signature(r, "Lorg/chromium/content_public/browser/NavigationEntry;"))) {
+                    pending.add(candidate);
+                }
+            }
+            return unique(pending, m -> true);
+        });
         index.resolveField("address_status_provider", () -> {
-            var reads = fieldReferences(addressMethod("address_show_engine"), "iget-object");
+            Method guard = addressMethod("address_show_engine");
+            var reads = fieldReferences(guard.getParameterTypes().isEmpty()
+                    ? guard : addressMethod("address_pending_navigation"), "iget-object");
             return uniqueField(fieldReferences(addressMethod("status_med_update"), "iget-object"),
                     f -> f.getType().equals(index.require("address_location_provider").result()) && reads.contains(f));
         });

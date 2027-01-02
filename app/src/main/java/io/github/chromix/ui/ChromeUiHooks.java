@@ -28,7 +28,7 @@ import java.util.List;
 
 /** Host UI contracts resolved from the installed APK; missing entry points fail per feature. */
 public final class ChromeUiHooks {
-    public static final HookStatus.Group[] GROUPS = {HookStatus.Group.MENU, HookStatus.Group.PAGE_INFO, HookStatus.Group.DOWNLOAD_HOME, HookStatus.Group.SETTINGS, HookStatus.Group.INSTALL, HookStatus.Group.DOWNLOAD, HookStatus.Group.OMNIBOX, HookStatus.Group.BOTTOM_BAR};
+    public static final HookStatus.Group[] GROUPS = {HookStatus.Group.MENU, HookStatus.Group.PAGE_INFO, HookStatus.Group.SETTINGS, HookStatus.Group.INSTALL, HookStatus.Group.DOWNLOAD, HookStatus.Group.OMNIBOX, HookStatus.Group.BOTTOM_BAR};
     private static final int MENU_ID = 0x00cf0101;
     private static final int ADBLOCK_MENU_ID = 0x00cf0102;
     private static final String CATEGORY_KEY = "chrome_probe_module";
@@ -110,15 +110,15 @@ public final class ChromeUiHooks {
                     else intentDepth.set(depth);
                 };
                 if (depth > 0) return;
-                for (Object argument : hook.args) if (argument instanceof Intent intent) {
-                    safely(() -> ui.notificationIntent(intent));
-                    safely(() -> ui.externalLaunchIntent(intent));
-                    break;
-                }
+                Intent intent = hook.argument(Intent.class);
+                if (intent == null) return;
+                safely(() -> ui.notificationIntent(intent));
+                safely(() -> ui.externalLaunchIntent(intent));
             }
             @Override protected void afterCall(HookInstaller.Call hook) {
-                if (intentDepth.get() > 1 || hook.hasThrowable() || hook.args.length == 0
-                        || !(hook.args[0] instanceof Activity target)) return;
+                if (intentDepth.get() > 1 || hook.hasThrowable()) return;
+                Activity target = hook.argument(Activity.class);
+                if (target == null) return;
                 java.lang.ref.WeakReference<Activity> ref = new java.lang.ref.WeakReference<>(target);
                 main.post(() -> {
                     Activity live = ref.get();
@@ -150,10 +150,9 @@ public final class ChromeUiHooks {
         safely(() -> ChromeSearchEngineHooks.install(ui));
         safely(() -> SiteSearchDialogHooks.install(ui));
         safely(() -> ChromeBottomBarHooks.install(ui));
-        installGroup(HookStatus.Group.MENU, () -> installMenu(loader, ui));
+        installGroup(HookStatus.Group.MENU, () -> installMenu(ui));
         ChromePageInfoHooks.installPlacement(ui);
         installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
-        installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));
         installHostActivityResult(loader, ui);
         installGroup(HookStatus.Group.SETTINGS, () -> installSettings(loader, ui));
         ui.pages.markSettingsAttempted();
@@ -170,9 +169,29 @@ public final class ChromeUiHooks {
         });
     }
 
-    private static void installMenu(ClassLoader loader, NativeScriptUi ui) {
-        // Resolve the complete menu group before installing either callback.
-        for (String key : new String[]{"menu_build", "menu_group", "menu_builder", "menu_model", "menu_set", "menu_click"}) ChromeHostResolver.require(key);
+    private static void installMenu(NativeScriptUi ui) {
+        // Download routing only needs menu_click, even if the menu model has changed.
+        HookInstaller.method(ChromeHostResolver.require("menu_click"), new HookInstaller.Callback("menu_click") {
+            @Override protected void beforeCall(HookInstaller.Call hook) {
+                int id = (Integer) hook.args[0];
+                if (!(hook.thisObject instanceof Activity activity)) return;
+                if (id == MENU_ID || id == ADBLOCK_MENU_ID) {
+                    hook.setResult(true);
+                    ui.post(() -> visible(activity, () -> {
+                        if (id == MENU_ID) ui.panel(activity);
+                        else ui.adblockPanel(activity);
+                    }));
+                } else if (id != 0 && Boolean.TRUE.equals(hook.args[1])
+                        && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                        && ui.store.externalDownloaderEnabled()
+                        && id == ChromeBottomBarHooks.hostId(activity, "downloads_menu_id")
+                        && ui.openDownloaderDownloads(activity)) {
+                    // Leave offline pages, non-menu calls and failed launches to Chrome.
+                    hook.setResult(true);
+                }
+            }
+        });
+        for (String key : new String[]{"menu_build", "menu_group", "menu_builder", "menu_model", "menu_set"}) ChromeHostResolver.require(key);
         for (String key : new String[]{"menu_context", "menu_items", "menu_handler", "menu_model_values", "menu_row_model",
                 "menu_key_id", "menu_key_title", "menu_key_description", "menu_key_icon"}) ChromeHostResolver.requireField(key);
         Class<?> item = ChromeHostResolver.requireField("menu_row_model").getDeclaringClass();
@@ -206,22 +225,6 @@ public final class ChromeUiHooks {
                 });
             }
         });
-        HookInstaller.method(ChromeHostResolver.require("menu_click"), new HookInstaller.Callback("menu_click") {
-                    @Override protected void beforeCall(HookInstaller.Call hook) {
-                        int id = (Integer) hook.args[0];
-                        if (id != MENU_ID && id != ADBLOCK_MENU_ID) {
-                            ChromeDownloadHooks.enterMenuScope(hook.thisObject, hook.args[1]);
-                            return;
-                        }
-                        hook.setResult(true);
-                        Activity activity = (Activity) hook.thisObject;
-                        ui.post(() -> visible(activity, () -> { if (id == MENU_ID) ui.panel(activity); else ui.adblockPanel(activity); }));
-                    }
-                    @Override protected void afterCall(HookInstaller.Call hook) {
-                        int id = (Integer) hook.args[0];
-                        if (id != MENU_ID && id != ADBLOCK_MENU_ID) ChromeDownloadHooks.exitMenuScope(hook.args[1]);
-                    }
-                });
         Log.i(ChromixPolicy.LOG_TAG, "US_MENU_HOOK_READY");
     }
 

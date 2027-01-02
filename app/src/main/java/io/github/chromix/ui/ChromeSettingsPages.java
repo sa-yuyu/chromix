@@ -324,7 +324,7 @@ final class ChromeSettingsPages {
         boolean inlineTitle = ChromeHostResolver.has("settings_title_inline");
         if (!inlineTitle) ChromeHostResolver.require("settings_title_factory");
         for (String key : new String[]{"settings_title", "settings_view",
-                "settings_created", "settings_save", "fragment_activity", "lifecycle_resume", "lifecycle_pause", "lifecycle_destroy",
+                "settings_created", "fragment_activity", "lifecycle_resume", "lifecycle_pause", "lifecycle_destroy",
                 "settings_navigation", "settings_open", "settings_close"}) ChromeHostResolver.require(key);
         ChromeHostResolver.requireField("lifecycle_fragment");
         if (!ChromeHostResolver.has("settings_back_activity") && !ChromeHostResolver.has("settings_back_host")) {
@@ -365,14 +365,6 @@ final class ChromeSettingsPages {
         HookInstaller.find(FRAGMENT, loader, ChromeHostResolver.require("settings_created").getName(), View.class, Bundle.class, new HookInstaller.Callback("settings_view_created") {
             @Override protected void beforeCall(HookInstaller.Call hook) {
                 if (ours(hook.thisObject)) hook.setResult(null);
-            }
-        });
-        HookInstaller.find(FRAGMENT, loader, ChromeHostResolver.require("settings_save").getName(), Bundle.class, new HookInstaller.Callback("settings_save") {
-            @Override protected void beforeCall(HookInstaller.Call hook) {
-                if (!ours(hook.thisObject)) return;
-                Page page = page(hook.thisObject);
-                if (page != null) page.saveState.run();
-                hook.setResult(null);
             }
         });
         for (String event : new String[]{"resume", "pause", "destroy"}) {

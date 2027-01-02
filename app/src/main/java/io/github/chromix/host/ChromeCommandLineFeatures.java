@@ -2,9 +2,6 @@
 package io.github.chromix.host;
 
 import android.content.Context;
-import android.os.Build;
-import android.os.Process;
-import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
 import java.lang.reflect.Method;
@@ -51,8 +48,7 @@ public final class ChromeCommandLineFeatures {
             siteSearchExpanded = false;
             return;
         }
-        boolean supported = ChromixPolicy.PACKAGE.equals(context.getPackageName())
-                && Process.is64Bit() && "arm64-v8a".equals(Build.SUPPORTED_ABIS[0]);
+        boolean supported = ChromeHostResolver.supportsNativeHooks(context.getPackageName());
         boolean canNtp = false;
         boolean canSiteSearch = false;
         boolean awaitingNtp = false;

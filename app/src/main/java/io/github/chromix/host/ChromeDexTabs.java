@@ -54,8 +54,27 @@ final class ChromeDexTabs {
                 m -> instance(m) && signature(m, "V", "Landroid/view/MotionEvent;", "F", "F", "F", "F")));
         index.resolve("tabs_show_layout", () -> {
             Method swipe = index.implementation(index.require("tabs_toolbar_swipe"));
-            Method show = index.referenced(swipe, r -> signature(r, "V", "I", "Z"));
-            if (!instance(show) || fieldReferences(swipe, "iget-object").stream().noneMatch(f ->
+            // LayoutManager.showLayout is called directly or via the shared
+            // Hub helper. Hook the concrete receiver held by the swipe handler.
+            var calls = references(swipe);
+            Method show;
+            if (calls.stream().anyMatch(r -> signature(r, "V", "I", "Z"))) {
+                show = index.referenced(swipe, r -> signature(r, "V", "I", "Z"));
+            } else {
+                Method hub = index.referenced(swipe, r -> r.getParameterTypes().size() == 3
+                        && signature(r, "V", r.getParameterTypes().get(0).toString(), "Z", "I"));
+                if (instance(hub) || !strings(hub).contains("Android.Hub.ShowReason"))
+                    throw new IllegalStateException("Unknown Hub helper");
+                String manager = hub.getParameterTypes().get(0).toString();
+                Method dispatch = index.referenced(hub, r -> manager.equals(r.getDefiningClass())
+                        && signature(r, "V", "I", "Z"));
+                var receiver = uniqueField(fieldReferences(swipe, "iget-object"), f ->
+                        f.getDefiningClass().equals(swipe.getDefiningClass())
+                                && index.implementsType(f.getType(), manager));
+                show = index.named(receiver.getType(), dispatch.getName(), "V", "I", "Z");
+            }
+            if (!instance(show) || show.getImplementation() == null
+                    || fieldReferences(swipe, "iget-object").stream().noneMatch(f ->
                     f.getDefiningClass().equals(swipe.getDefiningClass()) && f.getType().equals(show.getDefiningClass()))) {
                 throw new IllegalStateException("Unknown toolbar swipe layout manager");
             }

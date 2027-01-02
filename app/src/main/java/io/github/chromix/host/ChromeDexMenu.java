@@ -72,16 +72,6 @@ final class ChromeDexMenu {
             index.indexMethods();
             return unique(index.downloadDelegates, this::tabDownloadDelegate);
         });
-        index.resolve("download_home", () -> {
-            Method menu = index.implementation(index.require("menu_click"));
-            if (!strings(menu).contains("MobileMenuDownloadManager"))
-                throw new IllegalStateException("Download menu evidence missing");
-            Method target = index.referenced(menu, ref -> ref.getDefiningClass().equals("Lorg/chromium/chrome/browser/download/DownloadUtils;")
-                    && signature(ref, "Z", "Landroid/app/Activity;", TAB,
-                            "Lorg/chromium/chrome/browser/profiles/OtrProfileId;", "I"));
-            if (instance(target)) throw new IllegalStateException("Download manager must be static");
-            return target;
-        });
     }
 
     void discoverPageInfo() {

@@ -44,7 +44,7 @@ public final class NtpGrid {
     private static void installLimit() {
         try {
             if (!ChromeCommandLineFeatures.ntpExpanded()) throw new IllegalStateException("Native capacity not configured");
-            HookInstaller.method(ChromeHostResolver.require("ntp_under_limit"), new HookInstaller.Callback(LIMIT) {
+            HookInstaller.additional(ChromeHostResolver.require("ntp_under_limit"), new HookInstaller.Callback(LIMIT) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (!call.hasThrowable()) call.setResult(true);
                 }

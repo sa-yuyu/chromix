@@ -10,39 +10,6 @@ import java.lang.reflect.Method;
 
 /** Source-named download callback, with its owning tab verified against the installed DEX. */
 final class ChromeDownloadHooks {
-    private static final ThreadLocal<java.util.ArrayDeque<Object>> MENU_CALLS = new ThreadLocal<>();
-    private static volatile boolean homeHooked;
-
-    static void enterMenuScope(Object owner, Object fromMenu) {
-        if (!homeHooked || !Boolean.TRUE.equals(fromMenu)) return;
-        var calls = MENU_CALLS.get();
-        if (calls == null) { calls = new java.util.ArrayDeque<>(); MENU_CALLS.set(calls); }
-        calls.push(owner);
-    }
-
-    static void exitMenuScope(Object fromMenu) {
-        if (!Boolean.TRUE.equals(fromMenu)) return;
-        var calls = MENU_CALLS.get();
-        if (calls == null || calls.isEmpty()) return;
-        calls.pop();
-        if (calls.isEmpty()) MENU_CALLS.remove();
-    }
-
-    static void installMenu(NativeScriptUi ui) {
-        ChromeHostResolver.require("menu_click");
-        Method home = ChromeHostResolver.require("download_home");
-        HookInstaller.method(home, new HookInstaller.Callback("download_home") {
-            @Override protected void beforeCall(HookInstaller.Call hook) {
-                var calls = MENU_CALLS.get();
-                if (calls == null || calls.isEmpty() || calls.peek() != hook.args[0]
-                        || Looper.myLooper() != Looper.getMainLooper()
-                        || !(hook.args[0] instanceof android.app.Activity activity)) return;
-                if (ui.openDownloaderDownloads(activity)) hook.setResult(true);
-            }
-        });
-        homeHooked = true;
-    }
-
     static void install(ClassLoader loader, NativeScriptUi ui, java.util.function.Consumer<Object> downloadAllowed) throws Exception {
         Class<?> delegate = Class.forName("org.chromium.components.embedder_support.delegate.WebContentsDelegateAndroid", false, loader);
         Class<?> tabDelegate = Class.forName("org.chromium.chrome.browser.tab.TabWebContentsDelegateAndroidImpl", false, loader);

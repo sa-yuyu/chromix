@@ -12,6 +12,16 @@ import static org.junit.Assert.*;
 
 public final class NativeDevToolsBridgeTest {
 
+    @Test public void nativeHooksAcceptOnlyKnownArm64BrowserHosts() {
+        for (String host : List.of("com.android.chrome", "com.chrome.beta", "com.chrome.dev")) {
+            assertTrue(ChromeHostResolver.supportsNativeHooks(host, true));
+            assertFalse(ChromeHostResolver.supportsNativeHooks(host, false));
+        }
+        assertFalse(ChromeHostResolver.supportsNativeHooks("com.chrome.beta:renderer", true));
+        assertFalse(ChromeHostResolver.supportsNativeHooks("org.example.browser", true));
+        assertFalse(ChromeHostResolver.supportsNativeHooks(null, true));
+    }
+
     @Test public void rootOperationsWithoutNativeLibraryLeaveBridgeInactive() {
         assertFalse(NativeDevToolsBridge.isActive());
         assertFalse(NativeDevToolsBridge.isPreparing());

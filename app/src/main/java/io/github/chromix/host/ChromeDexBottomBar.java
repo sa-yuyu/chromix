@@ -28,7 +28,6 @@ final class ChromeDexBottomBar {
     static final String COLOR_STATE_LIST = "Landroid/content/res/ColorStateList;";
     static final String RIPPLE_DRAWABLE = "Landroid/graphics/drawable/RippleDrawable;";
     static final String VIEW = "Landroid/view/View;";
-    static final String VIEW_STUB = "Landroid/view/ViewStub;";
     static final String IMAGE_BUTTON = "Landroid/widget/ImageButton;";
 
     static final String ANCHOR_POSITION_STARTUP = "Android.ToolbarPosition.PositionAtStartup";
@@ -115,18 +114,12 @@ final class ChromeDexBottomBar {
         });
 
         index.resolve("bottom_bar_inflate", () -> index.named(BOTTOM_BAR_VIEW, "onFinishInflate", "V"));
-        index.resolve("bottom_bar_layout", () -> unique(index.methods(BOTTOM_BAR_VIEW),
-                m -> instance(m) && signature(m, "V", CONTEXT)));
         index.resolve("bottom_bar_slot_container", () -> unique(index.methods(BOTTOM_BAR_VIEW),
                 m -> instance(m) && signature(m, BOTTOM_BAR_BUTTON, "I")));
         index.resolve("bottom_bar_set_slot_visible", () -> unique(index.methods(BOTTOM_BAR_VIEW),
                 m -> instance(m) && signature(m, "V", "I", "Z")));
         index.resolve("bottom_bar_btn_tint", () -> unique(index.methods(BOTTOM_BAR_BUTTON),
                 m -> instance(m) && signature(m, "V", COLOR_STATE_LIST, "I")));
-        index.resolve("bottom_bar_btn_inflate", () -> unique(index.methods(BOTTOM_BAR_BUTTON),
-                m -> instance(m) && signature(m, "V")
-                        && references(m).stream().anyMatch(r -> r.getDefiningClass().equals(VIEW_STUB)
-                                && r.getName().equals("inflate") && signature(r, VIEW))));
         index.resolveField("bottom_bar_btn_child", () -> uniqueField(index.fields(BOTTOM_BAR_BUTTON),
                 f -> !staticField(f) && f.getType().equals(VIEW)));
         index.resolve("bottom_bar_apply_theme", () -> {
@@ -183,15 +176,15 @@ final class ChromeDexBottomBar {
                         notifies.add(m);
                     }
                 }
-                if (notifies.size() != 1) continue;
-                Method notify = notifies.get(0);
+                if (notifies.size() > 1) continue;
+                Method notify = notifies.isEmpty() ? null : notifies.get(0);
                 List<Method> attaches = new ArrayList<>();
                 for (Method m : index.methods(def.getType())) {
                     if (instance(m) && "V".equals(m.getReturnType())
                             && m.getParameterTypes().size() == 2
                             && CALLBACK.equals(m.getParameterTypes().get(1).toString())
-                            && references(m).stream().anyMatch(r -> def.getType().equals(r.getDefiningClass())
-                                    && notify.getName().equals(r.getName()) && signature(r, "V"))) {
+                            && (notify != null ? references(m).contains(notify)
+                                    : inlineSnapshotCallback(m))) {
                         attaches.add(m);
                     }
                 }
@@ -209,9 +202,25 @@ final class ChromeDexBottomBar {
             }
         };
         index.resolve("bottom_bar_host_attach", () -> { resolveAll.run(); return cached[0].attach(); });
-        index.resolve("bottom_bar_host_notify", () -> { resolveAll.run(); return cached[0].notifyMethod(); });
+        index.resolve("bottom_bar_host_notify", () -> {
+            resolveAll.run();
+            if (cached[0].notifyMethod() == null) throw new IllegalStateException("Inline snapshot callback");
+            return cached[0].notifyMethod();
+        });
         index.resolveField("bottom_bar_host_coordinator", () -> { resolveAll.run(); return cached[0].coordField(); });
         index.resolveField("bottom_bar_coord_view", () -> { resolveAll.run(); return cached[0].viewField(); });
+    }
+
+    // Some builds inline the only snapshot notification into attach. Verify
+    // the stored callback and its dispatch, never replay the entire attach.
+    private boolean inlineSnapshotCallback(Method attach) {
+        var reads = fieldReferences(attach, "iget-object");
+        return fieldReferences(attach, "iput-object").stream().anyMatch(f ->
+                f.getDefiningClass().equals(attach.getDefiningClass()) && CALLBACK.equals(f.getType())
+                        && reads.contains(f))
+                && references(attach).stream().anyMatch(r -> r.getName().equals("onResult")
+                        && signature(r, "V", "Ljava/lang/Object;")
+                        && index.implementsType(r.getDefiningClass(), CALLBACK));
     }
 
     private void discoverTopToolbarHiding() {
@@ -359,18 +368,18 @@ final class ChromeDexBottomBar {
         return index.named(TAB, ref.getName(), returnType);
     }
 
+    // The helper forwards its flags and supplies one additional flag to the handler.
+    static boolean menuSignatures(MethodReference helper, MethodReference handler) {
+        return (signature(helper, "Z", VIEW, "Z") && signature(handler, "Z", VIEW, "Z", "Z"))
+                || (signature(helper, "Z", VIEW, "Z", "Z") && signature(handler, "Z", VIEW, "Z", "Z", "Z"));
+    }
+
     private void discoverAppMenuDelegate() {
         // AppMenuButtonHelperImpl.showAppMenu is shared by touch, keyboard and accessibility.
         index.resolve("address_menu_show", () -> unique(index.anchored("MobileUsingMenuBySwButtonTap"),
-                m -> instance(m) && signature(m, "Z", VIEW, "Z")
-                        && index.fields(MENU_BUTTON).stream().anyMatch(f -> !staticField(f)
-                                && f.getType().equals(m.getDefiningClass()))
-                        && references(m).stream().anyMatch(r -> signature(r, "Z", VIEW, "Z", "Z"))));
-        index.resolve("app_menu_delegate_ctor", () -> {
-            String base = index.definition(index.require("menu_build").owner()).getSuperclass();
-            if (base == null) throw new IllegalStateException("Menu delegate superclass missing");
-            return unique(index.methods(base), m -> "<init>".equals(m.getName()));
-        });
+                m -> instance(m) && index.fields(MENU_BUTTON).stream().anyMatch(f -> !staticField(f)
+                        && f.getType().equals(m.getDefiningClass()))
+                        && references(m).stream().anyMatch(r -> menuSignatures(m, r))));
         index.resolve("app_menu_item_extras", () -> {
             String base = index.definition(index.require("menu_build").owner()).getSuperclass();
             if (base == null) throw new IllegalStateException("Menu delegate superclass missing");
@@ -505,6 +514,17 @@ final class ChromeDexBottomBar {
                         if (keyName != null) regKeyName.put(args[0], keyName);
                         else regKeyName.remove(args[0]);
                     }
+                    continue;
+                }
+                // R8 may inline the property-key constructor. Track the string
+                // stored on the receiver until that same key is published.
+                if (op == Opcode.IPUT_OBJECT && ins instanceof TwoRegisterInstruction write
+                        && ins instanceof ReferenceInstruction ref
+                        && ref.getReference() instanceof FieldReference field
+                        && "Ljava/lang/String;".equals(field.getType())) {
+                    String name = regString.get(write.getRegisterA());
+                    if (name != null) regKeyName.put(write.getRegisterB(), name);
+                    else regKeyName.remove(write.getRegisterB());
                     continue;
                 }
                 if (op == Opcode.SPUT_OBJECT

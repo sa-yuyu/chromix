@@ -143,7 +143,6 @@ public final class HookCache {
                     errors.put(key, error);
                 }
             }
-            String ctorOrder = values.getProperty("siteSearchCtorOrder", "");
             Map<String, Integer> theme = new LinkedHashMap<>();
             for (String role : ChromeThemeAttrs.ROLES) {
                 String encoded = values.getProperty("theme." + role);
@@ -152,7 +151,7 @@ public final class HookCache {
                 }
             }
             return new CachedState(
-                    new ChromeDexIndex.Result(Map.copyOf(members), Map.copyOf(errors), Map.copyOf(jniTargets), ctorOrder),
+                    new ChromeDexIndex.Result(Map.copyOf(members), Map.copyOf(errors), Map.copyOf(jniTargets)),
                     Map.copyOf(theme), values.getProperty("ntpCapacityBuildId"), values.getProperty("siteSearchBuildId"));
         } catch (IOException | RuntimeException error) { return null; }
     }
@@ -164,9 +163,6 @@ public final class HookCache {
             values.setProperty("fingerprint", fingerprint);
             if (state.capacityBuild() != null) values.setProperty("ntpCapacityBuildId", state.capacityBuild());
             if (state.siteSearchBuild() != null) values.setProperty("siteSearchBuildId", state.siteSearchBuild());
-            if (state.dex().siteSearchCtorOrder() != null && !state.dex().siteSearchCtorOrder().isEmpty()) {
-                values.setProperty("siteSearchCtorOrder", state.dex().siteSearchCtorOrder());
-            }
             state.dex().members().forEach((key, member) -> values.setProperty("member." + key, member.encode()));
             state.dex().jniTargets().forEach((key, target) -> values.setProperty("jni." + key, target.encode()));
             state.dex().failures().forEach((key, error) -> values.setProperty("error." + key, error));

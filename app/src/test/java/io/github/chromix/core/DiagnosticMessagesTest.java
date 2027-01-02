@@ -6,6 +6,16 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class DiagnosticMessagesTest {
+    @Test public void hookCountsAndDependenciesTranslateWithoutChangingKeys() throws Exception {
+        try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
+            var messages = new DiagnosticMessages.Catalog(reader);
+            String zh = "已注册 8 个目标 · 已触发 3 个\n缺少可选依赖　turl_builtin_icon\n缺少必要依赖　turl_keyword";
+            assertEquals(zh, messages.render(zh, false));
+            assertEquals("Registered targets: 8 · Triggered targets: 3\nMissing optional dependencies: turl_builtin_icon"
+                    + "\nMissing required dependencies: turl_keyword", messages.render(zh, true));
+        }
+    }
+
     @Test public void connectionFailuresTranslateWithSafeEvidence() throws Exception {
         try (var reader = Files.newBufferedReader(Path.of("src/main/res/raw/diagnostic_messages.tsv"))) {
             var messages = new DiagnosticMessages.Catalog(reader);

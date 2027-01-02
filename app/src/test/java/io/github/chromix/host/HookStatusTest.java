@@ -17,6 +17,99 @@ public final class HookStatusTest {
         HookStatus.registered(point, check); HookStatus.installed(id);
         return point;
     }
+    @Test public void appendingTargetsPreservesChecksAndFailuresUntilReinstalled() {
+        for (String id : java.util.List.of("omnibox_engine_bar", "omnibox_site_search_add", "ntp_limit")) {
+            int[] checked = {0};
+            HookStatus.Target first = active(id, () -> checked[0]++);
+            HookStatus.completed(first, new IllegalArgumentException("private"));
+            HookStatus.appending(id, "Host#second()");
+            HookStatus.Target second = HookStatus.target(id, "Host#second()");
+            HookStatus.registered(second, () -> checked[0]++);
+            HookStatus.installed(id);
+            HookStatus.check();
+            var entry = HookStatus.entry(id);
+            assertEquals(2, checked[0]);
+            assertEquals(2, entry.registered);
+            assertEquals(1, entry.triggered);
+            assertEquals(HookStatus.Health.ERROR, entry.health);
+            assertTrue(entry.details().contains("Host#event()\n回调异常"));
+            assertTrue(entry.details().contains("Host#second()"));
+            assertFalse(entry.details().contains("private"));
+            HookStatus.completed(first, null);
+            HookStatus.completed(second, null);
+            assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+            assertEquals(2, HookStatus.entry(id).triggered);
+            active(id, () -> {});
+            HookStatus.completed(second, new IllegalStateException());
+            assertEquals(1, HookStatus.entry(id).registered);
+            assertEquals(0, HookStatus.entry(id).triggered);
+            HookStatus.removed(id);
+        }
+    }
+
+    @Test public void failedRegistrationListsOnlyKnownMissingKeysAndKeepsEarlierTargets() {
+        String id = "omnibox_engine_bar";
+        HookStatus.completed(active(id, () -> {}), null);
+        HookStatus.check();
+        HookStatus.appending(id, "Host#second()");
+        HookStatus.target(id, "Host#second()");
+        HookStatus.failed(id, new ChromeHostResolver.MissingBinding("omnibox_med_provider", "private"));
+        var entry = HookStatus.entry(id);
+        assertEquals(1, entry.registered);
+        assertEquals(1, entry.triggered);
+        assertEquals(HookStatus.Health.ERROR, entry.health);
+        assertTrue(entry.details().contains("Host#event()\n回调正常"));
+        assertTrue(entry.details().contains("Host#second()\n注册失败"));
+        assertTrue(entry.details().contains("缺少必要依赖　omnibox_med_provider"));
+        HookStatus.failed(id, new ChromeHostResolver.MissingBinding("private", "private"));
+        assertFalse(HookStatus.entry(id).details().contains("private"));
+    }
+
+    @Test public void dependenciesRespectFallbacksAndErrorPrecedence() {
+        String id = "omnibox_engine_bar";
+        var target = active(id, () -> {});
+        HookStatus.completed(target, null);
+        HookStatus.check();
+        HookStatus.checkDependencies(id, key -> !key.equals("site_search_cat_list"));
+        var snapshot = HookStatus.entry(id);
+        assertEquals(HookStatus.Health.DEGRADED, snapshot.health);
+        assertTrue(snapshot.details().contains("缺少可选依赖　site_search_cat_list"));
+        assertEquals("部分功能已降级", HookStatus.summary());
+        HookStatus.completed(target, new IllegalArgumentException());
+        assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
+        HookStatus.completed(target, null);
+        HookStatus.checkDependencies(id, key -> !key.equals("site_search_cat_list") && !key.equals("turl_jni_get_all"));
+        assertEquals(HookStatus.Health.ERROR, HookStatus.entry(id).health);
+        HookStatus.checkDependencies(id, key -> true);
+        assertEquals(HookStatus.Health.OK, HookStatus.entry(id).health);
+        assertEquals(HookStatus.Health.DEGRADED, snapshot.health);
+        HookStatus.disabled(id);
+        HookStatus.checkDependencies(id, key -> false);
+        assertEquals(HookStatus.Health.OFF, HookStatus.entry(id).health);
+    }
+
+    @Test public void dependencyKeysArePartOfTheHostIndex() {
+        var known = new java.util.HashSet<>(java.util.List.of(ChromeDexIndex.KEYS));
+        known.addAll(java.util.List.of(ChromeDexSearchEngines.JNI_KEYS));
+        for (String id : HookDependencies.IDS) {
+            active(id, () -> {});
+            HookStatus.checkDependencies(id, key -> false);
+            var entry = HookStatus.entry(id);
+            assertFalse(entry.missingRequired.isEmpty() && entry.missingOptional.isEmpty());
+            for (var key : entry.missingRequired) assertTrue(key, known.contains(key));
+            for (var key : entry.missingOptional) assertTrue(key, known.contains(key));
+        }
+    }
+
+    @Test public void intentArgumentsCanBeReversedOrHaveAdditionalParameters() {
+        for (Object[] args : new Object[][] {{"intent", 11}, {11, "intent"}, {null, 11, "intent", true}}) {
+            HookInstaller.Call call = new HookInstaller.Call(null, args);
+            assertEquals(Integer.valueOf(11), call.argument(Integer.class));
+            assertEquals("intent", call.argument(CharSequence.class));
+            assertNull(call.argument(Long.class));
+        }
+    }
+
     @Test public void resolvingAnEntryDoesNotClaimItsCallbackWorks() {
         int[] checks = {0};
         HookStatus.Target point = active("menu_click", () -> checks[0]++);

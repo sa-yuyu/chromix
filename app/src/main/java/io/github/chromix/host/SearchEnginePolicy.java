@@ -15,7 +15,6 @@ import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.SearchEngineBackup;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.io.File;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -997,23 +996,6 @@ public final class SearchEnginePolicy {
             ChromeHostResolver.require("turl_service_observer_remove").invoke(service, observer);
         } catch (Throwable ignored) {
             // Best-effort cleanup during detach or destroy.
-        }
-    }
-
-    public static Object createSiteSearchData(String keyword, String fullName) {
-        int[] order = ChromeHostResolver.siteSearchCtorOrder();
-        if (order.length != 5 || !ChromeHostResolver.has("omnibox_site_ctor")) return null;
-        try {
-            Constructor<?> ctor = ChromeHostResolver.requireConstructor("omnibox_site_ctor");
-            Object[] args = new Object[5];
-            args[order[0]] = keyword;
-            args[order[1]] = fullName == null || fullName.isEmpty() ? keyword : fullName;
-            args[order[2]] = 0;     // starterPackId
-            args[order[3]] = false; // enteredViaSpace
-            args[order[4]] = false; // isStarterPackPreview
-            return ctor.newInstance(args);
-        } catch (Throwable failure) {
-            return null;
         }
     }
 

@@ -269,8 +269,20 @@ public final class ChromixModule extends XposedModule {
                 }
             }));
             addedIds.add("document_page");
+            log("HOOKS_READY loader=" + loader);
+        } catch (Throwable failure) {
+            for (HookHandle hook : added) {
+                try { hook.unhook(); }
+                catch (Throwable rollback) { error("HOOK_ROLLBACK", rollback); }
+            }
+            for (String id : addedIds) HookStatus.rolledBack(id, failure);
+            HookStatus.unavailable(HookStatus.Group.PAGE, failure, false);
+            error("HOOK_INSTALL", failure);
+        }
+        // Navigation tracking must not roll back the DOM and page callbacks if its signature changes.
+        try {
             Class<?> navigation = Class.forName("org.chromium.content_public.browser.NavigationHandle", false, loader);
-            added.add(HookInstaller.method(HostReflection.declaredMethod(type, "didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
+            HookInstaller.sharedMethod(HostReflection.declaredMethod(type, "didFinishNavigationInPrimaryMainFrame", navigation), new HookInstaller.Callback("document_navigation") {
                 @Override protected void afterCall(HookInstaller.Call hook) {
                     if (hook.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
                     try {
@@ -281,17 +293,10 @@ public final class ChromixModule extends XposedModule {
                         }
                     } catch (Throwable failure) { error("US_NAVIGATION", failure); }
                 }
-            }));
-            addedIds.add("document_navigation");
-            log("HOOKS_READY loader=" + loader);
-        } catch (Throwable failure) {
-            for (HookHandle hook : added) {
-                try { hook.unhook(); }
-                catch (Throwable rollback) { error("HOOK_ROLLBACK", rollback); }
-            }
-            for (String id : addedIds) HookStatus.rolledBack(id, failure);
-            HookStatus.unavailable(HookStatus.Group.PAGE, failure, false);
-            error("HOOK_INSTALL", failure);
+            });
+        } catch (Exception | LinkageError failure) {
+            HookStatus.failed("document_navigation", failure);
+            error("NAVIGATION_HOOK", failure);
         }
         // Optional fast path. The periodic refresh remains available on incompatible hosts.
         try {

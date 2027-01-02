@@ -145,8 +145,8 @@ inline bool saveLocatorCache(const std::string& path, LocatorCache rec) {
 // carry their previous hint forward, subject to normal verification on use.
 class LocatorCacheSession {
 public:
-    LocatorCacheSession(const std::string& path, std::string_view id, int major, bool stable)
-            : path_(path), enabled_(stable && !path.empty() && major > 0 && validBuildId(id)) {
+    LocatorCacheSession(const std::string& path, std::string_view id, int major, bool supported_host)
+            : path_(path), enabled_(supported_host && !path.empty() && major > 0 && validBuildId(id)) {
         if (!enabled_) return;
         loaded_ = loadLocatorCache(path_, id, major, previous_);
         next_.resetFor(id, major);

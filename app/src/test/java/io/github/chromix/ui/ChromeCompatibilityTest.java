@@ -24,6 +24,16 @@ public final class ChromeCompatibilityTest {
         }
     }
 
+    @Test public void newWindowsAreVisibleWithEitherConsumer() {
+        for (String id : List.of("created_window", "created_window_resume")) {
+            for (boolean scripts : List.of(false, true)) {
+                for (boolean filter : List.of(false, true)) {
+                    assertEquals(scripts || filter, enabled(id, HookStatus.Group.PAGE, scripts, filter, flag -> false));
+                }
+            }
+        }
+    }
+
     @After public void reset() { HookStatusFixture.resetHooks(); }
 
     @Test public void initializedCoreCanUseFallbackWhileOtherCallbacksWaitForUserInput() {
@@ -99,6 +109,13 @@ public final class ChromeCompatibilityTest {
                 flag -> flag == ChromeFlag.BOTTOM_TOOLBAR_CUSTOM));
     }
 
+    @Test public void downloadsUseTheMenuClickEvenWhenScriptEntriesAreHidden() {
+        var group = HookStatus.Group.MENU;
+        assertTrue(enabled("menu_click", group, false, false, flag -> flag == ChromeFlag.DOWNLOADER_ENABLED));
+        assertFalse(enabled("menu_build", group, false, false, flag -> flag == ChromeFlag.DOWNLOADER_ENABLED));
+        assertFalse(enabled("menu_click", group, false, false, flag -> false));
+    }
+
     @Test public void bottomControlsCanBeEnabledIndependently() {
         var group = HookStatus.Group.BOTTOM_BAR;
         for (int mask = 0; mask < 128; mask++) {
@@ -123,7 +140,7 @@ public final class ChromeCompatibilityTest {
             assertEquals(addressTabs, enabled("bottom_address_swipe", group, false, false, on));
             assertEquals(addressTabs, enabled("bottom_address_animation", group, false, false, on));
             assertEquals(addressMenu, enabled("bottom_address_menu", group, false, false, on));
-            assertEquals(toolbarMenu || addressMenu, enabled("bottom_bar_menu_sheet", group, false, false, on));
+            assertEquals(toolbarMenu || addressMenu, enabled("menu_build", HookStatus.Group.MENU, false, false, on));
         }
     }
 }

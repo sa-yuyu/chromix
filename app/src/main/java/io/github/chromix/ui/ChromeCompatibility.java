@@ -111,7 +111,10 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                         on.test(ChromeFlag.CUSTOM_SEARCH_ENGINES) && on.test(ChromeFlag.OMNIBOX_ENGINE_BAR);
                 default -> on.test(ChromeFlag.HIDE_SEARCH_HISTORY);
             };
-            case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY);
+            case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY)
+                    || (on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && on.test(ChromeFlag.BOTTOM_TOOLBAR_MENU))
+                    || (on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_MENU))
+                    || ("menu_click".equals(id) && on.test(ChromeFlag.DOWNLOADER_ENABLED));
             case BOTTOM_BAR -> switch (id) {
                 case "bottom_bar_activation" -> true;
                 case "bottom_address_content", "bottom_address_ntp", "bottom_address_inset" -> on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM);
@@ -121,15 +124,11 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_INPUT);
                 case "bottom_address_menu" ->
                         on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_MENU);
-                case "bottom_bar_menu_sheet" ->
-                        (on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM) && on.test(ChromeFlag.BOTTOM_TOOLBAR_MENU))
-                        || (on.test(ChromeFlag.BOTTOM_ADDRESS_CUSTOM) && on.test(ChromeFlag.BOTTOM_ADDRESS_MENU));
                 default -> on.test(ChromeFlag.BOTTOM_TOOLBAR_CUSTOM);
             };
             case PAGE_INFO -> "site_controls".equals(id) ? on.test(ChromeFlag.KEEP_SITE_CONTROLS)
                     : on.test(ChromeFlag.PAGE_INFO_ENTRY) || on.test(ChromeFlag.HIDE_SITE_ABOUT)
                             || on.test(ChromeFlag.HIDE_SITE_HISTORY);
-            case DOWNLOAD_HOME -> on.test(ChromeFlag.DOWNLOADER_ENABLED);
             case DOWNLOAD -> on.test(ChromeFlag.DOWNLOADER_ENABLED) || on.test(ChromeFlag.CONFIRM_DOWNLOAD);
             case INSTALL, SYSTEM -> scripts;
             default -> switch (id) {
@@ -138,7 +137,7 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
                 case "plus_homepage" -> on.test(ChromeFlag.PLUS_HOMEPAGE);
                 case "ntp_grid", "ntp_limit" -> on.test(ChromeFlag.NTP_GRID);
                 case "manual_ntp_shortcuts_only" -> on.test(ChromeFlag.MANUAL_NTP_SHORTCUTS_ONLY);
-                case "script_port", "script_visibility", "created_window", "created_window_resume" -> scripts;
+                case "script_port", "script_visibility" -> scripts;
                 default -> group != HookStatus.Group.PAGE || scripts || filter;
             };
         };

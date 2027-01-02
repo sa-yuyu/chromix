@@ -58,11 +58,11 @@ public final class HookRegistrationTest {
         assertEquals(java.util.Arrays.asList("loader", "loader"), framework.ids);
         assertEquals("入口不可用", HookStatus.entry("loader").state);
     }
-    @Test public void menuConstructorAndMethodRollBackAndCanRetryTogether() throws Exception {
+    @Test public void constructorAndMethodRollBackAndCanRetryTogether() throws Exception {
         Framework framework = new Framework();
         framework.failSecond = true;
         HookInstaller.initialize(framework.api);
-        String id = "bottom_bar_menu_sheet";
+        String id = "menu_build";
         var callback = new HookInstaller.Callback(id) {};
         var hooks = new java.util.LinkedHashMap<Executable, HookInstaller.Callback>();
         hooks.put(Host.class.getDeclaredConstructor(), callback);
@@ -121,5 +121,82 @@ public final class HookRegistrationTest {
         fail[0] = false;
         assertEquals("host", framework.callbacks.get(0).intercept(chain));
         assertEquals("回调正常", HookStatus.entry("menu_build").state);
+    }
+
+    @Test public void sharedMethodIsolatesFailuresAndCleanup() throws Throwable {
+        Framework framework = new Framework();
+        HookInstaller.initialize(framework.api);
+        var event = Host.class.getDeclaredMethod("event", int.class);
+        var events = new ArrayList<String>();
+        var first = HookInstaller.sharedMethod(event, new HookInstaller.Callback("document_navigation") {
+            @Override protected void beforeCall(HookInstaller.Call call) {
+                events.add("outer");
+                call.cleanup = () -> events.add("restore outer");
+                call.args[0] = "edited";
+            }
+            @Override protected void afterCall(HookInstaller.Call call) { events.add("after outer"); }
+        });
+        var second = HookInstaller.sharedMethod(event, new HookInstaller.Callback("bottom_bar_nav_sync") {
+            @Override protected void beforeCall(HookInstaller.Call call) {
+                events.add("inner " + call.args[0]);
+                call.cleanup = () -> events.add("restore inner");
+                throw new IllegalStateException();
+            }
+        });
+        try {
+            var chain = new HookInstallerTest.Chain();
+            var dispatch = framework.callbacks.get(0);
+            assertEquals(1, framework.attempts);
+            assertEquals("host", dispatch.intercept(chain));
+            assertEquals(1, chain.calls);
+            assertEquals("edited", chain.received[0]);
+            assertEquals(List.of("outer", "inner edited", "restore inner", "after outer", "restore outer"), events);
+            HookStatus.check();
+            assertEquals("回调正常", HookStatus.entry("document_navigation").state);
+            assertEquals("回调异常", HookStatus.entry("bottom_bar_nav_sync").state);
+            events.clear();
+            chain.failure = new IllegalArgumentException();
+            assertSame(chain.failure, assertThrows(IllegalArgumentException.class, () -> dispatch.intercept(chain)));
+            assertEquals(2, chain.calls);
+            assertEquals("restore outer", events.get(events.size() - 1));
+            first.run();
+            assertEquals(0, framework.removed);
+            chain.failure = null;
+            events.clear();
+            assertEquals("host", dispatch.intercept(chain));
+            assertEquals(List.of("inner argument", "restore inner"), events);
+        } finally {
+            first.run();
+            second.run();
+        }
+        assertEquals(1, framework.removed);
+    }
+
+    @Test public void sharedGroupRollbackLeavesOriginalListenerActive() throws Throwable {
+        Framework framework = new Framework();
+        framework.failSecond = true;
+        HookInstaller.initialize(framework.api);
+        var event = Host.class.getDeclaredMethod("event", int.class);
+        var remove = HookInstaller.sharedMethod(event, new HookInstaller.Callback("omnibox_engine_bar") {
+            @Override protected void afterCall(HookInstaller.Call call) { call.setResult("original"); }
+        });
+        try {
+            var group = new java.util.LinkedHashMap<Executable, HookInstaller.Callback>();
+            var other = new HookInstaller.Callback("bottom_address_content") {
+                @Override protected void beforeCall(HookInstaller.Call call) { call.setResult("skip"); }
+            };
+            group.put(event, other);
+            group.put(Host.class.getDeclaredMethod("event", String.class), other);
+            assertThrows(IllegalStateException.class, () -> HookInstaller.sharedGroup(group, event));
+            assertEquals(0, framework.removed);
+            var chain = new HookInstallerTest.Chain();
+            assertEquals("original", framework.callbacks.get(0).intercept(chain));
+            assertEquals(1, chain.calls);
+            assertTrue(HookStatus.isInstalled("omnibox_engine_bar"));
+            assertFalse(HookStatus.isInstalled("bottom_address_content"));
+        } finally {
+            remove.run();
+        }
+        assertEquals(1, framework.removed);
     }
 }
