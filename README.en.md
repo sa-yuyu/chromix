@@ -47,9 +47,11 @@
 
 ## Chrome compatibility
 
-chromix dynamically locates and verifies Java and native entry points at runtime (with per-build caches and automatic fallback to regular CDP).
+chromix locates and verifies Java and native entry points at runtime and keeps caches separate for each build. If a check fails, the affected feature is disabled or uses an available fallback, such as script injection over CDP.
 
-The following builds (`arm64-v8a`) have passed device verification:
+We recommend Chrome Stable for daily use. Beta and Dev share the same lookup logic. See [Stable and Beta regression coverage](tools/TESTING.md#comparing-stable-chrome-and-chrome-beta) for the scope of testing.
+
+The following Stable builds (`arm64-v8a`) have passed device verification.
 
 - `159.0.8154.112`, `159.0.8154.107`, `159.0.8154.80`, `159.0.8154.58`
 - `158.0.8127.125`, `158.0.8127.107`

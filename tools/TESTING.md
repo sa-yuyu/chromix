@@ -17,6 +17,14 @@ python3 tools/test check --tag phase2
 python3 tools/test check --tag phase3
 ```
 
+## Android device tests
+
+Run `python3 -B tools/test android-test` for the complete suite. The runner passes `-e package io.github.chromix` to Android's instrumentation runner. This discovers the root package and its subpackages in one invocation and avoids scanning unrelated dependencies during startup. Keep new tests under that root. Check class coverage and the final test count against the current sources. A filtered run such as `python3 -B tools/test android-test --filter ModuleStringsDeviceTest` only covers the selected class.
+
+## Native library checks
+
+Run `python3 -B tools/test cpp --all` to check the cached samples discovered by the runner. Inspect the [native tests](../app/src/test/cpp/devtools_native_test.cpp) for the input used by each assertion. `CHROME_VERIFIED_LIBRARY` checks a build with an existing reference. `CHROME_DYNAMIC_RESTORE_LIBRARY` exercises dynamic restore lookup. The separate `CHROME_DEVTOOLS_LIBRARY` check expects the historical 158.0.8127.42 sample. Report a missing input as skipped and a failed assertion as failed, with the exact build and variant. Keep those results separate from device results for the current browser.
+
 ## Userscript regression
 
 For the full userscript regression, run each group separately and keep all three reports.
@@ -44,6 +52,17 @@ To check a specific change, run `python3 tools/test case <id>` with an ID from t
 Device commands can replace installed APKs, force-stop Chrome, create local test tabs, and change settings. Use only an authorized, rooted test phone with Chromix enabled for the selected Chrome package. A dry run does not contact the device.
 
 If a hard interruption prevents warm navigation cleanup, the next run refuses to overwrite the `chromix_warm_scripts` snapshot. Confirm no run is active, stop Chrome and use the matching test APK's `ColdStartFixture` with `warm-remove` and the snapshot's `fixture=1` ID under the database owner's UID. This restores saved script flags and removes the fixture in one transaction.
+
+For `browser.navigation.warm`, compare `waitsBeforeUnmatched` with the final wait count. With one warm round, both scopes require five waits before the last page. The unmatched page adds one wait for the subframe scope and zero for `@noframes`. Also check the document, GM request and history assertions in every row. The case runs on Stable.
+
+### Choosing checks by component
+
+| Change | What to check |
+| --- | --- |
+| [Script registration plan](../app/src/main/java/io/github/chromix/script/ScriptRegistrationPlan.java) and [result](../app/src/main/java/io/github/chromix/script/ScriptRegistrationResult.java) | Check replacement and rollback against the live registrations. Verify that one failed child target does not block healthy targets. Use `browser.navigation.warm` on Stable and `scripts.documents.late_frames` on both browsers to distinguish early registration from late injection. |
+| [Value confirmations](../app/src/main/java/io/github/chromix/script/ScriptValueWriters.java) | Check the writing instance and applied revision, including separate frames running the same script. Use `scripts.compat.values_independent` to check that another script's preparation failure does not block a healthy writer. |
+| [Initial frame tree](../app/src/main/java/io/github/chromix/adblock/AdBlockInitialRequests.java) and [early resources](../app/src/main/java/io/github/chromix/adblock/AdBlockEarlyResources.java) | Test browser Fetch before the child tree arrives and resource requests before document ownership is known. Verify timeout, detachment and navigation separately. |
+| [Request delivery](../app/src/main/java/io/github/chromix/adblock/AdBlockRequestDelivery.java) and [session cleanup](../app/src/main/java/io/github/chromix/adblock/AdBlockSessionCleanup.java) | Check pending and sent quotas separately. A stale acknowledgment must not finish a new request with a reused ID. Use `adblock.lifecycle.frames` and `adblock.lifecycle.disabled` to verify release. |
 
 ### Comparing stable Chrome and Chrome Beta
 
