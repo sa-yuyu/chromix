@@ -55,6 +55,12 @@ If a hard interruption prevents warm navigation cleanup, the next run refuses to
 
 For `browser.navigation.warm`, compare `waitsBeforeUnmatched` with the final wait count. With one warm round, both scopes require five waits before the last page. The unmatched page adds one wait for the subframe scope and zero for `@noframes`. Also check the document, GM request and history assertions in every row. The case runs on Stable.
 
+### First script in a popup
+
+For `tabs.newwindow.opener` and `tabs.newwindow.mixed`, require the first inline script in the destination document to observe exactly one marker. Check the opener relationship, document GET count and history separately. A registration acknowledgment, debugger pause or successful GM request later in the document cannot establish first-script execution.
+
+When evaluating a debugger probe, distinguish the initial blank document from the destination by matching the paused script to the local fixture. Record whether evaluation completed before the safety timeout, how many pauses resumed, and what the page read. Keep missing document requests, delayed responses, unrelated pauses and interrupted runs separate. Compare with a resume-only case and a `noopener` page. Keep the original regression verdict until the module itself passes.
+
 ### Choosing checks by component
 
 | Change | What to check |
