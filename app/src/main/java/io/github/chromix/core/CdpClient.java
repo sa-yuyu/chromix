@@ -51,6 +51,40 @@ public final class CdpClient implements AutoCloseable {
     /** The first close wins, including when a pending command fails before the read callback. */
     public String closeFields() { return closeFields; }
     private volatile boolean needsTargetRecheck;
+    private CdpPrerender prerender;
+
+    static void schedule(Runnable task, long delayMs) {
+        deadlines.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    public void watchPrerenders(Executor worker, boolean early, CdpPrerender.Listener listener) {
+        worker.execute(() -> {
+            if (closed) return;
+            CdpPrerender observer = CdpPrerender.watch(this, early, listener);
+            synchronized (this) {
+                if (!closed && prerender == null) { prerender = observer; return; }
+            }
+            if (observer != null) observer.close();
+        });
+    }
+
+    public static CdpClient target(String id, Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+        if (!CdpPrerender.validId(id)) throw new IOException("Invalid CDP target");
+        return new CdpClient(id, events, disconnected);
+    }
+
+    private CdpClient(String id, Consumer<JSONObject> events, Consumer<String> disconnected) throws Exception {
+        this.events = events;
+        this.disconnected = disconnected;
+        try {
+            wire = connect();
+            wire.upgrade("/devtools/page/" + id);
+            socket.setSoTimeout(0);
+            Thread reader = ReloadWorkers.thread(this::read, "Chrome-CDP-target");
+            reader.setDaemon(true);
+            reader.start();
+        } catch (Exception failure) { close(); throw failure; }
+    }
 
     CdpClient(DevToolsWire wire) {
         this.wire = wire;
@@ -326,6 +360,7 @@ public final class CdpClient implements AutoCloseable {
         }
         closeSocket();
         writes.shutdownNow();
+        if (prerender != null) prerender.close();
         for (Pending request : outstanding) request.result().completeExceptionally(new IOException(reason));
     }
 }

@@ -94,6 +94,15 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select(catalog, 'check', tag='comparison')
 
+    def test_prerender_requires_explicit_selection(self):
+        catalog = discover()
+        key = 'scripts.documents.prerender'
+        for mode, options in [('regression', {}), ('suite', {'target': 'scripts'}),
+                              ('check', {'paths': list(catalog[key].paths)})]:
+            self.assertNotIn(key, [c.id for c, _ in select(catalog, mode, **options)])
+        self.assertEqual([key], [c.id for c, _ in select(catalog, 'check', tag='prerender')])
+        self.assertEqual([key], [c.id for c, _ in select(catalog, 'case', target=key)])
+
     def test_threshold_and_wrong_service(self):
         for n in (31,32,33):
             old = State(n,n,1,10,11)

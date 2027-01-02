@@ -3,6 +3,7 @@ package io.github.chromix.script;
 import io.github.chromix.script.ScriptAnnouncements.Match;
 import io.github.chromix.script.ScriptAnnouncements.Pending;
 import io.github.chromix.core.CdpTargets;
+import io.github.chromix.core.CdpPrerender;
 import io.github.chromix.core.CdpFrame;
 import io.github.chromix.core.CdpFrameEvents;
 
@@ -667,13 +668,19 @@ public final class ScriptEarlyRuntime {
         }
 
         private void openRoot(int generation) throws Exception {
+            openRoot(generation, null);
+        }
+
+        private void openRoot(int generation, String promoted) throws Exception {
             resetForReconnect();
             targets.clear(); frames.clear(); fallbacks.clear(); onDemandSent.clear(); lateDispatched.clear();
-            announcements.clear();
+            if (promoted == null) announcements.clear();
+            else announcements.prune();
             nativeRootDirty = true;
-            client = new CdpClient(tabId, message -> {
+            Consumer<JSONObject> events = message -> {
                 if (!disposed && connectionGeneration == generation) event(message);
-            }, reason -> main.post(() -> {
+            };
+            Consumer<String> disconnected = reason -> main.post(() -> {
                 if (!disposed && connectionGeneration == generation) {
                     failure = "早期脚本连接已断开，请刷新页面";
                     if (trace != null && contents.get() != null && needed()) {
@@ -685,9 +692,15 @@ public final class ScriptEarlyRuntime {
                     }
                     revision = -1; appliedConfigRevision = -1;
                 }
-            }));
+            });
+            client = promoted == null ? new CdpClient(tabId, events, disconnected)
+                    : CdpClient.target(promoted, events, disconnected);
             Target root = new Target("", ""); targets.put("", root);
-            initialize(root);
+            initialize(root, promoted != null);
+            if (disposed || generation != connectionGeneration) { client.close(); return; }
+            boolean early = store.all().stream().anyMatch(e ->
+                    e.enabled && e.script.limitations.isEmpty() && e.script.earlyRuntime());
+            client.watchPrerenders(transport, early, new Prerender(generation));
             // Allow attached subtargets to replay their own announcements, then drop misses.
             if (!recovery.isEmpty()) main.postDelayed(() -> {
                 if (connectionGeneration == generation) recovery.clear();
@@ -699,6 +712,74 @@ public final class ScriptEarlyRuntime {
                     engine.onEarlyConnected(owner);
                 }
             });
+        }
+
+        private final class Prerender implements CdpPrerender.Listener {
+            private final int generation;
+            private final Set<String> live = ConcurrentHashMap.newKeySet();
+
+            Prerender(int generation) { this.generation = generation; }
+
+            private boolean current() {
+                CdpClient owner = client;
+                return !disposed && generation == connectionGeneration && contents.get() != null
+                        && owner != null && !owner.isClosed() && needed();
+            }
+
+            @Override public void detached(String session) { live.remove(session); }
+
+            @Override public void attached(CdpClient tab, String session, String id, Runnable resume) {
+                live.add(session);
+                preparation.execute(() -> {
+                    try {
+                        synchronized (registrationLock) {
+                            if (!current() || !live.contains(session)) return;
+                            // The renderer may not exist yet. Queue the complete ordered batch
+                            // before resuming, without awaiting renderer-side acknowledgements.
+                            tab.commandAsync(session, "Page.enable", new JSONObject(), 5000, false);
+                            CdpScriptRegistry registry = tab.scripts(session);
+                            add(registry, pagePrimSource(), "");
+                            if (demand().pageScripts) add(registry, pageRuntimeSource(), "");
+                            add(registry, anchorSource(), "ChromeUserscripts-document");
+                            try {
+                                // A prerender is a top-level document, including for @noframes.
+                                for (Prepared item : announcements.active()) {
+                                    if (!current() || !live.contains(session)) return;
+                                    for (Prepared.Part part : scripts.parts(item))
+                                        registry.addAsync(ScriptRegistrations.parameters(item, part, false),
+                                                5000, false, null);
+                                }
+                            } finally { add(registry, pageFlushSource(), ""); }
+                        }
+                    } catch (Exception unavailable) {
+                        // Activation still installs the regular root and on-demand scripts.
+                    } finally { resume.run(); }
+                });
+            }
+
+            private void add(CdpScriptRegistry registry, String source, String world) {
+                registry.addAsync(CdpScriptRegistry.parameters(source, world, false), 5000, false, null);
+            }
+
+            @Override public void activated(String page) {
+                preparation.execute(() -> {
+                    synchronized (registrationLock) {
+                        if (!current()) return;
+                        CdpClient previous = client;
+                        ++connectionGeneration;
+                        client = null;
+                        try {
+                            // Keep the promoted agent alive until the new direct client has attached.
+                            openRoot(connectionGeneration, page);
+                            failure = null;
+                        } catch (Exception unavailable) {
+                            if (client != null) client.close();
+                            revision = -1;
+                        } finally { previous.close(); }
+                        main.post(Connection.this::refresh);
+                    }
+                });
+            }
         }
 
         private Future<Integer> openFirstTarget(int generation) {
@@ -1259,6 +1340,10 @@ public final class ScriptEarlyRuntime {
         }
 
         void initialize(Target target) throws Exception {
+            initialize(target, false);
+        }
+
+        private void initialize(Target target, boolean promoted) throws Exception {
             target.failure = null;
             CdpClient cdp = client;
             boolean closeOnTimeout = target.session.isEmpty();
@@ -1268,7 +1353,7 @@ public final class ScriptEarlyRuntime {
             if (pageEnabled == null) pageEnabled = cdp.commandAsync(target.session, "Page.enable", new JSONObject(), 10000, closeOnTimeout);
             // Runtime.enable replays retained console objects before its response. Seed first so
             // these contexts belong to the current frame instead of a detached placeholder.
-            boolean restoring = !recovery.isEmpty();
+            boolean restoring = promoted || !recovery.isEmpty();
             if (restoring) {
                 pageEnabled.get(11, TimeUnit.SECONDS);
                 tree(cdp.command(target.session, "Page.getFrameTree", new JSONObject()).getJSONObject("frameTree"), target.session);

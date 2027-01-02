@@ -142,7 +142,7 @@ DOMAINS = {
 
 
 def select(catalog, mode, target=None, paths=None, tag=None):
-    normal = [c for c in catalog.values() if not set(c.tags) & {'stress', 'fault', 'boundary', 'release-only', 'comparison', 'stress-control', 'recovery', 'discard', 'opener'}]
+    normal = [c for c in catalog.values() if not set(c.tags) & {'stress', 'fault', 'boundary', 'release-only', 'comparison', 'stress-control', 'recovery', 'discard', 'opener', 'prerender'}]
     reasons = {}
 
     def include(c, why):

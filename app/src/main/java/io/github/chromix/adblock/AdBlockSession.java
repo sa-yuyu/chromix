@@ -12,11 +12,14 @@ import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ReloadWorkers;
 import io.github.chromix.core.CdpClient;
+import io.github.chromix.core.CdpPrerender;
+import io.github.chromix.core.CdpFrame;
 import io.github.chromix.core.CdpScriptRegistry;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** One page connection, independently owned from userscripts and Cookie requests. */
@@ -220,12 +223,12 @@ public final class AdBlockSession implements AutoCloseable {
         CompletableFuture<?> preparing = CompletableFuture.completedFuture(null);
 
         FrameTarget(CdpClient client, AdBlockFrames frames, String anchorId) throws Exception {
-            this.session = "";
+            this.session = previewSession;
             this.frames = frames;
             this.scripts = new AdBlockScriptlets(client, engine, configuration, AdBlockSession.this::dispatch,
-                    "", () -> { syncNativeRoot(); preparePopup(); });
+                    session, session.isEmpty() ? () -> { syncNativeRoot(); preparePopup(); } : null);
             this.styles = new AdBlockCosmetics(client, frames, engine, configuration,
-                    AdBlockSession.this::dispatch, saver);
+                    AdBlockSession.this::dispatch, saver, session);
             this.nativelyInherited = false;
             this.nativeFetchEnabled = false;
             this.adoptedScripts = false;
@@ -245,7 +248,7 @@ public final class AdBlockSession implements AutoCloseable {
             this.adoptedScripts = nativelyInherited && root != null && scripts.adoptInherited(inherited, root.scripts);
         }
 
-        boolean isRoot() { return session.isEmpty(); }
+        boolean isRoot() { return session.equals(previewSession); }
 
         CompletableFuture<?> step(String method, JSONObject params) {
             return stopping || closed ? AdBlockFrameTargets.failed(new CancellationException())
@@ -448,13 +451,27 @@ public final class AdBlockSession implements AutoCloseable {
     }
 
     private Runnable disconnectListener;
+    private String previewSession = "";
+    AdBlockSession replacing;
 
-    void connect(Runnable onDisconnected) {
+    // Keep the speculative Fetch handler alive until Chrome acknowledges its successor.
+    private void releasePrevious() {
+        AdBlockSession old;
+        synchronized (this) { old = replacing; replacing = null; }
+        if (old != null) {
+            old.close();
+            old.cdp.close();
+        }
+    }
+
+    void connect(Runnable onDisconnected) { connect(onDisconnected, null); }
+
+    void connect(Runnable onDisconnected, String promoted) {
         disconnectListener = onDisconnected;
         String operation = "打开标签页调试连接";
         try {
             NativeDevToolsBridge.requestPageDetection();
-            CdpClient client = new CdpClient(tabId, message -> {
+            Consumer<JSONObject> events = message -> {
                 String method = message.optString("method");
                 if (method.equals("Target.attachedToTarget") || method.equals("Target.detachedFromTarget") || method.equals("Inspector.detached")
                         || method.equals("Fetch.requestPaused") || method.startsWith("Page.frame")
@@ -464,19 +481,22 @@ public final class AdBlockSession implements AutoCloseable {
                     if (queued.incrementAndGet() > 2048) { queued.decrementAndGet(); fail("事件队列繁忙，已释放连接", "cause=queue_full"); return; }
                     dispatch(() -> { queued.decrementAndGet(); event(message); });
                 }
-            }, this::fail);
+            };
+            CdpClient client = promoted == null ? new CdpClient(tabId, events, this::fail)
+                    : CdpClient.target(promoted, events, this::fail);
             cdp = client;
             if (closed) { client.close(); return; }
             stage = "domains";
             operation = "Page.enable / Network.enable / Runtime.enable";
             boolean fallback = NativeDevToolsBridge.degradeReason() == NativeDevToolsBridge.DegradeReason.UNVERIFIED_BUILD;
             var target = client.commandAsync("Target.getTargetInfo", new JSONObject(), 1500, false);
-            boolean popup = initialUrl != null;
+            boolean popup = initialUrl != null || promoted != null;
             CompletableFuture<JSONObject> networkEnabled = client.commandAsync("Network.enable",
                     new JSONObject().put("maxTotalBufferSize", 1024 * 1024)
                             .put("maxResourceBufferSize", 256 * 1024).put("maxPostDataSize", 1), 5000, false);
             AdBlockEngine openingEngine = popup ? engine.get() : null;
             var earlyFetch = popup ? client.commandAsync("Fetch.enable", fetchEnableParams(openingEngine), 3000) : null;
+            if (promoted != null) earlyFetch.whenComplete((result, error) -> releasePrevious());
             if (fallback) connectBrowser(target, true);
             // Bind both samples to this connection. The writer preserves command order.
             synchronized (this) {
@@ -613,6 +633,74 @@ public final class AdBlockSession implements AutoCloseable {
             fail("请求入口不可用：" + operation + "\n" + CdpErrors.diagnostic(error), CdpErrors.fields(error));
         }
     }
+    void watchPrerenders(Executor executor, Consumer<String> activated) {
+        if (closed || !ready) return;
+        cdp.watchPrerenders(executor, false, new CdpPrerender.Listener() {
+            // Each speculative document needs its own navigation, request IDs and page log.
+            private final Map<String, AdBlockSession> previews = new HashMap<>();
+
+            @Override public void attached(CdpClient tab, String session, String id, Runnable resume) {
+                resume.run();
+                if (closed || engine.get() == null) return;
+                AdBlockSession preview = new AdBlockSession(tabId, engine, configuration, log, counts,
+                        new AdBlockPageLog(), saver);
+                preview.previewSession = session;
+                preview.cdp = tab;
+                previews.put(session, preview);
+                preview.dispatch(() -> preview.startPreview(id));
+            }
+
+            @Override public void event(JSONObject message) {
+                AdBlockSession preview = previews.get(message.optString("sessionId"));
+                if (preview == null) return;
+                String method = message.optString("method");
+                if (!method.startsWith("Page.frame") && !method.equals("Page.navigatedWithinDocument")
+                        && !method.equals("Fetch.requestPaused") && !method.equals("Network.requestWillBeSent")
+                        && !method.equals("Network.loadingFinished") && !method.equals("Network.loadingFailed")) return;
+                if (preview.queued.incrementAndGet() > 2048 || !preview.tryDispatch(() -> {
+                    preview.queued.decrementAndGet();
+                    preview.event(message);
+                })) preview.cdp.close();
+            }
+
+            @Override public void detached(String session) {
+                AdBlockSession preview = previews.remove(session);
+                if (preview != null) preview.close();
+            }
+
+            @Override public void activated(String page) {
+                if (!closed) activated.accept(page);
+            }
+        });
+    }
+
+    private void startPreview(String id) {
+        if (closed) return;
+        try {
+            // Fetch may precede the frame tree. The tab session supplied the top frame ID.
+            rootFrames.frameNavigated("", new CdpFrame(id, "", "", "", ""));
+            FrameTarget root = new FrameTarget(cdp, rootFrames, null);
+            rootTarget = root;
+            root.step("Fetch.enable", fetchEnableParams(engine.get())).whenComplete((v, error) -> {
+                if (error != null && !closed && !CdpErrors.isGoneTarget(error)) cdp.close();
+            });
+            root.step("Page.enable", new JSONObject());
+            root.step("Network.enable", AdBlockCosmetics.object("maxTotalBufferSize", 1048576,
+                    "maxResourceBufferSize", 262144, "maxPostDataSize", 1));
+            root.step("Page.getFrameTree", new JSONObject()).thenAcceptAsync(reply -> {
+                if (closed || !rootFrames.rootUrl().isEmpty()) return;
+                JSONObject tree = ((JSONObject) reply).optJSONObject("frameTree");
+                JSONObject frame = tree == null ? null : tree.optJSONObject("frame");
+                if (frame != null && id.equals(frame.optString("id")) && RemoteUrls.webUri(frame.optString("url")) != null) {
+                    rootFrames.tree(tree);
+                    root.scripts.refreshForUrl(frame.optString("url"));
+                }
+            }, this::dispatch);
+        } catch (Exception error) {
+            cdp.close();
+        }
+    }
+
     private void connectBrowser(CompletableFuture<JSONObject> target, boolean fallback) {
         try {
             String profile = "";
@@ -674,7 +762,7 @@ public final class AdBlockSession implements AutoCloseable {
                 return;
             }
             String session = message.optString("sessionId");
-            FrameTarget target = session.isEmpty() ? rootTarget : children.get(session);
+            FrameTarget target = session.equals(previewSession) ? rootTarget : children.get(session);
             WorkerChild worker = session.isEmpty() ? null : workers.get(session);
             if (!session.isEmpty() && (target == null || target.stopping) && (worker == null || worker.stopping)) {
                 if (method.equals("Fetch.requestPaused")) {
@@ -823,6 +911,19 @@ public final class AdBlockSession implements AutoCloseable {
         if (closed) return;
         closed = true; ready = false; popup = null;
         disconnectListener = null;
+        releasePrevious();
+        if (!previewSession.isEmpty()) {
+            // The tab observer owns the socket and releases Fetch on detach.
+            dispatch(() -> {
+                try {
+                    if (rootTarget != null) rootTarget.detached();
+                    filtering.forgetRequests(null);
+                    filtering.close();
+                } finally { loop.shutdown(); }
+            });
+            if (failure != null) cdp.close();
+            return;
+        }
         try { NativeDevToolsBridge.removeRoot(inheritSecret); }
         catch (RuntimeException | LinkageError error) { failure = "页面清理未全部确认，请刷新网页"; }
         FrameTarget root = rootTarget;

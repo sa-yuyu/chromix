@@ -106,9 +106,9 @@ final class AdBlockFiltering {
         boolean document = "Document".equals(params.optString("resourceType"));
         String origin = AdBlockRequestAction.requestOrigin(params.getJSONObject("request"));
         boolean supported = !document && worker == null && !"unsupported".equals(details.optString("type"));
-        boolean rootWait = supported && session.isEmpty() && (context.awaitingRootCommit(frameId, networkId)
+        boolean rootWait = supported && context == owner.rootFrames && (context.awaitingRootCommit(frameId, networkId)
                 || (owner.initialUrl != null && context.root().isEmpty() && !frameId.isEmpty()));
-        boolean childWait = supported && target != null && !session.isEmpty() && !target.stopping
+        boolean childWait = supported && target != null && !target.isRoot() && !target.stopping
                 && owner.children.get(session) == target && details.optString("originURL").isEmpty()
                 && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))
                 && !(target.treeReady && context.root().isEmpty());
@@ -373,7 +373,7 @@ final class AdBlockFiltering {
                     && root != null && selectedEngine != null) {
                 String reqUrl = item.request.optString("url");
                 String reqHost = RemoteUrls.site(reqUrl);
-                FrameTarget rawLocal = item.key.session().isEmpty() ? root : owner.children.get(item.key.session());
+                FrameTarget rawLocal = item.context == owner.rootFrames ? root : owner.children.get(item.key.session());
                 FrameTarget local = rawLocal != null ? rawLocal : root;
                 if (!reqHost.isEmpty()) {
                     boolean needPrep = mainFrame

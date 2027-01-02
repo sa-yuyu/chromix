@@ -116,7 +116,9 @@ final class AdBlockConnections {
         else connectIfReady(tab);
     }
 
-    void connectIfReady(Tab tab) {
+    void connectIfReady(Tab tab) { connectIfReady(tab, null, null); }
+
+    private void connectIfReady(Tab tab, String promoted, AdBlockSession previous) {
         if (service.closed || tab.session != null || service.config == null || !service.config.optBoolean("enabled") || service.engine == null
                 || service.ruleCount() == 0 || service.engine.failed || android.os.SystemClock.elapsedRealtime() < tab.retryAfter) return;
         tab.startupWake.cancel();
@@ -135,12 +137,20 @@ final class AdBlockConnections {
             AdBlockSession session = new AdBlockSession(tab.id, () -> service.engine, () -> service.config,
                     tab.sessionLog, tab.counts, tab.pageLog, service::saveElement);
             session.generation = generation;
+            session.replacing = previous;
             session.initialUrl = tab.initialUrl;
             tab.initialUrl = null;
             sessions.add(session);
             tab.session = session;
             connections.execute(() -> {
-                session.connect(() -> main.post(() -> disconnected(tab, session)));
+                session.connect(() -> main.post(() -> disconnected(tab, session)), promoted);
+                session.watchPrerenders(connections, page -> main.post(() -> {
+                    if (service.closed || tab.session != session || session.closed || !tabs.contains(tab)) return;
+                    tab.session = null;
+                    tab.retryAfter = 0;
+                    connectIfReady(tab, page, session);
+                    if (tab.session == null) session.close();
+                }));
                 if (session.ready || session.closed) main.post(() -> {
                     if (service.closed || tab.session != session) return;
                     if (!tab.incognito && session.ready && !session.closed) tab.diagnostics.ready(session.connectedAt());

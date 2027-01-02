@@ -78,7 +78,7 @@ public final class DevToolsWire {
     }
 
     public void upgrade(String path) throws IOException {
-        if (!path.matches("/devtools/(page/[0-9]+|browser(?:/[A-Za-z0-9-]+)?)")) {
+        if (!path.matches("/devtools/(page/(?:[0-9]+|[A-Fa-f0-9]{32})|browser(?:/[A-Za-z0-9-]+)?)")) {
             throw new IOException("CDP 调试目标无效");
         }
         byte[] nonce = new byte[16]; random.nextBytes(nonce);

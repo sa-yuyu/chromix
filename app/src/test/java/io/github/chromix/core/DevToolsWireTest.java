@@ -118,7 +118,7 @@ public class DevToolsWireTest {
             assertThrows(IOException.class, () -> wire(bad).receive());
         }
     }
-    private void handshake(boolean valid) throws Exception {
+    private void handshake(boolean valid, String target) throws Exception {
         ByteArrayOutputStream request = new ByteArrayOutputStream();
         InputStream response = new InputStream() {
             InputStream body;
@@ -138,10 +138,17 @@ public class DevToolsWireTest {
                 return body.read();
             }
         };
-        new DevToolsWire(response, request).upgrade("/devtools/page/123");
+        new DevToolsWire(response, request).upgrade("/devtools/page/" + target);
     }
     @Test public void verifiesHandshakeAndRejectsInjectedPath() throws Exception {
-        handshake(true); assertThrows(IOException.class, () -> handshake(false));
+        handshake(true, "123");
+        handshake(true, "ABCDEF0123456789ABCDEF0123456789");
+        assertThrows(IOException.class, () -> handshake(false, "123"));
+        for (String id : new String[]{"ABCDEF", "ABCDEF0123456789ABCDEF012345678X", "123?x"}) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            assertThrows(IOException.class, () -> new DevToolsWire(null, output).upgrade("/devtools/page/" + id));
+            assertEquals(0, output.size());
+        }
         assertThrows(IOException.class, () -> wire(new byte[0]).upgrade("/devtools/page/1\r\nHost: evil"));
     }
     @Test public void httpDiscoveryRequiresBoundedCompleteResponse() throws Exception {
