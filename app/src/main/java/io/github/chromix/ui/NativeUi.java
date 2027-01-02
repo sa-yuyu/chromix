@@ -175,8 +175,13 @@ public final class NativeUi {
 
     public static GradientDrawable groupedItemShape(Context context, int color, int index, int total,
                                                     int outerRadiusDp, int innerRadiusDp) {
-        float top = dp(context, index == 0 ? outerRadiusDp : innerRadiusDp);
-        float bottom = dp(context, index == total - 1 ? outerRadiusDp : innerRadiusDp);
+        return rowShape(context, color, index == 0 ? outerRadiusDp : innerRadiusDp,
+                index == total - 1 ? outerRadiusDp : innerRadiusDp);
+    }
+
+    static GradientDrawable rowShape(Context context, int color, int topRadiusDp, int bottomRadiusDp) {
+        float top = dp(context, topRadiusDp);
+        float bottom = dp(context, bottomRadiusDp);
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});

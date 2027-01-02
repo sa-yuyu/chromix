@@ -222,6 +222,9 @@ final class BottomBarSettingsPage {
 
     /** Standalone accessible menu ordering & visibility editor page. */
     static final class MenuOrderView {
+        private static final int PAGE_GAP = 8;
+        private static final int PAGE_RADIUS = 12;
+
         final View root;
         private final Activity activity;
         private final Context context;
@@ -341,15 +344,6 @@ final class BottomBarSettingsPage {
             addGroup(R.string.menu_group_hidden, parts.hidden(), false, focusKey, direction);
         }
 
-        private void addPageDivider() {
-            View line = new View(context);
-            line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            line.setBackgroundColor(NativeUi.outlineVariant(context));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
-            lp.setMargins(dp(16), dp(6), dp(16), dp(6));
-            listContainer.addView(line, lp);
-        }
-
         private void addGroup(int label, List<String> keys, boolean sortable, String focusKey, int direction) {
             if (keys.isEmpty()) return;
             TextView heading = new TextView(context);
@@ -361,18 +355,20 @@ final class BottomBarSettingsPage {
             heading.setPaddingRelative(dp(14), listContainer.getChildCount() == 0 ? dp(4) : dp(20), dp(14), dp(8));
             listContainer.addView(heading, new LinearLayout.LayoutParams(-1, -2));
             for (int i = 0; i < keys.size(); i++) {
-                boolean pageBreak = sortable && i > 0 && i % BottomToolbarConfig.TOOLS_PER_PAGE == 0;
-                if (pageBreak) addPageDivider();
+                boolean afterGap = sortable && i > 0 && i % BottomToolbarConfig.TOOLS_PER_PAGE == 0;
+                boolean beforeGap = sortable && i + 1 < keys.size() && (i + 1) % BottomToolbarConfig.TOOLS_PER_PAGE == 0;
                 String key = keys.get(i);
                 String title = labelForKey(key);
                 LinearLayout row = new LinearLayout(context);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setMinimumHeight(dp(60));
                 row.setPaddingRelative(dp(14), dp(4), dp(10), dp(4));
-                row.setBackground(NativeUi.groupedItemShape(context, NativeUi.groupSurface(context), i, keys.size()));
+                int top = i == 0 ? UiMetrics.GROUP_RADIUS : afterGap ? PAGE_RADIUS : UiMetrics.INNER_RADIUS;
+                int bottom = i == keys.size() - 1 ? UiMetrics.GROUP_RADIUS : beforeGap ? PAGE_RADIUS : UiMetrics.INNER_RADIUS;
+                row.setBackground(NativeUi.rowShape(context, NativeUi.groupSurface(context), top, bottom));
                 row.setClipToOutline(true);
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0 && !pageBreak) rowLp.topMargin = dp(2);
+                if (i > 0) rowLp.topMargin = dp(afterGap ? PAGE_GAP : UiMetrics.ROW_GAP);
                 listContainer.addView(row, rowLp);
 
                 ImageView icon = new ImageView(context);

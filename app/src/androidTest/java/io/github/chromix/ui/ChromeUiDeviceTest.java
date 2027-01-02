@@ -198,7 +198,7 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                         && context.getString(R.string.menu_group_tools).contentEquals(v.getText()));
                 assertNotNull(heading);
                 ViewGroup list = (ViewGroup) heading.getParent();
-                checkToolDividers(list, 18);
+                checkToolSpacing(list, 18);
                 for (int label : new int[]{R.string.bottom_bar_action_share, R.string.userscripts, R.string.adblock}) {
                     String title = context.getString(label);
                     assertNull(find(root, Button.class, v -> context.getString(R.string.bottom_menu_move_up, title)
@@ -211,7 +211,7 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                     assertTrue(list.indexOfChild((View) off.getParent()) < list.indexOfChild(find(root, TextView.class,
                             v -> context.getString(R.string.menu_group_tools).contentEquals(v.getText()))));
                 }
-                checkToolDividers(list, 18);
+                checkToolSpacing(list, 18);
                 String install = context.getString(R.string.menu_install);
                 String down = context.getString(R.string.bottom_menu_move_down, install);
                 Button move = find(root, Button.class, v -> down.equals(v.getContentDescription()));
@@ -222,11 +222,11 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                 assertEquals("universal_install", saved.tools().get(8));
                 menuToggle(root, install).performClick();
                 assertFalse(menuToggle(root, install).isChecked());
-                checkToolDividers(list, 17);
+                checkToolSpacing(list, 17);
                 String edit = context.getString(R.string.bottom_menu_edit_order);
                 menuToggle(root, edit).performClick();
                 assertFalse(menuToggle(root, edit).isChecked());
-                checkToolDividers(list, 16);
+                checkToolSpacing(list, 16);
                 assertFalse(menuToggle(root, install).isChecked());
                 menuToggle(root, install).performClick();
                 menuToggle(root, edit).performClick();
@@ -240,13 +240,13 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
                 assertEquals("universal_install", store.bottomToolbarConfig().editorSections().tools().get(7));
 
                 var config = store.bottomToolbarConfig();
-                for (int count : new int[]{9, 8, 0}) {
+                for (int count : new int[]{9, 8, 1, 0}) {
                     var hidden = new java.util.HashSet<>(config.menuHidden());
                     var tools = config.editorSections().tools();
                     hidden.addAll(tools.subList(count, tools.size()));
                     store.saveBottomToolbarConfig(new BottomToolbarConfig(config.menuOrder(), hidden));
                     page.refresh.run();
-                    checkToolDividers(list, count);
+                    checkToolSpacing(list, count);
                 }
             } catch (org.json.JSONException error) {
                 throw new AssertionError(error);
@@ -261,24 +261,26 @@ public final class ChromeUiDeviceTest extends InstrumentationTestCase {
         return toggle;
     }
 
-    private static void checkToolDividers(ViewGroup list, int expectedTools) {
+    private static void checkToolSpacing(ViewGroup list, int expectedTools) {
         int tools = 0;
-        var breaks = new java.util.ArrayList<Integer>();
+        Context context = list.getContext();
         for (int i = 0; i < list.getChildCount(); i++) {
             View child = list.getChildAt(i);
-            if (child instanceof ViewGroup row && row.getChildCount() == 5) {
-                assertEquals(tools > 0, row.getChildAt(2).isEnabled());
-                assertEquals(tools + 1 < expectedTools, row.getChildAt(3).isEnabled());
-                tools++;
-            } else if (child.getClass() == View.class) {
-                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, child.getImportantForAccessibility());
-                breaks.add(tools);
+            assertFalse("Unexpected divider", child.getClass() == View.class);
+            if (!(child instanceof ViewGroup row) || row.getChildCount() != 5) continue;
+            assertEquals(tools > 0, row.getChildAt(2).isEnabled());
+            assertEquals(tools + 1 < expectedTools, row.getChildAt(3).isEnabled());
+            int gap = tools == 0 ? 0 : tools % 8 == 0 ? 8 : 2;
+            assertEquals(NativeUi.dp(context, gap), ((ViewGroup.MarginLayoutParams) row.getLayoutParams()).topMargin);
+            int top = tools == 0 ? 20 : tools % 8 == 0 ? 12 : 5;
+            int bottom = tools + 1 == expectedTools ? 20 : (tools + 1) % 8 == 0 ? 12 : 5;
+            float[] radii = ((android.graphics.drawable.GradientDrawable) row.getBackground()).getCornerRadii();
+            for (int corner = 0; corner < 8; corner++) {
+                assertEquals("Tool " + tools, NativeUi.dp(context, corner < 4 ? top : bottom), radii[corner], 0f);
             }
+            tools++;
         }
         assertEquals(expectedTools, tools);
-        var expectedBreaks = new java.util.ArrayList<Integer>();
-        for (int i = 8; i < expectedTools; i += 8) expectedBreaks.add(i);
-        assertEquals(expectedBreaks, breaks);
     }
 
     public void testScriptToggleRefreshesFilterCountAndRecycledRows() throws Throwable {
